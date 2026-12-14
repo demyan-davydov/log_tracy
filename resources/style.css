@@ -1060,6 +1060,16 @@ frameset > splitter:active {
     color: var(--text-label);
 }
 
+/* A call and its code on a plate of their own, the calls told apart (a card of --bg-details, as the groups of the rule
+   editor, in both themes) */
+.mcp-call-plate {
+    flow: vertical;
+    border-spacing: 4dip;
+    padding: 4dip 0;
+    border-radius: 4dip;
+    background: var(--bg-details);
+}
+
 /* A call of the journal: time, tool, arguments (wrapped, whole), how it ended. The time, the tool and
    how it ended stay on the first line */
 .mcp-call {
@@ -1114,11 +1124,10 @@ frameset > splitter:active {
     color: var(--log-error);
 }
 
-/* The code a call ran (the script of run_script) under its row: up to 16 KB (cut by the backend), the lines and
-   indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does; a gap
-   under it sets the next call apart (padding, not margin: the line of an investigation's block runs on through it) */
+/* The code a call ran (the script of run_script) under its row, on its plate: up to 16 KB (cut by the backend), the
+   lines and indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does */
 .mcp-call-code {
-    padding: 0 3.75pt 4.5pt; /* the 5dip of .mcp-call; 6dip under it */
+    padding: 0 5dip; /* as .mcp-call */
     white-space: pre-wrap;
     overflow-x: hidden;
     overflow-wrap: break-word;

@@ -361,8 +361,9 @@ export class McpPage {
     }
 
     // @param mark - of a call of an investigation (journalGroups): "closing", "afterClose", "" or none
-    // @returns the row of the call, and under it the code it ran if any (as the model wrote it, up to maxCode of
-    //   call_journal.d, 16 KB: past that cut with "…"). Each with its key as `anchor` too (journalRows)
+    // @returns the plate of the call: its row, and under it the code it ran if any (as the model wrote it, up to maxCode
+    //   of call_journal.d, 16 KB: past that cut with "…"). The row and the code with their keys as `anchor` too
+    //   (journalRows)
     renderCall(call, now, mark = "") {
         const text = callText(call, now);
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
@@ -375,9 +376,11 @@ export class McpPage {
             <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
             {text.task ? <span class="mcp-call-task">{text.task}</span> : []}
         </div>;
-        if (!call.code) return [line];
         const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
-        return [line, <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div>];
+        return [<div key={"plate " + key} class="mcp-call-plate">
+            {line}
+            {call.code ? <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div> : []}
+        </div>];
     }
 
     // Goes to the record `record` of the finding of `element` (null: the first

@@ -518,8 +518,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the text of the arguments is the backend's short one: a long value cut at 60 characters,
     the line at 160); the time, the tool and how the call ended stay on its first line. The
     code a call ran (the script of run_script) is shown under its row, with the lines and
-    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…", a small
-    gap under it before the next call (no line or background). A
+    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…". Each
+    call with its code is on a plate of its own (a light grey ground, rounded corners, a
+    ground of its own in the dark theme), so the calls are told apart (user, 2026-12-14). A
     failed call's error follows its arguments, not the edge of the row: one line, as wide as
     it fits, cut otherwise, on hover all the journal keeps of it (its first line, up to 200
     characters) (user, 2026-12-12).
