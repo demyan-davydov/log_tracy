@@ -1615,8 +1615,8 @@ final class AppSession
         _rowsSelected = rowsSelected;
     }
 
-    /// The user shares the state of the app with the AI clients while `on` (the switch of the
-    /// MCP Server page): off at the start, never saved
+    /// The state of the app is shared with the AI clients while `on`: on from the start, never
+    /// saved; the MCP Server page has no switch any more (docs/backlog.md)
     void setMcpSharing(bool on)
     {
         if (_mcp !is null)

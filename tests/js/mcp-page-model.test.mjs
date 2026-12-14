@@ -275,7 +275,7 @@ test("the notice of a jump that didn't land on its record", () => {
 
 test("the focus goes back to what had it: by its class, a finding by its number, the × of an item by its key", () => {
     assert.equal(focusSelector(["mcp-items"], {}), ".mcp-items");
-    assert.equal(focusSelector(["mcp-share-switch"], {}), ".mcp-share-switch");
+    assert.equal(focusSelector(["mcp-configure"], {}), ".mcp-configure");
     assert.equal(focusSelector(["mcp-close-investigation"], {}), ".mcp-close-investigation");
     assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
     assert.equal(focusSelector(["mcp-dismiss"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-dismiss');

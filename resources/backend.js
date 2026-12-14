@@ -97,9 +97,10 @@ export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
 // Closes the MCP investigation `name` as the user asks: its programs stop;
 // onMcpChanged() tells once it is closed. false while no server runs
 export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", name);
-// The user shares the state of the app (the tabs, their filters, search and
-// rows selected) with the AI clients while `on`: off at the start, never saved;
-// onMcpChanged() tells the state ("sharing") once changed
+// The state of the app (the tabs, their filters, search and rows selected) is
+// shared with the AI clients while `on`: on from the start, never saved, no
+// switch on the page (docs/backlog.md); onMcpChanged() tells the state
+// ("sharing") once changed
 export const setMcpSharing = on => xcall("setMcpSharing", !!on);
 // Goes to the finding `id` of the MCP server: { docId, record }:
 // the document whose tab now shows its log (opened in the finding's format if no

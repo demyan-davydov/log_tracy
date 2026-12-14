@@ -332,7 +332,7 @@ export function jumpNotice(step, record) {
 export function focusSelector(classes, { finding, item }) {
     if (classes.includes("mcp-finding")) return `.mcp-finding[finding="${finding}"]`;
     if (classes.includes("mcp-dismiss")) return `.mcp-item[item="${item}"] .mcp-dismiss`;
-    const known = ["mcp-items", "mcp-share-switch", "mcp-configure", "mcp-connect", "mcp-close-investigation"]
+    const known = ["mcp-items", "mcp-configure", "mcp-connect", "mcp-close-investigation"]
         .find(name => classes.includes(name));
     return known ? "." + known : null;
 }

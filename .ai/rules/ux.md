@@ -507,12 +507,13 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
     knob, the color) shows the state.
-67. **Sharing with AI decides what it is told, not what it may keep.** The switch "share the state
-    of the app with AI clients" governs what the model learns of the user's state: which tabs
-    are open, their filters, search, anchors and selection. A document the user and an AI
-    session can safely share (a file, its index, its numbers) is shared either way: turning
-    sharing off, closing a tab or reopening it in another format lets no log an AI session
-    holds go (user, 2026-12-07).
+67. **Sharing with AI decides what it is told, not what it may keep.** Sharing the state of
+    the app governs what the model learns of the user's state: which tabs are open, their
+    filters, search, anchors and selection. It is on from the start and the MCP Server page has
+    no switch for it (user, 2026-12-14; whether to remove sharing or bring a switch back is in
+    docs/backlog.md). A document the user and an AI session can safely share (a file, its
+    index, its numbers) is shared either way: turning sharing off, closing a tab or reopening
+    it in another format lets no log an AI session holds go (user, 2026-12-07).
 68. **The calls of the MCP journal are read whole.** A call's arguments and the name of an investigation
     wrap onto as many lines as they need, never cut by the layout (an exception to rule 10;
     the text of the arguments is the backend's short one: a long value cut at 60 characters,

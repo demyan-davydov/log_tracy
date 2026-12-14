@@ -105,9 +105,8 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`firstLeft`). A jump waits in `script.js` (`pendingJump`) until its
   record is in the main view (`findingJumpStep` of `mcp-page-model.js`), dropped when another
   panel is shown; then `DocumentPane.goToMessage` (the keys to the table), a notice if the
-  record is filtered out (the nearest row) or not in the log. Under the summary, while the server runs, the switch that
-  shares the state of the app with the AI clients (`backend.setMcpSharing`, off at each start,
-  never saved; the focus stays on it); the records selected are asked of the
+  record is filtered out (the nearest row) or not in the log. The state of the app is shared with the AI clients from the start: the page has no switch
+  (`backend.setMcpSharing` is left, unused; never saved; docs/backlog.md); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
   (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined

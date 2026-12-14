@@ -139,7 +139,7 @@ final class WindowMcpHost : McpControl
     private UiText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
     private Findings _findings; // of every server it starts: they outlive a restart
-    private WindowAppState _state; // shared with the AI clients as the user allows
+    private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
     private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
 
     //! @param post - posts a task to the window's event loop
@@ -554,11 +554,11 @@ private SharedSelection sharedOf(const McpSelection part) pure nothrow @safe
     return shared_;
 }
 
-// The state of the app as the window shares it with the core: the tabs of McpTabs while the
-// user allows
+// The state of the app as the window shares it with the core: the tabs of McpTabs while
+// sharing is on (from the start)
 private final class WindowAppState : AppState
 {
-    shared bool on;
+    shared bool on = true; // from the start: the page has no switch (docs/backlog.md)
     McpTabs source; // null: no tabs
 
     bool sharing() nothrow
@@ -1319,7 +1319,7 @@ unittest
     assert(parseJSON(t.host.investigationsJson())["closed"].array.length == 0, "of the server running only");
 }
 
-@("WindowMcpHost: the user shares the tabs: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")
+@("WindowMcpHost: the tabs shared from the start: list_tabs shows them, a program takes one by its id; turned off, the tabs aren't told, a log taken stays")
 unittest
 {
     import domain.document : Document;
@@ -1369,11 +1369,12 @@ unittest
     tabs.all = [McpTab(tabId, log, true)];
     t.host.shareFrom(tabs);
     t.host.apply(serving());
-    assert(!t.state()["sharing"].boolean, "off at the start");
+    assert(t.state()["sharing"].boolean, "on at the start: the page has no switch");
     const port = cast(ushort) t.state()["port"].integer;
     const id = startSession(port);
     post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
     enum list = `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_tabs"}}`;
+    t.host.share(false);
     assert(post(port, id, list).canFind("not shared with you"));
 
     t.host.takeChanged();

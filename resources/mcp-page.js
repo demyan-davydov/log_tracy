@@ -2,7 +2,7 @@
 // «Этап 9»; docs/stories/mcp-stateless.md, 5d): one for the whole window, put
 // into the panel of the document on screen (placeIn), so the item selected and
 // the scroll stay whichever tab is shown. A summary line of the server with
-// the link "Configure...", the switch of sharing, the clients that called within the hour;
+// the link "Configure...", the clients that called within the hour;
 // then a list on the left (the findings of the server, its investigations open
 // and closed, the calls outside them) and the item selected on the right: of
 // an investigation its goal, times, "Close Investigation", its logs, findings
@@ -185,11 +185,6 @@ export class McpPage {
                 <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
                 <span class="text-link mcp-configure">{tr("Configure...")}</span>
             </div>
-            {state?.running ? <div class="mcp-share">
-                <input type="checkbox" class="mcp-share-switch" />
-                <span class="mcp-share-label">{tr("Share the app state with AI clients")}</span>
-                <span class="mcp-share-hint">{tr("tabs, their filters and search, the records selected")}</span>
-            </div> : []}
             {clients ? <div class="mcp-clients">{clients}</div> : []}
             {kind === "empty" ? <div class="mcp-empty">
                 <div class="mcp-empty-title">{tr("No investigations")}</div>
@@ -198,8 +193,6 @@ export class McpPage {
             </div> : []}
             {kind === "work" ? this.renderWork() : []}
         </div>);
-        const input = this.root.$(".mcp-share-switch");
-        if (input) input.value = !!state.sharing; // the markup can't set it
         const again = focused && (this.root.$(focused) ?? this.root.$(".mcp-items"));
         if (again && !again.state.focus) again.state.focus = true;
         this.restoreScroll(anchor); // after the focus: it may scroll to what has it
@@ -402,12 +395,6 @@ export class McpPage {
         // Released outside the window: no mouseup came here
         this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) this.released(); });
         on("click", ".mcp-configure", () => this.host.openSettings());
-        on("change", ".mcp-share-switch", (evt, input) => backend.setMcpSharing(input.value)); // onMcpChanged renders it
-        on("click", ".mcp-share-label", () => {
-            const input = this.root.$(".mcp-share-switch");
-            backend.setMcpSharing(!input.value);
-            input.state.focus = true;
-        });
         on("click", ".mcp-connect", () => this.host.openSettings());
         on("click", ".mcp-item", (evt, row) => {
             if (evt.target.closest(".mcp-dismiss")) return;

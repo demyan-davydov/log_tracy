@@ -896,23 +896,6 @@ frameset > splitter:active {
     text-overflow: path-ellipsis;
 }
 
-/* The switch that shares the state of the app with the AI clients, under the summary */
-.mcp-share {
-    flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 6dip;
-    padding: 0 10dip 4dip;
-}
-
-.mcp-share-label {
-    cursor: pointer;
-}
-
-.mcp-share-hint {
-    color: var(--text-label);
-    font-size: var(--font-small);
-}
-
 /* A finding: its records (each number a link), the name of its log, the
    comment wrapped; one that leads nowhere is grey with why */
 .mcp-finding {
