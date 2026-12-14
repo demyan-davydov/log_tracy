@@ -370,6 +370,7 @@ export class McpPage {
         const line = <div key={"call " + key} anchor={"call " + key} class={row}>
             <span class="mcp-call-time">{text.time}</span>
             <span class="mcp-call-tool">{call.tool}</span>
+            <span class="mcp-call-mark" mark={text.stateMark} />
             <span class="mcp-call-args">{call.arguments}</span>
             <span class={text.failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
             {text.task ? <span class="mcp-call-task">{text.task}</span> : []}

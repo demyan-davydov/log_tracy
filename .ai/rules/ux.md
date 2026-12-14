@@ -543,4 +543,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     ground of its own in the dark theme), so the calls are told apart (user, 2026-12-14). A
     failed call's error follows its arguments, not the edge of the row: one line, as wide as
     it fits, cut otherwise, on hover all the journal keeps of it (its first line, up to 200
-    characters) (user, 2026-12-12).
+    characters) (user, 2026-12-12). Right after its tool every call shows how it stands as a
+    small icon: running (a triangle, the color of a stream online), done (a check, the color of a thing done), failed (a
+    cross, the color of errors), cancelled (a grey square); the text of its state stays
+    (user, 2026-12-14).

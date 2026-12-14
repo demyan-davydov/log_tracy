@@ -190,12 +190,20 @@ test("the records of a finding left of a stream whose head went: from the first 
 
 test("a call of the journal: when it started, how it ended", () => {
     const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
-    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false, task: "" });
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", failed: false, task: "", stateMark: "done" });
     assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
     assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
     assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
     assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
-        { time: "09:05:07", state: "no log with id 7", failed: true, task: "" });
+        { time: "09:05:07", state: "no log with id 7", failed: true, task: "", stateMark: "failed" });
+});
+
+test("the mark of a call after its tool: running, done, failed or cancelled", () => {
+    const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
+    assert.equal(callText({ started, took: 0, state: "running" }).stateMark, "running");
+    assert.equal(callText({ started, took: 12, state: "done" }).stateMark, "done");
+    assert.equal(callText({ started, took: 3, state: "failed", error: "e" }).stateMark, "failed");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).stateMark, "cancelled");
 });
 
 test("a call that became a task of MCP: running as one, its result waiting for the client till a time, fetched, or let go unfetched", () => {

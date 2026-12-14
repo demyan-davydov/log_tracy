@@ -1181,6 +1181,27 @@ frameset > splitter:active {
     font-weight: 600;
 }
 
+/* How the call stands, as an icon right after its tool (callText's stateMark), centered on the first line; the text of
+   the state stays at its place. In em, not pt: it grows with the font of its row. 1.3em is the height of a line of text
+   of the row (17px at 13px, measured): a box of its own height in a row of wrapped arguments, not the row's. Greyed with
+   its row after a close (.mcp-call.after-close), the cross grey as the error */
+.mcp-call-mark {
+    width: 1em;
+    min-width: 1em;
+    height: 1.3em;
+    margin-left: -4dip; /* 4dip from its tool, not the row's 8dip: it goes with the tool, not the arguments */
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: auto 70%;
+    stroke: none;
+}
+
+.mcp-call-mark[mark=running] { foreground-image: url(icons/stream-play.svg); fill: var(--stream-online); }
+.mcp-call-mark[mark=done] { foreground-image: url(icons/check.svg); fill: var(--file-complete); }
+.mcp-call-mark[mark=failed] { foreground-image: url(icons/close.svg); fill: none; stroke: var(--log-error); }
+.mcp-call-mark[mark=cancelled] { foreground-image: url(icons/stream-stop.svg); fill: var(--text-label); }
+.mcp-call.after-close .mcp-call-mark[mark=failed] { stroke: var(--text-label); }
+
 /* Wrapped at the row's width; a word longer than it (a path, a script) broken */
 .mcp-call-args {
     width: *;

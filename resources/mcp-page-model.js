@@ -236,19 +236,20 @@ export function recordLinks(records, max = 8) {
 
 // A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs), failed,
 // task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
-// fetched or let go unfetched, by its time or before it; "" else) }. `took` in ms. The time a result waits is told once: no timer
+// fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the icon after
+// its tool: call.state "running", "failed" or "cancelled" as it is, anything else "done") }. `took` in ms. The time a result waits is told once: no timer
 export function callText(call, now = Date.now()) {
     const at = new Date(call.started);
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
     const task = taskText(call, now);
     switch (call.state) {
-        case "running": return { time, state: tr("running…"), failed: false, task };
-        case "cancelled": return { time, state: tr("cancelled"), failed: false, task };
-        case "failed": return { time, state: call.error ?? "", failed: true, task };
+        case "running": return { time, state: tr("running…"), failed: false, task, stateMark: "running" };
+        case "cancelled": return { time, state: tr("cancelled"), failed: false, task, stateMark: "cancelled" };
+        case "failed": return { time, state: call.error ?? "", failed: true, task, stateMark: "failed" };
     }
     const state = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
         : tr("{seconds} s", { seconds: (call.took / 1000).toFixed(1) });
-    return { time, state, failed: false, task };
+    return { time, state, failed: false, task, stateMark: "done" };
 }
 
 // What became of the task of MCP a call became, at `now`; "" if none
