@@ -718,16 +718,18 @@ frameset > splitter:active {
 }
 
 /* The summary of the server on one line, kept in a low panel (rule 20) */
+/* The summary of the server, the link "Configure..." right after its text (rule 53 of ux.md): the text cut first */
 .mcp-summary {
     flow: horizontal;
-    vertical-align: middle;
-    border-spacing: 8dip;
+    vertical-align: baseline;
+    border-spacing: 4dip;
     padding: 4dip 8dip;
     white-space: nowrap;
 }
 
 .mcp-summary-text {
     width: *;
+    max-width: max-content;
     overflow-x: hidden;
     text-overflow: ellipsis;
     color: var(--text-label);

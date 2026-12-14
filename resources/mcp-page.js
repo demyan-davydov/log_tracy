@@ -2,7 +2,7 @@
 // «Этап 9»; docs/stories/mcp-stateless.md, 5d): one for the whole window, put
 // into the panel of the document on screen (placeIn), so the item selected and
 // the scroll stay whichever tab is shown. A summary line of the server with
-// "Configure…", the switch of sharing, the clients that called within the hour;
+// the link "Configure...", the switch of sharing, the clients that called within the hour;
 // then a list on the left (the findings of the server, its investigations open
 // and closed, the calls outside them) and the item selected on the right: of
 // an investigation its goal, times, "Close Investigation", its logs, findings
@@ -183,7 +183,7 @@ export class McpPage {
         this.root.patch(<div class="mcp-content">
             <div class="mcp-summary">
                 <span class={summary.failed ? "mcp-summary-text failed" : "mcp-summary-text"}>{summary.text}</span>
-                <button class="mcp-configure">{tr("Configure…")}</button>
+                <span class="text-link mcp-configure">{tr("Configure...")}</span>
             </div>
             {state?.running ? <div class="mcp-share">
                 <input type="checkbox" class="mcp-share-switch" />

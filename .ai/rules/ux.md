@@ -493,9 +493,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 64. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
     and rarely changed (the MCP server's port, agent pool) are edited only in their
     section of the Settings dialog. The feature's page in the bottom panel shows a short
-    summary of them ("running · low priority …") and a "Configure…" button opening
-    Settings at that section, and why the feature isn't working (server off, port busy) with
-    the same button; what is live (investigations, findings, calls, a permission asked for
+    summary of them ("running · low priority …") followed in its line by a link
+    "Configure..." (rule 53, not a button: user, 2026-12-14) opening Settings at that section,
+    and why the feature isn't working (server off, port busy) with the same link; what is live (investigations, findings, calls, a permission asked for
     in the middle of work) stays on the page.
 65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
