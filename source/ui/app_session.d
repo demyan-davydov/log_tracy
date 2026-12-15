@@ -557,7 +557,8 @@ final class AppSession
             return OpenResult(existing);
         }
         // A document another holder (an AI session) holds without a tab: the tab is given to it,
-        // if it reads the records asked for and isn't done for; a stream is not connected again
+        // if it reads the records asked for and may be taken (not done for, not lost); a stream is
+        // not connected again then
         const saved = savedFormat(_settings.recentFiles, path);
         const held = heldToJoin(path, request);
         if (held.isValid)
@@ -2074,9 +2075,10 @@ final class AppSession
     }
 
     /// A document of the log at `path` another holder holds without a tab, which a tab may be
-    /// given to for an open that asks `request` (documentReading): it isn't done for (DocumentState.doneFor: its tab could only be closed, and opening
-    /// the log again would give it back) and reads the log as asked (FormatRequest.readBy). A
-    /// lost one may: its tab retries it. Invalid if none
+    /// given to for an open that asks `request` (documentReading): it may be taken
+    /// (DocumentState.mayBeTaken: one done for could only be closed, one whose source is lost
+    /// would show the file lost although it may be readable again; a new one reads it, the holder
+    /// keeps its own) and reads the log as asked (FormatRequest.readBy). Invalid if none
     private DocumentId heldToJoin(string path, FormatRequest request)
     {
         return documentReading(path, request, Tabbed.not);
@@ -2090,14 +2092,15 @@ final class AppSession
     }
 
     /// The one rule of which open document of a file reads it as asked: a document of the log at
-    /// `path`, with no tab unless `tabbed` says, not done for, that reads it as `request` asks
-    /// (FormatRequest.readBy, by the choice the file is remembered with); invalid if none
+    /// `path`, with no tab unless `tabbed` says, that may be taken (DocumentState.mayBeTaken) and
+    /// reads it as `request` asks (FormatRequest.readBy, by the choice the file is remembered
+    /// with); invalid if none
     private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
     {
         const saved = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
-            return (tabbed == Tabbed.too || !_tabs.has(id)) && !doc.state.doneFor
+            return (tabbed == Tabbed.too || !_tabs.has(id)) && doc.state.mayBeTaken
                 && request.readBy(doc.formatChoice, doc.formatDetected, saved);
         });
     }
@@ -3528,6 +3531,21 @@ unittest
     assert(g.session.openFile(a).docId == second.docId);
     g.store.release(first);
     g.store.release(second);
+}
+
+@("AppSession: a document held without a tab whose source is lost is not joined")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto lost = new FakeDocument;
+    lost.shownState.sourceLost = true; // no error: lost between passes
+    const agent = f.store.add(lost, path);
+    scope (exit)
+        f.store.release(agent);
+
+    assert(f.session.openFile(path).docId != agent.docId && path in f.records.opened, "opened anew");
+    assert(f.store.doc(agent.docId) is lost, "the agent keeps the old one");
 }
 
 @("AppSession: a file remembered with a FIBEX is not joined to a document decoding it without; the recent list keeps it")

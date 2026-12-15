@@ -5186,7 +5186,7 @@ unittest
     assert(views.main == Views.State.Failed, "no pass runs again: the filter is over");
     assert(finished.length == 1 && finished[0].operation == Document.Operation.BuildFilterIndex
         && finished[0].error == LogIndex.sourceLostText(), "told why");
-    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed: a tab may join it and retry");
+    assert(doc.state.sourceLost && doc.state.error.empty, "lost, not failed: its tab may retry it");
 }
 
 @("LogDocument: a filter cancelled and then its file lost stays cancelled")

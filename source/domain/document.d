@@ -209,6 +209,20 @@ struct DocumentState
     {
         return !error.empty || spoolFailed;
     }
+    //! The document may be given to one who opens its log (a tab, an AI session): it isn't done
+    //! for (doneFor) and its source isn't lost. A lost one is not given out: the file may be
+    //! readable again, and a document opened now reads it; its own tab retries it (Retry)
+    bool mayBeTaken() const scope pure nothrow @nogc @safe
+    {
+        return !doneFor && !sourceLost;
+    }
+    //! The load goes on: it hasn't reached the end of the log (loaded), and it will go on, its
+    //! source not lost and the document not done for (doneFor). A stream: true until its first pass
+    //! is over, false after it while more comes (mcp/log_texts goesOn tells that)
+    bool loadGoesOn() const scope pure nothrow @nogc @safe
+    {
+        return !loaded && !sourceLost && !doneFor;
+    }
     //! What the document told of its stream last (StreamWaitChanged, StreamStatusChanged): a view
     //! that begins with a document open for long starts from it, the events that told it are gone.
     //! `streamStatusTold` false: no status told yet (the first one comes)
@@ -563,6 +577,36 @@ unittest
     state.spoolFailed = false;
     state.error = UiText("broken");
     assert(state.doneFor);
+}
+
+@("DocumentState.loadGoesOn: not once loaded, nor lost, nor done for")
+unittest
+{
+    DocumentState state;
+    assert(state.loadGoesOn);
+    state.loaded = true;
+    assert(!state.loadGoesOn);
+    state = DocumentState(sourceLost: true);
+    assert(!state.loadGoesOn);
+    state = DocumentState(error: UiText("broken"));
+    assert(!state.loadGoesOn);
+    state = DocumentState(spoolFailed: true);
+    assert(!state.loadGoesOn, "a stream whose bytes can't be kept takes no more");
+}
+
+@("DocumentState.mayBeTaken: not one done for, nor one whose source is lost")
+unittest
+{
+    DocumentState state;
+    assert(state.mayBeTaken);
+    state.sourceLost = true;
+    assert(!state.mayBeTaken, "the file may be readable again: opened anew");
+    state = DocumentState.init;
+    state.spoolFailed = true;
+    assert(!state.mayBeTaken);
+    state = DocumentState.init;
+    state.error = UiText("broken");
+    assert(!state.mayBeTaken);
 }
 
 @("streamWaitOf: a stream whose bytes can't be kept, with no record, says so; with records it shows them")

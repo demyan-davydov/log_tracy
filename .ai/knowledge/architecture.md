@@ -871,7 +871,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   bytes and records loaded, the files sent in it, the end of the load, its error). An AI
   session opens files too, and keeps a tab's document after the tab closed, so a document may have
   no tab. Opening its log gives it the tab (`AppSession.open`, `heldToJoin`, `joinTab`) if it
-  isn't done for (`DocumentState.doneFor`: its tab could only be closed) and reads the log as
+  may be taken (`DocumentState.mayBeTaken`: not done for, `doneFor`, its tab could only be closed;
+  its source not lost, the file may be readable again: a new document reads it) and reads the log as
   asked, the descriptions too, a format detected for an open that detects it again (or has nothing remembered)
   (`ui/format_request`: `FormatRequest.readBy`, `Document.formatDetected`): its views start from
   where it is (`DocumentUi.joined`: `MainViewJoined`, `SearchViewJoined`, the stream's mark and
@@ -885,9 +886,11 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
   app; `InvestigationLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
-  format was detected, a format picked one of that id), never one done for (`DocumentState.doneFor`): an
+  format was detected, a format picked one of that id), only one that may be taken (`DocumentState.mayBeTaken`,
+  the window's rule too: never one done for or lost; MCP has no Retry, a missing file is "no file"): an
   optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
-  its id while the user shares the tabs.
+  its id while the user shares the tabs. `log.loading()` is `DocumentState.loadGoesOn` (`LogWaits.loading`): false
+  for a log lost or failed while loading, which loads no further; `waitLoaded()` refuses such a log at once.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop

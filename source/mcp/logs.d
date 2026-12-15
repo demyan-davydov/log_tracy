@@ -699,8 +699,9 @@ final class InvestigationLogs
     }
 
     // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
-    // (FormatRequest.readBy of the window: detected, or picked by its id), not one done for; a log of the server
-    // already gets the owner. A stream is no file to open
+    // (FormatRequest.readBy of the window: detected, or picked by its id), one that may be taken
+    // (DocumentState.mayBeTaken: not done for, its source not lost); a log of the server already
+    // gets the owner. A stream is no file to open
     // @returns 1 + the index in _logs of the log taken; 0 if none is read so
     private size_t takeStored(string path, FormatChoice choice, InvestigationId owner, scope bool delegate() cancelled)
     {
@@ -710,7 +711,7 @@ final class InvestigationLogs
         _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
-                return !doc.state.doneFor && (choice.isSet ? doc.formatChoice.id == choice.id : doc.formatDetected);
+                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id : doc.formatDetected);
             });
         }, cancelled);
         if (!id.isValid)
@@ -1742,6 +1743,48 @@ unittest
     assert(errorOf({ logs.open("tcp://127.0.0.1:3490", null, investigationA); }).canFind("no file"),
         "a stream is not opened by its address");
     assert(store.holders(stream.docId) == 1);
+}
+
+@("InvestigationLogs.open: a document whose source is lost is not taken: the file is read anew, or said gone")
+unittest
+{
+    import domain.document : DocumentState;
+    import std.algorithm.searching : canFind;
+    import std.file : rmdirRecurse;
+    import std.path : buildPath, dirName;
+
+    static class Lost : LogDocument
+    {
+        this(string path)
+        {
+            super(path, FormatChoice.init);
+        }
+
+        override DocumentState state()
+        {
+            auto s = super.state();
+            s.sourceLost = true; // no error: lost between passes
+            return s;
+        }
+    }
+
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const path = writeTextLog("lost.log", 10);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const dead = store.add(new Lost(path), path);
+
+    const opened = logs.open(path, null, investigationA);
+    assert(opened.id != dead.docId, "read anew: the file may be back");
+    assert(store.holders(dead.docId) == 1 && store.holders(opened.id) == 1);
+
+    const gone = buildPath(path.dirName, "gone.log");
+    const lost = store.add(new Lost(path), gone);
+    assert(errorOf({ logs.open(gone, null, investigationA); }).canFind("no file"), "not the lost one");
+    assert(store.holders(lost.docId) == 1);
 }
 
 @("InvestigationLogs: a tab of a file in an archive is stamped by the archive")

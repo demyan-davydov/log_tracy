@@ -406,7 +406,8 @@ final class ScriptLogs : TabHost, AttachmentHost
                 all.map!(f => f.id)));
     }
 
-    //! @returns whether the log `log` is still loading: false once the load reached its end, a stream's too
+    //! @returns whether the log `log` is still loading: false once the load reached its end, a stream's too, or
+    //!   will go no further (its source lost, its load failed: LogWaits.loading)
     bool loading(DocumentId log)
     {
         return _waits.loading(log, () => served(log, () => _logs.info(log.toInt, _cancelled)));
@@ -832,7 +833,7 @@ private string howFar(in LogInfo info)
 // may stay in it for long
 private bool willLoad(in LogInfo info)
 {
-    return !info.state.loaded && !info.state.expectsMore && !info.state.sourceLost && !info.state.doneFor;
+    return info.state.loadGoesOn && !info.state.expectsMore;
 }
 
 // The records [from, to) computed over, and [nowFrom, nowTo) the log has now if they are others

@@ -111,7 +111,8 @@ struct ScriptHost
     TabHost tabs;
     //! The files sent in the logs (log.attachments(), log.openAttachment(id)); null: none are read
     AttachmentHost attachments;
-    //! Whether the log is still loading (log.loading()); null: none is loading
+    //! Whether the log is still loading (log.loading()): not once loaded, nor lost or failed while
+    //! loading, which loads no further; null: none is loading
     bool delegate(DocumentId log) loading;
     //! Waits, no longer than `timeout`, until the log has `records` records, until it is loaded if
     //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the

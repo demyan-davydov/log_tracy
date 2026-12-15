@@ -163,7 +163,7 @@ string noAttachmentText(size_t file, uint log, size_t first, size_t count, in Lo
 
     const name = count ? format!"log %s has no attachment %s"(log, file) : format!"log %s has no attachments"(log);
     const listed = count ? format!"its attachments: [%s, %s)"(first, first + count) : "";
-    const loading = !info.state.loaded && !info.state.sourceLost && info.state.error.empty;
+    const loading = info.state.loadGoesOn;
     if (!loading && !goesOn(info))
         return count ? name ~ "; " ~ listed : name;
     const soFar = name ~ " so far" ~ (count ? ", " ~ listed : "") ~ ": ";
