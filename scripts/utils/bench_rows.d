@@ -5,9 +5,11 @@
 //!
 //! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource -Iengine/source -Iutils/source \
 //!     scripts/utils/bench_rows.d -of=/tmp/bench_rows && /tmp/bench_rows <log> [query...] [--ignore-case]
-//!     [--view-filter=Q]
+//!     [--view-filter=Q] [--sorted]
 //! (--view-filter=Q: the main view filtered by the text Q, in any case, before the searches: its rows are
 //! measured, the searches run over it)
+//! (--sorted: the views show the records by time, sorted after the load, before the rest; a checkout without
+//! LogDocument.startTimeSort reads them in the order of the file)
 //! (each query is a search of text chips, several separated by `||`, any of them found:
 //! `error||timeout`, or by `&&`, joined to be found together: `error&&timeout||panic`; in their
 //! case, in any case with --ignore-case, for every query)
@@ -36,6 +38,17 @@ import log_core.log_message : LogMessage;
 import log_core.search_filter : MatchRange, maxMatchRanges, SearchChip, SearchFilter;
 
 enum rounds = 5;
+
+version (OSX)
+{
+    struct MallocStatistics
+    {
+        uint blocksInUse;
+        size_t sizeInUse, maxSizeInUse, sizeAllocated;
+    }
+
+    extern (C) void malloc_zone_statistics(void* zone, MallocStatistics* stats) nothrow @nogc;
+}
 
 // Memory of the process (macOS TASK_VM_INFO): footprint is what Activity
 // Monitor shows (no clean pages of the mapped file), resident counts them too
@@ -155,10 +168,58 @@ void main(string[] args)
     writefln("records: %s, loaded in %.1f ms", rows, ms(t0));
 
     memory("after loading");
+    import std.algorithm : startsWith;
+
+    static if (__traits(hasMember, LogDocument, "startTimeSort"))
+        if (args[2 .. $].canFind("--sorted"))
+        {
+            bool ended;
+            doc.events.subscribe((const OrderChangeEnded e) { ended = true; });
+            t0 = MonoTime.currTime;
+            doc.startTimeSort();
+            const deadline = MonoTime.currTime + 600_000.msecs;
+            while (!ended && MonoTime.currTime < deadline)
+            {
+                doc.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(ended && doc.timeSortState.shown == ViewOrder.byTime, "not sorted");
+            writefln("sorted by time in %.1f ms", ms(t0));
+            memory("after the sort");
+            version (OSX)
+            {
+                // What malloc holds, of what the footprint counts: the order and the indexes are not of the GC
+                MallocStatistics stats;
+                malloc_zone_statistics(null, &stats);
+                writefln("  malloc in use after the sort: %.1f MB, of %.1f MB taken", stats.sizeInUse / 1e6,
+                    stats.sizeAllocated / 1e6);
+            }
+            // The rows of a range of a finding (LogTable.pickRecords): its runs, joined as they come
+            static if (__traits(hasMember, DocumentView, "positionRunsOf"))
+            {
+                const last = rows > 1_000_000 ? 1_000_000 : rows - 1;
+                size_t runs, joined;
+                size_t first = size_t.max, end;
+                t0 = MonoTime.currTime;
+                doc.mainView.positionRunsOf(1000, last, (size_t from, size_t count) nothrow {
+                    ++runs;
+                    if (joined && end == from)
+                        end = from + count;
+                    else if (joined && from + count == first)
+                        first = from;
+                    else
+                    {
+                        ++joined;
+                        first = from;
+                        end = from + count;
+                    }
+                    return true;
+                });
+                writefln("rows of records 1000..%s: %s runs, %s joined, in %.1f ms", last, runs, joined, ms(t0));
+            }
+        }
     size_t found;
     writefln("main view, no search:          %6.1f ns/row", fetchRows(doc.mainView, rows, null, false, found));
-
-    import std.algorithm : startsWith;
 
     enum viewFilterOption = "--view-filter=";
     foreach (word; args[2 .. $])
@@ -176,7 +237,7 @@ void main(string[] args)
     const ignoreCase = args[2 .. $].canFind("--ignore-case");
     foreach (word; args[2 .. $])
     {
-        if (word == "--ignore-case" || word.startsWith(viewFilterOption))
+        if (word == "--ignore-case" || word == "--sorted" || word.startsWith(viewFilterOption))
             continue;
         auto search = SearchFilter.fromChips(chipsOf(word, ignoreCase));
         t0 = MonoTime.currTime;

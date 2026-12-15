@@ -2073,6 +2073,10 @@ final class AppSession
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
         });
+        // The records shown in another order (a sort by time): both views are new content
+        events.subscribe((const DocumentEvent!OrderReplaced e) {
+            processDocumentEvent(e.docId, e.event);
+        });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= Reopening(e.docId, e.event.told);
             // Another log now (truncated by a rotation, or told by its first bytes): the messages
@@ -2438,6 +2442,33 @@ version (unittest)
             return end > first;
         }
         size_t firstPosition() nothrow @nogc { return first; }
+        bool recordsRise() nothrow { return true; }
+        void positionRunsOf(size_t recordFirst, size_t recordLast,
+            scope bool delegate(size_t position, size_t count) nothrow run)
+        {
+            import std.algorithm.comparison : max, min;
+
+            const from = max((recordFirst + stride - 1) / stride, first);
+            const to = min(recordLast / stride + 1, end); // past the last position shown
+            if (from < to)
+                run(from, to - from);
+        }
+        void recordRunsOf(size_t positionFirst, size_t positionLast,
+            scope bool delegate(size_t record, size_t count) nothrow run)
+        {
+            import std.algorithm.comparison : max, min;
+
+            const from = max(positionFirst, first), to = min(positionLast + 1, end);
+            if (stride == 1)
+            {
+                if (from < to)
+                    run(from, to - from);
+                return;
+            }
+            foreach (position; from .. to)
+                if (!run(position * stride, 1))
+                    return;
+        }
     }
 
     /// A document whose events the test publishes; it records the searches asked
@@ -4555,7 +4586,7 @@ unittest
     assert(heard[0] == "trimmed" && calls.canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())), "the live numbers changed");
 }
 
-@("DocumentRows: lastRowUpTo is the row of the last message shown not after a message: its own, one before it hidden, none before the first")
+@("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")
 unittest
 {
     import ptable.model : ModelChange;
@@ -4569,16 +4600,24 @@ unittest
     f.session.dispatchEvents();
     auto rows = new DocumentRows(f.session, id, false);
     rows.subscribe((const ModelChange c) {});
-    size_t row;
-    assert(rows.lastRowUpTo(30, row) && row == 3, "shown: its own row");
-    assert(rows.lastRowUpTo(37, row) && row == 3, "hidden: the last one shown before it");
-    assert(rows.lastRowUpTo(1_000, row) && row == 9, "past the end: the last row");
-    assert(rows.lastRowUpTo(size_t.max, row) && row == 9, "past every message");
+    size_t[2][] runsOf(size_t first, size_t last)
+    {
+        size_t[2][] runs;
+        rows.rowRunsOf(first, last, (size_t row, size_t count) nothrow {
+            runs ~= [row, count];
+            return true;
+        });
+        return runs;
+    }
+
+    assert(runsOf(30, 37) == [[3, 1]], "the rows of those shown");
+    assert(runsOf(25, 1_000) == [[3, 7]], "past the end: up to the last row");
+    assert(runsOf(31, 39).length == 0, "hidden whole: none");
     doc.view.first = 2;
     doc.bus.publish(HeadTrimmed());
     f.session.dispatchEvents();
-    assert(rows.lastRowUpTo(37, row) && row == 1, "the rows are those left");
-    assert(!rows.lastRowUpTo(15, row) && !rows.lastRowUpTo(5, row), "before the first left: none");
+    assert(runsOf(0, 37) == [[0, 2]], "the rows are those left");
+    assert(runsOf(0, 15).length == 0, "before the first left: none");
 }
 
 @("DocumentRows: the head of a log gone is rows gone from the top of the table; its rows are the positions from the first left, a table made later too")

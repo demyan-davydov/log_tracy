@@ -13,6 +13,7 @@ module ui.search_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
 import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    OrderReplaced,
     SourceLost;
 
 import std.json : JSONValue;
@@ -254,6 +255,13 @@ struct ShowingResults
     /// The source of the document got more: the view may show more rows
     void on(in ContentGrown e, ref SearchViewContext c)
     {
+        c.show(SearchResultsView(c.dataVersion));
+    }
+
+    /// The same results in another order (a sort by time, done only while they are complete): new content
+    void on(in OrderReplaced e, ref SearchViewContext c)
+    {
+        ++c.dataVersion;
         c.show(SearchResultsView(c.dataVersion));
     }
 
@@ -502,6 +510,16 @@ unittest
     const count = f.shownCount;
     f.process(ContentGrown());
     assert(f.shownCount == count + 1 && f.sink.last == vm(SearchResultsView(1)));
+}
+
+@("SearchViewFsm: the results shown in another order are a new content of the view")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    f.process(OrderReplaced());
+    assert(f.sink.last == vm(SearchResultsView(2)), "the table reloads");
 }
 
 @("SearchViewFsm: a failed load leaves the view waiting")

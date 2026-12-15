@@ -264,29 +264,38 @@ final class DocumentRows : RowSource!LogRow
         return view().recordAt(_tracker.positionOf(row), message);
     }
 
+    /// @brief Tells `run(row, count)` the rows that show the messages [recordFirst, recordLast] as runs, in the order of
+    /// the messages (DocumentView.positionRunsOf); the rows gone are left out
+    void rowRunsOf(size_t recordFirst, size_t recordLast, scope bool delegate(size_t row, size_t count) nothrow run)
+    {
+        view().positionRunsOf(recordFirst, recordLast, (size_t position, size_t count) nothrow {
+            const top = _tracker.positionOf(0); // the first position left
+            if (position + count <= top)
+                return true;
+            const from = position > top ? position : top;
+            size_t row;
+            return !_tracker.rowOf(from, row) || run(row, count - (from - position));
+        });
+    }
+
+    /// The records rise with the rows (DocumentView.recordsRise): not while they are sorted by time
+    bool recordsRise()
+    {
+        return view().recordsRise();
+    }
+
+    /// The records of the rows `rowFirst` to `rowLast` as runs (DocumentView.recordRunsOf)
+    void recordRunsOf(size_t rowFirst, size_t rowLast, scope bool delegate(size_t record, size_t count) nothrow run)
+    {
+        view().recordRunsOf(_tracker.positionOf(rowFirst), _tracker.positionOf(rowLast), run);
+    }
+
     /// The row nearest to the message `message` (DocumentView.nearestPositionOf: Go to Message): its own, of the first message
     /// after it the view shows, else the last; false for an empty view
     bool nearestRowOf(size_t message, out size_t row)
     {
         size_t position;
         return view().nearestPositionOf(message, position) && _tracker.rowOf(position, row);
-    }
-
-    /// The row of the last message the view shows that is not after `message` (the end of a range of records: its own, else
-    /// the last one shown before it); false if the view shows none of them (an empty view, or every row left is after it)
-    bool lastRowUpTo(size_t message, out size_t row)
-    {
-        auto v = view();
-        size_t position, record;
-        if (!v.nearestPositionOf(message, position) || !v.recordAt(position, record))
-            return false;
-        if (record > message) // the first shown after it: the one before it
-        {
-            if (position == 0)
-                return false;
-            --position;
-        }
-        return _tracker.rowOf(position, row);
     }
 
     // The session is listened to while somebody listens to the rows

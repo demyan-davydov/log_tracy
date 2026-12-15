@@ -3,7 +3,7 @@
 //! then merged by a heap.
 module domain.index.time_sort;
 
-import core.stdc.stdlib : free, realloc;
+import utils.big_memory : bigFree, bigRealloc;
 
 import domain.index.block_loop : ScanProgress, stopCheckRecords;
 import domain.index.record_order : RecordOrder, RecordSpan;
@@ -324,7 +324,7 @@ private struct Buffer(T)
 
     ~this() nothrow @nogc
     {
-        free(_items);
+        bigFree(_items, _capacity * T.sizeof);
     }
 
     size_t length() const pure nothrow @nogc => _length;
@@ -342,7 +342,7 @@ private struct Buffer(T)
     {
         if (capacity <= _capacity)
             return true;
-        auto items = cast(T*) realloc(_items, capacity * T.sizeof);
+        auto items = cast(T*) bigRealloc(_items, _capacity * T.sizeof, capacity * T.sizeof);
         if (items is null)
             return false;
         _items = items;
@@ -538,6 +538,38 @@ unittest
     RecordOrder order;
     assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted);
     assert(progress.positions == 2 * times.length, "the runs, then the merge");
+}
+
+@("sortByTime: what the sort and its order took goes back to the system once let go")
+unittest
+{
+    import utils.big_memory : footprint;
+
+    // 8M records in pairs swapped: 4M spans, 48 MB of order and more of buffers on the way. What the
+    // process takes meanwhile is counted too: the margin of 16 MB holds since the tests run on one thread
+    // (unit-threaded, dub.sdl), the sort takes nothing of the GC and the times are taken before `before`
+    enum n = 8 << 20;
+    auto times = new long[n];
+    foreach (i, ref t; times)
+        t = i ^ 1;
+    auto input = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        ns = times[record];
+        return true;
+    });
+    const before = footprint();
+    {
+        RecordOrder order;
+        assert(sortByTime(input, size_t.max, () => false, null, order) == TimeSortEnd.sorted);
+        assert(order.recordAt(0) == 1 && order.spans > 1);
+    }
+    version (OSX)
+    {
+        import std.format : format;
+
+        const after = footprint();
+        assert(after < before + (16 << 20), format!"given back, but for a few MB: %s MB more"(
+            (cast(long) after - cast(long) before) / 1e6));
+    }
 }
 
 @("sortByTime: cancelled() stops it soon after it comes true, the order unchanged")

@@ -419,7 +419,13 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     one may be waiting for the thread that closes it. A scan checks the mark with a cancel
     and a lost file, and whether the ring of a stream needs the room of the lease
     (`Records.yields`: it stops halfway);
-  - `ViewIndexes` (`views`): the filter and search indexes, the rows of the two views;
+  - `ViewIndexes` (`views`): the filter and search indexes, the rows of the two views, and the order they show the
+    records in (`RecordOrder` of `record_order`: the order of the file, or by time). Three numbers: a position is a
+    row of a view, a record its number in the file, a rank its place in the order shown; both indexes hold ranks
+    (in the order of the file a rank is the record). `ViewIndexes` takes and gives records and positions: ranks
+    stay in it, in `RecordOrder` and in the pass (the filter scans ranks, `MatchStage` counts them; `scanMatches`
+    with `Found.positions` delivers positions, the search's turned into ranks by `mainRanksOf`). Records added
+    while sorted wait for the order (`recordsInOrder`: the length of the views, of what the filter covers);
   - `MatchStage` (`match_stage`): how far the filter or the search of a pass has got;
   - `scanMatches` (`match_scan`): the parallel scan of a range for the anchored and
     matching records, over `Records` only: what another reader of the records (a search
@@ -467,15 +473,28 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     log a pass of its own after each load of new bytes, by whole blocks; a reader reads the
     records after them by their time alone (`domain/time_search.summaryTail`, past it a
     sample and decoding).
+  - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
+    `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
+    asked (`LogDocument.startTimeSort` / `showFileOrder` → `LogIndex.wantOrder` between passes), in a pass of its
+    own like the time summary (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
+    (`viewsBehind`) and before the summary. It runs no operation and is not stopped by a cancel of the pass: what is
+    asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
+    `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
+    are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
+    `OrderReplaced` (a new `dataVersion` of both views) and `OrderChangeEnded`, the state is `timeSortState`. Not for a
+    stream (its ring trims) nor a format without a Time column; growth while sorted is a later stage. The order
+    and the buffers of the sort are of `utils/big_memory` (`bigAlloc`: pages of their own from 1 MB, a trial
+    value), which go back to the system once freed: malloc keeps what it freed (macOS keeps even a block of
+    128 MB), which the process would count as its own.
 - The offset index grows over `utils/chunked_array` (`domain/index/`):
-  - it grows by chunks (mmap / VirtualAlloc) up to 2^32 entries;
+  - it grows by chunks (mmap / VirtualAlloc, the pages of `utils/big_memory`) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
   - its head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
     staying: only a ring's trim does, while the readers that hold the log read the entries after
     the cut (the chunk of the cut stays; `first` is read by them only in the asserts of a debug build);
   - the filter and search indexes (`FilterIndex`, `SearchIndex`) are `utils/sorted_numbers`
-    (`SortedNumbers`): the record numbers found, in buckets of 65 536 records, each a sorted
+    (`SortedNumbers`): the ranks of the records found (their places in the order shown: their numbers in the order of the file), in buckets of 65 536, each a sorted
     array of their lower 16 bits (2 bytes a record) up to `arrayLimit` and a bitmap of 8 KB past
     it, never back. A change may move what a bucket holds: another thread reads them only under
     the mutex of `LogIndex`, or while nothing writes them (the blocks of the search stage read the

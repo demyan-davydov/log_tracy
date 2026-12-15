@@ -162,4 +162,6 @@
   into the caller's buffer, a table row shows at most `maxMatchRanges` of them, by the same engine `matches` finds them with; `AppSession.matchesOf` computes nothing for a row the search didn't find.
 - PCRE2 supports lookaheads `(?=…)`, `(?!…)` (and lookbehinds of a fixed length).
 - The search runs in parallel blocks like the filter (`utils/parallel_scan`); its results are
-  the search index of the document.
+  the search index of the document. Both indexes hold ranks, the places of the records in the order the views
+  show (by time, or the order of the file, where a rank is the record's number: `domain/index/views`); a filter
+  or a search asked while the records are sorted waits for the sort and runs over the new order.

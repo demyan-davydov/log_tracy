@@ -15,6 +15,7 @@ module ui.main_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
 import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    OrderReplaced,
     SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
@@ -325,6 +326,13 @@ struct Ready
     /// The source of the document got more: the view shows more rows
     void on(in ContentGrown e, ref MainViewContext c)
     {
+        showContent(c, ReadyView(c.dataVersion));
+    }
+
+    /// The same records in another order (a sort by time, done only while the view is complete): new content
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        ++c.dataVersion;
         showContent(c, ReadyView(c.dataVersion));
     }
 
@@ -806,6 +814,17 @@ unittest
     assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false));
     f.process(StreamWaitChanged(StreamWait.none));
     assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
+}
+
+@("MainViewFsm: the records shown in another order are a new content of the view")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    const before = f.sink.last.match!((ReadyView v) => v.dataVersion, _ => uint.max);
+    f.process(OrderReplaced());
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1, _ => false), "the table reloads");
 }
 
 @("MainViewFsm: a stream had from a port says so in both of its waits, others don't")

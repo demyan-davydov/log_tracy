@@ -175,7 +175,6 @@ final class LogTable
         {
         case RowOf.exact: return _rows.rowOf(message, row);
         case RowOf.nearest: return _rows.nearestRowOf(message, row);
-        case RowOf.lastUpTo: return _rows.lastRowUpTo(message, row);
         }
     }
 
@@ -183,6 +182,46 @@ final class LogTable
     bool messageOf(size_t row, out size_t message)
     {
         return _rows.messageOf(row, message);
+    }
+
+    /// @brief The rows of the messages `recordFirst`..`recordLast` the table shows are picked alone, quietly (Table.pickRanges): in
+    /// pieces where they are sorted apart, joined as they come where one touches the one before.
+    /// @param row - the topmost of their rows, the current one (not that of `recordFirst` when sorted).
+    /// @return false if it shows none of them, or the topmost is virtual (nothing picked)
+    bool pickRecords(size_t recordFirst, size_t recordLast, out size_t row)
+    {
+        import ptable.rowranges : RowRange;
+
+        RowRange[] ranges;
+        _rows.rowRunsOf(recordFirst, recordLast, (size_t from, size_t count) nothrow {
+            const last = from + count - 1;
+            if (ranges.length && ranges[$ - 1].last + 1 == from)
+                ranges[$ - 1].last = last;
+            else if (ranges.length && last + 1 == ranges[$ - 1].first)
+                ranges[$ - 1].first = from;
+            else
+                ranges ~= RowRange(from, last);
+            return true;
+        });
+        if (ranges.length == 0 || !table.pickRanges(ranges))
+            return false;
+        long current;
+        if (!table.currentRow(current))
+            return false;
+        row = cast(size_t) current;
+        return true;
+    }
+
+    /// The records rise with the rows (DocumentView.recordsRise)
+    bool recordsRise()
+    {
+        return _rows.recordsRise();
+    }
+
+    /// The records of the rows `rowFirst` to `rowLast` as runs (DocumentView.recordRunsOf)
+    void recordRunsOf(size_t rowFirst, size_t rowLast, scope bool delegate(size_t record, size_t count) nothrow run)
+    {
+        _rows.recordRunsOf(rowFirst, rowLast, run);
     }
 
     /// The rows of the table
@@ -391,6 +430,7 @@ unittest
 {
     import ptable.painter : RecordingCanvas;
     import ptable_text.testing : FakeMeasurer;
+    import ptable.rowranges : RowRange;
     import ui.log_table.log_look : defaultLogLook;
 
     auto opened = openTestLog("log_tracy_log_table_copy_of.log", 5);
@@ -402,8 +442,9 @@ unittest
     assert(log.rowOf(3, RowOf.exact, row) && row == 3);
     assert(!log.rowOf(9, RowOf.exact, row) && log.rowOf(9, RowOf.nearest, row) && row == 4,
         "past the end: none, the nearest is the last row");
-    assert(log.rowOf(2, RowOf.lastUpTo, row) && row == 2 && log.rowOf(9, RowOf.lastUpTo, row) && row == 4,
-        "the last up to it: its own, else the last row");
+    assert(log.pickRecords(2, 9, row) && row == 2 && log.table.selectedRanges == [RowRange(2, 4)],
+        "the rows of a range of records: those shown");
+    assert(!log.pickRecords(7, 9, row), "none shown: no row");
     enum index = 1; // the Index column: the number of the message
     log.table.paint(new RecordingCanvas); // the columns are read
     assert(log.table.columnId(index) == "index" && log.copyOf(CopyTarget.cell, 2, index) == "2"w);

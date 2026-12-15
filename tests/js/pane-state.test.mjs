@@ -114,15 +114,6 @@ test("jumpStep: the row of the message becomes the only one selected", () => {
     assert.deepEqual(jumpStep(table(1), ready(1), at(0)), { position: 0 }, "the first row is a position too");
 });
 
-test("jumpStep: a range selects up to its last row shown; one hidden whole, or past nothing, is the one row", () => {
-    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(119)), { position: 100, last: 119 });
-    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(100)), { position: 100 }, "one row shown of it");
-    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(90)), { position: 100 },
-        "hidden whole: the nearest row after it, its last shown before that");
-    assert.deepEqual(jumpStep(table(1), ready(1), at(100), at(null)), { position: 100 }, "no row up to its end");
-    assert.equal(jumpStep(table(1), ready(1), at(null), at(119)), null, "no row of its first: nowhere");
-});
-
 test("jumpStep: nowhere to go when the other table doesn't show the message", () => {
     assert.equal(jumpStep(table(1), ready(1), at(null)), null, "not in that view");
     assert.equal(jumpStep(table(1), ready(1), at(undefined)), null, "no answer");

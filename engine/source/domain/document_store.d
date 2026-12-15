@@ -32,7 +32,7 @@ struct DocumentEvent(E)
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded);
+    StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded, OrderReplaced, OrderChangeEnded);
 
 private class NullDocumentView : DocumentView
 {
@@ -49,6 +49,21 @@ private class NullDocumentView : DocumentView
     override bool recordAt(size_t index, out size_t record) nothrow
     {
         return false;
+    }
+
+    override bool recordsRise() nothrow
+    {
+        return true;
+    }
+
+    override void positionRunsOf(size_t recordFirst, size_t recordLast,
+        scope bool delegate(size_t position, size_t count) nothrow run)
+    {
+    }
+
+    override void recordRunsOf(size_t positionFirst, size_t positionLast,
+        scope bool delegate(size_t record, size_t count) nothrow run)
+    {
     }
 
     override bool positionOf(size_t realIndex, out size_t position)

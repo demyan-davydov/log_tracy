@@ -1,6 +1,7 @@
 //! What the UI knows of an open log: the Document (its views, filter, search, anchors, its
 //! format and the choice to open it so again, the descriptions its records are decoded by,
-//! read in the background, the files sent in it), the DocumentView (the rows of one view) and
+//! read in the background, the files sent in it), the DocumentView (the rows of one view), the
+//! order the views show the records in (TimeSortState: the order of the file, or by time) and
 //! the events a document publishes.
 module domain.document;
 
@@ -11,6 +12,7 @@ import core.time : Duration;
 
 import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
+public import domain.index.time_sort_run : OrderChangeEnd, OrderChangePhase, ViewOrder;
 import domain.document_id;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
@@ -85,10 +87,29 @@ interface DocumentView
     bool fetchItem(size_t index, scope ref DocumentItem item);
 
     //! @brief The record (its realIndex) at the position `index`, as fetchItem finds it but not read: cheap, for
-    //!   many rows (the records of a selection). The records rise with the positions, each once: a run of positions
-    //!   whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
+    //!   many rows (the records of a selection). Each record once; while they rise with the positions (recordsRise),
+    //!   a run of positions whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
     //! @return false past the rows, or for a row gone with the head of the log
     bool recordAt(size_t index, out size_t record) nothrow;
+
+    //! @returns true if the records rise with the positions (the order of the file); false while the view shows them
+    //!   sorted by time: recordRunsOf tells them then. Its callers take a path of their own while true (the records of
+    //!   rows found by a few recordAt, table_script.pickedRecordsOf), which calls nothing of theirs under the lock of
+    //!   the index, as recordRunsOf calls `run`
+    bool recordsRise() nothrow;
+
+    //! @brief Tells `run(record, count)` the records of the positions [positionFirst, positionLast] as runs of
+    //! records that follow one another, in the order of the positions; the positions gone or past the rows are
+    //! skipped. A false from `run` stops it. Of any view; while the records rise (recordsRise) a caller finds the
+    //! runs by recordAt at their ends as cheaply
+    void recordRunsOf(size_t positionFirst, size_t positionLast,
+        scope bool delegate(size_t record, size_t count) nothrow run);
+
+    //! @brief Tells `run(position, count)` the positions that show the records [recordFirst, recordLast] as runs of
+    //! positions, in the order of the records: one run while the records rise with the positions, many when they
+    //! are sorted by time. A false from `run` stops it
+    void positionRunsOf(size_t recordFirst, size_t recordLast,
+        scope bool delegate(size_t position, size_t count) nothrow run);
 
     //! @brief The position in the view of the message with index `realIndex`
     //! @return false if the view doesn't show that message
@@ -526,6 +547,44 @@ struct DescriptionsChanged
 struct TimeSummaryPassEnded
 {
     enum isOverridable = true;
+}
+
+//! The views show the records in another order (by time, or the order of the file again: LogDocument.startTimeSort):
+//! the same records at other rows, a new version of the data. Told before OrderChangeEnded
+struct OrderReplaced
+{
+    enum isOverridable = true;
+}
+
+//! A change of the order the views show the records in (LogDocument.startTimeSort, showFileOrder) ended, however it
+//! ended: `shown` once the order asked for is shown (OrderReplaced before, if it is another)
+struct OrderChangeEnded
+{
+    enum isOverridable = true;
+    OrderChangeEnd end;
+}
+
+//! Why the records of a document can't be sorted by time (TimeSortState)
+enum TimeSortUnavailable
+{
+    none, //!< they can
+    loading, //!< the load hasn't reached the end of the file yet
+    noTime, //!< its format reads no time of a record
+    stream, //!< a stream: its records come and go
+    lost, //!< its source is lost, or it failed
+}
+
+//! @brief The order the views of a document show its records in, and the change of it asked for
+//! (LogDocument.timeSortState)
+struct TimeSortState
+{
+    ViewOrder shown; //!< the order the views show
+    ViewOrder asked; //!< the order asked for last: `shown` unless a change is under way (phase)
+    OrderChangePhase phase;
+    double done = 0; //!< of the sort running (phase runs), 0 to 1; 0 while the change is back to the order of the
+                     //!< file (no sort)
+    TimeSortUnavailable unavailable; //!< why the records can't be sorted; none if they can
+    OrderChangeEnd lastEnd; //!< how the last change ended
 }
 
 //! An anchor taken while a pass ran (AnchorChange.pending) is in the views now: the rows

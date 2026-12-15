@@ -2,7 +2,7 @@
 //! translation between a record's number and its rank (its place in that order) both ways.
 module domain.index.record_order;
 
-import core.stdc.stdlib : calloc, free, malloc;
+import utils.big_memory : bigAlloc, bigCalloc, bigFree;
 
 import utils.radix_sort : radixSort;
 import utils.sorted_numbers : SortedNumbers;
@@ -12,6 +12,13 @@ struct RecordSpan
 {
     uint from; //!< the first record
     uint to; //!< the record after the last one
+}
+
+//! Ranks in a row: [from, to), places in a RecordOrder
+struct RankSpan
+{
+    uint from; //!< the first rank
+    uint to; //!< the rank after the last one
 }
 
 //! @brief The order of the records of a log: the spans of records in a row in the order they are shown
@@ -78,17 +85,18 @@ struct RecordOrder
             _length = records;
             return true;
         }
-        auto from = cast(uint*) malloc(kept * uint.sizeof);
-        auto rankEnd = cast(uint*) malloc(kept * uint.sizeof);
-        auto byFirst = cast(uint*) malloc(kept * uint.sizeof);
-        auto scratch = cast(uint*) malloc(kept * uint.sizeof);
+        const bytes = kept * uint.sizeof;
+        auto from = cast(uint*) bigAlloc(bytes);
+        auto rankEnd = cast(uint*) bigAlloc(bytes);
+        auto byFirst = cast(uint*) bigAlloc(bytes);
+        auto scratch = cast(uint*) bigAlloc(bytes);
         scope (exit)
-            free(scratch);
+            bigFree(scratch, bytes);
         if (from is null || rankEnd is null || byFirst is null || scratch is null)
         {
-            free(from);
-            free(rankEnd);
-            free(byFirst);
+            bigFree(from, bytes);
+            bigFree(rankEnd, bytes);
+            bigFree(byFirst, bytes);
             return false;
         }
         size_t k = size_t.max, rank;
@@ -171,14 +179,36 @@ struct RecordOrder
         {
             if (rank >= rankStart(s) && rank < _rankEnd[s])
                 return recordIn(s, rank);
-            if (s + 1 < _spans && rank >= _rankEnd[s] && rank < _rankEnd[s + 1])
+            if (rank >= _rankEnd[s])
             {
-                cursor.span = s + 1; // the next span: a read in a row
-                return recordIn(s + 1, rank);
+                cursor.span = spanAfter(s, rank); // forward, as the rows of a view are read: near it
+                return recordIn(cursor.span, rank);
             }
         }
         cursor.span = spanAt(rank);
         return recordIn(cursor.span, rank);
+    }
+
+    // The span that holds `rank`, one after `s` (rank >= its end): by steps that double from it, then a binary
+    // search, so a span a few after it costs a few looks, not a search of the order
+    private size_t spanAfter(size_t s, size_t rank) const pure nothrow @nogc
+    {
+        size_t before = s, step = 1; // _rankEnd[before] <= rank
+        while (before + step < _spans && _rankEnd[before + step] <= rank)
+        {
+            before += step;
+            step *= 2;
+        }
+        size_t holds = before + step < _spans ? before + step : _spans - 1; // _rankEnd[holds] > rank
+        while (holds - before > 1)
+        {
+            const middle = before + (holds - before) / 2;
+            if (_rankEnd[middle] <= rank)
+                before = middle;
+            else
+                holds = middle;
+        }
+        return holds;
     }
 
     //! The rank of `record`, record < length
@@ -187,7 +217,12 @@ struct RecordOrder
         assert(record < _length);
         if (isIdentity)
             return record;
-        // The last span by first record that starts at or before it
+        return rankIn(_byFirst[firstByRecord(record)], record);
+    }
+
+    // The place in _byFirst of the span that holds `record`: the last one that starts at or before it
+    private size_t firstByRecord(uint record) const pure nothrow @nogc
+    {
         size_t low = 0, high = _spans;
         while (high - low > 1)
         {
@@ -197,7 +232,47 @@ struct RecordOrder
             else
                 high = middle;
         }
-        return rankIn(_byFirst[low], record);
+        return low;
+    }
+
+    //! @brief Tells `span` the records of the ranks [rankFrom, rankTo) (rankTo <= length), as spans of records
+    //! in a row, in the order of the ranks: not ascending by record. A false from `span` stops it
+    void recordSpansOf(size_t rankFrom, size_t rankTo, scope bool delegate(RecordSpan span) nothrow span) const
+        nothrow
+    {
+        assert(rankFrom <= rankTo && rankTo <= _length);
+        if (rankFrom == rankTo)
+            return;
+        if (isIdentity)
+            return cast(void) span(RecordSpan(cast(uint) rankFrom, cast(uint) rankTo));
+        for (size_t s = spanAt(rankFrom), rank = rankFrom; rank < rankTo; ++s)
+        {
+            const end = _rankEnd[s] < rankTo ? _rankEnd[s] : rankTo;
+            if (!span(RecordSpan(recordIn(s, rank), recordIn(s, end - 1) + 1)))
+                return;
+            rank = end;
+        }
+    }
+
+    //! @brief Tells `span` the ranks of the records [recordFrom, recordTo) (recordTo <= length), as spans of ranks
+    //! in a row, in the order of the records: not ascending by rank. A false from `span` stops it
+    void rankSpansOf(size_t recordFrom, size_t recordTo, scope bool delegate(RankSpan span) nothrow span) const
+        nothrow
+    {
+        assert(recordFrom <= recordTo && recordTo <= _length);
+        if (recordFrom == recordTo)
+            return;
+        if (isIdentity)
+            return cast(void) span(RankSpan(cast(uint) recordFrom, cast(uint) recordTo));
+        for (size_t j = firstByRecord(cast(uint) recordFrom), record = recordFrom; record < recordTo; ++j)
+        {
+            const s = _byFirst[j];
+            const spanEnd = _from[s] + (_rankEnd[s] - rankStart(s));
+            const end = spanEnd < recordTo ? spanEnd : recordTo;
+            if (!span(RankSpan(rankIn(s, cast(uint) record), rankIn(s, cast(uint)(end - 1)) + 1)))
+                return;
+            record = end;
+        }
     }
 
     //! @brief Appends to `ranks` the ranks of the records `records` holds, ascending: the index of a filter
@@ -238,11 +313,11 @@ struct RecordOrder
         const count = numbers.length - numbers.first;
         if (count == 0)
             return true;
-        auto mapped = cast(uint*) malloc(count * uint.sizeof);
+        auto mapped = cast(uint*) bigAlloc(count * uint.sizeof);
         if (mapped is null)
             return false;
         scope (exit)
-            free(mapped);
+            bigFree(mapped, count * uint.sizeof);
         SortedNumbers.Cursor cursor;
         if (isIdentity)
         {
@@ -253,11 +328,11 @@ struct RecordOrder
         const words = (_length + 63) / 64;
         if (words * ulong.sizeof < count * uint.sizeof)
         {
-            auto bits = cast(ulong*) calloc(words, ulong.sizeof);
+            auto bits = cast(ulong*) bigCalloc(words, ulong.sizeof);
             if (bits is null)
                 return false;
             scope (exit)
-                free(bits);
+                bigFree(bits, words * ulong.sizeof);
             foreach (i; 0 .. count)
             {
                 const n = map(numbers.at(numbers.first + i, cursor));
@@ -275,11 +350,11 @@ struct RecordOrder
         }
         else
         {
-            auto scratch = cast(uint*) malloc(count * uint.sizeof);
+            auto scratch = cast(uint*) bigAlloc(count * uint.sizeof);
             if (scratch is null)
                 return false;
             scope (exit)
-                free(scratch);
+                bigFree(scratch, count * uint.sizeof);
             foreach (i; 0 .. count)
                 mapped[i] = map(numbers.at(numbers.first + i, cursor));
             radixSort(mapped[0 .. count], scratch[0 .. count]);
@@ -322,9 +397,10 @@ struct RecordOrder
 
     private void release() nothrow @nogc
     {
-        free(_from);
-        free(_rankEnd);
-        free(_byFirst);
+        const bytes = _spans * uint.sizeof; // the spans kept: what build took
+        bigFree(_from, bytes);
+        bigFree(_rankEnd, bytes);
+        bigFree(_byFirst, bytes);
         _from = _rankEnd = _byFirst = null;
         _spans = 0;
     }
@@ -414,6 +490,23 @@ unittest
     assert(identity.recordAt(2, other) == 2);
 }
 
+@("RecordOrder: recordAt with a cursor jumps forward over many spans as a search reads them")
+unittest
+{
+    // 1000 spans of one record, in pairs swapped: 1 0 3 2 5 4 ...
+    RecordSpan[] spans;
+    foreach (i; 0 .. 500)
+        spans ~= [RecordSpan(2 * i + 1, 2 * i + 2), RecordSpan(2 * i, 2 * i + 1)];
+    RecordOrder order;
+    assert(order.build(spans));
+    foreach (step; [1, 2, 3, 7, 64, 333, 999])
+    {
+        RecordOrder.Cursor cursor;
+        for (size_t rank = 0; rank < order.length; rank += step)
+            assert(order.recordAt(rank, cursor) == (rank ^ 1), "forward by steps");
+    }
+}
+
 @("RecordOrder: recordAt with a new cursor reads within its spans, at any rank")
 unittest
 {
@@ -465,6 +558,54 @@ unittest
     assert(ranks[0] == 2 && ranks[ranks.length - 1] == n - 5, "the second half first: 100 002 at rank 2, 99 995 at the last");
     assert(order.recordsOf(ranks, back));
     assert(contents(back) == expected);
+}
+
+@("RecordOrder.recordSpansOf: the records of a range of ranks, span by span in the order of the ranks")
+unittest
+{
+    RecordSpan[] spansOf(ref const RecordOrder order, size_t from, size_t to)
+    {
+        RecordSpan[] r;
+        order.recordSpansOf(from, to, (RecordSpan span) nothrow { r ~= span; return true; });
+        return r;
+    }
+
+    RecordOrder order;
+    // Ranks: 5 6 7 | 0 1 2 | 8 9 | 3 4
+    assert(order.build([RecordSpan(5, 8), RecordSpan(0, 3), RecordSpan(8, 10), RecordSpan(3, 5)]));
+    assert(spansOf(order, 0, 10) == [RecordSpan(5, 8), RecordSpan(0, 3), RecordSpan(8, 10), RecordSpan(3, 5)]);
+    assert(spansOf(order, 1, 5) == [RecordSpan(6, 8), RecordSpan(0, 2)], "cut at both ends");
+    assert(spansOf(order, 4, 5) == [RecordSpan(1, 2)], "one rank");
+    assert(spansOf(order, 6, 6).length == 0, "none");
+    const identity = RecordOrder(10);
+    assert(spansOf(identity, 2, 7) == [RecordSpan(2, 7)], "the order of the file: one span");
+    size_t told;
+    order.recordSpansOf(0, 10, (RecordSpan span) nothrow => ++told < 2);
+    assert(told == 2, "a false stops it");
+}
+
+@("RecordOrder.rankSpansOf: the ranks of a range of records, span by span in the order of the records")
+unittest
+{
+    RankSpan[] spansOf(ref const RecordOrder order, size_t from, size_t to)
+    {
+        RankSpan[] r;
+        order.rankSpansOf(from, to, (RankSpan span) nothrow { r ~= span; return true; });
+        return r;
+    }
+
+    RecordOrder order;
+    // Ranks: 5 6 7 | 0 1 2 | 8 9 | 3 4 → records 0..2 at ranks 3..5, 3..4 at 8..9, 5..7 at 0..2, 8..9 at 6..7
+    assert(order.build([RecordSpan(5, 8), RecordSpan(0, 3), RecordSpan(8, 10), RecordSpan(3, 5)]));
+    assert(spansOf(order, 0, 10) == [RankSpan(3, 6), RankSpan(8, 10), RankSpan(0, 3), RankSpan(6, 8)]);
+    assert(spansOf(order, 1, 7) == [RankSpan(4, 6), RankSpan(8, 10), RankSpan(0, 2)], "cut at both ends");
+    assert(spansOf(order, 9, 10) == [RankSpan(7, 8)], "the last record");
+    assert(spansOf(order, 4, 4).length == 0, "none");
+    const identity = RecordOrder(10);
+    assert(spansOf(identity, 2, 7) == [RankSpan(2, 7)], "the order of the file: one span");
+    size_t told;
+    order.rankSpansOf(0, 10, (RankSpan span) nothrow => ++told < 2);
+    assert(told == 2, "a false stops it");
 }
 
 @("RecordOrder.bytesFor: 12 bytes a span, none for the identity; spansFor the other way")

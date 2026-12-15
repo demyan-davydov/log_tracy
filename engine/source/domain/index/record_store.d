@@ -270,6 +270,12 @@ final class RecordStore
         return _source.isStream;
     }
 
+    //! Its records have a time to read (Records.timeOf): its format has a Time column and reads it (TimedFormat)
+    bool readsTimes() const pure nothrow @nogc
+    {
+        return _format.timed.get !is null;
+    }
+
     //! The bytes a source that keeps only some of them keeps (RingSource.limit): 0, every one
     size_t ringLimit() const nothrow @nogc
     {

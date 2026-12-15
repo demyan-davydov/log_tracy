@@ -71,7 +71,8 @@ struct PickedRecords
 }
 
 /// @brief The records of the rows `ranges` (rows picked, sorted) as intervals, at most `max`
-/// of them: the rows after those are counted (unread). The records of a view rise with its rows (DocumentView), so rows
+/// of them: the rows after those are counted (unread). For a view whose records rise with its rows
+/// (DocumentView.recordsRise; else pickedRunsOf), so rows
 /// `a` to `b` are a run of records that follow one another when their records are as far apart as they are: a run is
 /// found by steps of 1, 2, 4... and then by halves, a few asks for a short one and a long one alike
 /// @param rows - the rows of the table: those picked past them are none
@@ -117,6 +118,49 @@ PickedRecords pickedRecordsOf(const(RowRange)[] ranges, size_t rows, size_t max,
             row = last + 1;
         }
     }
+    return picked;
+}
+
+/// @brief pickedRecordsOf of a view whose records don't rise with its rows (sorted by time): the view tells the records of
+/// rows as runs. The intervals of the first `max` runs, sorted and joined; the rows after them are counted
+/// @param runsOf - tells the records of the rows `rowFirst` to `rowLast` as runs (DocumentView.recordRunsOf)
+PickedRecords pickedRunsOf(const(RowRange)[] ranges, size_t rows, size_t max,
+    scope void delegate(size_t rowFirst, size_t rowLast, scope bool delegate(size_t record, size_t count) nothrow run)
+        runsOf)
+{
+    import std.algorithm.comparison : min;
+    import std.algorithm.sorting : sort;
+
+    PickedRecords picked;
+    Interval[] runs;
+    foreach (i, whole; ranges)
+    {
+        if (whole.first >= rows)
+            break;
+        const last = min(whole.last, rows - 1);
+        size_t row = whole.first; // the first row not told yet
+        runsOf(whole.first, last, (size_t record, size_t count) nothrow {
+            if (runs.length >= max)
+                return false;
+            runs ~= Interval(record, record + count - 1);
+            row += count;
+            return true;
+        });
+        if (runs.length >= max && row <= last)
+        {
+            picked.unread += last - row + 1;
+            foreach (rest; ranges[i + 1 .. $])
+                if (rest.first < rows)
+                    picked.unread += min(rest.last, rows - 1) - rest.first + 1;
+            break;
+        }
+    }
+    runs.sort!((a, b) => a.first < b.first);
+    foreach (run; runs)
+        if (picked.records.length && picked.records[$ - 1].last + 1 == run.first)
+            picked.records[$ - 1].last = run.last;
+        else
+            picked.records ~= run;
     return picked;
 }
 
@@ -226,13 +270,41 @@ unittest
     assert(asked < 4000, "a short run costs a few asks, not the halves of the rest of the range");
 }
 
+@("pickedRunsOf: records that don't rise with the rows (sorted by time) told as runs, sorted and joined")
+unittest
+{
+    import utils.interval_set : Interval;
+
+    static immutable size_t[] shown = [5, 6, 7, 0, 1, 2, 8, 9, 3, 4]; // the records of the rows, sorted by time
+
+    void runsOf(size_t first, size_t last, scope bool delegate(size_t record, size_t count) nothrow run)
+    {
+        size_t from = first;
+        foreach (row; first + 1 .. last + 2)
+            if (row > last || shown[row] != shown[row - 1] + 1)
+            {
+                if (!run(shown[from], row - from))
+                    return;
+                from = row;
+            }
+    }
+
+    assert(pickedRunsOf([RowRange(0, 9)], 10, 100, &runsOf) == PickedRecords([Interval(0, 9)], 0),
+        "every record: one interval");
+    assert(pickedRunsOf([RowRange(0, 1), RowRange(3, 3)], 10, 9, &runsOf)
+        == PickedRecords([Interval(0, 0), Interval(5, 6)], 0), "ascending by record");
+    assert(pickedRunsOf([RowRange(0, 9)], 10, 2, &runsOf)
+        == PickedRecords([Interval(0, 2), Interval(5, 7)], 4), "the rows of the first runs: the others counted");
+    assert(pickedRunsOf([RowRange(8, 12)], 10, 9, &runsOf) == PickedRecords([Interval(3, 4)], 0),
+        "rows past the last: none");
+}
+
 /// Which row `TableControl.rowOf` answers for a message the table doesn't show (logTableCall("rowOf", message, how)); the script
 /// names the same values (`RowOf` of resources/log-table-view.js)
 enum RowOf : ubyte
 {
     exact, /// no row: the message is not shown, the answer is -1
     nearest, /// of the first message after it the table shows, else its last row (Go to Message)
-    lastUpTo, /// of the last message before it the table shows (the end of a range of records)
 }
 
 /// What the script can ask of the table drawn by D
@@ -254,8 +326,10 @@ interface TableControl
     /// The row `row` is picked alone, quietly: nobody is told and nothing scrolls (the script scrolls by itself)
     void pickRow(size_t row);
 
-    /// The rows `first`..`last` are picked alone, quietly as `pickRow`; `first` is the current one, `last` the anchor (`Table.pickRows`)
-    void pickRows(size_t first, size_t last);
+    /// The rows of the records `recordFirst`..`recordLast` the table shows are picked alone, quietly as `pickRow` (a range of a
+    /// finding): in pieces where they are sorted apart, the topmost of their rows current (`Table.pickRanges`; not that of
+    /// `recordFirst` when sorted). Answers that row, -1 if the table shows none of them (nothing changes then)
+    long pickRecords(size_t recordFirst, size_t recordLast);
 
     /// The current row, the one the other table follows, as JSON `{"row": item, "id": message}`; `null` if no row is picked
     wstring currentRow();
@@ -341,11 +415,12 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
     case "pickRow":
         control.pickRow(cast(size_t) args.number(0));
         return true;
-    case "pickRows":
-        // logTableCall("pickRows", first, last): both ends, or nothing
+    case "pickRecords":
+        // logTableCall("pickRecords", recordFirst, recordLast): the row gone to, -1 without both or with none shown
         const first = args.number(0, -1), last = args.number(1, -1);
-        if (first >= 0 && last >= 0)
-            control.pickRows(cast(size_t) first, last >= size_t.max ? size_t.max : cast(size_t) last);
+        result = ScriptResult.ofNumber(first >= 0 && last >= 0
+            ? control.pickRecords(first >= size_t.max ? size_t.max : cast(size_t) first,
+                last >= size_t.max ? size_t.max : cast(size_t) last) : -1);
         return true;
     case "currentRow":
         result = ScriptResult.ofText(control.currentRow());
@@ -519,7 +594,11 @@ version (unittest)
         wstring view() { calls ~= "view"; return `{"first":{}}`w; }
         wstring rowHeight(size_t index) { calls ~= "rowHeight " ~ index.to!string; return "16"w; }
         void pickRow(size_t row) { calls ~= "pickRow " ~ row.to!string; }
-        void pickRows(size_t first, size_t last) { calls ~= "pickRows " ~ first.to!string ~ " " ~ last.to!string; }
+        long pickRecords(size_t recordFirst, size_t recordLast)
+        {
+            calls ~= "pickRecords " ~ recordFirst.to!string ~ " " ~ recordLast.to!string;
+            return 12;
+        }
         void reveal(size_t row, bool smooth) { calls ~= "reveal " ~ row.to!string ~ " " ~ smooth.to!string; }
         PickedRecords pickedRecords(size_t max) { return PickedRecords.init; }
         wstring currentRow() { calls ~= "currentRow"; return `{"row":3,"id":30}`w; }
@@ -583,33 +662,31 @@ unittest
         "copy rows 0 0"]);
 }
 
-@("dispatch: rowOf answers the row of a message, exact, nearest or the last up to it; no message is no row")
+@("dispatch: rowOf answers the row of a message, exact or nearest; no message is no row")
 unittest
 {
     auto control = new Noting;
     ScriptResult result;
     assert(dispatch(control, "rowOf", ScriptArgs([42]), result) && result == ScriptResult.ofNumber(7));
     assert(dispatch(control, "rowOf", ScriptArgs([42, 1]), result) && result == ScriptResult.ofNumber(7));
-    assert(dispatch(control, "rowOf", ScriptArgs([42, 2]), result) && result == ScriptResult.ofNumber(7));
     assert(dispatch(control, "rowOf", ScriptArgs([42, 9]), result) && result == ScriptResult.ofNumber(-1), "a mode it doesn't know: none");
     assert(dispatch(control, "rowOf", ScriptArgs([42, 1.5]), result) && result == ScriptResult.ofNumber(-1), "not a mode: none");
     assert(dispatch(control, "rowOf", ScriptArgs([42, -1]), result) && result == ScriptResult.ofNumber(-1), "below every mode: none");
     assert(dispatch(control, "rowOf", ScriptArgs(), result) && result == ScriptResult.ofNumber(-1), "none asked: none, the table not asked");
     assert(dispatch(control, "rowOf", ScriptArgs([-3]), result) && result == ScriptResult.ofNumber(-1), "no message");
     assert(dispatch(control, "rowOf", ScriptArgs([1e30, 1]), result), "past every message: the last row");
-    assert(control.calls == ["rowOf 42 exact", "rowOf 42 nearest", "rowOf 42 lastUpTo", "rowOf " ~ size_t.max.to!string ~ " nearest"]);
+    assert(control.calls == ["rowOf 42 exact", "rowOf 42 nearest", "rowOf " ~ size_t.max.to!string ~ " nearest"]);
 }
 
-@("dispatch: pickRows picks the rows from the first to the last; without both ends, nothing")
+@("dispatch: pickRecords picks the rows of the records from the first to the last and answers the row to go to; without both, -1")
 unittest
 {
     auto control = new Noting;
     ScriptResult result;
-    assert(dispatch(control, "pickRows", ScriptArgs([4, 9]), result) && result.kind == ScriptResult.Kind.nothing);
-    assert(dispatch(control, "pickRows", ScriptArgs([4]), result), "no last: nothing (one row is pickRow)");
-    assert(dispatch(control, "pickRows", ScriptArgs([-1, 3]), result) && dispatch(control, "pickRows", ScriptArgs([5, -1]), result),
-        "no row: nothing");
-    assert(control.calls == ["pickRows 4 9"]);
+    assert(dispatch(control, "pickRecords", ScriptArgs([4, 9]), result) && result == ScriptResult.ofNumber(12));
+    assert(dispatch(control, "pickRecords", ScriptArgs([4]), result) && result == ScriptResult.ofNumber(-1), "no last");
+    assert(dispatch(control, "pickRecords", ScriptArgs([-1, 3]), result) && result == ScriptResult.ofNumber(-1), "no first");
+    assert(control.calls == ["pickRecords 4 9"]);
 }
 
 @("dispatch: detach and attach take the table out of its column host and back, in every build")

@@ -62,7 +62,6 @@ export function logTableShownDocument(docId) {
 export const RowOf = Object.freeze({
     exact: 0, // no row: the message is not shown, rowOf answers null
     nearest: 1, // of the first message after it the table shows, else its last row (Go to Message)
-    lastUpTo: 2, // of the last message before it the table shows (the end of a range of records)
 });
 
 export class LogTableView {
@@ -162,19 +161,25 @@ export class LogTableView {
         return typeof row === "number" && row >= 0 ? row : null;
     }
 
-    // The row of the last message this table shows that is not after `message` (the end of a range of records), null if none; valid
-    // only now, as rowOf
-    lastRowUpTo(message) {
-        return this.rowOf(message, RowOf.lastUpTo);
+    // The rows of the messages `recordFirst`..`recordLast` this table shows (a range of a finding) are picked alone, quietly: in pieces
+    // where they are sorted by time apart, the topmost of their rows current (not that of `recordFirst` when sorted). @returns that row,
+    // null if the table shows none of them or the topmost is virtual (nothing changes)
+    pickRecords(recordFirst, recordLast) {
+        const row = this.call("pickRecords", recordFirst, recordLast);
+        return typeof row === "number" && row >= 0 ? row : null;
     }
 
-    // Shows the row of a step of `jumpStep` (pane-state.js): the table brings it into view when it is not (with room on the side it came from, or
-    // at the top if it does not fit), by a glide; and the row is picked alone, quietly (the other table is not told, the keyboard stays where it is).
-    // A step with `last` (of a range: jumpStep gives it only after `position`) picks the rows from it to that one, the first current
+    // Shows the row of a step of `jumpStep` (pane-state.js): brought into view (revealRow), and picked alone, quietly (the other table is not
+    // told, the keyboard stays where it is)
     showRow(step) {
-        this.call("reveal", step.position, 1);
-        if (step.last !== undefined) this.call("pickRows", step.position, step.last);
-        else this.call("pickRow", step.position);
+        this.revealRow(step.position);
+        this.call("pickRow", step.position);
+    }
+
+    // The table brings the row `row` into view when it is not (with room on the side it came from, or at the top if it does not fit), by a
+    // glide; what is picked stays
+    revealRow(row) {
+        this.call("reveal", row, 1);
     }
 
     // The tip of a short title: the full name of its column (`hint` of the columns of the document, not translated), under the title

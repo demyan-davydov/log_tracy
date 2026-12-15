@@ -64,7 +64,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   text columns of the log table over it; the log table of the application on both is in
   `ui/log_table/`. All of it: `.ai/knowledge/architecture-table.md`.
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
-  array, a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
+  array, big blocks on pages of their own that go back to the system once freed (`utils/big_memory`), a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
   in buckets of a sorted array or a bitmap (`utils/sorted_numbers`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
   (`utils/event_bus/`), parallel scan, single instance, `tr_text`, regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
@@ -221,7 +221,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 ## Views and Their Rows
 
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the
-  view models: it changes when the content is replaced (a load, a filter, a search starts);
+  view models: it changes when the content is replaced (a load, a filter, a search starts, the order of the
+  records changes: `OrderReplaced`);
   under one version the content only grows at its end, rows appended in order, none moved, so
   the table keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
   the version. The script grows a table on any view event of the same version, `ready` too:

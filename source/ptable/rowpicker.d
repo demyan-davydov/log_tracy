@@ -98,10 +98,11 @@ final class RowPicker
         _picks.pick(index, mode);
     }
 
-    /// The rows `first`..`last` are picked alone, the first current, the anchor the last (`RowPicks.range`); nobody is told, nothing shown
-    void pickRange(size_t first, size_t last)
+    /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last
+    /// (`RowPicks.assign`); nobody is told, nothing shown
+    void pickRanges(const(RowRange)[] picked)
     {
-        _picks.range(first, last);
+        _picks.assign(picked);
     }
 
     /// All of the `count` items are picked; nothing is shown or scrolled. The host is told if the current row changed

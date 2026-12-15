@@ -1177,20 +1177,37 @@ final class Table
         invalidate();
     }
 
-    /// The items `first`..`last` are picked alone, quietly as `pickRow` (a range of records a script goes to): `first` is the
-    /// current one, `last` the anchor (Shift with an arrow moves the top end). A `last` past the model is its last item; nothing
-    /// changes if `first` is not there, is after `last`, or either end is virtual
-    void pickRows(size_t first, size_t last)
+    /// @brief The rows of `ranges` are picked alone, quietly as `pickRow` (the rows of a range of records sorted apart): in any order,
+    /// touching ones joined, those past the model left out, the first row current, the last the anchor. Nothing changes if none is there
+    /// or the first is virtual. Sorts only if they come out of order. @return false if nothing changed
+    bool pickRanges(const(RowRange)[] ranges)
     {
+        import std.algorithm.sorting : isSorted, sort;
+
         const count = _store.itemCount;
-        if (first >= count || first > last)
-            return;
-        if (last >= count)
-            last = count - 1;
-        if (isVirtualItem(first) || isVirtualItem(last))
-            return;
-        _picker.pickRange(first, last);
+        RowRange[] picked;
+        foreach (range; ranges)
+            if (range.first < count && range.first <= range.last)
+                picked ~= RowRange(range.first, range.last < count ? range.last : count - 1);
+        if (picked.length == 0)
+            return false;
+        if (!picked.isSorted!((a, b) => a.first < b.first))
+            picked.sort!((a, b) => a.first < b.first);
+        size_t joined = 0;
+        foreach (range; picked[1 .. $])
+            if (range.first <= picked[joined].last + 1)
+            {
+                if (range.last > picked[joined].last)
+                    picked[joined].last = range.last;
+            }
+            else
+                picked[++joined] = range;
+        picked = picked[0 .. joined + 1];
+        if (isVirtualItem(picked[0].first))
+            return false;
+        _picker.pickRanges(picked);
         invalidate();
+        return true;
     }
 
     /// The current row, the one the other table follows: false if it is not picked (none, or taken out of the picked ones)
@@ -3320,31 +3337,24 @@ unittest
     assert(!f.table.isSelected(1_000_000) && f.table.selectedCount > 0, "a row that is not there is not picked");
 }
 
-@("Table.pickRows: picks the rows first..last alone, the first current, the last the anchor, quietly; past the end it stops at the last row")
+@("Table.pickRanges: picks the rows of ranges in any order alone, quietly, joined; the first row current; past the end none")
 unittest
 {
+    import ptable.rowranges : RowRange;
+
     auto f = make(100, 400, 121);
     size_t told;
     f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
     f.table.paint(f.canvas);
     f.table.pickRow(3);
-    f.table.pickRows(50, 54);
-    f.table.paint(f.canvas);
-    assert(told == 0 && f.table.selectedCount == 5 && f.table.isSelected(50) && f.table.isSelected(54) && !f.table.isSelected(3),
-        "picked alone and quietly");
-    assert(f.table.firstVisible.row == 0, "and not shown");
+    assert(f.table.pickRanges([RowRange(40, 41), RowRange(10, 12), RowRange(13, 13), RowRange(98, 1_000),
+        RowRange(500, 600)]));
+    assert(told == 0 && f.table.selectedRanges == [RowRange(10, 13), RowRange(40, 41), RowRange(98, 99)],
+        "sorted, touching ones joined, cut at the last row");
     long row;
-    assert(f.table.currentRow(row) && row == 50, "the first is the current one");
-    f.table.selectRow(51, Pick.extend);
-    assert(f.table.selectedCount == 4 && !f.table.isSelected(50) && f.table.isSelected(51) && f.table.isSelected(54),
-        "the anchor is the last: Shift+Down lets the first row go");
-    f.table.pickRows(98, 1_000);
-    assert(f.table.selectedCount == 2 && f.table.isSelected(99), "past the end: up to the last row");
-    f.table.pickRows(7, 7);
-    assert(f.table.selectedCount == 1 && f.table.isSelected(7), "one row");
-    f.table.pickRows(9, 8);
-    f.table.pickRows(1_000, 1_001);
-    assert(f.table.selectedCount == 1 && f.table.isSelected(7), "no rows, or rows that are not there: nothing changes");
+    assert(f.table.currentRow(row) && row == 10, "the first row is the current one");
+    assert(!f.table.pickRanges([RowRange(500, 600)]));
+    assert(f.table.selectedCount == 8, "none there: nothing changes");
 }
 
 @("Table.reveal: a row below the window comes in with the margin under it, one above with the margin over it; a row in view stays; with no time of the host a far one jumps there")

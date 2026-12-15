@@ -52,14 +52,16 @@ struct RowPicks
         return changed;
     }
 
-    /// The rows `first`..`last` alone (first <= last), the current row `first` and the anchor `last`: as if `last` was clicked
-    /// and `first` Shift+clicked, Shift with an arrow moves the top end. True if the rows picked or the current row changed
-    bool range(size_t first, size_t last)
+    /// The rows of `picked` alone (sorted, disjoint, not touching), the current row its first and the anchor its last: the
+    /// anchor and the current row as a Shift+click would leave them, so Shift with an arrow moves the top end. True if the rows
+    /// picked or the current row changed
+    bool assign(const(RowRange)[] picked)
     {
-        bool changed = ranges.setRange(first, last);
-        anchor = last;
-        changed |= current != cast(long) first;
-        current = first;
+        assert(picked.length, "rows to pick");
+        const changed = ranges.ranges != picked || current != cast(long) picked[0].first;
+        ranges.assign(picked);
+        current = picked[0].first;
+        anchor = picked[$ - 1].last;
         return changed;
     }
 
@@ -171,13 +173,13 @@ struct RowPicks
     }
 }
 
-@("RowPicks.range: the rows first..last alone, the current row the first, the anchor the last; Shift moves the top end")
+@("RowPicks.assign: the rows alone, the current row the first, the anchor the last; Shift moves the top end")
 unittest
 {
     RowPicks p;
     p.pick(3, Pick.replace);
-    assert(p.range(10, 14) && p.ranges.ranges == [RowRange(10, 14)] && p.current == 10 && p.anchor == 14);
-    assert(!p.range(10, 14), "the same: nothing changed");
+    assert(p.assign([RowRange(10, 14)]) && p.ranges.ranges == [RowRange(10, 14)] && p.current == 10 && p.anchor == 14);
+    assert(!p.assign([RowRange(10, 14)]), "the same: nothing changed");
     p.pick(11, Pick.extend);
     assert(p.ranges.ranges == [RowRange(11, 14)], "Shift+Down lets the first row go, the others stay");
 }

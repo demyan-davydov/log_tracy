@@ -117,13 +117,16 @@ of the past), else who called last or why it was closed. The page hears the pres
   first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
   else the range would be cut where the load or the filter is), dropped when another
   panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the
-  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects up to the last row shown not
-  after `last` (`LogTableView.lastRowUpTo`: `rowOf` with `RowOf.lastUpTo`, `DocumentRows.lastRowUpTo`), quietly by `pickRows`
-  (`Table.pickRows`, `RowPicks.range`: the first current, the anchor the last). The state of the app is shared with the AI clients from the start: the page has no switch
+  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects the rows of the records of
+  the range the table shows (`LogTableView.pickRecords`: `LogTable.pickRecords`, `DocumentRows.rowRunsOf`,
+  `DocumentView.positionRunsOf`), quietly by `Table.pickRanges` (`RowPicks.assign`: the first row current, the last the anchor): one
+  piece in the order of the file, several when the records are sorted by time apart; the table goes to the topmost of them (a virtual
+  one picks nothing: one row is gone to then, as `showRow`). The state of the app is shared with the AI clients from the start: the page has no switch
   (`backend.setMcpSharing` is left, unused; never saved; docs/backlog.md); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
-  (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
+  (`pickedRecordsOf`; sorted by time, the records don't rise with the rows: `DocumentView.recordRunsOf` tells the runs, sorted
+  and joined then), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
   (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
   the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
   `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
