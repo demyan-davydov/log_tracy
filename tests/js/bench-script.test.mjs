@@ -150,7 +150,7 @@ test("the benchmarks of the record sets are named with dashes, their files with 
     }
     for (const [bench, file] of [["exact-keys", "bench_exact_keys.d"], ["group-extract", "bench_group_extract.d"],
         ["rows", "bench_rows.d"],
-        ["time-summary", "bench_time_summary.d"]]) {
+        ["time-summary", "bench_time_summary.d"], ["time-sort", "bench_time_sort.d"]]) {
         assert.equal(parseBenchArgs(["--bench", bench]).bench, bench);
         assert.equal(benchFile(bench), `scripts/utils/${file}`);
         assert.match(benchUsage, new RegExp(bench));

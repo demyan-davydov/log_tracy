@@ -326,3 +326,22 @@ search view of `e`); each view keeps where its rows were read last (`SortedNumbe
 the next row is a step and the rows cost as on master. The found mark of the main view is a bit
 now, not a binary search of the whole index. On a log of 85 M records a filter
 that shows almost every record takes about 11 MB instead of about 340 MB (by the arithmetic).
+
+## The sort by time: `time-sort` stage 2a, no comparison (2026-12-15)
+
+The order of a log's records by time (`domain/index/record_order`, `domain/index/time_sort`), not wired into
+the index yet: `master` has no such code to compare with, `bench --bench time-sort --against` only works
+against a commit of the branch. The details: `docs/experiments/2026-12-15-time-sort.md`.
+
+- **Machine:** Apple M1 Pro, 10 cores, macOS; LDC 1.43.0, `-O3 -release`.
+- **Logs:** written by the generator, DLT, 1 GB, seed 1, `--time-order` of each line (8.94 M records); the best
+  of 3; the peak is of malloc, sampled every 256 records.
+
+| Log | Sort | Spans | Order | Peak | Rank to record in a row | Record to rank |
+|---|---|---|---|---|---|---|
+| in-order | 0 ms | identity | 0 | 0 | 0.14 ns | 0.6 ns |
+| jitter | 682 ms | 6.50 M | 74 MB | 129 MB | 2.7 ns | 52 ns |
+| jumps (9 runs over the same time) | 388 ms | 8.41 M | 96 MB | 128 MB | 1.6 ns | 62 ns |
+| shuffled | 6 279 ms | 8.94 M | 102 MB | 245 MB | 1.2 ns | 151 ns |
+
+The index of a filter of every 10th record goes to ranks in 9–88 ms and back in 9–18 ms.

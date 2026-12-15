@@ -40,6 +40,9 @@ Content:
   --non-verbose P     DLT: non-verbose messages
   --start DATE        the time of the first record: 2026-01-01 or 2026-01-01T08:30:00 (UTC)
   --step-us N         the mean time between records, microseconds (1000)
+  --time-order O      in-order (the default); jitter: a record up to 4 steps before the clock;
+                      jumps: the clock back to the start every --jump-every records (1000000);
+                      shuffled: any time of a day from the start
 Captures (pcap, pcapng): an ECU is a host, an app a service, a context a method; the text the
 payload of a message, fatal and error an Error message
   --tcp P             messages sent over TCP, a stream for each host (0); the rest over UDP
@@ -83,7 +86,7 @@ GenCommand parseGenCommand(string[] args)
         command.help = true;
         return command;
     }
-    string formatName, size, levels, payload, start, corruptions, batch;
+    string formatName, size, levels, payload, start, corruptions, batch, timeOrder;
     string multiline, cyrillic, invalidUtf8, nonVerbose, corrupt, tcp, someipTp, retransmit, reorder, acks, drop, otherUdp;
     auto o = &command.options;
     getopt(args, config.passThrough,
@@ -91,7 +94,7 @@ GenCommand parseGenCommand(string[] args)
         "ecus", &o.ecus, "apps", &o.apps, "contexts", &o.contexts, "levels", &levels,
         "payload", &payload, "multiline", &multiline, "cyrillic", &cyrillic,
         "invalid-utf8", &invalidUtf8, "non-verbose", &nonVerbose, "start", &start,
-        "step-us", &o.stepMicroseconds, "corrupt", &corrupt, "corruptions", &corruptions,
+        "step-us", &o.stepMicroseconds, "time-order", &timeOrder, "jump-every", &o.jumpEvery, "corrupt", &corrupt, "corruptions", &corruptions,
         "truncate", &o.truncate, "tcp", &tcp, "mss", &o.mss, "batch", &batch, "mtu", &o.mtu,
         "spread", &o.spread, "drop", &drop, "other-udp", &otherUdp, "someip-tp", &someipTp, "retransmit", &retransmit, "reorder", &reorder, "acks", &acks);
 
@@ -135,6 +138,8 @@ GenCommand parseGenCommand(string[] args)
         o.corruptions = corruptions.splitter(',').map!parseCorruption.array;
     if (start.length)
         o.startSeconds = parseStart(start);
+    if (timeOrder.length)
+        o.timeOrder = parseTimeOrder(timeOrder);
     o.validate();
     return command;
 }
@@ -271,6 +276,19 @@ unittest
     assertThrown(parseGenCommand(["gen_log", "x", "--format", "dlt", "--count", "5", "--start", "2026/01/01"]));
     assertThrown(parseGenCommand(["gen_log", "x", "--format", "dlt", "--count", "5", "--start", "2100-01-01"]));
     assertThrown(parseGenCommand(["gen_log", "x", "--format", "dlt", "--size", "20000000000G"]));
+}
+
+@("parseGenCommand: the order of the times and the records between jumps of the clock")
+unittest
+{
+    import std.exception : assertThrown;
+
+    const c = parseGenCommand(["gen_log", "x.dlt", "--format", "dlt", "--count", "5", "--time-order", "jumps",
+        "--jump-every", "1000"]);
+    assert(c.options.timeOrder == TimeOrder.jumps && c.options.jumpEvery == 1000);
+    assert(parseGenCommand(["gen_log", "x", "--format", "text", "--count", "5"]).options.timeOrder == TimeOrder.inOrder);
+    assertThrown(parseGenCommand(["gen_log", "x", "--format", "dlt", "--count", "5", "--time-order", "sideways"]));
+    assertThrown(parseGenCommand(["gen_log", "x", "--format", "dlt", "--count", "5", "--jump-every", "0"]));
 }
 
 @("parseSize, parseShare: units and percents")

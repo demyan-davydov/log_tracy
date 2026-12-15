@@ -333,6 +333,7 @@ node scripts/build.mjs gen-log build/big.dlt --format dlt --size 1G
 node scripts/build.mjs gen-log build/v2.dlt --format dlt-v2 --count 100000 --non-verbose 10% --corrupt 0.1%
 node scripts/build.mjs gen-log build/text.log --format text --count 50000 --cyrillic 30% --invalid-utf8 1%
 node scripts/build.mjs gen-log build/someip.pcapng --format pcapng --size 256M --tcp 50% --payload 10..4000 --mss 536
+node scripts/build.mjs gen-log build/jitter.dlt --format dlt --size 1G --time-order jitter
 node scripts/build.mjs gen-log --help
 ```
 
@@ -343,7 +344,9 @@ fragments, SOME/IP-TP, retransmissions, frames overtaken, ACKs); the other text 
 the weights of the levels, the length of the texts, the shares of multiline texts, Cyrillic
 words, bytes that are not UTF-8 and non-verbose messages, and records broken on purpose: junk
 between records, a broken header or length, a time going back, a line too long for a record,
-a cut last record. The generator (`engine/source/formats/generator/`) is built into
+a cut last record. The times of the records go in order by default, or out of it as a sort by
+time meets it (`--time-order`): a record a few steps before the clock (`jitter`), the clock back to
+the start every so many records (`jumps`, `--jump-every`), any time of a day (`shuffled`). The generator (`engine/source/formats/generator/`) is built into
 `build/tools/gen_log` by every run, optimized: about 13.5 seconds for a gigabyte of DLT on an M1 Pro.
 It is not in the program: its modules are compiled only for the unittests and with
 `-d-version=LogGenerator`.
