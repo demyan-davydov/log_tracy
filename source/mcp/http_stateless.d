@@ -103,9 +103,7 @@ struct HeaderCheck
 }
 
 //! @returns whether the headers of `request` say what `message`, a stateless request (isStateless), does: its version,
-//!   its method, the tool it calls or the task it asks about (mcp/request_meta.statelessHeaders). A request without
-//!   Mcp-Name is let through for now: whether Claude Code sends it is not seen yet
-//!   (docs/experiments/2026-12-13-claude-code-mcp-2026-07-28.md)
+//!   its method, the tool it calls or the task it asks about (mcp/request_meta.statelessHeaders)
 HeaderCheck checkHeaders(ref const HttpRequest request, ref const Message message)
 {
     import mcp.request_meta : statelessHeaders, statelessProtocolVersions, statelessVersion, unsupportedVersionData;
@@ -124,8 +122,6 @@ HeaderCheck checkHeaders(ref const HttpRequest request, ref const Message messag
     foreach (header; statelessHeaders(asked, message.method, message.params))
     {
         const value = request.header(header[0].toLower);
-        if (value.length == 0 && header[0] == "Mcp-Name")
-            continue; // a trial, see above
         if (value != header[1])
             return HeaderCheck(ErrorCode.headerMismatch, header[0] ~ " '" ~ value ~ "' is not what the request says, "
                 ~ header[1]);

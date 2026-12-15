@@ -784,18 +784,10 @@ unittest
     refused(["mcp-protocol-version": "2026-07-28", "mcp-name": "echo"], "no method");
     refused(statelessHeaders("tools/list", "echo"), "another method");
     refused(statelessHeaders("tools/call", "wait"), "another tool");
+    refused(statelessHeaders("tools/call"), "no tool");
     refused(statelessHeaders("tools/list"), "the version of the new era, a request without its _meta",
         `{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
     assert(atomicLoad(*f.waiting) == 0 && f.http.sessions == 0, "nothing ran, no session started");
-}
-
-@("StreamableHttp: a call of the new era without Mcp-Name is served, for now: what Claude Code sends is not seen yet")
-unittest
-{
-    auto f = Fixture.make();
-    auto reply = f.send("POST", statelessRequest("1", "tools/call", statelessEcho), null, statelessHeaders("tools/call"));
-    assert(reply.status == 200 && parseJSON(reply.content)["result"]["content"][0]["text"].str == "said: a",
-        reply.content);
 }
 
 @("StreamableHttp: a request of a version of the new era it doesn't speak is refused 400 with the versions it speaks")

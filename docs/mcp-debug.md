@@ -102,7 +102,7 @@ curl -i http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
 The response names the session in `Mcp-Session-Id`: send that header with every later
 request. A request of protocol revision 2026-07-28 needs no session: its version, client and
 capabilities go in `_meta`, and its headers say what it is: `MCP-Protocol-Version` (the version of `_meta`),
-`Mcp-Method` (the method) and `Mcp-Name` (the tool of `tools/call`, the `taskId` of `tasks/*`; not required yet).
+`Mcp-Method` (the method) and `Mcp-Name` (the tool of `tools/call`, the `taskId` of `tasks/*`).
 A header that disagrees with the body (a version of 2026-07-28 in the header and none in `_meta` too) is answered 400
 with -32020; a version in `_meta` the server doesn't know, the header the same, 400 with -32022 and the versions it
 does. A client that knows that revision sends `server/discover` first and falls back to
