@@ -1,0 +1,595 @@
+//! sortByTime: the order of a log's records by their time (RecordOrder), stable: the runs of records
+//! whose times never go back found first, by the blocks of the time summary where they are in order,
+//! then merged by a heap.
+module domain.index.time_sort;
+
+import core.stdc.stdlib : free, realloc;
+
+import domain.index.block_loop : ScanProgress, stopCheckRecords;
+import domain.index.record_order : RecordOrder, RecordSpan;
+import domain.index.time_summary : TimeBlock, TimeBlocks;
+
+//! The records to sort, and how their times are read
+struct TimesOfRecords
+{
+    size_t length; //!< the records [0, length)
+    TimeBlocks blocks; //!< the time summary of their first ones, of the column timeOf reads; none: every time is read
+    //! The time of a record in the column sorted by, false if none: read from one thread, the sort's
+    bool delegate(size_t record, out long ns) nothrow @nogc timeOf;
+}
+
+//! How sortByTime ended
+enum TimeSortEnd
+{
+    sorted, //!< the order is built
+    cancelled, //!< cancelled() came true
+    tooBig, //!< the order would take more than its limit
+    noMemory, //!< memory could not be taken
+}
+
+//! @brief Builds into `order` the order of the records of `times` by their time, the number of a record
+//! deciding between equal times. A record without a time takes the time of the record before it and comes
+//! right after it; those before the first record with one come first. Records already in order: `sorted`,
+//! the order of the file (no memory). `order` is left as it was unless the end is `sorted`. Its buffers are
+//! not of the GC and are let go however it ends. Records lost on the way read as no time: the order is of
+//! no use then, and the caller, who knows the records were lost, drops it.
+//! @param maxBytes - the most the order may take (RecordOrder.reservedBytes): past it, `tooBig`. The sort
+//!   takes about 2.5 times that while it builds it
+//! @param cancelled - asked every stopCheckRecords records: true stops the sort, `cancelled`
+//! @param progress - counts the records gone through, 2 * times.length in all (each read by the runs, then
+//!   by the merge); null: none
+//! @param order - RecordOrder.init: one no reader reads yet, to be published by its owner
+TimeSortEnd sortByTime(TimesOfRecords times, size_t maxBytes, scope bool delegate() cancelled, ScanProgress progress,
+    ref RecordOrder order)
+{
+    assert(times.length <= uint.max, "record numbers are uint");
+    assert(order.isIdentity && order.length == 0, "a fresh order: one read by others is never changed");
+    auto work = Work(cancelled, progress);
+    auto spans = Buffer!RecordSpan.init;
+    {
+        Buffer!uint runStarts; // let go before the order is built
+        if (!findRuns(times, work, runStarts))
+            return work.end(TimeSortEnd.noMemory);
+        if (runStarts.length <= 1)
+        {
+            order = RecordOrder(times.length); // in order
+            work.end(TimeSortEnd.sorted);
+            return TimeSortEnd.sorted;
+        }
+        if (RecordOrder.bytesFor(runStarts.length) > maxBytes)
+            return work.end(TimeSortEnd.tooBig); // as many spans at least
+        const merged = work.end(merge(times, runStarts[], RecordOrder.spansFor(maxBytes), work, spans));
+        if (merged != TimeSortEnd.sorted)
+            return merged;
+    }
+    if (!order.build(spans[]))
+        return TimeSortEnd.noMemory;
+    return TimeSortEnd.sorted;
+}
+
+// The records gone through: counted to the progress and the cancel asked every stopCheckRecords of them
+private struct Work
+{
+    private bool delegate() _cancelled; // of the caller of sortByTime, whose stack holds this
+    private ScanProgress _progress;
+    private size_t _done;
+    private size_t _counted; // of _done, added to _progress
+    private bool _stopped; // cancelled() came true
+
+    this(scope bool delegate() cancelled, ScanProgress progress) @trusted
+    {
+        _cancelled = cancelled;
+        _progress = progress;
+    }
+
+    // `records` more gone through. @return false if the sort is cancelled
+    bool add(size_t records)
+    {
+        _done += records;
+        if (_done - _counted < stopCheckRecords)
+            return !_stopped;
+        count();
+        _stopped = _stopped || _cancelled();
+        return !_stopped;
+    }
+
+    // Counts what is left to the progress; `how` the end of the sort, `cancelled` if it was. @return the end
+    TimeSortEnd end(TimeSortEnd how)
+    {
+        count();
+        return _stopped ? TimeSortEnd.cancelled : how;
+    }
+
+    private void count()
+    {
+        if (_progress !is null)
+            _progress.add(_done - _counted);
+        _counted = _done;
+    }
+}
+
+// The blocks of a summary as the sort reads them: the whole ones by the record they start at
+private struct SummaryBlocks
+{
+    private TimeBlocks _blocks;
+    private size_t _summarized; // the records its blocks hold: the first ones
+
+    this(TimeBlocks blocks)
+    {
+        _blocks = blocks;
+        _summarized = blocks.exists ? blocks.blockLength * blocks.length : 0;
+    }
+
+    // Records in a block; 0: no summary
+    size_t blockLength() const => _summarized ? _blocks.blockLength : 0;
+
+    // The block of the summary that starts at `record` and ends by `end`, if there is one
+    bool startingAt(size_t record, size_t end, out TimeBlock block) const
+    {
+        if (record >= _summarized || record % _blocks.blockLength != 0 || record + _blocks.blockLength > end)
+            return false;
+        block = _blocks[record / _blocks.blockLength];
+        return true;
+    }
+
+    // The effective time of the last record of `block`, `before` that of the record before it
+    static long lastOf(TimeBlock block, long before) pure => block.timed ? block.last : before;
+
+    // The most of the effective times of a block of a run (whose times never go back), `before` that of the
+    // record before it
+    static long mostOf(TimeBlock block, long before) pure => block.timed ? block.max : before;
+}
+
+// Appends to `runStarts` the first record of each run: the records in a row whose effective times never
+// go back (a record without one takes the time of the one before it), the first run from record 0. The
+// blocks of the summary in order and at their seams are passed whole, the others read record by record.
+// False if memory can't be taken, or the sort is cancelled (work)
+private bool findRuns(TimesOfRecords times, ref Work work, ref Buffer!uint runStarts)
+{
+    if (times.length == 0)
+        return true;
+    if (!runStarts.append(0))
+        return false;
+    const summary = SummaryBlocks(times.blocks);
+    size_t nextBlock = summary.blockLength ? 0 : size_t.max; // the record the next block to try starts at
+    long effective = long.min;
+    for (size_t record = 0; record < times.length;)
+    {
+        if (record == nextBlock)
+        {
+            nextBlock += summary.blockLength;
+            TimeBlock block;
+            if (summary.startingAt(record, times.length, block) && (block.timed == 0 || (block.ordered
+                && block.first >= effective)))
+            {
+                effective = SummaryBlocks.lastOf(block, effective);
+                record += summary.blockLength;
+                if (!work.add(summary.blockLength))
+                    return false;
+                continue;
+            }
+        }
+        long time;
+        if (times.timeOf(record, time))
+        {
+            if (time < effective && !runStarts.append(cast(uint) record))
+                return false;
+            effective = time;
+        }
+        ++record;
+        if (!work.add(1))
+            return false;
+    }
+    return true;
+}
+
+// A run being merged: its next record and the effective time of it
+private struct Run
+{
+    long time; // effective
+    uint at; // its next record
+    uint end; // the record after its last one
+}
+
+// Merges the runs that start at `runStarts` into `spans` by a heap of their next records, by (effective
+// time, record). From the run on top, a block of the summary whose times are all before the next record
+// of the other runs comes out whole, unread; the last run left, all its records at once. Records of a run
+// that come out one after another make one span. More than `maxSpans` spans: tooBig
+private TimeSortEnd merge(TimesOfRecords times, const(uint)[] runStarts, size_t maxSpans, ref Work work,
+    ref Buffer!RecordSpan spans)
+{
+    Buffer!Run runs;
+    Buffer!uint heap; // of runs, by their places in `runs`
+    if (!runs.reserve(runStarts.length) || !heap.reserve(runStarts.length))
+        return TimeSortEnd.noMemory;
+    foreach (i, start; runStarts)
+    {
+        const end = i + 1 < runStarts.length ? runStarts[i + 1] : cast(uint) times.length;
+        // A run but the first starts with a record with a time, unless the records were lost since
+        long time = long.min;
+        times.timeOf(start, time);
+        runs.append(Run(time, start, end));
+        heap.append(cast(uint) i);
+    }
+
+    bool less(uint a, uint b)
+    {
+        const x = &runs[a], y = &runs[b];
+        return x.time < y.time || (x.time == y.time && x.at < y.at);
+    }
+
+    void siftDown(size_t i)
+    {
+        const n = heap.length;
+        for (;;)
+        {
+            const left = 2 * i + 1, right = left + 1;
+            size_t least = i;
+            if (left < n && less(heap[left], heap[least]))
+                least = left;
+            if (right < n && less(heap[right], heap[least]))
+                least = right;
+            if (least == i)
+                return;
+            const swapped = heap[i];
+            heap[i] = heap[least];
+            heap[least] = swapped;
+            i = least;
+        }
+    }
+
+    foreach_reverse (i; 0 .. heap.length / 2)
+        siftDown(i);
+
+    TimeSortEnd ended; // sorted: not yet
+
+    // Appends [from, to), joined to the last span if it continues it. False if the merge ends (`ended`)
+    bool emit(uint from, uint to)
+    {
+        if (!spans.length || spans[spans.length - 1].to != from)
+        {
+            if (spans.length == maxSpans)
+                ended = TimeSortEnd.tooBig;
+            else if (!spans.append(RecordSpan(from, from), maxSpans))
+                ended = TimeSortEnd.noMemory;
+            if (ended != TimeSortEnd.sorted)
+                return false;
+        }
+        spans[spans.length - 1].to = to;
+        if (!work.add(to - from))
+        {
+            ended = TimeSortEnd.cancelled;
+            return false;
+        }
+        return true;
+    }
+
+    const summary = SummaryBlocks(times.blocks);
+    while (heap.length)
+    {
+        auto run = &runs[heap[0]];
+        if (heap.length == 1)
+        {
+            emit(run.at, run.end);
+            break;
+        }
+        // The next record of the other runs
+        const second = heap.length > 2 && less(heap[2], heap[1]) ? heap[2] : heap[1];
+        const next = runs[second];
+        // Whole blocks of the summary first
+        bool passed;
+        TimeBlock block;
+        while (summary.startingAt(run.at, run.end, block))
+        {
+            const most = SummaryBlocks.mostOf(block, run.time);
+            if (!(most < next.time || (most == next.time && run.at < next.at)))
+                break;
+            if (!emit(run.at, run.at + cast(uint) summary.blockLength))
+                return ended;
+            run.time = SummaryBlocks.lastOf(block, run.time);
+            run.at += summary.blockLength;
+            passed = true;
+        }
+        if (!passed)
+        {
+            // Its next record
+            if (!emit(run.at, run.at + 1))
+                return ended;
+            ++run.at;
+        }
+        if (run.at == run.end)
+        {
+            heap[0] = heap[heap.length - 1];
+            heap.shrink(heap.length - 1);
+        }
+        else
+        {
+            long time;
+            if (times.timeOf(run.at, time))
+                run.time = time;
+        }
+        siftDown(0);
+    }
+    return ended;
+}
+
+// An array that grows, not of the GC: let go with it
+private struct Buffer(T)
+{
+    private T* _items;
+    private size_t _length;
+    private size_t _capacity;
+
+    @disable this(this);
+
+    ~this() nothrow @nogc
+    {
+        free(_items);
+    }
+
+    size_t length() const pure nothrow @nogc => _length;
+
+    inout(T)[] opIndex() inout pure nothrow @nogc => _items[0 .. _length];
+
+    ref inout(T) opIndex(size_t i) inout pure nothrow @nogc
+    {
+        assert(i < _length);
+        return _items[i];
+    }
+
+    // Room for `capacity` items at least
+    bool reserve(size_t capacity) nothrow @nogc
+    {
+        if (capacity <= _capacity)
+            return true;
+        auto items = cast(T*) realloc(_items, capacity * T.sizeof);
+        if (items is null)
+            return false;
+        _items = items;
+        _capacity = capacity;
+        return true;
+    }
+
+    // Appends `item`, the room doubled when it is full, but never past `most` items
+    bool append(T item, size_t most = size_t.max) nothrow @nogc
+    {
+        assert(_length < most);
+        if (_length == _capacity)
+        {
+            const doubled = _capacity ? 2 * _capacity : 1024;
+            if (!reserve(doubled < most ? doubled : most))
+                return false;
+        }
+        _items[_length++] = item;
+        return true;
+    }
+
+    // Keeps the first `length` items
+    void shrink(size_t length) nothrow @nogc
+    {
+        assert(length <= _length);
+        _length = length;
+    }
+}
+
+version (unittest)
+{
+    import domain.index.time_summary : TimeBlock, TimeSummary, TimeSummaryOptions;
+
+    enum long none = 0; // no time, in the lists of the tests (a time of 0 is none: timeSet)
+
+    // The records of `times` by stable sort of their effective times: the expected order
+    private uint[] expectedOrder(const(long)[] times)
+    {
+        import std.algorithm : sort;
+        import std.typecons : tuple;
+
+        long effective = long.min;
+        auto keyed = new typeof(tuple(long.min, uint.max))[times.length];
+        foreach (i, t; times)
+        {
+            if (t != none)
+                effective = t;
+            keyed[i] = tuple(effective, cast(uint) i);
+        }
+        keyed.sort();
+        auto r = new uint[times.length];
+        foreach (i, k; keyed)
+            r[i] = k[1];
+        return r;
+    }
+
+    private uint[] recordsByRank(ref const RecordOrder order)
+    {
+        uint[] r;
+        foreach (rank; 0 .. order.length)
+            r ~= order.recordAt(rank);
+        return r;
+    }
+
+    // A summary of the first `summarized` records of `times`, by blocks of `blockLength`
+    private TimeSummary summaryOf(const(long)[] times, size_t blockLength, size_t summarized)
+    {
+        auto summary = TimeSummary(0, TimeSummaryOptions(blockLength));
+        for (size_t i = 0; i + blockLength <= summarized; i += blockLength)
+        {
+            TimeBlock block;
+            foreach (t; times[i .. i + blockLength])
+                if (t != none)
+                    block.add(t);
+            assert(summary.append(block));
+        }
+        return summary;
+    }
+
+    // Sorts `times`, summarized by blocks of `blockLength` up to `summarized` records (0: none),
+    // the times read counted into `reads`
+    private TimeSortEnd sorted(const(long)[] times, size_t blockLength, size_t summarized, ref RecordOrder order,
+        out size_t reads, size_t maxBytes = size_t.max)
+    {
+        auto summary = summaryOf(times, blockLength, summarized);
+        size_t count;
+        auto input = TimesOfRecords(times.length, summarized ? summary.blocks(times.length) : TimeBlocks.init,
+            (size_t record, out long ns) {
+                ++count;
+                ns = times[record];
+                return ns != none;
+            });
+        const end = sortByTime(input, maxBytes, () => false, null, order);
+        reads = count;
+        return end;
+    }
+
+    // Checks the order of `times` against expectedOrder, with no summary and with one of some block lengths
+    private void check(const(long)[] times, string what)
+    {
+        import std.format : format;
+
+        const expected = expectedOrder(times);
+        foreach (blockLength; [0, 1, 2, 3, 4, 16])
+            foreach (summarized; blockLength ? [times.length, times.length / 2] : [size_t(0)])
+            {
+                RecordOrder order;
+                size_t reads;
+                const end = sorted(times, blockLength ? blockLength : 1, summarized, order, reads);
+                assert(end == TimeSortEnd.sorted, format("%s, blocks of %s: %s", what, blockLength, end));
+                assert(recordsByRank(order) == expected, format("%s, blocks of %s over %s records: %s, not %s",
+                    what, blockLength, summarized, recordsByRank(order), expected));
+            }
+    }
+}
+
+@("sortByTime: the order of logs in order, jittered, with jumps of the clock and shuffled, stable")
+unittest
+{
+    check([], "empty");
+    check([5], "one record");
+    check([1, 2, 2, 3, 5, 8, 13, 21], "in order");
+    check([none, none, none], "no time at all");
+    check([none, none, 4, 2, none, 3], "no time before the first one: first");
+    check([3, none, 1, none, none, 2, none], "a record without a time comes right after the one before it");
+    check([1, 3, 2, 4, 6, 5, 7, 9, 8, 10], "jittered");
+    check([10, 11, 12, 13, 1, 2, 3, 4, 14, 15], "a jump of the clock back");
+    check([5, 5, 3, 5, 3, 5], "equal times keep the order of the file");
+
+    import std.random : Random, uniform;
+
+    auto random = Random(11);
+    foreach (round; 0 .. 20)
+    {
+        auto times = new long[uniform(1, 200, random)];
+        foreach (ref t; times)
+            t = uniform(0, 4, random) == 0 ? none : uniform(1, 30, random);
+        check(times, "shuffled");
+    }
+}
+
+@("sortByTime: a log in order is the order of the file, read by its blocks without a time read")
+unittest
+{
+    long[] times;
+    foreach (i; 0 .. 64)
+        times ~= i % 5 == 0 ? none : 100 + i;
+    RecordOrder order;
+    size_t reads;
+    assert(sorted(times, 8, times.length, order, reads) == TimeSortEnd.sorted);
+    assert(order.isIdentity && order.length == times.length);
+    assert(reads == 0, "every block in order and at its seams");
+}
+
+@("sortByTime: two runs in order are merged by their blocks, the times of a few records read")
+unittest
+{
+    long[] times;
+    foreach (i; 0 .. 64)
+        times ~= 1000 + i;
+    foreach (i; 0 .. 64)
+        times ~= 1 + i; // a jump of the clock back: before all of the first run
+    RecordOrder order;
+    size_t reads;
+    assert(sorted(times, 8, times.length, order, reads) == TimeSortEnd.sorted);
+    assert(recordsByRank(order) == expectedOrder(times) && order.spans == 2);
+    assert(reads < 16, "the blocks of a run before the other one's head come out whole");
+}
+
+@("sortByTime: past the limit of its memory the order is too big and left as it was")
+unittest
+{
+    const long[] times = [4, 3, 2, 1];
+    RecordOrder order;
+    size_t reads;
+    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(3)) == TimeSortEnd.tooBig);
+    assert(order.isIdentity && order.length == 0, "unchanged");
+    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(4)) == TimeSortEnd.sorted);
+    assert(recordsByRank(order) == [3, 2, 1, 0]);
+}
+
+@("sortByTime: progress counts the records gone through, twice each, up to twice the records")
+unittest
+{
+    auto times = new long[10 * stopCheckRecords];
+    foreach (i, ref t; times)
+        t = 1 + (i * 7919) % 1000;
+    auto input = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        ns = times[record];
+        return true;
+    });
+    auto progress = new ScanProgress;
+    RecordOrder order;
+    assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted);
+    assert(progress.positions == 2 * times.length, "the runs, then the merge");
+}
+
+@("sortByTime: cancelled() stops it soon after it comes true, the order unchanged")
+unittest
+{
+    auto times = new long[10 * stopCheckRecords];
+    foreach (i, ref t; times)
+        t = 1 + (i * 7919) % 1000;
+    size_t reads;
+    auto input = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        ++reads;
+        ns = times[record];
+        return true;
+    });
+    foreach (cancelAt; [size_t(0), times.length / 2, times.length + times.length / 2])
+    {
+        reads = 0;
+        size_t readsAtCancel = size_t.max;
+        RecordOrder order;
+        const end = sortByTime(input, size_t.max, () {
+            if (reads >= cancelAt && readsAtCancel == size_t.max)
+                readsAtCancel = reads;
+            return readsAtCancel != size_t.max;
+        }, null, order);
+        assert(end == TimeSortEnd.cancelled, "cancelled");
+        assert(reads - readsAtCancel <= stopCheckRecords + 1, "soon after");
+        assert(order.isIdentity && order.length == 0, "unchanged");
+    }
+}
+
+@("sortByTime: the records lost between the runs and the merge (read as no time) end it without an assert")
+unittest
+{
+    const long[] times = [3, 1, 2, 5, 4];
+    size_t reads;
+    auto input = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        // The runs read each record once; after them every record reads as none, as zeros of a lost file
+        ns = ++reads <= times.length ? times[record] : 0;
+        return ns != 0;
+    });
+    RecordOrder order;
+    assert(sortByTime(input, size_t.max, () => false, null, order) == TimeSortEnd.sorted,
+        "an order of some kind: the caller sees the file lost and drops it");
+}
+
+@("sortByTime: an order of few runs but more spans than the limit is too big, found by the merge")
+unittest
+{
+    // Two runs, [1, 3] and [2, 4], merged into four spans
+    const long[] times = [1, 3, 2, 4];
+    RecordOrder order;
+    size_t reads;
+    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(3)) == TimeSortEnd.tooBig);
+    assert(order.isIdentity && order.length == 0, "unchanged");
+}
