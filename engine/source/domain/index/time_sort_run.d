@@ -1,5 +1,7 @@
 //! The change of the order the views show the records in (the order of the file, or by time), a pass of its
-//! own: the order asked for, its cancel and progress, how the last change ended (OrderRun), and its work
+//! own: the order asked for, its cancel and progress, how the last change ended (OrderRun), the change as the document
+//! asks it and waits for its pass (OrderRequest; it also remembers a sort that found no time until the log has more
+//! records: noTimeIn), and its work
 //! (orderViews): the order built (sortByTime), the indexes of the views translated into its ranks. What it
 //! builds no reader reads yet: its holder (LogIndex) publishes it (ViewIndexes.exchange), under its lock.
 module domain.index.time_sort_run;
@@ -24,6 +26,7 @@ enum OrderChangeEnd : ubyte
     cancelled, //!< given up: cancelled, the file lost or closing
     tooBig, //!< the order would take more than its limit
     noMemory, //!< memory could not be taken
+    noTimes, //!< no record has a time: nothing to sort by (TimeSortUnavailable.noTimeRead from then on)
 }
 
 //! Where a change of the order asked for is (TimeSortState)
@@ -83,6 +86,7 @@ struct OrderRequest
     private State _state;
     private ViewOrder _asked; // of a change (not none)
     private OrderChangeEnd _end;
+    private size_t _timelessUpTo = size_t.max; // the records a sort found no time in (noTimeIn), size_t.max if none did
 
     //! @brief The views are to show `order`; `shown` is what they show, `pass` the pass running
     OrderStep ask(ViewOrder order, ViewOrder shown, PassNow pass) pure nothrow @nogc
@@ -121,12 +125,15 @@ struct OrderRequest
         return OrderStep(OrderStep.Kind.tell, shown);
     }
 
-    //! A pass ended (not one no pass comes after: drop); `ofOrder`: the pass of the order, ended as `end`
-    void passEnded(bool ofOrder, OrderChangeEnd end) pure nothrow @nogc
+    //! A pass ended (not one no pass comes after: drop); `ofOrder`: the pass of the order, ended as `end` with the
+    //! log of `records` records (a sort that found no time in them: noTimeIn)
+    void passEnded(bool ofOrder, OrderChangeEnd end, size_t records) pure nothrow @nogc
     {
         if (!ofOrder)
             return;
         _end = end;
+        if (end == OrderChangeEnd.noTimes)
+            _timelessUpTo = records;
         if (_state == State.told)
             _state = State.none; // the change that ran; one asked meanwhile is pending
     }
@@ -168,6 +175,13 @@ struct OrderRequest
     {
         return _end;
     }
+
+    //! A sort found no time in the records of the log, and it has no more than `records` now: it can't be sorted
+    //! (TimeSortUnavailable.noTimeRead); more records may have times
+    bool noTimeIn(size_t records) const pure nothrow @nogc
+    {
+        return _timelessUpTo != size_t.max && records <= _timelessUpTo;
+    }
 }
 
 //! The order `views` show the records in
@@ -183,8 +197,9 @@ struct OrderRun
 {
     import core.atomic : atomicLoad, atomicStore;
 
-    private ViewOrder _wanted;
+    private shared ViewOrder _wanted; // written by the pass (a change given up), read by the window (done)
     private bool _ordersOnly; // the pass running (or the last one) was started to change the order only
+    private bool _rowsMoved; // the last change shown moved the rows: not to records in order already, nor back
     private shared bool _cancelled;
     private OrderChangeEnd _end;
     private ScanProgress _progress; // the records the sort of the running pass went through
@@ -192,7 +207,7 @@ struct OrderRun
     //! The views are to show `order`: a pass changes it when it isn't the one shown (behind)
     void want(ViewOrder order) nothrow @nogc
     {
-        _wanted = order;
+        atomicStore(_wanted, order);
         atomicStore(_cancelled, false);
     }
 
@@ -205,7 +220,7 @@ struct OrderRun
     //! The order asked for is not the one `views` show
     bool behind(ref const ViewIndexes views) const pure nothrow @nogc
     {
-        return _wanted != orderOf(views);
+        return atomicLoad(_wanted) != orderOf(views);
     }
 
     //! A pass starts: it changes the order only (`ordersOnly`), or does other things
@@ -213,6 +228,13 @@ struct OrderRun
     {
         _ordersOnly = ordersOnly;
         _progress = ordersOnly ? new ScanProgress : null;
+    }
+
+    //! @returns true if the last change shown moved the rows of the views: false from the order of the file to
+    //!   records already in order by time, and back (the rows stay)
+    bool rowsMoved() const pure nothrow @nogc
+    {
+        return _rowsMoved;
     }
 
     //! The pass running (or the last one) was started to change the order only (passStarts)
@@ -232,7 +254,7 @@ struct OrderRun
     //! file (no sort)
     double done(size_t records) const nothrow @nogc
     {
-        if (_progress is null || _wanted != ViewOrder.byTime || records == 0)
+        if (_progress is null || atomicLoad(_wanted) != ViewOrder.byTime || records == 0)
             return 0;
         const share = _progress.positions / (2.0 * records);
         return share < 1 ? share : 1;
@@ -245,10 +267,11 @@ struct OrderRun
     bool build(Records records, ref const ViewIndexes views, ref OrderedIndexes next)
     {
         bool cancelled() => records.givesUp(() => atomicLoad(_cancelled));
-        const end = orderViews(_wanted, timesOfRecords(records), views, &cancelled, _progress, next);
+        const end = orderViews(atomicLoad(_wanted), timesOfRecords(records), views, &cancelled, _progress, next);
         _end = changeEndOf(end);
+        _rowsMoved = end == TimeSortEnd.sorted && !(views.rowsInFileOrder && next.rowsInFileOrder);
         if (end != TimeSortEnd.sorted)
-            _wanted = orderOf(views);
+            atomicStore(_wanted, orderOf(views));
         return end == TimeSortEnd.sorted;
     }
 }
@@ -297,6 +320,8 @@ private OrderChangeEnd changeEndOf(TimeSortEnd end) pure nothrow @nogc
         return OrderChangeEnd.tooBig;
     case TimeSortEnd.noMemory:
         return OrderChangeEnd.noMemory;
+    case TimeSortEnd.noTimes:
+        return OrderChangeEnd.noTimes;
     }
 }
 
@@ -328,7 +353,7 @@ unittest
     assert(request.phase(ViewOrder.file, PassNow.views) == OrderChangePhase.waitsForViews);
     assert(request.phase(ViewOrder.file, PassNow.sort) == OrderChangePhase.runs);
     assert(request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.sort).kind == OrderStep.Kind.nothing, "asked already");
-    request.passEnded(true, OrderChangeEnd.shown);
+    request.passEnded(true, OrderChangeEnd.shown, 10);
     assert(request.phase(ViewOrder.byTime, PassNow.none) == OrderChangePhase.none);
     assert(request.lastEnd == OrderChangeEnd.shown);
 }
@@ -339,7 +364,7 @@ unittest
     OrderRequest request;
     assert(request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.views).kind == OrderStep.Kind.nothing);
     assert(request.phase(ViewOrder.file, PassNow.views) == OrderChangePhase.waitsForViews);
-    request.passEnded(false, OrderChangeEnd.none);
+    request.passEnded(false, OrderChangeEnd.none, 10);
     const step = request.tellPending(ViewOrder.file);
     assert(step.kind == OrderStep.Kind.tell && step.order == ViewOrder.byTime);
     assert(request.tellPending(ViewOrder.file).kind == OrderStep.Kind.nothing, "told once");
@@ -368,9 +393,22 @@ unittest
     OrderRequest running;
     running.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
     assert(running.cancel(ViewOrder.file, PassNow.sort).kind == OrderStep.Kind.cancelSort);
-    running.passEnded(true, OrderChangeEnd.cancelled);
+    running.passEnded(true, OrderChangeEnd.cancelled, 10);
     assert(running.lastEnd == OrderChangeEnd.cancelled && running.asked(ViewOrder.file) == ViewOrder.file);
     assert(running.cancel(ViewOrder.file, PassNow.none).kind == OrderStep.Kind.nothing, "nothing asked");
+}
+
+@("OrderRequest: a sort that found no time is remembered until the log has more records")
+unittest
+{
+    OrderRequest request;
+    assert(!request.noTimeIn(0), "no sort yet");
+    request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    request.passEnded(true, OrderChangeEnd.noTimes, 5);
+    assert(request.noTimeIn(5) && !request.noTimeIn(6), "more records: they may have times");
+    request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    request.passEnded(true, OrderChangeEnd.cancelled, 6);
+    assert(request.noTimeIn(5), "another end tells nothing of the times");
 }
 
 @("OrderRequest: asking back for the order shown while the sort runs cancels it")
@@ -434,10 +472,9 @@ unittest
     assert(orderViews(ViewOrder.file, ofRecords, views, () => asked++ > 0, null, next) == TimeSortEnd.cancelled);
 }
 
-@("OrderRun: a change that ends otherwise than shown is asked for no more; done is a share of the records")
+@("OrderRun: a change that ends otherwise than shown (an empty log) is asked for no more; done starts at 0")
 unittest
 {
-    import domain.index.time_summary : TimeBlocks;
     import domain.index.record_store : Records;
 
     ViewIndexes views;
@@ -446,9 +483,8 @@ unittest
     assert(run.behind(views));
     run.passStarts(true);
     assert(run.ordersOnly && run.done(10) == 0);
-    run.cancel();
     OrderedIndexes next;
-    assert(!run.build(Records.init, views, next) && run.end == OrderChangeEnd.cancelled);
+    assert(!run.build(Records.init, views, next) && run.end == OrderChangeEnd.noTimes, "no records: nothing to sort by");
     assert(!run.behind(views), "given up: the order shown is the one asked for");
 }
 

@@ -17,7 +17,8 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost;
 
 import std.json : JSONValue;
-import utils.tr_text : plainText, say, TextForUser, TrText;
+import ui.view_state_json : ForTablesOnly, viewStateJson;
+import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -37,6 +38,8 @@ struct SearchResultsView
     /// the main view is rebuilt), the table reloads then. Under one version
     /// the content only grows, see ReadyView.dataVersion of ui.main_view_fsm
     uint dataVersion;
+    /// The same results as of the version before, in another order: see ReadyView.reordered of ui.main_view_fsm
+    @ForTablesOnly bool reordered;
 }
 
 /// A search is running
@@ -91,21 +94,7 @@ interface SearchViewCommands
 /// english if none is given.
 JSONValue toJson(in SearchViewModel vm, scope TextForUser text = null)
 {
-    import std.traits : FieldNameTuple, Unqual;
-
-    return vm.match!((v) {
-        alias T = Unqual!(typeof(v));
-        auto json = JSONValue(["status": JSONValue(T.status)]);
-        json["canCancel"] = __traits(hasMember, T, "canCancel");
-        static foreach (name; FieldNameTuple!T)
-        {
-            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
-                json[name] = say(text, __traits(getMember, v, name));
-            else
-                json[name] = JSONValue(__traits(getMember, v, name));
-        }
-        return json;
-    });
+    return vm.match!((v) => viewStateJson(v, text));
 }
 
 // ─── Machine ───────────────────────────────────────────────────────────────
@@ -127,8 +116,15 @@ struct SearchViewContext
     SearchViewSink view;
     SearchViewCommands commands;
     uint dataVersion; // see SearchResultsView.dataVersion
+    uint reorderedVersion; // the version whose content is that of the one before, reordered; 0 if none (MainViewContext.reorderedVersion)
     bool filterRuns; // the main view is built by a filter, not only by the load
     TrText error; // of the failed search, set before the transition to SearchFailed
+}
+
+// The results complete, as the context has them now
+private SearchResultsView resultsView(in SearchViewContext c)
+{
+    return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion);
 }
 
 alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, Searching,
@@ -172,7 +168,7 @@ struct ListingAnchors
     void onEnter(ref SearchViewContext c)
     {
         ++c.dataVersion; // the results shown before are gone with the main view
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
@@ -183,7 +179,7 @@ struct ListingAnchors
     /// An anchor was listed: the table counts it
     void on(in ContentGrown e, ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationFinished e, ref SearchViewContext c)
@@ -244,7 +240,7 @@ struct ShowingResults
 {
     void onEnter(ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
@@ -255,14 +251,14 @@ struct ShowingResults
     /// The source of the document got more: the view may show more rows
     void on(in ContentGrown e, ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     /// The same results in another order (a sort by time, done only while they are complete): new content
     void on(in OrderReplaced e, ref SearchViewContext c)
     {
-        ++c.dataVersion;
-        c.show(SearchResultsView(c.dataVersion));
+        c.reorderedVersion = ++c.dataVersion;
+        c.show(resultsView(c));
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -519,7 +515,10 @@ unittest
 
     auto f = Fixture.ready();
     f.process(OrderReplaced());
-    assert(f.sink.last == vm(SearchResultsView(2)), "the table reloads");
+    assert(f.sink.last == vm(SearchResultsView(2, true)), "a new version, of the same results reordered");
+    f.process(ContentGrown());
+    assert(f.sink.last == vm(SearchResultsView(2, true)), "shown again, the same version: still reordered");
+    assert("reordered" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
 }
 
 @("SearchViewFsm: a failed load leaves the view waiting")

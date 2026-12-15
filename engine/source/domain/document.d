@@ -368,6 +368,26 @@ interface Document
     //! on the thread of the document's store
     void wantTimeSummary();
 
+    //! @brief The views are to show the records by time: a pass of its own sorts them and translates the
+    //! views, once the filter and the search running have ended (asked meanwhile, it waits for them). A filter
+    //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
+    //! (if the rows moved) and OrderChangeEnded; no Operation events. Nothing if the records can't be sorted
+    //! (timeSortState.unavailable)
+    void startTimeSort();
+
+    //! The views are to show the records in the order of the file again, as startTimeSort asks. Asked while the
+    //! sort runs, it cancels it
+    void showFileOrder();
+
+    //! @brief The change of the order asked for (startTimeSort, showFileOrder) is given up: the views stay as
+    //! they are. One waiting is dropped at once, and nothing is told; the pass of one running is cancelled and ends
+    //! with OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
+    void cancelTimeSort();
+
+    //! The order the views show the records in, and the change of it asked for. Taken on the thread of the
+    //! document's store
+    TimeSortState timeSortState();
+
     //! How far the document has got with its log now: what was loaded, whether the load
     //! is over or failed. Cheap: taken on the thread of the document's store
     DocumentState state();
@@ -549,15 +569,16 @@ struct TimeSummaryPassEnded
     enum isOverridable = true;
 }
 
-//! The views show the records in another order (by time, or the order of the file again: LogDocument.startTimeSort):
-//! the same records at other rows, a new version of the data. Told before OrderChangeEnded
+//! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
+//! the same records at other rows, a new version of the data. Told before OrderChangeEnded; not when the rows stay
+//! (records in order already, sorted or shown in the order of the file again)
 struct OrderReplaced
 {
     enum isOverridable = true;
 }
 
-//! A change of the order the views show the records in (LogDocument.startTimeSort, showFileOrder) ended, however it
-//! ended: `shown` once the order asked for is shown (OrderReplaced before, if it is another)
+//! A change of the order the views show the records in (Document.startTimeSort, showFileOrder) ended, however it
+//! ended: `shown` once the order asked for is shown (OrderReplaced before, if the rows moved)
 struct OrderChangeEnded
 {
     enum isOverridable = true;
@@ -569,18 +590,29 @@ enum TimeSortUnavailable
 {
     none, //!< they can
     loading, //!< the load hasn't reached the end of the file yet
-    noTime, //!< its format reads no time of a record
+    noTimeColumn, //!< its format reads no time of a record (it has no Time column)
+    noTimeRead, //!< a sort found no record with a time (OrderChangeEnd.noTimes), and the log has no more records since
     stream, //!< a stream: its records come and go
     lost, //!< its source is lost, or it failed
 }
 
+//! What a change of the order waits for (OrderChangePhase.waitsForViews)
+enum OrderWait : ubyte
+{
+    none, //!< it waits for nothing
+    filter, //!< the filter running
+    search, //!< the search running (no filter)
+    otherPass, //!< another pass: of the file read further, of an anchor, of the time summary
+}
+
 //! @brief The order the views of a document show its records in, and the change of it asked for
-//! (LogDocument.timeSortState)
+//! (Document.timeSortState)
 struct TimeSortState
 {
     ViewOrder shown; //!< the order the views show
     ViewOrder asked; //!< the order asked for last: `shown` unless a change is under way (phase)
     OrderChangePhase phase;
+    OrderWait waitsFor; //!< what it waits for while phase is waitsForViews, else none
     double done = 0; //!< of the sort running (phase runs), 0 to 1; 0 while the change is back to the order of the
                      //!< file (no sort)
     TimeSortUnavailable unavailable; //!< why the records can't be sorted; none if they can

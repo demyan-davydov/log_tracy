@@ -32,6 +32,12 @@ struct OrderedIndexes
     bool sorted; //!< the views show the records by `order`, else in the order of the file
     FilterIndex filter; //!< the ranks the main view shows when it is filtered
     SearchIndex search; //!< the ranks the search view shows
+
+    //! The rows show the records in the order of the file, as ViewIndexes.rowsInFileOrder
+    bool rowsInFileOrder() const pure nothrow @nogc
+    {
+        return !sorted || order.isIdentity;
+    }
 }
 
 struct ViewIndexes
@@ -277,6 +283,13 @@ struct ViewIndexes
     bool sorted() const pure nothrow @nogc
     {
         return _sorted;
+    }
+
+    //! The rows of the views show the records in the order of the file: not sorted, or sorted of records in order
+    //! already (an identity order)
+    bool rowsInFileOrder() const pure nothrow @nogc
+    {
+        return !_sorted || _order.isIdentity;
     }
 
     //! How many of `records` records the order holds: all of them in the order of the file, those of the order

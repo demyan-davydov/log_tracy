@@ -148,6 +148,9 @@ final class RowStore : ColumnClient
             _columns.markStale();
             _cache.clear();
             return true;
+        case ModelChange.Kind.reordered:
+            _cache.clear(); // other rows at each index; the columns are the same, the widths fit anew to the rows seen
+            return true;
         case ModelChange.Kind.count:
             _cache.removeFrom(change.first);
             return false;

@@ -155,11 +155,16 @@ export class TabStrip {
         this.renderNewTab(newTab);
     }
 
+    // The element of the tab of the document `docId`, null if it has none
+    tabOf(docId) {
+        return $(`#tabs-container > .tab[id="${docId}"]`);
+    }
+
     // Exposes the status of a document on its tab for CSS: main-status,
     // search-status; progress (0..1, null: none) is the bar at its bottom; stream
     // ({ indicator, byPort }, null for a file) is the mark before its name, its title the state
     setStatus(docId, mainStatus, searchStatus, progress, stream) {
-        const tab = $(`#tabs-container > .tab[id="${docId}"]`);
+        const tab = this.tabOf(docId);
         if (!tab) return;
         tab.setAttribute("main-status", mainStatus || "");
         tab.setAttribute("search-status", searchStatus || "");

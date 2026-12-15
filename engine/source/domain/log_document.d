@@ -795,17 +795,12 @@ class LogDocument : Document
         startPassIfBehind();
     }
 
-    //! @brief The views are to show the records by time: a pass of its own sorts them and translates the
-    //! views, once the filter and the search running have ended (asked meanwhile, it waits for them). A filter
-    //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
-    //! (if the order changed) and OrderChangeEnded; no operation. Nothing if they can't be (timeSortState)
-    void startTimeSort()
+    override void startTimeSort()
     {
         askOrder(ViewOrder.byTime);
     }
 
-    //! The views are to show the records in the order of the file again, as startTimeSort asks
-    void showFileOrder()
+    override void showFileOrder()
     {
         askOrder(ViewOrder.file);
     }
@@ -818,10 +813,7 @@ class LogDocument : Document
         startPassIfBehind();
     }
 
-    //! @brief The change of the order asked for (startTimeSort, showFileOrder) is given up: the views stay as
-    //! they are. One waiting is dropped at once; the pass of one running is cancelled and ends with
-    //! OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
-    void cancelTimeSort()
+    override void cancelTimeSort()
     {
         doOrderStep(_order.cancel(_index.shownOrder, _pass));
     }
@@ -845,14 +837,15 @@ class LogDocument : Document
         }
     }
 
-    //! The order the views show the records in, and the change of it asked for
-    TimeSortState timeSortState()
+    override TimeSortState timeSortState()
     {
         TimeSortState state;
         state.unavailable = timeSortUnavailable;
         state.shown = _index.shownOrder;
         state.asked = _order.asked(state.shown);
         state.phase = _order.phase(state.shown, _pass);
+        if (state.phase == OrderChangePhase.waitsForViews)
+            state.waitsFor = _filtering ? OrderWait.filter : _searching ? OrderWait.search : OrderWait.otherPass;
         if (state.phase == OrderChangePhase.runs)
             state.done = _index.orderDone;
         state.lastEnd = _order.lastEnd;
@@ -869,23 +862,25 @@ class LogDocument : Document
         if (!_loadCompleted)
             return TimeSortUnavailable.loading;
         if (!_index.readsTimes)
-            return TimeSortUnavailable.noTime;
+            return TimeSortUnavailable.noTimeColumn;
+        if (_order.noTimeIn(messageCount))
+            return TimeSortUnavailable.noTimeRead;
         return TimeSortUnavailable.none;
     }
 
-    //! @brief The pass of the order ended (PassKind.sort): it ran no operation. Tells OrderReplaced if the views
-    //! show another order, then OrderChangeEnded; a lost file ends what waits, as for any pass, and a pass that
+    //! @brief The pass of the order ended (PassKind.sort): it ran no operation. Tells OrderReplaced if the rows of
+    //! the views moved (not of records in order already), then OrderChangeEnded; a lost file ends what waits, as for any pass, and a pass that
     //! failed so drops the change (endRunning). Then what was asked meanwhile goes on
     private void orderPassFinished(const PassFinished e)
     {
         const failed = e.result == OperationFinished.Result.Failed;
         const lost = failed || sourceLost;
         const end = lost ? OrderChangeEnd.cancelled : _index.orderEnd;
-        _order.passEnded(true, end);
+        _order.passEnded(true, end, messageCount);
         if (lost)
             endRunning(failed ? e.error : LogIndex.sourceLostText(_index.isStream));
-        else if (end == OrderChangeEnd.shown)
-            _events.publish(OrderReplaced());
+        else if (end == OrderChangeEnd.shown && _index.orderMovedRows)
+            _events.publish(OrderReplaced()); // not of records in order already: their rows stay
         _events.publish(OrderChangeEnded(end));
         applyPending();
         tellOrderPending();
@@ -6703,7 +6698,7 @@ version (unittest)
         import log_core.log_message : TimeKind;
 
         private CandumpFormat _candump;
-        private shared bool _armed, _reached, _open;
+        private shared bool _armed, _scanArmed, _reached, _open;
 
         this()
         {
@@ -6715,6 +6710,14 @@ version (unittest)
             import core.atomic : atomicStore;
 
             atomicStore(_armed, true);
+        }
+
+        //! The records read from the file hold the thread too (a pass of the views over what the file got)
+        void armScan()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_scanArmed, true);
         }
 
         void open()
@@ -6734,7 +6737,13 @@ version (unittest)
         override FormatInfo info() const pure nothrow @nogc => _candump.info;
         override const(ColumnInfo)[] columns() const pure nothrow @nogc => _candump.columns;
         override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
-            => _candump.scanRecords(data, from, offsets, final_);
+        {
+            import core.atomic : atomicLoad;
+
+            if (atomicLoad(_scanArmed))
+                hold();
+            return _candump.scanRecords(data, from, offsets, final_);
+        }
         override const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc
             => _candump.recordAt(data, offset);
         override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
@@ -6747,12 +6756,20 @@ version (unittest)
             import core.time : msecs;
 
             if (atomicLoad(_armed))
-            {
-                atomicStore(cast(shared) _reached, true);
-                while (!atomicLoad(_open))
-                    Thread.sleep(1.msecs);
-            }
+                hold();
             return _candump.timeOf(data, offset, ns, kind);
+        }
+
+        // The thread here waits till the gate is opened
+        private void hold() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad, atomicStore;
+            import core.thread : Thread;
+            import core.time : msecs;
+
+            atomicStore(cast(shared) _reached, true);
+            while (!atomicLoad(_open))
+                Thread.sleep(1.msecs);
         }
     }
 
@@ -6852,13 +6869,34 @@ unittest
     doc.startTimeSort();
     auto state = doc.timeSortState;
     assert(state.asked == ViewOrder.byTime && state.phase == OrderChangePhase.waitsForViews);
-    assert(state.shown == ViewOrder.file);
+    assert(state.shown == ViewOrder.file && state.waitsFor == OrderWait.filter);
 
     gate.open();
     waitIdle(doc);
     state = doc.timeSortState;
     assert(state.shown == ViewOrder.byTime && state.phase == OrderChangePhase.none);
     assert(doc.mainView.itemsCount == 2000, "in order already: the same rows");
+}
+
+@("LogDocument.timeSortState: a sort asked while the search runs waits for the search; then for nothing")
+unittest
+{
+    import std.file : remove;
+
+    string path;
+    auto doc = openLoaded("dlt_document_sort_waits_search.dlt", 2000, path);
+    scope (exit)
+        remove(path);
+    auto gate = new GateFilter(1000);
+    scope (exit)
+        gate.open();
+    doc.applySearchFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+    doc.startTimeSort();
+    assert(doc.timeSortState.waitsFor == OrderWait.search);
+    gate.open();
+    waitIdle(doc);
+    assert(doc.timeSortState.waitsFor == OrderWait.none && doc.timeSortState.phase == OrderChangePhase.none);
 }
 
 @("LogDocument.cancelTimeSort: a sort that waits for the filter is dropped, the order stays")
@@ -6881,6 +6919,25 @@ unittest
     gate.open();
     waitIdle(doc);
     assert(doc.timeSortState.shown == ViewOrder.file);
+}
+
+@("LogDocument.timeSortState: a sort asked while another pass reads the file waits for it: waitsFor otherPass")
+unittest
+{
+    auto format = new GatedTimes();
+    MemorySource source;
+    auto doc = canDocument([3, 1, 2], format, &source);
+    scope (exit)
+        format.open();
+    format.armScan();
+    source.write(canAtSeconds([5, 4]));
+    dispatchUntil(doc, () => format.reached); // the pass of what the file got holds on its records
+    doc.startTimeSort();
+    const state = doc.timeSortState;
+    assert(state.phase == OrderChangePhase.waitsForViews && state.waitsFor == OrderWait.otherPass, "no filter, no search");
+    format.open();
+    waitIdle(doc);
+    assert(doc.timeSortState.shown == ViewOrder.byTime);
 }
 
 @("LogDocument.cancelTimeSort: the sort running is cancelled, the order stays, told cancelled and not replaced")
@@ -6962,7 +7019,7 @@ unittest
     text.write("b\na\n");
     auto plain = new LogDocument(text, new PlainTextFormat());
     waitIdle(plain);
-    assert(plain.timeSortState.unavailable == TimeSortUnavailable.noTime);
+    assert(plain.timeSortState.unavailable == TimeSortUnavailable.noTimeColumn);
     plain.startTimeSort();
     assert(plain.timeSortState.phase == OrderChangePhase.none);
 
@@ -6974,6 +7031,68 @@ unittest
     assert(stream.timeSortState.unavailable == TimeSortUnavailable.stream);
     stream.startTimeSort();
     assert(stream.timeSortState.phase == OrderChangePhase.none);
+}
+
+@("LogDocument.startTimeSort: a log in order already, its rows stay: shown by time, OrderReplaced not told")
+unittest
+{
+    auto doc = canDocument([1, 2, 3]);
+    string[] told;
+    doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
+    doc.events.subscribe((const OrderChangeEnded e) { told ~= e.end == OrderChangeEnd.shown ? "shown" : "other"; });
+    doc.startTimeSort();
+    waitIdle(doc);
+    assert(told == ["shown"] && doc.timeSortState.shown == ViewOrder.byTime);
+    doc.showFileOrder();
+    waitIdle(doc);
+    assert(told == ["shown", "shown"] && doc.timeSortState.shown == ViewOrder.file);
+}
+
+@("LogDocument.startTimeSort: a log with a Time column but no time at all ends noTimes, then can't be sorted")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 16);
+    source.stream = false;
+    source.write("no time\nnone here\n"); // candump of lines it can't read: no time
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    string[] told;
+    doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
+    doc.events.subscribe((const OrderChangeEnded e) { told ~= e.end == OrderChangeEnd.noTimes ? "noTimes" : "other"; });
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.none, "not known before a sort");
+    doc.startTimeSort();
+    waitIdle(doc);
+    assert(told == ["noTimes"]);
+    const state = doc.timeSortState;
+    assert(state.shown == ViewOrder.file && state.phase == OrderChangePhase.none);
+    assert(state.unavailable == TimeSortUnavailable.noTimeRead && state.lastEnd == OrderChangeEnd.noTimes);
+    doc.startTimeSort();
+    assert(doc.timeSortState.phase == OrderChangePhase.none, "asking does nothing");
+}
+
+@("LogDocument.timeSortState: a log of no time that grows records with times can be sorted again")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 16);
+    source.stream = false;
+    source.write("no time\n");
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc);
+    doc.startTimeSort();
+    waitIdle(doc);
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.noTimeRead);
+
+    source.write(canAtSeconds([2, 1]));
+    dispatchUntil(doc, () => doc.messageCount == 3 && !doc.passRunning);
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.none, "more records: they may have times");
 }
 
 @("LogDocument.timeSortState: while the file loads the records can't be sorted, asking does nothing")

@@ -65,6 +65,7 @@ private JSONValue listSchema()
         "tabs": {"type": "array", "items": {}}}, "required": ["shared"]}`);
     auto tab = logSchema;
     tab["properties"]["active"] = JSONValue(["type": "boolean"]);
+    tab["properties"]["sortedByTime"] = JSONValue(["type": "boolean"]);
     tab["properties"]["filter"] = JSONValue(["type": "string"]);
     tab["properties"]["markers"] = JSONValue(["type": "array"]);
     tab["properties"]["search"] = JSONValue(["type": "string"]);
@@ -86,6 +87,8 @@ private string tabText(const ref TabInfo tab)
     import utils.interval_set : intervalsText;
 
     auto text = "Tab: " ~ summaryText(tab.info) ~ (tab.tab.active ? "\nShown: the tab the user looks at" : "");
+    if (tab.sortedByTime)
+        text ~= "\nOrder: by time (the user sorted the tab); the record numbers are those of the file";
     const filter = rulesText(tab.info.columns, tab.tab.filters);
     text ~= filter is null ? "\nFilter: none, every record shown"
         : "\nFilter (the records the tab shows; tab(id).filter() is its condition): " ~ filter;
@@ -132,6 +135,8 @@ private JSONValue tabData(const ref TabInfo tab)
 
     auto data = logData(tab.info);
     data["active"] = tab.tab.active;
+    if (tab.sortedByTime)
+        data["sortedByTime"] = true;
     const filter = rulesText(tab.info.columns, tab.tab.filters);
     if (filter !is null)
         data["filter"] = filter;
@@ -276,6 +281,13 @@ unittest
         && data["selectedCount"].integer == 2);
     assert(data["anchors"].array.length == 2 && data["anchors"][1].integer == 2 && data["anchorCount"].integer == 2);
     assert(f.logs.list.length == 0, "listing takes no tab");
+    assert("sortedByTime" !in data.object && !listed.text.canFind("Order:"), "in the order of the file: nothing said");
+
+    TabInfo[] all;
+    assert(f.logs.userTabs.list(all, UserTabs.intervalsLimit) && all.length == 1);
+    all[0].sortedByTime = true;
+    assert(tabText(all[0]).canFind("\nOrder: by time (the user sorted the tab); the record numbers are those of the file"));
+    assert(tabData(all[0])["sortedByTime"].boolean);
 }
 
 @("list_tabs: a long selection names its first intervals, how many records, and how to read the rest")

@@ -8,7 +8,7 @@
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
 // onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText, onArchiveListed,
-// onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, getAppState),
+// onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, onOrderChangeEnded, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
 
@@ -221,6 +221,21 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
+// The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
+// end "shown" | "cancelled" | "tooBig" | "noMemory" | "noTimes" (source/ui/order_json.d). Nothing comes if the log
+// can't be sorted (timeSortState.unavailable: nothing is done) or the change is dropped while it waits (cancelTimeSort)
+export const startTimeSort = docId => xcall("startTimeSort", docId);
+// The views of the document show its records in the order of the file again, as startTimeSort
+export const showFileOrder = docId => xcall("showFileOrder", docId);
+// The change of the order under way is given up: a sort, and the way back to the order of the file too. One that
+// waits is dropped and nothing is told; one that runs ends as onOrderChangeEnded(docId, "cancelled"), or "shown"
+// if it was about to be shown (its views built already)
+export const cancelTimeSort = docId => xcall("cancelTimeSort", docId);
+// The order of the document's views and the change of it under way: { shown, asked ("file" | "byTime"), phase
+// ("none" | "waitsForViews" | "runs"), waitsFor ("filter" | "search" | "otherPass", while it waits), done (0..1, while
+// a sort runs), unavailable ("none" | "loading" | "stream" | "noTimeColumn" | "noTimeRead" | "lost") }; null if
+// it isn't open (source/ui/order_json.d)
+export const timeSortState = docId => parsed(xcall("getTimeSortState", docId), null);
 // The time range of the log of the document for its File Info page: {from, to, ms, inOrder?}, from and to the
 // earliest and the latest time to the second as its tables write them, ms the milliseconds between
 // them, and `inOrder` while the time summary tells whether the times of the log never go back (absent while it

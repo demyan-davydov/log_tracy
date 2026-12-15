@@ -276,6 +276,13 @@ struct LogIndex
         return _orderRun.end;
     }
 
+    //! @returns true if the last change of the order shown moved the rows of the views (OrderRun.rowsMoved): read
+    //!   once the pass ended
+    bool orderMovedRows() const pure nothrow @nogc
+    {
+        return _orderRun.rowsMoved;
+    }
+
     //! @returns how far the sort of the pass running has got, 0 to 1 (OrderRun.done): read on the UI thread
     //!   while it runs
     double orderDone() nothrow @nogc

@@ -91,7 +91,7 @@ speed while the app is in the background.
 | `describe_script_api` | The functions and objects a program calls, by name, as TypeScript declarations. |
 | `list_investigations`, `close_investigation` | The investigations of the server, and letting one go. |
 | `close_log` | Lets one log of an investigation go. |
-| `list_tabs` | The user's tabs: logs, filters, search, selected and anchored records. |
+| `list_tabs` | The user's tabs: logs, filters, search, selected and anchored records, whether a tab is sorted by time. |
 | `add_finding`, `list_findings`, `remove_finding` | Findings the user sees in the window. |
 | `set_investigation_result` | What an investigation came to: the answer, the conclusions with how sure each is, what was checked. |
 

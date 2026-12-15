@@ -19,7 +19,8 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
-import utils.tr_text : plainText, say, TextForUser, TrText;
+import ui.view_state_json : ForTablesOnly, viewStateJson;
+import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -52,6 +53,9 @@ struct ReadyView
     /// its rows, scroll and selection and only counts the new ones. A view of
     /// a source that never ends stays ready and grows.
     uint dataVersion;
+    /// The content is that of the version before, its records in another order (a sort by time, OrderReplaced): a
+    /// table keeps its place and its current record by them. Not for the script
+    @ForTablesOnly bool reordered;
 }
 
 /// A filter is being applied
@@ -130,21 +134,7 @@ interface MainViewCommands
 /// english if none is given.
 JSONValue toJson(in MainViewModel vm, scope TextForUser text = null)
 {
-    import std.traits : FieldNameTuple, Unqual;
-
-    return vm.match!((v) {
-        alias T = Unqual!(typeof(v));
-        auto json = JSONValue(["status": JSONValue(T.status)]);
-        json["canCancel"] = __traits(hasMember, T, "canCancel");
-        static foreach (name; FieldNameTuple!T)
-        {
-            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
-                json[name] = say(text, __traits(getMember, v, name));
-            else
-                json[name] = JSONValue(__traits(getMember, v, name));
-        }
-        return json;
-    });
+    return vm.match!((v) => viewStateJson(v, text));
 }
 
 // ─── Machine ───────────────────────────────────────────────────────────────
@@ -166,12 +156,21 @@ struct MainViewContext
     MainViewSink view;
     MainViewCommands commands;
     uint dataVersion; // see ReadyView.dataVersion
+    // The version whose content is that of the version before, reordered (OrderReplaced), 0 if none: every view of it says so, the tables hear the
+    // last one shown of a round (ReadyView.reordered)
+    uint reorderedVersion;
     float loadProgress = 0; // of the file being loaded, 0..1
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
     TrText error; // of the failed operation, set before the transition to the failed state
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
     bool byPort; // the stream is had from a port: only carried to its views, which word it so
+}
+
+// The content complete, as the context has it now
+private ReadyView readyView(in MainViewContext c)
+{
+    return ReadyView(c.dataVersion, c.dataVersion == c.reorderedVersion);
 }
 
 alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, Filtering, FilterCancelled, FilterFailed,
@@ -309,13 +308,13 @@ struct Ready
 {
     void onEnter(ref MainViewContext c)
     {
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
     }
 
     void on(in StreamWaitChanged e, ref MainViewContext c)
     {
         c.wait = e.wait;
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
     }
 
     Transition on(in OperationStarted e, ref MainViewContext c)
@@ -326,14 +325,14 @@ struct Ready
     /// The source of the document got more: the view shows more rows
     void on(in ContentGrown e, ref MainViewContext c)
     {
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
     }
 
     /// The same records in another order (a sort by time, done only while the view is complete): new content
     void on(in OrderReplaced e, ref MainViewContext c)
     {
-        ++c.dataVersion;
-        showContent(c, ReadyView(c.dataVersion));
+        c.reorderedVersion = ++c.dataVersion;
+        showContent(c, readyView(c));
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -824,7 +823,12 @@ unittest
     auto f = Fixture.ready();
     const before = f.sink.last.match!((ReadyView v) => v.dataVersion, _ => uint.max);
     f.process(OrderReplaced());
-    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1, _ => false), "the table reloads");
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordered, _ => false),
+        "a new version, of the same records reordered");
+    assert("reordered" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+    f.process(ContentGrown());
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordered, _ => false),
+        "shown again in the same round, the same version: still reordered (the tables hear the last one shown)");
 }
 
 @("MainViewFsm: a stream had from a port says so in both of its waits, others don't")

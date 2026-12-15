@@ -1,13 +1,15 @@
 //! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s, and where its rows begin
 //! among the positions of the view. Free of Sciter. The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version
-//! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it.
+//! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it; the version
+//! right after, of its records reordered (ViewVersion.reordered), is the same rows in another order (`reordered`).
 module ui.log_table.view_events;
 
 import ptable.model : ModelChange;
 import ui.view_listeners : ViewVersion;
 
 /// Turns the views shown into the changes of one model: rows appended under the same version, rows gone from the top when the
-/// ring of a stream let them go, everything else when the view was replaced or has no content. The rows of the model are the
+/// ring of a stream let them go, the same rows reordered when the next version is of them in another order
+/// (ViewVersion.reordered), everything else when the view was replaced or has no content. The rows of the model are the
 /// positions of the view from its first one (the first it was told: `begin`, a view replaced, a trim): a row `i` is the position
 /// `first + i`
 struct ViewChangeTracker
@@ -50,6 +52,7 @@ struct ViewChangeTracker
         // The first position of a view never goes back under one version: an earlier one is of a view
         // built anew whose version happens to be the same (a document opened anew in the tab)
         const replaced = !shown.has || !_known || shown.value != _version || first < _first || rows(end) < _count;
+        const firstBefore = _first;
         if (replaced)
             _first = first; // a view built anew begins at its own first, lower too
         const count = rows(end);
@@ -61,7 +64,9 @@ struct ViewChangeTracker
         }
         if (replaced)
         {
-            change = ModelChange(ModelChange.Kind.everything);
+            // Only the version after the one heard, of as many rows from the same first: else something more changed
+            const reordered = shown.reordered && _known && shown.value == _version + 1 && first == firstBefore && count == _count;
+            change = ModelChange(reordered ? ModelChange.Kind.reordered : ModelChange.Kind.everything);
             return true;
         }
         if (count == _count)
@@ -144,4 +149,21 @@ unittest
     assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything && t.positionOf(0) == 0, "a filter: from 0");
     assert(!t.headTrimmed(0, c), "the trim was of the view replaced: this one begins at 0");
     assert(t.next(ViewVersion(true, 3), 30, 8, c) && t.positionOf(0) == 8, "no filter: from the first record left");
+}
+
+@("ViewChangeTracker: the same rows of the version before reordered are told as such; anything more is a new list")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    assert(t.next(ViewVersion(true, 2, true), 10, 0, c) && c.kind == ModelChange.Kind.reordered, "the same rows reordered");
+    assert(!t.next(ViewVersion(true, 2, true), 10, 0, c), "shown again, marked as each view of its version: nothing new");
+    assert(t.next(ViewVersion(true, 3, true), 12, 2, c) && c.kind == ModelChange.Kind.everything,
+        "as many rows from another first: other rows");
+    assert(t.next(ViewVersion(true, 5, true), 12, 2, c) && c.kind == ModelChange.Kind.everything,
+        "a version between was not heard (a filter, a second change of the order): a new list");
+    assert(t.next(ViewVersion(true, 6, true), 14, 2, c) && c.kind == ModelChange.Kind.everything, "other rows: more of them");
+    assert(t.next(ViewVersion(false, 0), 0, 0, c) && c.kind == ModelChange.Kind.everything);
+    assert(t.next(ViewVersion(true, 1, true), 0, 0, c) && c.kind == ModelChange.Kind.everything, "no content before");
 }

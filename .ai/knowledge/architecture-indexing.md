@@ -475,14 +475,18 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     sample and decoding).
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
-    asked (`LogDocument.startTimeSort` / `showFileOrder` → `LogIndex.wantOrder` between passes), in a pass of its
+    asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` → `LogIndex.wantOrder`
+    between passes), in a pass of its
     own like the time summary (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
     (`viewsBehind`) and before the summary. It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
     `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
     are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
-    `OrderReplaced` (a new `dataVersion` of both views) and `OrderChangeEnded`, the state is `timeSortState`. Not for a
-    stream (its ring trims) nor a format without a Time column; growth while sorted is a later stage. The order
+    `OrderReplaced` (a new `dataVersion` of both views, marked `reordered`: the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
+    from them) and `OrderChangeEnded`, the state is `timeSortState` (JSON `ui/order_json`; the script hears the end
+    as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
+    nor a log a sort found no time in (`OrderChangeEnd.noTimes`: `noTimeRead` until it has more records); growth
+    while sorted is a later stage. The order
     and the buffers of the sort are of `utils/big_memory` (`bigAlloc`: pages of their own from 1 MB, a trial
     value), which go back to the system once freed: malloc keeps what it freed (macOS keeps even a block of
     128 MB), which the process would count as its own.

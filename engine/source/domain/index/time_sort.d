@@ -25,12 +25,13 @@ enum TimeSortEnd
     cancelled, //!< cancelled() came true
     tooBig, //!< the order would take more than its limit
     noMemory, //!< memory could not be taken
+    noTimes, //!< no record has a time (or there are none): nothing to sort by
 }
 
 //! @brief Builds into `order` the order of the records of `times` by their time, the number of a record
 //! deciding between equal times. A record without a time takes the time of the record before it and comes
 //! right after it; those before the first record with one come first. Records already in order: `sorted`,
-//! the order of the file (no memory). `order` is left as it was unless the end is `sorted`. Its buffers are
+//! the order of the file (no memory); no record with a time: `noTimes`. `order` is left as it was unless the end is `sorted`. Its buffers are
 //! not of the GC and are let go however it ends. Records lost on the way read as no time: the order is of
 //! no use then, and the caller, who knows the records were lost, drops it.
 //! @param maxBytes - the most the order may take (RecordOrder.reservedBytes): past it, `tooBig`. The sort
@@ -48,8 +49,11 @@ TimeSortEnd sortByTime(TimesOfRecords times, size_t maxBytes, scope bool delegat
     auto spans = Buffer!RecordSpan.init;
     {
         Buffer!uint runStarts; // let go before the order is built
-        if (!findRuns(times, work, runStarts))
+        bool timed;
+        if (!findRuns(times, work, runStarts, timed))
             return work.end(TimeSortEnd.noMemory);
+        if (!timed)
+            return work.end(TimeSortEnd.noTimes);
         if (runStarts.length <= 1)
         {
             order = RecordOrder(times.length); // in order
@@ -143,8 +147,8 @@ private struct SummaryBlocks
 // Appends to `runStarts` the first record of each run: the records in a row whose effective times never
 // go back (a record without one takes the time of the one before it), the first run from record 0. The
 // blocks of the summary in order and at their seams are passed whole, the others read record by record.
-// False if memory can't be taken, or the sort is cancelled (work)
-private bool findRuns(TimesOfRecords times, ref Work work, ref Buffer!uint runStarts)
+// `timed`: some record has a time. False if memory can't be taken, or the sort is cancelled (work)
+private bool findRuns(TimesOfRecords times, ref Work work, ref Buffer!uint runStarts, out bool timed)
 {
     if (times.length == 0)
         return true;
@@ -180,6 +184,7 @@ private bool findRuns(TimesOfRecords times, ref Work work, ref Buffer!uint runSt
         if (!work.add(1))
             return false;
     }
+    timed = effective != long.min;
     return true;
 }
 
@@ -462,10 +467,8 @@ version (unittest)
 @("sortByTime: the order of logs in order, jittered, with jumps of the clock and shuffled, stable")
 unittest
 {
-    check([], "empty");
     check([5], "one record");
     check([1, 2, 2, 3, 5, 8, 13, 21], "in order");
-    check([none, none, none], "no time at all");
     check([none, none, 4, 2, none, 3], "no time before the first one: first");
     check([3, none, 1, none, none, 2, none], "a record without a time comes right after the one before it");
     check([1, 3, 2, 4, 6, 5, 7, 9, 8, 10], "jittered");
@@ -482,6 +485,20 @@ unittest
             t = uniform(0, 4, random) == 0 ? none : uniform(1, 30, random);
         check(times, "shuffled");
     }
+}
+
+@("sortByTime: a log of no time at all, or empty, has nothing to sort by: noTimes, the order left")
+unittest
+{
+    foreach (blockLength; [0, 2])
+        foreach (const long[] times; [[], [none, none, none], [none, none, none, none, none]])
+        {
+            RecordOrder order;
+            size_t reads;
+            assert(sorted(times, blockLength ? blockLength : 1, blockLength ? times.length : 0, order, reads)
+                == TimeSortEnd.noTimes);
+            assert(order.isIdentity && order.length == 0, "unchanged");
+        }
 }
 
 @("sortByTime: a log in order is the order of the file, read by its blocks without a time read")

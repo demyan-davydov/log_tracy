@@ -62,6 +62,22 @@ struct ScrollAnchor
 /// row, the middle of the window). Called when the heights are about to change.
 alias AnchorPolicy = ScrollAnchor delegate(const(RowSlot)[] slots);
 
+/// The row the user sees first, to be put back where it stands when the rows change their order (`Table`, a reorder): the
+/// first one seen whole if one fits in the window of `height`, else the first whose top is in the window, else the first on
+/// the screen (one taller than the window); invalid if there are none
+ScrollAnchor firstSeenAnchor(const(RowSlot)[] slots, double height)
+{
+    if (slots.length == 0)
+        return ScrollAnchor.init;
+    foreach (ref slot; slots)
+        if (slot.top >= 0 && slot.top + slot.height <= height)
+            return ScrollAnchor(true, slot.index, 0, slot.top);
+    foreach (ref slot; slots)
+        if (slot.top >= 0 && slot.top < height)
+            return ScrollAnchor(true, slot.index, 0, slot.top);
+    return ScrollAnchor(true, slots[0].index, 0, slots[0].top);
+}
+
 /// The default policy: the top edge of the first row on the screen, where it is now
 ScrollAnchor topAnchor(const(RowSlot)[] slots)
 {
@@ -1269,4 +1285,16 @@ unittest
     view.scrollToEnd();
     view.layout();
     assert(view.marginsInView.bottom == Span(76, 100) && view.marginsInView.top.length == 0);
+}
+
+@("firstSeenAnchor: the first row seen whole; else the first whose top is in the window; else the first on the screen")
+unittest
+{
+    assert(firstSeenAnchor([RowSlot(4, -6, 16), RowSlot(5, 10, 16), RowSlot(6, 26, 16)], 100) == ScrollAnchor(true, 5, 0, 10),
+        "the first is cut: the next");
+    assert(firstSeenAnchor([RowSlot(4, 0, 16), RowSlot(5, 16, 16)], 100) == ScrollAnchor(true, 4, 0, 0));
+    assert(firstSeenAnchor([RowSlot(4, -6, 16), RowSlot(5, 10, 200)], 100) == ScrollAnchor(true, 5, 0, 10),
+        "none fits whole: the first whose top is seen");
+    assert(firstSeenAnchor([RowSlot(4, -30, 200)], 100) == ScrollAnchor(true, 4, 0, -30), "one taller than the window");
+    assert(!firstSeenAnchor([], 100).valid);
 }

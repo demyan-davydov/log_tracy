@@ -241,6 +241,15 @@ of the past), else who called last or why it was closed. The page hears the pres
     copied never. A part of the label copies as the label; the cell selected whole on Cmd+C, its row, the cell from the menu copy the
     record's text, as a time cell gives its date. No search highlight inside it (no fragments asked). Glyphs: U+1F5CE for a file,
     U+1F5CB for a packet (a trial).
+- The records shown in another order (a sort by time, `OrderReplaced`): the machine of each view shows a new version marked
+  `reordered` (`ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
+  `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
+  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows from the same
+  first, else `everything` (a filter that waited for the sort, in the same round). The table (`Table.reorder`) keeps the current row
+  by its id (`RowData.id`, read by `PickPorts.moved` whenever it moves), alone, not shown and not told the host (it would take it
+  for a pick of the user's: the other table would follow), and puts the row the user saw first
+  (`firstSeenAnchor`: seen whole, else its top seen, else the first) where it stood; following the end goes on. The rest of the
+  selection is let go (docs/backlog.md).
 - Text is selected across cells and rows by the table (`ptable`), not by Sciter: a plain drag selects text, a plain click selects the row,
   Shift/Cmd work on rows (rule 29). Positions are (row, cell, caret).
 - Drawing a row is hot: see `.ai/rules/ui.md`; the table keeps no content of a row from one frame to the next.
@@ -321,6 +330,14 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`document-pane.js`), the menu of a tab and the menu of a recent file (`script.js`,
   `recent-file-menu.js`: when the item is on)
 - Tabs: `tabs.js`, `drag-strip.js`, `drag-order.js`
+- Sorting a log by time (the backend: `startTimeSort`, `showFileOrder`, `cancelTimeSort`, `timeSortState`, the event
+  `onOrderChangeEnded`): the two items of the menu of a tab (`script.js` `orderMenuElements`; the order shown bold;
+  hidden for a log that never can be sorted (a stream, no Time column) or is lost, off with their reason in a tooltip while it
+  can't yet), the decisions in `time-sort.js` (Sciter-free: the items, whether a change is under way, the title, text
+  and share of its wait, the notice of its end). A change still under way after `orderDialogDelay` shows its wait in
+  the modal `time-sort-progress.htm` (one at once for a tab; polls `timeSortState`, null once the tab or the window
+  closes; Cancel cancels it; no share known: the bar runs with no end); one that could not be done is told by a
+  notice under its tab (`showNotice` at "under", the tab by `TabStrip.tabOf`). How the tables keep their place: the log table, below.
 - Opening an archive (`script.js` `opened`, `onArchiveListed`, the decisions in `archive-open.js`:
   one window of progress per archive, its files opened as it was, one at once, of more a choice):
   the window of progress of a long listing `archive-progress.htm` (shown after

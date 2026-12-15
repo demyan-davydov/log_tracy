@@ -134,6 +134,8 @@ private enum string[] builtIn = [
     "theme-choice.js",
     "theme.js",
     "throttle.js",
+    "time-sort-progress.htm",
+    "time-sort.js",
     "update-check.js",
     "view-table.js",
     "win-frame.css",

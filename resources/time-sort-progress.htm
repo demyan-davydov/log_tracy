@@ -1,0 +1,85 @@
+<html theme="light" window-width="380" window-height="150">
+
+<!-- The wait of a change of the order of a log's views that takes long (Sort by Time, Show in File Order), opened
+     modal by script.js some time after it was asked (time-sort.js orderDialogDelay). Parameters: { theme, catalog,
+     path (of the log), poll (its state: backend.timeSortState, null once its tab is closed) }. A modal dialog holds
+     the loop of the window: the news of the change wait, so it asks for its state itself, by a timer. Closes with
+     true once the change is no more under way (its end is told after it, onOrderChangeEnded), null on Cancel (the
+     caller cancels the change). -->
+
+<head>
+    <title>Sort by Time</title>
+    <style src="theme-light.css" />
+    <style src="theme-dark.css" />
+    <style src="style.css" />
+    <style>
+        html, body { background: var(--bg-main); color: var(--text-main); overflow: hidden; }
+        body { flow: vertical; }
+        main { size: *; padding: 12pt 15pt; flow: vertical; border-spacing: 7.5pt; }
+        /* A long path cut in the middle (path-ellipsis cuts only text with "/"): its end, the name, stays */
+        #name { white-space: nowrap; overflow-x: hidden; text-overflow: path-ellipsis; }
+        progress { width: *; height: 6dip; }
+        footer > button#btn-cancel { margin-left: *; }
+    </style>
+    <script type="module">
+        import { $ } from "@sciter";
+        import * as platform from "platform.js";
+        import { applyTheme } from "theme.js";
+        import { setCatalog } from "i18n/i18n.js";
+        import { translateTree } from "i18n/dom.js";
+        import { orderChanging, orderWaitShare, orderWaitText, orderWaitTitle } from "time-sort.js";
+
+        const params = platform.dialogParameters() || {};
+        setCatalog(params.catalog || null);
+        // Opened on its own to look at it: a sort half done
+        const poll = typeof params.poll === "function" ? params.poll
+            : () => ({ shown: "file", asked: "byTime", phase: "runs", done: 0.5, unavailable: "none" });
+
+        // What it waits for, or how far the sort got; a bar with no value runs with no end (no share known)
+        function show(state) {
+            $("#what").innerText = orderWaitText(state);
+            const share = orderWaitShare(state);
+            if (share === null) $("progress").removeAttribute("value");
+            else $("progress").value = Math.round(share * 100);
+        }
+
+        // Its state now: closed once the change is no more under way
+        function update() {
+            const state = poll();
+            if (!orderChanging(state)) {
+                platform.closeDialog(true);
+                return;
+            }
+            show(state);
+        }
+
+        // At once, not on "ready": Sciter paints a dialog before "ready" (.ai/knowledge/sciter.md)
+        {
+            if (params.theme === "dark") applyTheme("dark");
+            translateTree(document);
+            platform.setDialogTitle(orderWaitTitle(poll()));
+            $("#name").innerText = params.path || "";
+            show(poll()); // in the first frame
+        }
+
+        // Polled once the dialog is shown: a change already over closes it
+        document.on("ready", () => {
+            update();
+            setInterval(update, 100);
+        });
+        $("#btn-cancel").on("click", () => platform.closeDialog(null));
+    </script>
+</head>
+
+<body>
+    <main>
+        <span id="name"></span>
+        <span id="what"></span>
+        <progress max="100"></progress>
+    </main>
+    <footer>
+        <button id="btn-cancel" role="cancel-button" data-tr="Cancel"></button>
+    </footer>
+</body>
+
+</html>

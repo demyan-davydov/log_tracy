@@ -1383,6 +1383,46 @@ final class AppSession
         ]).toString();
     }
 
+    /// The views of the document are to show its records by time (Document.startTimeSort); nothing if it isn't open
+    /// or the session is closing
+    void startTimeSort(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+            document.startTimeSort();
+    }
+
+    /// The views of the document are to show its records in the order of the file (Document.showFileOrder)
+    void showFileOrder(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+            document.showFileOrder();
+    }
+
+    /// The change of the order of the document's views asked for is given up (Document.cancelTimeSort): also the
+    /// one back to the order of the file
+    void cancelTimeSort(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+            document.cancelTimeSort();
+    }
+
+    /// The order of the document's views and the change of it under way (ui.order_json.stateJson), null if
+    /// it isn't open or the window closes. Its end comes as onOrderChangeEnded
+    string timeSortStateJson(DocumentId docId)
+    {
+        import ui.order_json : stateJson;
+
+        auto doc = orderedDocument(docId);
+        return doc is null ? "null" : stateJson(doc.timeSortState); // closing too: a wait shown closes
+    }
+
+    // The document `docId` whose order is asked: null if it isn't open, or the session closes (a call from under a
+    // modal dialog, as processDocuments)
+    private Document orderedDocument(DocumentId docId)
+    {
+        return _closing || !sourcePathOf(docId).length ? null : _documents.doc(docId);
+    }
+
     /// The time range of the log of the document as File Info shows it: {from, to, ms} of
     /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeFactsOf),
     /// and `inOrder` after them while the summary tells it: whether the times of the log never go back
@@ -2091,6 +2131,12 @@ final class AppSession
         events.subscribe((const DocumentEvent!BetterFormatFound e) {
             _better ~= BetterFormat(e.docId, e.event.choice);
         });
+        // A change of the order ended: the script is told, onOrderChangeEnded(docId, end) (ui.order_json.orderChangeEndJson)
+        events.subscribe((const DocumentEvent!OrderChangeEnded e) {
+            import ui.order_json : orderChangeEndJson;
+
+            _scriptCalls ~= ScriptCall("onOrderChangeEnded", idOf(e.docId), orderChangeEndJson(e.event.end));
+        });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
             _scriptCalls ~= ScriptCall("onAnchorApplied", idOf(e.docId), anchorRowsJson(e.event.rows).toString);
@@ -2565,6 +2611,12 @@ version (unittest)
         RecordsLease leaseRecords() { return RecordsLease.init; }
         size_t timesWanted; // wantTimeSummary was called
         void wantTimeSummary() { ++timesWanted; }
+        string[] orderCalls; // the calls of the order, by name
+        TimeSortState sortState; // what timeSortState tells
+        void startTimeSort() { orderCalls ~= "startTimeSort"; }
+        void showFileOrder() { orderCalls ~= "showFileOrder"; }
+        void cancelTimeSort() { orderCalls ~= "cancelTimeSort"; }
+        TimeSortState timeSortState() { return sortState; }
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
         {
@@ -4563,6 +4615,52 @@ unittest
     const calls = f.session.takeScriptCalls();
     assert(calls.count(ScriptCall("onAttachmentsChanged", cast(int) id.toInt())) == 1, "told once");
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "and not again");
+}
+
+@("AppSession: the order of a document is asked of it by its id; its state comes as JSON, null for none open")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.startTimeSort(id);
+    f.session.cancelTimeSort(id);
+    f.session.showFileOrder(id);
+    assert(doc.orderCalls == ["startTimeSort", "cancelTimeSort", "showFileOrder"]);
+    doc.sortState.phase = OrderChangePhase.runs;
+    assert(parseJSON(f.session.timeSortStateJson(id))["phase"].str == "runs");
+
+    const gone = DocumentId.init;
+    assert(f.session.timeSortStateJson(gone) == "null");
+    f.session.startTimeSort(gone); // none open: nothing
+    f.session.cancelTimeSort(gone);
+    f.session.showFileOrder(gone);
+}
+
+@("AppSession: once the window closes the order of a document is asked of it no more")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.saveOnClose(`{}`);
+    f.session.startTimeSort(id);
+    f.session.showFileOrder(id);
+    f.session.cancelTimeSort(id);
+    assert(doc.orderCalls.length == 0 && f.session.timeSortStateJson(id) == "null");
+}
+
+@("AppSession: the end of a change of the order is told to the script with the document")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.session.takeScriptCalls();
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.tooBig));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"tooBig"`)));
 }
 
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")

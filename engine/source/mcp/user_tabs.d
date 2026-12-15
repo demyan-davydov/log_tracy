@@ -6,7 +6,7 @@
 //! thread of the server (mcp/store_access), shared with InvestigationLogs; it knows nothing of InvestigationLogs.
 module mcp.user_tabs;
 
-import domain.document : Document;
+import domain.document : Document, ViewOrder;
 import domain.document_id : DocumentId;
 import domain.document_store : DocumentStore;
 import log_core.rule_filter : FilterSet;
@@ -22,6 +22,7 @@ struct TabInfo
     SharedTab tab;
     LogInfo info; // its log as the server would have it: `elapsed` is 0
     size_t[] anchors; // the records of its anchors (Document.exportAnchors), in no order
+    bool sortedByTime; // its views show the records by time (Document.timeSortState.shown); the record numbers are the same
 }
 
 //! @brief The tabs of the user for an MCP server. Thread-safe
@@ -78,7 +79,7 @@ final class UserTabs
                 auto info = LogInfo(id, tab.path, doc.formatInfo, doc.columns, doc.state);
                 info.generation = _store.generation(id);
                 info.choice = doc.formatChoice;
-                found ~= TabInfo(tab, info, doc.exportAnchors());
+                found ~= TabInfo(tab, info, doc.exportAnchors(), doc.timeSortState.shown == ViewOrder.byTime);
             }
         }, null);
         // After the read of the window: a release of one of them meanwhile is overwritten, it was a tab as read

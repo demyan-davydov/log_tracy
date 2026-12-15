@@ -10,6 +10,7 @@ import {
 import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
+import { orderChanging, orderDialogDelay, orderEndMessage, orderEndNoticeMs, orderMenuItems } from "time-sort.js";
 import { DocumentPane } from "document-pane.js";
 import { attachmentListWidth, attachmentSaveEnded, attachmentSaveProgress, setAttachmentListWidth } from "attachment-panel.js";
 import { McpPage } from "mcp-page.js";
@@ -315,6 +316,50 @@ function showListingLater(archive) {
     }, listingDialogDelay);
 }
 
+// The items of the order of the tab `docId` in its menu, after a line (time-sort.js orderMenuItems): the order shown
+// bold, as the format a log is open in; none for a log that never can be sorted; off, with the reason in their
+// tooltip (`title`), while it can't be yet
+function orderMenuElements(docId, state) {
+    const items = orderMenuItems(state);
+    if (!items.length) return [];
+    return [<hr />, ...items.map(item => {
+        const current = item.current ? "format-current" : "";
+        return item.enabled
+            ? <li command="change-order" order={item.order} docid={docId} class={current}>{item.label}</li>
+            : <li disabled class={current} title={item.why}>{item.label}</li>;
+    })];
+}
+
+const orderWaits = new Set(); // the documents whose wait is about to be shown or is: one at once for each
+
+// A change of the order of the document `docId` that takes long shows its wait in a modal window, with Cancel:
+// one done sooner shows none. Its end comes after the window (onOrderChangeEnded)
+function showOrderWaitLater(docId) {
+    if (orderWaits.has(docId)) return; // asked again meanwhile: the wait of the change asked first shows its state
+    orderWaits.add(docId);
+    setTimeout(() => {
+        if (!orderChanging(backend.timeSortState(docId))) {
+            orderWaits.delete(docId);
+            return;
+        }
+        const done = platform.showModal("time-sort-progress.htm", {
+            theme: currentTheme, catalog: currentCatalog(), path: backend.documentInfo(docId)?.path ?? "",
+            poll: () => backend.timeSortState(docId)
+        });
+        orderWaits.delete(docId);
+        if (done !== true) backend.cancelTimeSort(docId); // Cancel, or the window closed
+    }, orderDialogDelay);
+}
+
+// Native: a change of the order of the document `docId` ended. json: its end, "shown" | "cancelled" | "tooBig" |
+// "noMemory" | "noTimes" (source/ui/order_json.d): one that could not be done is told by a notice under its tab
+// (none if the tab is closed meanwhile)
+globalThis.onOrderChangeEnded = function (docId, json) {
+    const message = orderEndMessage(JSON.parse(json));
+    const tab = tabStrip.tabOf(docId);
+    if (message && tab) showNotice(tab, message, { at: "under", ms: orderEndNoticeMs });
+};
+
 // Native: an archive opened was listed. json: { archive, and files (the paths of its logs, as if it were
 // a folder), or cancelled, or failure (as of a file that can't be opened) }. One log is opened at once;
 // of more, those the user checks, in the order of the tree: the last one's tab is shown
@@ -561,6 +606,7 @@ function setupEvents() {
             <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
             {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, info.unfit, tab.id) : []}
+            {info?.format ? orderMenuElements(tab.id, backend.timeSortState(parseInt(tab.id))) : []}
         </menu>);
         return true;
     });
@@ -574,6 +620,17 @@ function setupEvents() {
         setTimeout(() => {
             switchTab(docId);
             panes.get(docId)?.reopenAs(format);
+        }, 0);
+    });
+    // Sort by Time, Show in File Order of a tab: asked on the next turn (not under the click handled inside the
+    // menu), the wait shown if the change takes long
+    document.on("click", "menu.context li[command=change-order]", (evt, li) => {
+        const docId = parseInt(li.getAttribute("docid"));
+        const byTime = li.getAttribute("order") === "byTime";
+        setTimeout(() => {
+            if (byTime) backend.startTimeSort(docId);
+            else backend.showFileOrder(docId);
+            showOrderWaitLater(docId);
         }, 0);
     });
     document.on("click", "menu.context > li.copy-tab-path, menu.context > li.copy-tab-name", (evt, item) => {

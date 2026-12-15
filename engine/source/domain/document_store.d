@@ -175,6 +175,23 @@ private class NullDocument : Document
     {
     }
 
+    override void startTimeSort()
+    {
+    }
+
+    override void showFileOrder()
+    {
+    }
+
+    override void cancelTimeSort()
+    {
+    }
+
+    override TimeSortState timeSortState()
+    {
+        return TimeSortState.init;
+    }
+
     override RecordsLease leaseRecords()
     {
         return RecordsLease.init;
