@@ -223,9 +223,13 @@ final class SpoolWriter
     }
 
     //! The thread: the bytes of the transport into the spool, until it is closed for good. A
-    //! spool that can't be written ends the stream too, told by failed()
+    //! spool that can't be written ends the stream too, told by failed(). Anything thrown ends it
+    //! as a closed transport would (not failed()), written to the program's log as it is done
     private void run()
     {
+        // What was thrown, if anything: logged last, a stop() that waits waits for no stack.
+        // Logged only, not fatal (dieOn): the thread holds no lock another thread waits on
+        Throwable thrown;
         // Whatever ends the thread, the stream is ended: nobody would tell it otherwise. A thread
         // that stop() left closes the file
         scope (exit)
@@ -235,6 +239,12 @@ final class SpoolWriter
             {
                 _file.close(); // left: its own to close, before it is done
                 atomicStore!(MemoryOrder.rel)(_life, cast(int) Life.leftEnded);
+            }
+            if (thrown !is null)
+            {
+                import utils.fatal : logError;
+
+                logError("an error ended", "the thread of a stream's spool", thrown);
             }
         }
         try
@@ -255,9 +265,8 @@ final class SpoolWriter
             }
             releaseHead(); // a stream that ended (stopTaking) gives back what was released before
         }
-        catch (Throwable)
-        {
-        }
+        catch (Throwable e)
+            thrown = e;
     }
 
     //! @brief Stops the transport and reads it to its end: it lets go of its port or socket in a

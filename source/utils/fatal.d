@@ -1,6 +1,7 @@
 //! What the program does with an `Error` (a bug: an assert, a range, the memory) where it can't go on: a lock
 //! of another thread may be left held, and the program would hang without a word on its next take. The `Error`
-//! is logged and the process aborts (`dieOn`).
+//! is logged and the process aborts (`dieOn`). Where the program goes on (a thread that holds no lock another
+//! waits on), the `Error` is only logged the same way (`logError`).
 //!
 //! The log comes first without the GC (an `OutOfMemoryError` would fail any allocation, and the GC's own lock
 //! may be left held): the kind of the `Error`, its place and its message; then its whole text with the stack,
@@ -24,14 +25,24 @@ void dieOn(string where, Throwable e) nothrow
 
 private void logAndAbort(string where, Throwable e) nothrow
 {
-    import core.exception : InvalidMemoryOperationError, OutOfMemoryError;
-    import core.stdc.stdio : fflush, fprintf, stdout;
     import core.stdc.stdlib : abort;
 
+    logError("fatal error in", where, e);
+    abort();
+}
+
+/// Writes `e` to the program's log, flushed, as "`lead` `where`: kind at file(line): message", then its text
+/// with the stack unless the memory is what failed. Never throws, takes no memory before the first line: fit
+/// for a thread an `Error` ends, the program going on
+void logError(scope const(char)[] lead, scope const(char)[] where, Throwable e) nothrow
+{
+    import core.exception : InvalidMemoryOperationError, OutOfMemoryError;
+    import core.stdc.stdio : fflush, fprintf, stdout;
+
     const kind = typeid(e).name;
-    fprintf(stdout, "fatal error in %.*s: %.*s at %.*s(%zu): %.*s\n", cast(int) where.length, where.ptr,
-        cast(int) kind.length, kind.ptr, cast(int) e.file.length, e.file.ptr, e.line, cast(int) e.msg.length,
-        e.msg.ptr);
+    fprintf(stdout, "%.*s %.*s: %.*s at %.*s(%zu): %.*s\n", cast(int) lead.length, lead.ptr, cast(int) where.length,
+        where.ptr, cast(int) kind.length, kind.ptr, cast(int) e.file.length, e.file.ptr, e.line,
+        cast(int) e.msg.length, e.msg.ptr);
     fflush(stdout);
     // The text with the stack allocates: not after the GC failed, which may hold its lock still
     if (cast(OutOfMemoryError) e is null && cast(InvalidMemoryOperationError) e is null)
@@ -46,7 +57,6 @@ private void logAndAbort(string where, Throwable e) nothrow
         }
         fflush(stdout);
     }
-    abort();
 }
 
 version (unittest)

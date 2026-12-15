@@ -814,6 +814,9 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
 - The other `BackgroundSlot`s (the works over files sent in a log, the descriptions, the listings
   of archives) hold no lock of the documents and live through an `Error`: they end failed, told
   whatever ended them (a `scope (exit)` or `onFinished`).
+- The thread of a stream's spool (`SpoolWriter`) holds no lock either: anything thrown ends the
+  stream as a closed transport would, and `logError` (`utils/fatal`, the log of `dieOn` without
+  the abort) writes why, last, once the stream is ended.
 
 ## Settings and Lifetime
 
