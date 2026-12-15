@@ -449,7 +449,10 @@ function showSettings(section) {
     if (typeof result.singleLineRows === "boolean") setSingleLineRows(result.singleLineRows);
     if (typeof result.monospacePayload === "boolean" && result.monospacePayload !== monospacePayload)
         setMonospacePayload(result.monospacePayload);
-    if (result.dateOrder) setDateOrder(result.dateOrder);
+    if (result.dateOrder) {
+        setDateOrder(result.dateOrder);
+        for (const pane of panes.values()) pane.updateFileInfo(); // its time range; a hidden page is filled when shown
+    }
     if (result.mcp) backend.setMcpSettings(result.mcp);
     if (result.columnLayouts) {
         backend.setColumnLayouts(result.columnLayouts); // the log tables hear of it from the backend

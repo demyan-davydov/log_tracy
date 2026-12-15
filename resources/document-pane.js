@@ -16,7 +16,7 @@ import { anchorRefusalText } from "pane-commands.js";
 import { SelectionFollower } from "row-selection.js";
 import { tr } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
-import { fileSummary } from "file-info.js";
+import { fileSummary, timeRangeText } from "file-info.js";
 import { mainNote, searchNote } from "view-counts.js";
 import { menuButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
@@ -129,8 +129,9 @@ function renderPane(splitters) {
                     </div>
                     <splitter />
                     <div class="attachment-view">
-                        {/* The Summary (file-info.js fileSummary), shown while it is selected in the list, two lines
-                            with no labels: the path (cut in its middle, whole in the tooltip); the size, the format (a button with the list of the formats)
+                        {/* The Summary (file-info.js fileSummary), shown while it is selected in the list, three lines
+                            with no labels: the path (cut in its middle, whole in the tooltip); the time range of the log
+                            (timeRangeText, no line while it isn't known); the size, the format (a button with the list of the formats)
                             and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
                             whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
                             sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
@@ -138,6 +139,7 @@ function renderPane(splitters) {
                             elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
                         <div class="file-info">
                             <div class="file-path" />
+                            <div class="file-range details empty" />
                             <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
                             <div class="fibex-note" />
                         </div>
@@ -575,6 +577,11 @@ export class DocumentPane {
         const box = this.root.$(".file-info");
         const path = box.$(".file-path");
         if (path.innerText !== (facts?.path ?? "")) path.innerText = facts?.path ?? "";
+        // Asks for the time summary of the log: built from then on, onFileInfoChanged tells it grew
+        const range = timeRangeText(backend.timeRange(this.docId)) ?? "";
+        const rangeLine = box.$(".file-range");
+        if (rangeLine.innerText !== range) rangeLine.innerText = range;
+        toggleEmpty(rangeLine, !range);
         this.renderSize(box.$(".size-part"), facts);
         toggleEmpty(box.$(".format-part"), !facts?.format);
         if (facts?.format) this.renderFormat(box.$(".format-cell"), facts.format);

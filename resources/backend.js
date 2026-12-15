@@ -211,6 +211,12 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // null if it isn't open. stream: an address, not a file. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
+// The time range of the log of the document for its File Info page: {from, to, ms}, from and to the
+// earliest and the latest time to the second as its tables write them, ms the milliseconds between
+// them; null if it isn't known or the document isn't open. Asks for the time summary of the log: it
+// is built from then on, for the life of the document, and onFileInfoChanged tells when it grew
+// (source/ui/app_session.d, timeRangeJson)
+export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 
 // The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open
 export const viewCounts = docId => parsed(xcall("getViewCounts", docId), null);

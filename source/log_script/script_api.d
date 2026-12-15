@@ -34,7 +34,7 @@ import log_script.script_investigation : installInvestigation, InvestigationHost
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
-import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, JsMoment, JsRecord, JsTable,
+import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, timeExtentUtcMethod, JsMoment, JsRecord, JsTable,
     JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, recordToJsonMethod,
     refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
@@ -182,7 +182,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
         .method!rankMethod("rank").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
-        .method!timeRangeBootMsMethod("timeRangeBootMs").method!groupByMethod("groupBy")
+        .method!timeRangeBootMsMethod("timeRangeBootMs").method!timeExtentUtcMethod("timeExtentUtc").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")

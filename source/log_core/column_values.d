@@ -6,7 +6,7 @@ module log_core.column_values;
 
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_level : LogLevel;
-import log_core.log_message : LogMessage, TimeKind;
+import log_core.log_message : LogMessage, TimeKind, timeSet;
 
 /// Whether W can take the values of the columns of a record, `column` being the index of
 /// the column: W.nothing(column) - the record has no value there (a field it hasn't, no
@@ -40,7 +40,7 @@ void writeColumnValues(W)(ref W writer, ref const(LogMessage!wchar) msg, const(C
         final switch (column.kind)
         {
         case ColumnKind.Time:
-            if (msg.timeKind == TimeKind.None)
+            if (!timeSet(msg.timeNs, msg.timeKind)) // none, or a moment of 0: no time
                 writer.nothing(i);
             else
                 writer.time(i, msg.timeNs, msg.timeKind);
@@ -177,6 +177,21 @@ unittest
     auto values = TextValues(testColumns.length);
     writeColumnValues(values, msg, testColumns);
     assert(values.values == ["-", "level:Info", "-", "-", "-", "t:hello"], values.values.to!string);
+}
+
+@("writeColumnValues: an unset time (timeSet), a moment of 0, is nothing; 0 since the boot is a time")
+unittest
+{
+    LogMessage!wchar msg;
+    msg.beginRecord();
+    msg.timeNs = 0;
+    msg.timeKind = TimeKind.Absolute;
+    auto values = TextValues(1);
+    writeColumnValues(values, msg, testColumns[0 .. 1]);
+    assert(values.values == ["-"], values.values.to!string);
+    msg.timeKind = TimeKind.SinceBoot;
+    writeColumnValues(values, msg, testColumns[0 .. 1]);
+    assert(values.values == ["time:0:SinceBoot"], values.values.to!string);
 }
 
 @("writeColumnValues: a writer that doesn't allocate gets the values without allocating")

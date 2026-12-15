@@ -1,5 +1,5 @@
-// What the Summary of the File Info page of a document shows: its file, its size and how many
-// records it has, the format it was opened with, the FIBEX it is decoded by, and
+// What the Summary of the File Info page of a document shows: its file, the time range of its log, its
+// size and how many records it has, the format it was opened with, the FIBEX it is decoded by, and
 // what of a stream's log its ring let go (droppedText, for any place). Sciter-free; tests: tests/js/file-info.test.mjs.
 import { tr, trn } from "./i18n/i18n.js";
 
@@ -31,6 +31,40 @@ export function sizeText(bytes) {
     return units[unit](value.toFixed(1));
 }
 
+// A duration of `ms` milliseconds for people: its largest unit of days, hours, minutes and seconds and
+// at most the two after it, a unit of zero left out ("1 d 15 h 35 min", "2 h 5 s"); what is less than a
+// second is said so
+export function durationText(ms) {
+    // Each a literal for scripts/utils/i18n-extract
+    const units = [
+        [86_400_000, (count) => tr("{count} d", { count })],
+        [3_600_000, (count) => tr("{count} h", { count })],
+        [60_000, (count) => tr("{count} min", { count })],
+        [1000, (count) => tr("{count} s", { count })],
+    ];
+    const first = units.findIndex(([length]) => ms >= length);
+    if (first < 0) return tr("less than a second");
+    const parts = [];
+    let rest = ms;
+    for (const [length, text] of units.slice(first, first + 3)) {
+        const count = Math.floor(rest / length);
+        rest -= count * length;
+        if (count > 0) parts.push(text(count));
+    }
+    return parts.join(" ");
+}
+
+// The time range of a log, `range` of backend.timeRange ({from, to, ms}), as the Summary shows it: the
+// earliest and the latest time and the duration between them, the one time alone when they are the
+// same; null if it isn't known. A time keeps its date and its time of day on one line: a no-break space
+// between them, the line wraps only at the separators
+export function timeRangeText(range) {
+    if (!range) return null;
+    const whole = (time) => time.replaceAll(" ", "\u00a0");
+    if (range.from === range.to) return whole(range.from);
+    return `${whole(range.from)} — ${whole(range.to)} · ${durationText(range.ms)}`;
+}
+
 // What of the log of `info` (backend.documentInfo) is gone, null if nothing: the ring of a stream
 // let its head go. "N earlier records removed" by its first record left; a log opened anew over such
 // a capture counts its records from 0, so it tells only that some went, however many went since.
@@ -45,8 +79,8 @@ export function droppedText(info) {
 
 // The Summary of the page for `info` of backend.documentInfo ({name, path, stream,
 // format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
-// two lines with no labels, the values tell what they are: the path (a stream's address) on the first;
-// on the second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
+// lines with no labels, the values tell what they are: the path (a stream's address) on the first; the
+// time range of the log comes apart (timeRangeText of backend.timeRange) on the second; on the third `size` (and the records kept), `dropped` (droppedText, its own element), `format`
 // ({name, current, detected} to open the log anew in another; null for a log with no format, its file
 // lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX. null if the
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with

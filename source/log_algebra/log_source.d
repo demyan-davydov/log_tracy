@@ -1,6 +1,6 @@
 //! A log as the record sets see it (LogSource): its reading, its columns, and the records of a
 //! tree of sets (log_algebra/record_node), with a limit and a direction. And its records by time: those in windows of time,
-//! the time of each record of a set, the first and the last time. One implementation reads a
+//! the time of each record of a set, the first and the last time, the least and the most time. One implementation reads a
 //! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
 //! (DocumentId) and a window of time (TimeInterval); its records and leases are read by leased_log and, for the blocks
 //! of a tree, by log_algebra/node_scan. What a run has computed of its trees is passed along with them (TreeCache). The operations
@@ -126,6 +126,15 @@ struct TimeCounts
     size_t untimed; //!< how many records have no time
 }
 
+//! The least and the most time of the records of a set (LogSource.timeExtent), in the log's own time
+struct TimeExtent
+{
+    LogReading reading; //!< the records of the log read: the reading the set and the log share (sharedReading)
+    bool timed; //!< a record has a time; false: min and max mean nothing
+    long min; //!< ns
+    long max; //!< ns
+}
+
 //! A row of cells made from a record (LogSource.rowsOf)
 struct RecordRow
 {
@@ -242,6 +251,15 @@ interface LogSource
     //!   shares with the log; false if none has one. Whole blocks of its runs by the time
     //!   summary, its other records read by their time alone; ditto
     bool edgeTime(const ComputedRecords set, Direction direction, out long ns, string where);
+
+    //! @returns the least and the most time of the records of `set` (not the first or the last), of its
+    //!   records in the reading it shares with the log: whole blocks of its runs by the time summary,
+    //!   however far behind the log it is, its other records read by their time alone, in parallel
+    //!   blocks. Exact
+    //! @throws CoreException: badArgument for a log without a time column; logClosed for a log closed, or lost
+    //!   when a record outside the whole blocks has to be read (those within them are not read: an answer by
+    //!   them alone stands); cancelled
+    TimeExtent timeExtent(const ComputedRecords set, string where);
 }
 
 //! What a description of a set needs of its log, none of its records

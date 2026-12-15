@@ -13,6 +13,7 @@ import sciter.capi.behavior;
 import domain.document_id : DocumentId;
 import ui.app_menu : MenuItem, MenuPlatform;
 import ui.main_menu_loader : retitleAppMenu;
+import ui.row_cells : tableZone;
 import utils.file_url : pathOfFileUrl;
 import utils.ui_text : UiText;
 import ui.app_resources : appResourceOfUrl, appResourceUrl, builtInCatalogs;
@@ -404,6 +405,10 @@ class MainWindow : SciterWindow
         case "getDocumentInfo":
             // getDocumentInfo(docId) -> {name, path, format, bytes, records, descriptions}, null if not open
             answer(_session.documentInfoJson(docParam()));
+            return true;
+        case "getTimeRange":
+            // getTimeRange(docId) -> {from, to, ms}, null if not known or not open; asks for the time summary
+            answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
         case "loadDescriptions":
             // loadDescriptions(docId, path) -> error message, "" if asked (read in the background)

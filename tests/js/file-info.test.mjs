@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { droppedText, fileSummary, groupDigits, sizeText } from "../../resources/file-info.js";
+import { droppedText, durationText, fileSummary, groupDigits, sizeText, timeRangeText } from "../../resources/file-info.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt", detectedId: "text", bytes: 257_215_283, records: 1234567 };
@@ -165,4 +165,21 @@ test("a FIBEX loaded that can't be read: the one before stays, why under it", ()
     const without = fibexRow({ ...none, read: "/fibex/b.xml", problem: "not FIBEX" });
     assert.equal(without.value, "None");
     assert.equal(without.descriptions.canUnload, true, "Unload drops the note too");
+});
+
+test("a duration: its largest unit and at most the two after it, a unit of zero left out", () => {
+    const s = 1000, min = 60 * s, h = 60 * min, d = 24 * h;
+    assert.equal(durationText(d + 15 * h + 35 * min + 12 * s), "1 d 15 h 35 min", "the seconds of days left out");
+    assert.equal(durationText(2 * h + 5 * s), "2 h 5 s", "no minutes");
+    assert.equal(durationText(3 * h), "3 h");
+    assert.equal(durationText(45 * s + 999), "45 s", "the fraction cut");
+    assert.equal(durationText(400 * d), "400 d");
+    assert.equal(durationText(999), "less than a second");
+});
+
+test("the time range of the log: from, to and the duration between them; one time alone when they are one", () => {
+    assert.equal(timeRangeText({ from: "2026/03/12 14:05:11", to: "2026/03/14 05:41:02", ms: 142_551_000 }),
+        "2026/03/12\u00a014:05:11 — 2026/03/14\u00a005:41:02 · 1 d 15 h 35 min", "a time is never cut at its space");
+    assert.equal(timeRangeText({ from: "2026/03/12 14:05:11", to: "2026/03/12 14:05:11", ms: 0 }), "2026/03/12\u00a014:05:11");
+    assert.equal(timeRangeText(null), null, "not known");
 });

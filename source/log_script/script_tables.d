@@ -119,7 +119,7 @@ package Value histogramMethod(Context context, ref JsRecords self, scope Value[]
         }
         if (!given)
         {
-            const first = firstTime(run.host.logs, set);
+            const first = firstTime(run.host.logs, set, op);
             if (!first.value.isNull)
                 origin = Caveated!Moment(first.value.get, Caveats.init);
         }

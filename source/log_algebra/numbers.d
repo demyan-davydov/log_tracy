@@ -143,7 +143,7 @@ struct RecordNumbers
         return NumberCursor(this, 0, _byRuns && _runs.length ? _runs[0].first : 0);
     }
 
-    //! @returns its numbers from `low` to `high` (excluded)
+    //! @returns its numbers from `low` to `high` (excluded): itself, sharing its arrays, when they are all of them
     RecordNumbers cut(ulong low, ulong high) const pure nothrow
     {
         if (high <= low)
@@ -157,6 +157,8 @@ struct RecordNumbers
         }
         if (low > uint.max)
             return RecordNumbers.init;
+        if (_runs.length == 0 || (low <= _runs[0].first && high > _runs[$ - 1].last))
+            return this; // all of them: the runs as they are, not built anew on every read of a set
         // From the first run that reaches `low`, found by a binary search: a block of a scan cuts a set of many runs
         RunsBuilder builder;
         foreach (run; _runs[runEndingAtOrAfter(_runs, 0, cast(uint) low) .. $])
@@ -772,6 +774,17 @@ unittest
             assert(byRuns.cut(low, low + length).array == written.cut(low, low + length).array,
                 low.to!string ~ " " ~ length.to!string);
     assert(byRuns.cut(ulong(uint.max) + 1, ulong.max).empty && byRuns.cut(992, ulong.max).length == 4);
+}
+
+@("RecordNumbers.cut: of runs it covers, the same numbers, nothing copied")
+unittest
+{
+    const byRuns = runs(2, 4, 10, 12);
+    const all = byRuns.cut(0, ulong.max);
+    assert(all._runs.ptr is byRuns._runs.ptr && all._before.ptr is byRuns._before.ptr && all.array == byRuns.array);
+    assert(byRuns.cut(2, 13)._runs.ptr is byRuns._runs.ptr, "exactly its bounds");
+    assert(byRuns.cut(3, 13).array == [3, 4, 10, 11, 12] && byRuns.cut(2, 12).array == [2, 3, 4, 10, 11],
+        "one cut is cut");
 }
 
 @("RecordNumbers.cut: its numbers from one to another, runs and written numbers alike")

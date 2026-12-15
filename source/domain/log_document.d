@@ -1061,6 +1061,9 @@ class LogDocument : Document
         }
 
         applyPending();
+        // However it ended: the blocks it built before a stop are kept
+        if (timesPass)
+            _events.publish(TimeSummaryPassEnded());
         // A pass stopped for a request, or to drop the search, goes on. One of the time
         // summary waits for the source to be polled first (dispatchEvents): a poll due stopped it
         if (!timesPass)
@@ -5877,12 +5880,15 @@ unittest
     assert(timeBlocks(doc) == 0, "not asked: none");
 
     Document.Operation[] started;
+    size_t passesEnded;
     doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
+    doc.events.subscribe((const TimeSummaryPassEnded e) { ++passesEnded; });
     doc.wantTimeSummary();
     dispatchUntil(doc, () => timeBlocks(doc) == 2);
     assert(timeBlocks(doc) == 2);
     waitIdle(doc);
     assert(started.length == 0, "no operation of the user");
+    assert(passesEnded == 1, "the end of its pass told");
     assert(views.mainReady);
 
     source.write(canLines(10_000, 4096));

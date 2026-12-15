@@ -50,6 +50,9 @@ import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 import utils.interval_set : Interval;
+import domain.time_search : TimeRange;
+import std.datetime.timezone : TimeZone;
+import utils.date_order : DateOrder;
 static import utils.file_manager;
 
 
@@ -1285,6 +1288,32 @@ final class AppSession
         ]).toString();
     }
 
+    /// The time range of the log of the document as File Info shows it: {from, to, ms} of
+    /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeRangeOf).
+    /// Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as the log
+    /// grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log loads, or once
+    /// its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates, as the log tables
+    /// write them
+    string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
+    {
+        import domain.time_search : timeRangeOf;
+        import ui.row_cells : timeRangeTexts;
+
+        if (!sourcePathOf(docId).length)
+            return "null";
+        auto document = _documents.doc(docId);
+        document.wantTimeSummary();
+        TimeRange range;
+        {
+            auto lease = document.leaseRecords();
+            // By the blocks alone while the log loads: each step of the load asks again (updateFileInfo)
+            if (!timeRangeOf(lease.records, document.sourceLost || !document.state.loaded, range))
+                return "null";
+        }
+        const texts = timeRangeTexts(range, zone, order);
+        return JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]).toString();
+    }
+
     /// Reads the descriptions at `path` (a FIBEX file or folder) for the document, in the
     /// background (Document.loadDescriptions): the File Info is told how the read goes.
     /// Returns: "" or why it can't be (not open, a log that takes none)
@@ -1961,6 +1990,11 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
+        // Its time range (timeRangeJson) may be wider or known now
+        events.subscribe((const DocumentEvent!TimeSummaryPassEnded e) {
+            if (auto ui = _documentUis.get(e.docId, null))
+                ui.fileInfoChanged = true;
+        });
         // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
         // begins at its first now), and File Info shows the live part
         events.subscribe((const DocumentEvent!HeadTrimmed e) {
@@ -2347,7 +2381,8 @@ version (unittest)
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
-        void wantTimeSummary() {}
+        size_t timesWanted; // wantTimeSummary was called
+        void wantTimeSummary() { ++timesWanted; }
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
         {
@@ -3942,6 +3977,30 @@ unittest
     assert(!f.session.settingsDue, "the choice didn't change");
 }
 
+@("AppSession: the script is told when the time summary of a document grew: File Info shows its time range")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    f.session.takeScriptCalls();
+    f.docOf(testPath("/logs/a.log")).bus.publish(TimeSummaryPassEnded());
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
+}
+
+@("AppSession.timeRangeJson: null while not known or not open; the time summary is asked for")
+unittest
+{
+    import std.datetime.timezone : UTC;
+    import utils.date_order : DateOrder;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    assert(f.session.timeRangeJson(id, DateOrder.ymd, UTC()) == "null", "no records leased");
+    assert(f.docOf(testPath("/logs/a.log")).timesWanted == 1);
+    assert(f.session.timeRangeJson(DocumentId.init, DateOrder.ymd, UTC()) == "null");
+}
+
 @("AppSession: the files sent in the log of a document, as the script lists them")
 unittest
 {
@@ -5428,3 +5487,4 @@ unittest
     assert(f.docOf(path).anchored.length == 0, "the messages are numbered by other records");
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
 }
+

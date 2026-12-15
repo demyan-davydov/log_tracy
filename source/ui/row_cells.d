@@ -5,11 +5,12 @@ module ui.row_cells;
 import log_core.column_values : writeColumnValues;
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_level : LogLevel;
-import log_core.log_message : LogMessage, TimeKind;
+import log_core.log_message : LogMessage, TimeKind, timeSet;
 import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
 import utils.date_order : DateOrder;
+import domain.time_search : TimeRange;
 import std.format : formattedWrite;
 
 /// Appends `value` in decimal (a sign, then the magnitude: `long.min` too)
@@ -92,19 +93,24 @@ private void putDate(ref Buffer!wchar buffer, int year, int month, int day, bool
 
 /// Appends the text of a time cell: `ns` since the epoch (Absolute: shown in `zone`; Local*: the
 /// wall clock stored as if it were UTC, shown as is) or since the boot. The date in the order `order`. "-" for no time.
-void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd) nothrow
+/// `fraction` false: to the second, the fraction not written (cut, not rounded)
+void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd,
+    bool fraction = true) nothrow
 {
     const us = ns / 1000;
     const seconds = us / 1_000_000;
-    const fraction = us - seconds * 1_000_000;
+    const micros = us - seconds * 1_000_000;
     if (kind == TimeKind.SinceBoot)
     {
         putNumber(buffer, seconds);
-        buffer.put('.');
-        putPadded(buffer, fraction, 6);
+        if (fraction)
+        {
+            buffer.put('.');
+            putPadded(buffer, micros, 6);
+        }
         return;
     }
-    if (kind == TimeKind.None || us == 0)
+    if (!timeSet(ns, kind)) // the reads by time leave it out too
     {
         buffer.put('-');
         return;
@@ -119,8 +125,11 @@ void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone
         putPadded(buffer, moment.minute, 2);
         buffer.put(':');
         putPadded(buffer, moment.second, 2);
-        buffer.put('.');
-        putPadded(buffer, fraction, 6);
+        if (fraction)
+        {
+            buffer.put('.');
+            putPadded(buffer, micros, 6);
+        }
     }
     catch (Exception)
     {
@@ -144,12 +153,46 @@ string datePattern(const(wchar)[] date, DateOrder order = DateOrder.ymd) pure no
     }
 }
 
-/// The text of a time cell as a string (see `putTime`)
-wstring formatTime(long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd)
+/// The text of a time cell as a string (see `putTime`). `fraction` false: to the second, no
+/// fraction written
+wstring formatTime(long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd,
+    bool fraction = true)
 {
     auto buffer = Buffer!wchar(mallocAllocator());
-    putTime(buffer, ns, kind, zone, order);
+    putTime(buffer, ns, kind, zone, order, fraction);
     return buffer[].idup;
+}
+
+/// The zone the log tables write an absolute time in (and File Info the time range of a log): the user's
+immutable(TimeZone) tableZone() nothrow
+{
+    import std.datetime : LocalTime;
+
+    return LocalTime();
+}
+
+/// The time range of a log as File Info shows it (timeRangeTexts)
+struct TimeRangeTexts
+{
+    string from; /// the earliest time as a time cell writes it: a moment to the second
+    string to; /// the latest
+    long ms; /// the milliseconds between them as written: what the reader counts from the texts
+}
+
+/// The texts of `range` (domain.time_search.timeRangeOf) in `zone` and the order `order`: a moment to
+/// the second, a time since the boot with its fraction
+TimeRangeTexts timeRangeTexts(in TimeRange range, immutable TimeZone zone, DateOrder order)
+{
+    import std.conv : to;
+
+    // A time since the boot keeps its fraction, as a cell writes it: whole seconds alone read as bare
+    // numbers; a moment is written to the second
+    const fraction = range.kind == TimeKind.SinceBoot;
+    const long unit = fraction ? 1000 : 1_000_000_000; // ns of what is written: microseconds or seconds
+    // The unit a time falls in, as putTime writes it: cut down, before the epoch too
+    long unitOf(long ns) => ns >= 0 ? ns / unit : -((-ns + unit - 1) / unit);
+    string text(long ns) => formatTime(ns, range.kind, zone, order, fraction: fraction).to!string;
+    return TimeRangeTexts(text(range.min), text(range.max), (unitOf(range.max) - unitOf(range.min)) * unit / 1_000_000);
 }
 
 /// The name of a level, "" for None
@@ -347,12 +390,41 @@ unittest
     assert(formatTime(ns, TimeKind.LocalNoYear, UTC()) == "01/02 03:04:05.000678");
 }
 
+@("formatTime: to the second, no fraction, of every kind of time")
+unittest
+{
+    import std.datetime : UTC;
+
+    enum long ns = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873000 UTC
+    assert(formatTime(ns, TimeKind.Absolute, UTC(), DateOrder.dmy, false) == "18/11/2026 15:50:16");
+    assert(formatTime(ns, TimeKind.LocalNoYear, UTC(), DateOrder.ymd, false) == "11/18 15:50:16");
+    assert(formatTime(12_945_678_000, TimeKind.SinceBoot, UTC(), DateOrder.ymd, false) == "12", "not rounded");
+    assert(formatTime(0, TimeKind.Absolute, UTC(), DateOrder.ymd, false) == "-");
+}
+
 @("formatTime: since the boot, no time and an unset time")
 unittest
 {
     assert(formatTime(12_345_678_000, TimeKind.SinceBoot, UTC()) == "12.345678");
     assert(formatTime(5, TimeKind.None, UTC()) == "-");
     assert(formatTime(0, TimeKind.Absolute, UTC()) == "-");
+}
+
+@("timeRangeTexts: a moment to the second in the order asked, a time since the boot with its fraction; the milliseconds of what is written")
+unittest
+{
+    import domain.time_search : TimeRange;
+
+    enum long from = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873 UTC
+    const day = timeRangeTexts(TimeRange(from, from + 86_400_123_456_789L, TimeKind.Absolute), UTC(), DateOrder.dmy);
+    assert(day == TimeRangeTexts("18/11/2026 15:50:16", "19/11/2026 15:50:16", 86_400_000));
+    enum long second = 1_000_000_000;
+    const cut = timeRangeTexts(TimeRange(11 * second + 900_000_000, 13 * second + 100_000_000, TimeKind.SinceBoot), UTC(),
+        DateOrder.ymd);
+    assert(cut.from == "11.900000" && cut.to == "13.100000" && cut.ms == 1200,
+        "since the boot with its fraction, as a cell: bare numbers read as numbers");
+    const moments = timeRangeTexts(TimeRange(from + 100_000_000, from + 1_300_000_000, TimeKind.Absolute), UTC(), DateOrder.ymd);
+    assert(moments.ms == 2000, "16.973 to 18.173: 2 s as written, not 1.2");
 }
 
 @("formatDuration: seconds and the fraction of the unit, - for zero")

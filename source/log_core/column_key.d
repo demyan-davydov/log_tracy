@@ -360,17 +360,17 @@ unittest
     foreach (m; [&msg, &same])
     {
         m.beginRecord();
-        m.timeNs = 1_000;
+        m.timeNs = 1_000_000; // a microsecond and more: under it a moment is unset (timeSet)
         m.timeKind = imported!"log_core.log_message".TimeKind.Absolute;
         m.level = LogLevel.Warn;
         m.setNumber(2, 1);
         m.setNumber(3, 15);
         m.setNumber(1, 255);
     }
-    assert(bytesOf(msg, shownColumns, 500) == bytesOf(same, shownColumns, 500));
-    assert(bytesOf(msg, shownColumns[0 .. 1], 500) != bytesOf(msg, shownColumns[0 .. 1], 0), "the axis");
-    same.timeNs = 500;
-    assert(bytesOf(msg, shownColumns[0 .. 1], 0) == bytesOf(same, shownColumns[0 .. 1], 500),
+    assert(bytesOf(msg, shownColumns, 500_000) == bytesOf(same, shownColumns, 500_000));
+    assert(bytesOf(msg, shownColumns[0 .. 1], 500_000) != bytesOf(msg, shownColumns[0 .. 1], 0), "the axis");
+    same.timeNs = 500_000;
+    assert(bytesOf(msg, shownColumns[0 .. 1], 0) == bytesOf(same, shownColumns[0 .. 1], 500_000),
         "the same time on the axis: the same key");
     same.setNumber(3, 16);
     assert(bytesOf(msg, shownColumns[3 .. 4]) != bytesOf(same, shownColumns[3 .. 4]));
