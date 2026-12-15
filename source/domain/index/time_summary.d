@@ -1,7 +1,8 @@
 //! The time summary of a log: the times of its records by blocks of records in a row (the
 //! least and the most, the first and the last, how many have one, whether they never go
 //! back), the blocks built by a stage of the index on request (domain/index/time_scan), for
-//! the time search to skip whole blocks (domain/time_search).
+//! the time search to skip whole blocks (domain/time_search) and the least and the most time of
+//! a record set to take them from the summary (BlockSpan: the whole blocks among some records).
 module domain.index.time_summary;
 
 import utils.chunked_array : ChunkedArray;
@@ -77,6 +78,18 @@ struct TimeBlocks
         return (*_summary)[i];
     }
 
+    //! @returns the blocks of this view (length() of them, not every block of the summary) whose
+    //!   records are all among the records [from, to); an empty span if none is
+    BlockSpan wholeBlocks(size_t from, size_t to) const pure nothrow @nogc
+    {
+        if (_summary is null || from >= to)
+            return BlockSpan.init;
+        const length = _summary.blockLength;
+        const first = (from + length - 1) / length;
+        const end = to / length < _length ? to / length : _length;
+        return first < end ? BlockSpan(first, end, length) : BlockSpan.init;
+    }
+
     //! TimeSummary.ordered of the blocks
     bool ordered() const pure nothrow @nogc
     {
@@ -93,10 +106,25 @@ struct TimeBlocks
     //! @returns false if none of them has a time (or there is no block)
     bool extent(out long min, out long max) const pure nothrow @nogc
     {
+        return extent(0, _length, min, max);
+    }
+
+    //! @brief The least and the most time of the records of the blocks of `span`, blocks of this
+    //! view (wholeBlocks gives them)
+    //! @returns false if none of them has a time (or the span is empty)
+    bool extent(BlockSpan span, out long min, out long max) const pure nothrow @nogc
+    {
+        return extent(span.first, span.end, min, max);
+    }
+
+    // The least and the most time of the records of the blocks [first, end), end <= length()
+    private bool extent(size_t first, size_t end, out long min, out long max) const pure nothrow @nogc
+    {
+        assert(first <= end && end <= _length);
         bool any;
         min = long.max;
         max = long.min;
-        foreach (i; 0 .. _length)
+        foreach (i; first .. end)
         {
             const b = (*_summary)[i];
             if (b.timed == 0)
@@ -108,6 +136,32 @@ struct TimeBlocks
                 max = b.max;
         }
         return any;
+    }
+}
+
+//! Blocks of a summary in a row (TimeBlocks.wholeBlocks): [first, end), none if empty, and the records they hold
+struct BlockSpan
+{
+    size_t first; //!< the first block
+    size_t end; //!< the block after the last; == first: none
+    size_t blockLength; //!< records in a block
+
+    //! @returns true if it has no block
+    bool empty() const pure nothrow @nogc @safe
+    {
+        return first == end;
+    }
+
+    //! @returns the first record of its blocks
+    size_t recordsFrom() const pure nothrow @nogc @safe
+    {
+        return first * blockLength;
+    }
+
+    //! @returns the record after the last one of its blocks
+    size_t recordsTo() const pure nothrow @nogc @safe
+    {
+        return end * blockLength;
     }
 }
 
@@ -396,6 +450,39 @@ unittest
     fill(timeless, [none, none]);
     assert(!timeless.blocks(2).extent(min, max), "no time");
     assert(!TimeBlocks.init.extent(min, max), "no summary");
+}
+
+@("TimeBlocks.wholeBlocks: the blocks of a view whose records are all among some records")
+unittest
+{
+    auto summary = summaryOf(2);
+    fill(summary, [1, 2, 3, 4, 5, 6]);
+    const blocks = summary.blocks(6);
+    bool spans(const BlockSpan span, size_t first, size_t end)
+    {
+        return span.first == first && span.end == end && span.recordsFrom == first * 2 && span.recordsTo == end * 2;
+    }
+
+    assert(spans(blocks.wholeBlocks(0, 6), 0, 3));
+    assert(spans(blocks.wholeBlocks(1, 6), 1, 3), "a block cut at its start left out");
+    assert(spans(blocks.wholeBlocks(0, 5), 0, 2), "and one cut at its end");
+    assert(spans(blocks.wholeBlocks(0, 100), 0, 3), "only the blocks it has");
+    assert(blocks.wholeBlocks(1, 3).empty && blocks.wholeBlocks(4, 4).empty, "none");
+    assert(spans(summary.blocks(4).wholeBlocks(0, 6), 0, 2), "a view of fewer blocks");
+    assert(TimeBlocks.init.wholeBlocks(0, 6).empty);
+}
+
+@("TimeBlocks.extent: of a span of the blocks, a block of no time skipped")
+unittest
+{
+    auto summary = summaryOf(2);
+    fill(summary, [5, 3, none, none, 9, 7, 4, 8]);
+    const blocks = summary.blocks(8);
+    long min, max;
+    assert(blocks.extent(BlockSpan(1, 3, 2), min, max) && min == 7 && max == 9);
+    assert(blocks.extent(BlockSpan(3, 4, 2), min, max) && min == 4 && max == 8);
+    assert(!blocks.extent(BlockSpan(1, 2, 2), min, max), "a block of no time");
+    assert(!blocks.extent(BlockSpan.init, min, max), "no block");
 }
 
 @("TimeSummary.clear: no record, no block")

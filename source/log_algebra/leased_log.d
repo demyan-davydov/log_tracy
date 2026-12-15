@@ -11,6 +11,7 @@ module log_algebra.leased_log;
 import domain.index.match_scan : ScanProgress;
 import domain.index.match_scan : scanBlockLength;
 import domain.index.record_store : Records, RecordsLease;
+import domain.time_column : TimeColumn;
 import domain.time_search : TimeInterval, TimeSearch;
 import log_algebra.clock : axisClock, LogClock;
 import log_algebra.computed_records : ComputedRecords, heldBy;
@@ -22,7 +23,7 @@ import log_algebra.record_node : RecordNode;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
-    RecordRow, StepCount, TimeCounts, TimedRecord;
+    RecordRow, StepCount, TimeCounts, TimedRecord, TimeExtent;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
 import log_algebra.utils.key_table : KeyTable;
@@ -594,17 +595,63 @@ final class LeasedLog : LogSource
         return false;
     }
 
+    override TimeExtent timeExtent(const ComputedRecords set, string where)
+    {
+        import domain.index.time_scan : foldTimes;
+        import domain.index.time_summary : BlockSpan, TimeBlock;
+        import domain.time_search : blocksOf;
+        import log_algebra.log_ref : sharedReading;
+        import log_algebra.summary_positions : PositionsLeft;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        const axis = axisOf(records, where, "the least and the most time is of logs with a Time column");
+        const blocks = blocksOf(records, axis);
+        const numbers = heldBy(set.numbers, reading);
+        TimeBlock all; // of the least and the most time found: what else it counts means nothing
+        void join(long min, long max)
+        {
+            all.add(min);
+            all.add(max);
+        }
+
+        // The whole blocks of the summary within its runs by the summary, the records around them read
+        const left = PositionsLeft.of(numbers, blocks, (BlockSpan span) {
+            long min, max;
+            if (blocks.extent(span, min, max))
+                join(min, max);
+        });
+        if (!foldTimes!TimeBlock(records, 0, left.length, scanBlockLength,
+                (size_t k) => cast(size_t) numbers.at(left.at(k)), (ref TimeBlock acc, size_t, long ns) { acc.add(ns); },
+                stopOf, (size_t, ref TimeBlock acc) {
+                    if (acc.timed != 0)
+                        join(acc.min, acc.max);
+                    return true;
+                }, _resources.pool, _resources.progress, _resources.turns))
+            throw stoppedReading(records, where);
+        return TimeExtent(reading, all.timed != 0, all.min, all.max);
+    }
+
     // The search by time of `records` on their axis, the first Time column
     // @throws CoreException (badArgument) for a log without one
     private static TimeSearch searchOf(Records records, string where)
     {
-        import domain.time_column : NoTimeColumn, TimeColumn;
+        return TimeSearch(records, axisOf(records, where, "relate by time only logs with a Time column"));
+    }
+
+    // The axis of `records`, their first Time column
+    // @throws CoreException (badArgument) for a log without one, with `hint`
+    private static TimeColumn axisOf(Records records, string where, string hint)
+    {
+        import domain.time_column : NoTimeColumn;
         import log_algebra.core_error : badArgument;
 
         TimeColumn column;
         if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
-            throw badArgument(where, "the log has no time column", "relate by time only logs with a Time column");
-        return TimeSearch(records, column);
+            throw badArgument(where, "the log has no time column", hint);
+        return column;
     }
 
     // What a search calls before each record it reads: throws once cancelled or the log is gone
@@ -978,6 +1025,72 @@ unittest
     LogReading shorter = reading;
     shorter.snapshot = 3;
     assert(at(runsOf(shorter, 0, 2), Direction.backward, 1), "below the snapshot of the set");
+}
+
+@("LeasedLog.timeExtent: the least and the most time of a set, not of its first and last record")
+unittest
+{
+    auto t = TestLog(canStore([noTime, 3, 1, 5, noTime, 2, 9, noTime]));
+    const reading = t.log.reading;
+    bool extent(const ComputedRecords set, long min, long max)
+    {
+        const e = t.log.timeExtent(set, "x");
+        return e.timed && e.min == min * second && e.max == max * second && e.reading == withoutClock(reading);
+    }
+
+    assert(extent(allOf(t.log), 1, 9));
+    assert(extent(runsOf(reading, 1, 3, 5, 5), 1, 5), "runs cutting the blocks of the summary");
+    assert(extent(runsOf(reading, 2, 5), 1, 5), "whole blocks of a run");
+    assert(extent(ComputedRecords(reading, RecordNumbers.of([0, 3, 5])), 2, 5), "written out");
+    assert(!t.log.timeExtent(ComputedRecords(reading, RecordNumbers.of([0, 4, 7])), "x").timed);
+    assert(!t.log.timeExtent(ComputedRecords(reading), "x").timed, "an empty set");
+    LogReading shorter = reading;
+    shorter.snapshot = 3;
+    const cut = t.log.timeExtent(runsOf(shorter, 0, 7), "x");
+    assert(cut.timed && cut.min == 1 * second && cut.max == 3 * second && cut.reading.snapshot == 3,
+        "below the snapshot of the set");
+}
+
+@("LeasedLog.timeExtent: by the summary however far behind the log, the records after it read")
+unittest
+{
+    import domain.index.test_store : canLines, scanRest;
+
+    auto source = new TestSource(canLines([4, 2, 6, 5]));
+    auto store = canStore(source);
+    source.write(canLines([noTime, 1, 8]));
+    scanRest(store);
+    assert(store.records.timeBlocks.length == 2, "the summary is behind");
+    auto t = TestLog(store);
+    const e = t.log.timeExtent(allOf(t.log), "x");
+    assert(e.timed && e.min == 1 * second && e.max == 8 * second);
+}
+
+@("LeasedLog.timeExtent: whole blocks of the summary are not read; a record read of a lost file fails")
+unittest
+{
+    import domain.index.test_store : canLines;
+
+    auto source = new TestSource(canLines([4, 2, 6, 5, 7]));
+    auto t = TestLog(canStore(source));
+    source.lose();
+    const e = t.log.timeExtent(runsOf(t.log.reading, 0, 3), "x");
+    assert(e.timed && e.min == 2 * second && e.max == 6 * second, "by the blocks alone");
+    assert(errorOf(t.log.timeExtent(allOf(t.log), "x")) == CoreErrorKind.logClosed, "the last record is read");
+}
+
+@("LeasedLog.timeExtent: of a log without a time column, of another generation, cancelled")
+unittest
+{
+    auto t = TestLog(canStore([1, 2, 3]));
+    LogReading anew = t.log.reading;
+    ++anew.log.generation;
+    assert(errorOf(t.log.timeExtent(ComputedRecords.allBelow(anew, 3), "x")) == CoreErrorKind.logClosed);
+    t.cancel.on = true;
+    assert(errorOf(t.log.timeExtent(ComputedRecords(t.log.reading, RecordNumbers.of([1])), "x"))
+        == CoreErrorKind.cancelled, "a record read: the stop checked");
+    auto plain = TestLog(storeOf(3));
+    assert(errorOf(plain.log.timeExtent(allOf(plain.log), "x")) == CoreErrorKind.badArgument, "no time column");
 }
 
 @("LeasedLog.edgeTime: a set of another generation is of a log closed; cancelled as for a scan")

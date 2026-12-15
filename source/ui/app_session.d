@@ -1291,8 +1291,9 @@ final class AppSession
     /// The time range of the log of the document as File Info shows it: {from, to, ms} of
     /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeRangeOf).
     /// Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as the log
-    /// grows, for the life of the document; onFileInfoChanged tells each pass of it. `order` and `zone`: of
-    /// the dates, as the log tables write them
+    /// grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log loads, or once
+    /// its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates, as the log tables
+    /// write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
     {
         import domain.time_search : timeRangeOf;
@@ -1305,7 +1306,8 @@ final class AppSession
         TimeRange range;
         {
             auto lease = document.leaseRecords();
-            if (!timeRangeOf(lease.records, document.sourceLost, range))
+            // By the blocks alone while the log loads: each step of the load asks again (updateFileInfo)
+            if (!timeRangeOf(lease.records, document.sourceLost || !document.state.loaded, range))
                 return "null";
         }
         const texts = timeRangeTexts(range, zone, order);

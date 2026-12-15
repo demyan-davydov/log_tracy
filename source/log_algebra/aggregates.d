@@ -1,10 +1,10 @@
 //! The aggregates of the record sets, run at once: a set → a table or a scalar. How many
 //! (count); the groups of a set by a grouping, with their counts and records (groupBy) or
 //! not (distinct); the most or the least frequent messages (topMessages); a histogram by time;
-//! the time of the first and the last record with one; a value extracted from each record
+//! the time of the first and the last record with one; the least and the most time; a value extracted from each record
 //! (extract); the values of some columns of a page of records (materialize); and the shaping
 //! of a table for output (sortBy, slice). Each reads the log of its set once (LogSource.group,
-//! timeCounts, edgeTime, rowsOf); a table keeps the caveats of the set (docs/stories/
+//! timeCounts, edgeTime, timeExtent, rowsOf); a table keeps the caveats of the set (docs/stories/
 //! record-sets.md, section 15). Memory: distinct by its groups (a key, its cells); groupBy, topMessages and
 //! extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by group
 //! (4 more), topMessages the records and the cells of its n groups alone (docs/experiments/2026-12-11-count-tools-vs-programs.md).
@@ -220,16 +220,17 @@ Caveated!Table histogram(LogSources logs, const Caveated!ComputedRecords a, Elap
 
 //! @returns the time of the first record of `a` (by number) with one, on the common axis by the
 //!   clock of the evaluation; none if no record has one
+//! @param where - the operation its errors name: the method of a program that asked
 //! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
-Caveated!(Nullable!Moment) firstTime(LogSources logs, const Caveated!ComputedRecords a)
+Caveated!(Nullable!Moment) firstTime(LogSources logs, const Caveated!ComputedRecords a, string where = "firstTime")
 {
-    return edge("firstTime", logs, a, true);
+    return edge(where, logs, a, true);
 }
 
 //! @returns the time of the last record of `a` with one; ditto
-Caveated!(Nullable!Moment) lastTime(LogSources logs, const Caveated!ComputedRecords a)
+Caveated!(Nullable!Moment) lastTime(LogSources logs, const Caveated!ComputedRecords a, string where = "lastTime")
 {
-    return edge("lastTime", logs, a, false);
+    return edge(where, logs, a, false);
 }
 
 private Caveated!(Nullable!Moment) edge(string op, LogSources logs, const Caveated!ComputedRecords a, bool first)
@@ -242,6 +243,36 @@ private Caveated!(Nullable!Moment) edge(string op, LogSources logs, const Caveat
     if (source.edgeTime(a.value, first ? Direction.forward : Direction.backward, ns, op))
         time = Moment(source.reading.clock.onAxis(ns));
     return Caveated!(Nullable!Moment)(time, caveatsBy(a, source.reading));
+}
+
+//! The least and the most time of the records of a set on the common axis (timeExtent), and the
+//! records of its log read for them: [from, end), the set's records among them, not the set's own bounds
+struct MomentExtent
+{
+    Nullable!Moment min; //!< none if no record of the set has a time
+    Nullable!Moment max; //!< ditto
+    size_t from; //!< the first record of the log read: those before it were gone (a stream's head)
+    size_t end; //!< the records the log had then (excluded): a growing log may have more now
+}
+
+//! @returns the least and the most time of the records of `a` (not of the first and the last
+//!   record), on the common axis by the clock of the evaluation: exact, of every record of the
+//!   set the log had; the records of its log they were found among
+//! @param where - the operation its errors name: the method of a program that asked
+//! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
+Caveated!MomentExtent timeExtent(LogSources logs, const Caveated!ComputedRecords a, string where = "timeExtent")
+{
+    auto source = logs.of(a.value.reading.log.log, where);
+    const found = source.timeExtent(a.value, where);
+    auto extent = MomentExtent(Nullable!Moment.init, Nullable!Moment.init, found.reading.first,
+        found.reading.snapshot);
+    if (found.timed)
+    {
+        const clock = source.reading.clock;
+        extent.min = Moment(clock.onAxis(found.min));
+        extent.max = Moment(clock.onAxis(found.max));
+    }
+    return Caveated!MomentExtent(extent, caveatsBy(a, source.reading));
 }
 
 //! @returns a row a record of `a` from its position `offset`, `limit` of them at most:
@@ -552,6 +583,43 @@ unittest
     assert(firstTime(t.evaluation, a).caveats == a.caveats);
     const none = firstTime(t.evaluation, numbers(all(t.evaluation, one), 0, 0));
     assert(none.value.isNull, "no value, no error");
+}
+
+@("timeExtent: the least and the most time of a set on the common axis, the records of the log read")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([noTime, 3, 1, 5, noTime])]);
+    t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const extent = timeExtent(t.evaluation, a);
+    assert(extent.value.min.get == Moment(101 * second) && extent.value.max.get == Moment(105 * second),
+        "the least and the most, not the first and the last");
+    assert(extent.value.from == 0 && extent.value.end == 5 && extent.caveats == a.caveats);
+    const none = timeExtent(t.evaluation, numbers(all(t.evaluation, one), 0, 0));
+    assert(none.value.min.isNull && none.value.max.isNull && none.value.end == 5, "no time, no error");
+}
+
+@("timeExtent, firstTime, lastTime: an error names the operation its caller gives")
+unittest
+{
+    import std.exception : collectException;
+
+    auto t = TestEvaluation([one: storeOf(3)]);
+    const a = all(t.evaluation, one);
+    auto e = collectException!CoreException(timeExtent(t.evaluation, a, "timeExtentUtc"));
+    assert(e !is null && e.error.where == "timeExtentUtc", e is null ? "no error" : e.error.where);
+    e = collectException!CoreException(firstTime(t.evaluation, a, "firstTimeUtc"));
+    assert(e !is null && e.error.where == "firstTimeUtc");
+    e = collectException!CoreException(lastTime(t.evaluation, a, "lastTimeUtc"));
+    assert(e !is null && e.error.where == "lastTimeUtc");
+}
+
+@("timeExtent: a log without a time column is a wrong argument")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(3)]);
+    assert(errorOf(timeExtent(t.evaluation, all(t.evaluation, one))) == CoreErrorKind.badArgument);
 }
 
 @("materialize: a page of a set, its record and the values of the columns asked for; none asked, all of them")

@@ -34,7 +34,7 @@ package struct JsLog
 }
 
 //! The methods of a set a log doesn't have: called on a log, each says its records are records()
-package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "firstBootTimeMs",
+package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "timeExtentUtc", "firstBootTimeMs",
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
     "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",

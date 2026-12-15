@@ -208,7 +208,7 @@ ptable  ←  ptable_text  ←  ui
   column of a log (`LeasedLog`); `LogClock.bootTimeOnly` and `valueTime`: the one decision whether a
   time a value gives is on the axis of dates or since boot (a log whose time is since boot, no boot
   of its device given): `histogram`, `durations`, the start of a span in `spans.at(k)` and in the
-  answer of MCP, `firstTimeUtc` and `timeRange` of a program; `time_windows`
+  answer of MCP, `firstTimeUtc`, `timeExtentUtc` and `timeRange` of a program; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined where they
   overlap or touch; a program and the model see each as [from, end), `upTo` and `endOf` turn one
   into the other, `inOwnTime` lays them on a log's own time (an end of the axis stays an end of it), a window of `around` [t - before, t + after), one of a span ending a microsecond
@@ -236,7 +236,12 @@ ptable  ←  ptable_text  ←  ui
   by a delegate on the threads of a fold from the record decoded, given in the order of the
   numbers), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
   record of a set with a time: its runs by `TimeSearch.edgeTime`, written numbers one by one;
-  the last below a record is `edgeTime` of `ComputedRecords.allBelow`);
+  the last below a record is `edgeTime` of `ComputedRecords.allBelow`), `timeExtent` (`TimeExtent`:
+  the least and the most time of a set, exact: the whole blocks of the time summary within its runs
+  by the summary (`TimeBlocks.wholeBlocks` and `extent`, however far behind it is: `time_search.blocksOf`),
+  the positions around them (`summary_positions.PositionsLeft`, segments of the set's positions, its
+  numbers not copied) in one `foldTimes`; with the reading it read: a record of a lost file read is
+  `logClosed`, an answer by the blocks alone stands);
   `LogSources`: the logs of an evaluation by document), `evaluation` (`Evaluation`, the
   `LogSources` of one evaluation: each log leased once, when first asked for, by the caller's
   `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
@@ -315,7 +320,8 @@ ptable  ←  ptable_text  ←  ui
   numbers of the chosen groups only), `extract` (a row a record with the group found),
   `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
   of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
-  `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `materialize` (a page by `slice`,
+  `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `timeExtent` (`MomentExtent`: the
+  least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `slice`,
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
   `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
@@ -399,7 +405,9 @@ ptable  ←  ptable_text  ←  ui
   table, `tableRows` rows at most, the log's columns at most; a time since boot a duration:
   `cells.columnFields`), `set.firstTimeUtc()` / `lastTimeUtc()` (a time
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
-  since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
+  since boot alone), `set.timeExtentUtc()` (`{min, max, from, to}`: the least and the most time, exact, and
+  the first and the last record of the log read, not of the set: what tells the model the log grew or lost
+  its head; null for a log whose time is since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
   since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
   timestamp of DLT, read by a `where` of the column (and a slice for the first or the last) and one cell
   of `materialize`, no operation of its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
@@ -444,7 +452,7 @@ ptable  ←  ptable_text  ←  ui
   (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
   (`ScriptHost.zoneGiven`, a delegate) before the log reads its times by it (`LogSource.reclock`:
   from then on); `log.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
-  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `firstBootTimeMs`, `timeRange`) asks the
+  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `timeExtentUtc`, `firstBootTimeMs`, `timeRange`) asks the
   log for its clock now (`script_api.clockNow`): a set keeps none.
   `script_sets`: the methods that give a set of the same log, each one call of
   `log_algebra/operations` or `time_operations.range` (`first` / `last`, `union` / `intersection` /

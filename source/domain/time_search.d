@@ -5,7 +5,8 @@
 //! otherwise. Of a stream whose head went (Records.first) only the records left are read and
 //! found; it has no summary. What reads records by time (the record
 //! sets) calls it. And the time range of a log (timeRangeOf: its least and its most time, by the
-//! summary), which File Info shows.
+//! summary), which File Info shows; the blocks of the summary of a column however far behind
+//! (blocksOf), which an exact read takes as they are and reads the rest (LeasedLog.timeExtent).
 module domain.time_search;
 
 import domain.index.match_scan : scanBlockLength;
@@ -26,11 +27,9 @@ struct TimeSearch
     {
         _records = records;
         _column = column;
-        const blocks = records.timeBlocks;
-        assert(records.first == 0 || !blocks.exists, "the blocks count from the first record of the log");
+        const blocks = blocksOf(records, column);
         // A summary far behind the records (built later, by a pass of its own) leaves them to a sample
-        if (blocks.exists && records.columns[blocks.column].id == column.info.id
-            && records.length - blocks.length * blocks.blockLength <= summaryTail)
+        if (blocks.exists && records.length - blocks.length * blocks.blockLength <= summaryTail)
             _blocks = blocks;
     }
 
@@ -262,17 +261,12 @@ struct TimeSearch
             from = _records.first;
         if (from >= to)
             return false;
-        // The whole blocks [firstBlock, endBlock) of the summary within them, the records around them one by one
-        size_t firstBlock, endBlock;
-        if (summarized)
-        {
-            const length = _blocks.blockLength;
-            firstBlock = (from + length - 1) / length;
-            endBlock = (to < tailStart ? to : tailStart) / length;
-        }
-        if (firstBlock >= endBlock)
+        // The whole blocks of the summary within them (none without it), the records around them one by one
+        const whole = _blocks.wholeBlocks(from, to);
+        if (whole.empty)
             return recordTime(from, to, edge, time, sampled);
-        const blocksFrom = firstBlock * _blocks.blockLength, blocksTo = endBlock * _blocks.blockLength;
+        const firstBlock = whole.first, endBlock = whole.end;
+        const blocksFrom = whole.recordsFrom, blocksTo = whole.recordsTo;
         if (edge == Edge.first)
         {
             if (recordTime(from, blocksFrom, edge, time, sampled))
@@ -348,6 +342,16 @@ struct TimeSearch
     }
 }
 
+//! @returns the blocks of the time summary of `records` if it is of `column`, however far behind
+//!   them it is (TimeSearch leaves one far behind to a sample, an exact read takes its blocks and
+//!   reads the rest); none else (TimeBlocks.init). From any thread, as the records
+TimeBlocks blocksOf(Records records, in TimeColumn column) nothrow @nogc
+{
+    const blocks = records.timeBlocks;
+    assert(records.first == 0 || !blocks.exists, "the blocks count from the first record of the log");
+    return blocks.exists && records.columns[blocks.column].id == column.info.id ? blocks : TimeBlocks.init;
+}
+
 //! The least and the most time of the records of a log in its first Time column (timeRangeOf)
 struct TimeRange
 {
@@ -359,20 +363,24 @@ struct TimeRange
 //! @brief The time range of `records` in their first Time column, as far as their time summary
 //! knows it: by the summary and the records after its blocks (TimeSearch.extent) while they are
 //! no more than summaryTail; by its blocks alone while it is behind (a pass catches up, once asked:
-//! Document.wantTimeSummary) or when the source is `lost` (nothing read of it any more is trusted)
+//! Document.wantTimeSummary) or with `blocksOnly`: a lost source (nothing read of it any more is
+//! trusted), a log still loading (its summary comes after the load: the records would be read again
+//! at every step of it)
 //! @returns false if it is not known: no Time column, no summary (a stream, one that failed to
 //!   grow), no time in what it covers
-bool timeRangeOf(Records records, bool lost, out TimeRange range)
+bool timeRangeOf(Records records, bool blocksOnly, out TimeRange range)
 {
     import domain.time_column : NoTimeColumn;
 
     TimeColumn column; // the first Time column (an empty id): the one of the summary
-    const blocks = records.timeBlocks;
-    if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none || !blocks.exists)
+    if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
+        return false;
+    const blocks = blocksOf(records, column);
+    if (!blocks.exists)
         return false;
     range.kind = column.info.timeKind;
     const search = TimeSearch(records, column);
-    if (lost || !search.summarized)
+    if (blocksOnly || !search.summarized)
         return blocks.extent(range.min, range.max);
     return search.extent(range.min, range.max, () {});
 }
@@ -533,6 +541,28 @@ unittest
     assert(!TimeSearch(store.records, column).summarized, "one more: a sample and decoding");
 }
 
+@("blocksOf: the blocks of the summary of the column, however far behind; none of no summary")
+unittest
+{
+    import domain.index.test_store : canLines, scanRest;
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new TestSource(canLines([1, 2, 3, 4]));
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(2));
+    summarizeTimes(store);
+    auto more = new double[summaryTail + 10];
+    more[] = 5;
+    source.write(canLines(more));
+    scanRest(store);
+    TimeColumn column;
+    TimeColumn.find(store.records.columns, "", column);
+    assert(!TimeSearch(store.records, column).summarized, "far behind");
+    assert(blocksOf(store.records, column).length == 2, "its blocks all the same");
+    auto unsummarized = storeOf(new TestSource(canLines([1, 2])), new CandumpFormat(), TimeSummaryOptions(2, 0));
+    summarizeTimes(unsummarized);
+    assert(!blocksOf(unsummarized.records, column).exists, "no summary");
+}
+
 @("TimeSearch.edgeTime: the first or the last timed record of a run, not the least or the most; summary or not")
 unittest
 {
@@ -589,15 +619,15 @@ unittest
     assert(!searchOf([]).extent(min, max, () {}), "no record");
 }
 
-@("timeRangeOf: by the summary and the records after it, by its blocks alone once lost; none without a summary or a time")
+@("timeRangeOf: by the summary and the records after it, by its blocks alone if asked; none without a summary or a time")
 unittest
 {
     TimeRange range;
     assert(timeRangeOf(recordsOf([4, 2, none, 9, 1]), false, range) && range.min == 1 * second && range.max == 9 * second);
     assert(range.kind == TimeKind.Absolute, "the kind of the column");
     assert(timeRangeOf(recordsOf([4, 2, none, 9, 1]), true, range) && range.min == 2 * second && range.max == 9 * second,
-        "lost: the record after the blocks is not read");
-    assert(!timeRangeOf(recordsOf([none, none, 3]), true, range), "lost, no time in the blocks");
+        "blocks only (lost, loading): the record after the blocks is not read");
+    assert(!timeRangeOf(recordsOf([none, none, 3]), true, range), "blocks only, no time in the blocks");
     assert(!timeRangeOf(recordsOf([1, 2, 3], false), false, range), "a summary that failed to grow");
     assert(!timeRangeOf(recordsOf([none, none, none]), false, range), "no time");
     assert(!timeRangeOf(Records.init, false, range), "no record, no column");

@@ -240,6 +240,13 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "time; in arithmetic it is milliseconds since 1970 with a fraction: t2 - t1 is the milliseconds between, "
         ~ "+t the number (t1 === t2 compares the objects: compare +t1 === +t2); JSON.stringify writes it as the "
         ~ "answer does, UTC text\n"
+        ~ "  set.timeExtentUtc()         the least and the most time of the records of a set (not of the first and the "
+        ~ "last: a log glued from several or of several ECUs goes back in time), exact over every record of the set the "
+        ~ "log had: {min, max, from, to}. min, max: times as above. from, to: the first and the last record of the LOG "
+        ~ "read (not of the set): to below the last record of the log now means it grew since (log.waitLoaded() "
+        ~ "first for a whole log); from above 0 means the records before it were gone (a stream keeps its latest "
+        ~ "ones). Null: the whole answer for a log whose time is since boot alone; min and max when no record of the "
+        ~ "set has a time; from and to when the log had no record\n"
         ~ "  set.firstBootTimeMs(), set.lastBootTimeMs() the time since boot of the device, in milliseconds, of a "
         ~ "log whose time is since boot (dmesg) or that has one (the timestamp of DLT); else null. In DLT each ECU "
         ~ "counts from its own start, again after a restart: narrow to one first, where(col(\"ecu\").eq(\"ECU1\"))\n"
@@ -1784,7 +1791,7 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
+    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "timeExtentUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
             ".materialize(", "milliseconds"])
         assert(tool.description.canFind(word), word);
 }

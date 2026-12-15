@@ -1,7 +1,7 @@
 //! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
 //! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table),
 //! windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans), and the
-//! methods of a record set that give some of them (firstTimeUtc, firstBootTimeMs, at,
+//! methods of a record set that give some of them (firstTimeUtc, timeExtentUtc, firstBootTimeMs, at,
 //! materialize); and what an argument is read as: a time (momentOf, bootNsOf), a length of time
 //! (durationOf), columns (columnsOf), the key of groupBy, blocks and gapRuns (keyOf, regexKeyOf,
 //! extract's too); how its values are written out by JSON.stringify (toJSON: a time as UTC text, a
@@ -85,10 +85,42 @@ private Value utcTime(ref Context context, ref JsRecords self, scope Value[] arg
         const set = force(run, self.node, op);
         if (clockNow(run, self.node.log).bootTimeOnly)
             return plainNull(context, run, set.caveats);
-        auto time = edgeTime(run, set, first);
+        auto time = edgeTime(run, set, first, op);
         if (time.value.isNull)
             return plainNull(context, run, time.caveats);
         return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(time.value.get, time.caveats)));
+    });
+}
+
+// The least and the most time of a set, UTC, as {min, max, from, to}: min and max times or null (no record has
+// one), from and to the first and the last record of the log read for them (log_algebra/aggregates.MomentExtent:
+// not the set's own bounds), null if it had none; null instead of the object for a log whose time is since boot alone
+package Value timeExtentUtcMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.aggregates : timeExtent;
+
+    return guarded(context, "timeExtentUtc", (ref ScriptRun run) {
+        enum op = "timeExtentUtc";
+        noArguments(args, op);
+        const set = force(run, self.node, op);
+        if (clockNow(run, self.node.log).bootTimeOnly)
+            return plainNull(context, run, set.caveats);
+        const found = timeExtent(run.host.logs, set, op);
+        Value timeOf(const Nullable!Moment time)
+        {
+            if (time.isNull)
+                return plainNull(context, run, found.caveats);
+            return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(time.get, found.caveats)));
+        }
+
+        auto extent = context.newObject();
+        extent["min"] = timeOf(found.value.min);
+        extent["max"] = timeOf(found.value.max);
+        const read = found.value; // [from, end): the last record is end - 1
+        const any = read.end > read.from;
+        extent["from"] = any ? plain(context, run, read.from, found.caveats) : plainNull(context, run, found.caveats);
+        extent["to"] = any ? plain(context, run, read.end - 1, found.caveats) : plainNull(context, run, found.caveats);
+        return extent;
     });
 }
 
@@ -115,7 +147,7 @@ private Value bootTime(ref Context context, ref JsRecords self, scope Value[] ar
         const clock = clockNow(run, self.node.log);
         if (clock.reading == TimeKind.SinceBoot)
         {
-            auto time = edgeTime(run, force(run, self.node, op), first);
+            auto time = edgeTime(run, force(run, self.node, op), first, op);
             if (time.value.isNull)
                 return plainNull(context, run, time.caveats);
             return plain(context, run, milliseconds(clock.ofAxis(time.value.get.ns)), time.caveats);
@@ -200,12 +232,12 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode se
     return Caveated!(Nullable!long)(ns, row.caveats);
 }
 
-// The time on the axis of the first or the last record of `set` with one
-private auto edgeTime(ref ScriptRun run, const Caveated!ComputedRecords set, bool first)
+// The time on the axis of the first or the last record of `set` with one; an error names `op`, the method asked
+private auto edgeTime(ref ScriptRun run, const Caveated!ComputedRecords set, bool first, string op)
 {
     import log_algebra.aggregates : firstTime, lastTime;
 
-    return first ? firstTime(run.host.logs, set) : lastTime(run.host.logs, set);
+    return first ? firstTime(run.host.logs, set, op) : lastTime(run.host.logs, set, op);
 }
 
 // A time UTC of an argument: a time of a set, milliseconds since 1970 UTC or a Date
@@ -480,6 +512,30 @@ unittest
 {
     assert(isNone(run(`return openLogById(1).records().slice(0, 0).firstTimeUtc();`)));
     assert(isNone(run(`return openLogById(3).records().firstTimeUtc();`)) && isNone(run(`return openLogById(3).records().lastTimeUtc();`)));
+}
+
+@("timeExtentUtc: the least and the most time of a set, UTC, and the records of its log read")
+unittest
+{
+    enum extent = `const e = openLogById(1).records().timeExtentUtc(); `;
+    assert(numberOf(run(extent ~ `return e.max - e.min;`)) == 3, "milliseconds");
+    assert(scalarOf!Moment(run(extent ~ `return e.min;`)).ns == logcatTime(120));
+    assert(numberOf(run(extent ~ `return e.from * 10 + e.to;`)) == 3, "records 0 to 3 of the log");
+    assert(numberOf(run(`const e = openLogById(1).records().where(col("tag").eq("Disk")).timeExtentUtc(); `
+        ~ `return e.max - e.min;`)) == 1, "of a set");
+    const none = run(`const e = openLogById(1).records().slice(0, 0).timeExtentUtc(); `
+        ~ `return e.min === null && e.max === null ? e.to : -1;`);
+    assert(numberOf(none) == 3, "an empty set: no time, the records of the log read all the same");
+    assert(errorOf(run(`return openLogById(1).records().timeExtentUtc(1);`)).where == "timeExtentUtc");
+}
+
+@("timeExtentUtc: null for a log of no time but since boot; a stream whose head went tells its first record left")
+unittest
+{
+    assert(isNone(run(`return openLogById(3).records().timeExtentUtc();`)));
+    const trimmed = run(`const e = openLogById(2).records().timeExtentUtc(); `
+        ~ `return e.from === openLogById(2).firstRecordNumber() ? e.from : -1;`);
+    assert(numberOf(trimmed) > 0 && trimmed.value.caveats.trimmed == [DocumentId(2)]);
 }
 
 @("firstTimeUtc: its caveats go with the time, or with the run when there is no time")
