@@ -489,6 +489,13 @@ struct DescriptionsChanged
     enum isOverridable = true;
 }
 
+//! A pass building the time summary of the records (Document.wantTimeSummary) ended, however it
+//! ended: the summary may cover more records than before (Records.timeBlocks)
+struct TimeSummaryPassEnded
+{
+    enum isOverridable = true;
+}
+
 //! An anchor taken while a pass ran (AnchorChange.pending) is in the views now: the rows
 //! it changed. Not published when no row came or went, nor when the views were built anew
 //! (a filter or a format asked for meanwhile): they are shown from the top then

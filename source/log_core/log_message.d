@@ -1,5 +1,6 @@
 //! LogMessage: one decoded record (its fields, time, level and payload) in one reused
-//! buffer, and the limits of a record. A payload that does not fit the buffer ends with `…`.
+//! buffer, and the limits of a record. The kinds of time (TimeKind) and which time is unset
+//! (timeSet), the rule of every reading by time. A payload that does not fit the buffer ends with `…`.
 //! A format joining a record of parts may lay their bytes out in a second buffer (scratch).
 module log_core.log_message;
 
@@ -31,6 +32,23 @@ string timeKindName(TimeKind kind) pure @safe
     import std.uni : toLower;
 
     return kind.to!string.toLower;
+}
+
+//! @returns true if `ns` of the kind `kind` is a time: a moment under a microsecond from the epoch is
+//!   unset (a format writes 0 for no time), shown as "-" and left out
+//!   of every reading by time; a time since the boot may be 0 (the first line of dmesg)
+bool timeSet(long ns, TimeKind kind) pure nothrow @nogc @safe
+{
+    return kind == TimeKind.SinceBoot || (kind != TimeKind.None && ns / 1000 != 0);
+}
+
+@("timeSet: a moment under a microsecond from the epoch is unset, 0 since the boot is a time")
+unittest
+{
+    assert(!timeSet(0, TimeKind.Absolute) && !timeSet(999, TimeKind.Local) && !timeSet(-999, TimeKind.LocalNoYear));
+    assert(timeSet(1000, TimeKind.Absolute) && timeSet(-1000, TimeKind.Absolute));
+    assert(timeSet(0, TimeKind.SinceBoot));
+    assert(!timeSet(5_000_000_000, TimeKind.None));
 }
 
 @("timeKindName: the name of a kind of time, lower case")

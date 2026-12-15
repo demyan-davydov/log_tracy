@@ -31,10 +31,10 @@ import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, L
 import ui.log_table.column_widths : anchorMinWidth, columnMinWidth, columnMinWidthKey, indexMinWidth, minWidthOf, payloadMinWidth;
 import ui.log_table.log_look : LogFont, LogLook, defaultLogLook;
 import ui.log_table.view_events : ViewChangeTracker;
-import ui.row_cells : putColumnText, putNumber;
+import ui.row_cells : putColumnText, putNumber, tableZone;
 import ui.view_listeners : ViewListener, ViewVersion;
 
-import std.datetime.timezone : LocalTime, TimeZone;
+import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 import std.typecons : Tuple;
 import std.uni : toLower;
@@ -363,7 +363,7 @@ final class DocumentColumns
     {
         _session = session;
         _docId = docId;
-        _zone = LocalTime();
+        _zone = tableZone();
         _look = look;
     }
 

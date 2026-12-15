@@ -232,7 +232,8 @@ interface TimedFormat
 {
     //! @returns true and in `ns` and `kind` what decode puts into LogMessage.timeNs and
     //!   timeKind of the record at `offset` of the data (as scanRecords found it); false if
-    //!   decode gives it no time (TimeKind.None). Asked of every record of a log whose summary
+    //!   decode gives it no time (TimeKind.None). An unset time (a moment of 0, timeSet) is given
+    //!   as decode gives it: Records.timeOf leaves it out. Asked of every record of a log whose summary
     //!   is asked for, in parallel: keep it cheap
     bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc;
 }

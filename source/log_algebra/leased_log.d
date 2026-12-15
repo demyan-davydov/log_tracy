@@ -1285,13 +1285,13 @@ unittest
     const n = 3 * scanBlockLength;
     string lines;
     foreach (i; 0 .. n)
-        lines ~= format!"(%d.000000) can%d 123#00\n"(i, i / 10_000);
+        lines ~= format!"(%d.000000) can%d 123#00\n"(i + 1, i / 10_000); // from 1 s: a time of 0 is none (timeSet)
     auto t = TestLog(canStore(new TestSource(lines), scanBlockLength));
     const keyed = t.log.keyedTimesOf(allOf(t.log),
         compile(Key.byColumns(["channel"]), t.log.columns, t.log.reading.clock, "gapRuns"), "gapRuns");
     assert(keyed.length == n);
     foreach (one; keyed)
-        assert(one.key == one.record / 10_000 && one.ns == one.record * second);
+        assert(one.key == one.record / 10_000 && one.ns == (one.record + 1) * second);
 }
 
 @("LeasedLog.keyedTimesOf: the time of a record decoded is the one timesOf reads, of the kind of the time column only")

@@ -1553,7 +1553,7 @@ input[type=text].filter-name-edit {
     opacity: 0.5;
 }
 
-/* The Summary of the File Info page (fileSummary), in the right part while it is selected: two lines with no
+/* The Summary of the File Info page (fileSummary), in the right part while it is selected: three lines with no
    labels, as high as they are; the padding is the part's, as for a file. A piece wider than the part is cut, never
    scrolled (the part scrolls what a file holds) */
 .file-info {
@@ -1570,6 +1570,11 @@ input[type=text].filter-name-edit {
     white-space: nowrap;
     overflow-x: hidden;
     text-overflow: path-ellipsis;
+}
+
+/* The time range of the log: the earliest time, the latest, the duration (timeRangeText) */
+.file-range {
+    padding: 2pt 0;
 }
 
 /* The size, the format and the FIBEX on one line of inline pieces; on a narrow page a piece goes to
@@ -1592,6 +1597,7 @@ input[type=text].filter-name-edit {
 
 /* The values are selected and copied */
 .file-path,
+.file-range,
 .file-info .size-part,
 .file-info .descriptions-path,
 .file-info .descriptions-note {

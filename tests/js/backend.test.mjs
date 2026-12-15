@@ -44,6 +44,8 @@ test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.searchHistory(3), `[[]]`).value, [[]]);
     assert.deepEqual(callOf(() => backend.documentInfo(3), `{"records": 5}`),
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
+    assert.deepEqual(callOf(() => backend.timeRange(3), `{"ms": 5}`),
+        { call: ["getTimeRange", 3], value: { ms: 5 } });
     assert.deepEqual(callOf(() => backend.viewCounts(3), `{"total": 5}`),
         { call: ["getViewCounts", 3], value: { total: 5 } });
     assert.deepEqual(callOf(() => backend.attachments(3), `[{"id": 0}]`),
@@ -109,6 +111,7 @@ test("no answer gives the value of nothing", () => {
     assert.deepEqual(callOf(() => backend.columns(3), undefined).value, []);
     assert.equal(callOf(() => backend.filters(3), "").value, null);
     assert.equal(callOf(() => backend.documentInfo(3), "null").value, null);
+    assert.equal(callOf(() => backend.timeRange(3), "null").value, null);
     assert.deepEqual(callOf(() => backend.attachments(3), "").value, []);
     assert.equal(callOf(() => backend.settings(), "").value, null);
     assert.equal(callOf(() => backend.workspaceInfo(), undefined).value, null);

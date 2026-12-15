@@ -88,6 +88,27 @@ struct TimeBlocks
     {
         return _summary is null ? 0 : _summary.firstReaching(_length, t, after);
     }
+
+    //! @brief The least and the most time of the records of the blocks
+    //! @returns false if none of them has a time (or there is no block)
+    bool extent(out long min, out long max) const pure nothrow @nogc
+    {
+        bool any;
+        min = long.max;
+        max = long.min;
+        foreach (i; 0 .. _length)
+        {
+            const b = (*_summary)[i];
+            if (b.timed == 0)
+                continue;
+            any = true;
+            if (b.min < min)
+                min = b.min;
+            if (b.max > max)
+                max = b.max;
+        }
+        return any;
+    }
 }
 
 //! How a summary is built
@@ -360,6 +381,21 @@ unittest
     assert(!summary.append(blockOf([5, 6])), "a third block is one too many");
     assert(!summary.blocks(4).exists, "none once of no use");
     assert(!TimeSummary.init.blocks(0).exists);
+}
+
+@("TimeBlocks.extent: the least and the most time of the blocks, a block of no time skipped")
+unittest
+{
+    auto summary = summaryOf(2);
+    fill(summary, [5, 3, none, none, 9, 7, 4, 8]);
+    long min, max;
+    assert(summary.blocks(8).extent(min, max) && min == 3 && max == 9);
+    assert(summary.blocks(4).extent(min, max) && min == 3 && max == 5, "only the blocks read");
+    assert(!summary.blocks(1).extent(min, max), "no full block");
+    auto timeless = summaryOf(2);
+    fill(timeless, [none, none]);
+    assert(!timeless.blocks(2).extent(min, max), "no time");
+    assert(!TimeBlocks.init.extent(min, max), "no summary");
 }
 
 @("TimeSummary.clear: no record, no block")

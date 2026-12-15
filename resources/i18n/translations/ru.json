@@ -349,6 +349,7 @@
     "incomplete|file": "неполный",
     "is|check": "равно",
     "its root element is <{root}>, not <FIBEX>": "корневой элемент — <{root}>, а не <FIBEX>",
+    "less than a second": "меньше секунды",
     "low priority": "низкий приоритет",
     "made by a later version of Log Tracy (version {version})": "сделан более новой версией Log Tracy (версия {version})",
     "made for {format} logs: the rules on columns this log doesn't have aren't applied": "сделан для журналов {format}: правила на колонки, которых нет в этом журнале, не применяются",
@@ -434,11 +435,14 @@
       "one": "{count} байт",
       "few": "{count} байта"
     },
+    "{count} d": "{count} д",
     "{count} earlier record removed": {
       "many": "{count} ранних записей удалено",
       "one": "{count} ранняя запись удалена",
       "few": "{count} ранние записи удалены"
     },
+    "{count} h": "{count} ч",
+    "{count} min": "{count} мин",
     "{count} packet": {
       "one": "{count} пакет",
       "few": "{count} пакета",
@@ -449,6 +453,7 @@
       "one": "{count} запись",
       "few": "{count} записи"
     },
+    "{count} s": "{count} с",
     "{day} {month} {year}, {time}": "{day} {month} {year}, {time}",
     "{day} {month}, {time}": "{day} {month}, {time}",
     "{file} is loaded already: remove it to load it again": "{file} уже загружен: удалите его, чтобы загрузить снова",

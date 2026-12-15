@@ -1334,15 +1334,20 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   - `ProgressReporter` (`progress`): publishes the `PassProgress` of a pass, throttled;
   - the time summary stage (`LogIndex.buildTimes`, over `foldTimeBlocks` of `time_scan`, on
     its `foldTimes`, the times of records by positions folded without decoding: a
-    block of the summary folded from the times of its records, `Records.timeOf`, in parallel,
+    block of the summary folded from the times of its records, `Records.timeOf`, in parallel
+    (a time unset, `log_message.timeSet`: a moment of 0, as a DLT record without a storage time, is no
+    time there, in `TimeColumn.timeOf` and in the values of a record, `column_values.writeColumnValues`:
+    "-" in a cell, no value in the answers of MCP and the keys of the engine),
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`), and only in a
+    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`; the File Info page
+    asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
-    user: no progress, nothing told; a summary that can't grow ends it, only a lost file fails
-    the pass. A poll of the source due goes first: such a pass doesn't start until the source
+    user: no progress, no operation told; its end, however it ended, is told by
+    `TimeSummaryPassEnded` (the File Info page shows the range anew); a summary that can't grow ends it,
+    only a lost file fails the pass. A poll of the source due goes first: such a pass doesn't start until the source
     was polled, and one running is stopped by it while the source is still written (not
     complete: a quiet one has nothing new), the next pass of the summary going on from its
     blocks. The summary grows with the log a pass of its

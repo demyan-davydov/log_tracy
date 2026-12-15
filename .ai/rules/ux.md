@@ -402,10 +402,13 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     a format that sends none). Something is always selected: a new document, a log opened anew and a file
     gone (the ring of a stream) are on the Summary, silently; each document keeps its own selection in
     memory. The list on a log with no files holds the Summary alone and still takes its width: on purpose,
-    against rules 6 and 8 (asked so). The Summary is two lines with no labels, the values tell what they
+    against rules 6 and 8 (asked so). The Summary is three lines with no labels (the pane has room for
+    them: not squeezed into two, user, 2026-12-15), the values tell what they
     are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
     as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
-    whole in the tooltip. The second line has the pieces below, separated by " · ", each going to the
+    whole in the tooltip. The second line is the time range of the log: the earliest time, the latest
+    and the duration between them; no line while it is not known or the log has no time. The third
+    line has the pieces below, separated by " · ", each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "· N earlier records removed" after it,

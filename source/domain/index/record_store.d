@@ -49,7 +49,7 @@ import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource,
 import log_core.column_lookup : firstTimeColumn;
 import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TimedFormat,
     TransferringFormat;
-import log_core.log_message : LogMessage, maxRecordLength, TimeKind;
+import log_core.log_message : LogMessage, maxRecordLength, TimeKind, timeSet;
 import utils.chunked_array : lowerBoundBy;
 
 import std.typecons : Rebindable;
@@ -822,7 +822,7 @@ struct Records
 
     //! @brief The time of the record `record` < length in the column of the time summary
     //! (the first Time column), by TimedFormat: what decode gives it, if of the column's kind
-    //! @returns false if it has none there, or the format has no Time column
+    //! @returns false if it has none there (an unset time, timeSet, is none), or the format has no Time column
     bool timeOf(size_t record, out long ns) const nothrow @nogc
     {
         assert(record >= _first && record < _length);
@@ -832,7 +832,7 @@ struct Records
         const item = _store._offsets[record];
         TimeKind kind;
         return _format.timed.timeOf(dataOf(record, item.joined), item.offset, ns, kind)
-            && kind == _format.format.columns[column].timeKind;
+            && kind == _format.format.columns[column].timeKind && timeSet(ns, kind);
     }
 
     //! @brief Decodes the record `record` < length into `msg`
@@ -2144,7 +2144,7 @@ version (unittest)
             foreach (i; 1 .. s.length)
                 if (s[i - 1] == '@' && s[i] >= '0' && s[i] <= '9')
                 {
-                    ns = s[i] - '0';
+                    ns = (s[i] - '0') * second; // a second each: under a microsecond is unset (timeSet)
                     kind = TimeKind.Absolute;
                     return true;
                 }
@@ -2173,6 +2173,17 @@ unittest
     assert(records.timeOf(0, ns) && ns == 5 * second);
     assert(records.timeOf(4, ns) && ns == 8 * second, "after the blocks too");
     assert(!records.timeOf(2, ns), "a line of no time");
+}
+
+@("Records.timeOf: a time of 0 is none (timeSet): the time summary leaves it out")
+unittest
+{
+    auto store = canStore(new TestSource(canLines([0, 4, 6, 0, 0])));
+    const records = store.records;
+    long ns;
+    assert(!records.timeOf(0, ns) && !records.timeOf(4, ns), "in a block and after the blocks");
+    assert(records.timeBlocks[0].timed == 1 && records.timeBlocks[0].min == 4 * second);
+    assert(records.timeBlocks[1].timed == 1 && records.timeBlocks[1].max == 6 * second);
 }
 
 @("Records.timeBlocks: none for a format of no Time column, no block yet for a short log")
@@ -2226,10 +2237,10 @@ unittest
     assert(records.length == 4);
     const blocks = records.timeBlocks;
     assert(blocks.length == 2);
-    assert(blocks[0].first == 1 && blocks[0].last == 2, "the head by its own time");
-    assert(blocks[1].first == 3 && blocks[1].max == 4, "the fragment left out");
+    assert(blocks[0].first == 1 * second && blocks[0].last == 2 * second, "the head by its own time");
+    assert(blocks[1].first == 3 * second && blocks[1].max == 4 * second, "the fragment left out");
     long ns;
-    assert(records.timeOf(1, ns) && ns == 2);
+    assert(records.timeOf(1, ns) && ns == 2 * second);
 }
 
 @("RecordStore: a time summary that can't grow is none, the records go on")

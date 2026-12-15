@@ -53,14 +53,17 @@ struct TimeColumn
             || info.timeKind == TimeKind.LocalNoYear);
     }
 
-    //! @returns true and its time in `time` if the record `msg` has one in the column
+    //! @returns true and its time in `time` if the record `msg` has one in the column (an unset
+    //!   time, timeSet, is none)
     bool timeOf(ref const(LogMessage!wchar) msg, out long time) const pure nothrow @nogc
     {
         import log_core.log_format : ColumnKind;
 
         if (info.kind == ColumnKind.Time)
         {
-            if (msg.timeKind != info.timeKind)
+            import log_core.log_message : timeSet;
+
+            if (msg.timeKind != info.timeKind || !timeSet(msg.timeNs, msg.timeKind))
                 return false;
             time = msg.timeNs;
             return true;
@@ -127,13 +130,27 @@ unittest
     msg.beginRecord();
     msg.setText(0, "x");
     msg.setNumber(1, 42);
-    msg.timeNs = 100;
+    msg.timeNs = 100_000;
     msg.timeKind = TimeKind.Absolute;
     long time;
-    assert(found(testColumns, "time").timeOf(msg, time) && time == 100);
+    assert(found(testColumns, "time").timeOf(msg, time) && time == 100_000);
     assert(!found(testColumns, "local").timeOf(msg, time), "a time of another kind is none here");
     assert(found(testColumns, "ts").timeOf(msg, time) && time == 42);
     msg.beginRecord();
     msg.setText(0, "x");
     assert(!found(testColumns, "ts").timeOf(msg, time), "no field, no duration");
+}
+
+@("TimeColumn.timeOf: a moment of 0 is no time (timeSet), a duration of 0 is one")
+unittest
+{
+    LogMessage!wchar msg;
+    msg.beginRecord();
+    msg.setText(0, "x");
+    msg.setNumber(1, 0);
+    msg.timeNs = 0;
+    msg.timeKind = TimeKind.Absolute;
+    long time;
+    assert(!found(testColumns, "time").timeOf(msg, time));
+    assert(found(testColumns, "ts").timeOf(msg, time) && time == 0);
 }
