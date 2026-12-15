@@ -28,6 +28,9 @@
 //!   call:and:A,B,..            the compiled allOf, as the engine does now
 //!   call:wrap:A,B,..           a filter for each predicate, nested, each calling the next (a cursor stack)
 //!   call:stages:A,B,..         a pass of the block for each predicate over what the one before kept
+//!   neighbours:X:Y:DT:S        notFollowedBy(x, y, DT ns): x the X records from the middle of the log, or eN
+//!                              every N-th record of it; y the Y records from its quarter; X, Y 0: every record.
+//!                              S: summary (the time summary built first) or none
 //!   queue:...                  see queueCase
 import core.memory : GC;
 import core.time : dur, Duration, MonoTime;
@@ -333,6 +336,8 @@ void main(string[] args)
     s.pool.priority = Thread.PRIORITY_MIN; // as AgentScans makes it
     scope (exit)
         s.pool.finish(true);
+    if (wantsSummary(kase))
+        buildTimeSummary(s);
     s.progress = new ScanProgress;
     s.log = leasedLog(s.store, s.pool, s.progress, 1);
     s.all = allOf(s.log);
@@ -378,6 +383,28 @@ void main(string[] args)
 }
 
 import std.array : join;
+
+// Whether the case reads the log by its time summary: built before the log is leased (the store loaded has none)
+// by buildTimeSummary
+bool wantsSummary(string kase)
+{
+    const parts = kase.split(":");
+    return parts[0] == "neighbours" && parts[$ - 1] == "summary";
+}
+
+// Builds the time summary of the whole log as the stage of the index does (domain/log_index), not stopped
+// @throws Exception if the store took not every block (a summary that can't grow is seen by no reader:
+//   the case would measure the log without one)
+void buildTimeSummary(ref Setup s)
+{
+    import domain.index.time_scan : foldTimeBlocks;
+    import domain.index.time_summary : TimeBlock;
+
+    const range = s.store.timesToBuild;
+    if (!foldTimeBlocks(s.store.records, range[0], range[1], s.store.timeBlockLength, () => false,
+            (ref const TimeBlock block) => s.store.appendTimeBlock(block), s.pool))
+        throw new Exception("the time summary was not built whole");
+}
 
 // The file as the system has it after a long time or a memory shortage: its pages let go of by this process
 // (madvise) and by the system (purge, which asks for root: `sudo -v` by the driver, here `sudo -n`)
@@ -485,6 +512,31 @@ string delegate() caseOf(Setup s, string kase)
                 predicateOf(parts[3])).value.numbers.length);
         default:
             throw new Exception("no chain " ~ kind);
+        }
+    case "neighbours":
+        {
+            import log_algebra.operations : numbers;
+            import log_algebra.time_operations : notFollowedBy;
+            import log_algebra.value : Elapsed;
+
+            import log_algebra.numbers : RecordNumbers;
+
+            const n = all.value.numbers.length;
+            Caveated!ComputedRecords spread(uint every)
+            {
+                uint[] picked;
+                for (uint i = 0; i < n; i += every)
+                    picked ~= i;
+                return Caveated!ComputedRecords(ComputedRecords(all.value.reading,
+                    RecordNumbers.ofSorted(cast(immutable) picked)), all.caveats);
+            }
+
+            const yn = parts[2].to!uint;
+            const x = parts[1][0] == 'e' ? spread(parts[1][1 .. $].to!uint) : parts[1] == "0" ? all
+                : numbers(all, cast(uint)(n / 2), n / 2 + parts[1].to!uint);
+            const y = yn == 0 ? all : numbers(all, cast(uint)(n / 4), n / 4 + yn);
+            const dt = Elapsed(parts[3].to!long);
+            return () => format!"%s records"(notFollowedBy(logs, x, y, dt).value.numbers.length);
         }
     case "within":
         // within:<kind>:<P>:<open>:<close>:<key>, the key cols (ecu, app) or none
