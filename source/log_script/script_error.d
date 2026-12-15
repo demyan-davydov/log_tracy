@@ -27,7 +27,7 @@ struct ScriptError
     string where; //!< the operation, if one failed
     string hint;
     int line; //!< in the program, from 1; 0: unknown
-    int column;
+    int column; //!< in bytes of UTF-8 of the line, as QuickJS counts, from 1; 0: unknown
 }
 
 //! @returns the error of a run stopped by `stop`, in the operation `where`; one stopped for

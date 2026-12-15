@@ -198,19 +198,22 @@ void noteRest(ref ToolResult result, string field)
     }
 }
 
-//! @returns the answer of `error` of the program `script`: an error of the call
+//! @returns the answer of `error` of the program `script`: an error of the call. Its column, of QuickJS in bytes, is
+//!   told and marked in characters of its line
 ToolResult errorAnswer(in ScriptError error, string script)
 {
     import std.array : join;
     import std.format : format;
     import std.json : JSONValue;
 
+    const line = lineOf(script, error.line);
+    const charColumn = line.isNull || error.column <= 0 ? 0 : characterColumn(line.get, error.column);
     string[] at;
     if (error.where.length)
         at ~= format!"in `%s`"(error.where);
     if (error.line > 0)
         at ~= (at.length ? "" : "at ") ~ format!"line %s"(error.line)
-            ~ (error.column > 0 ? format!", column %s"(error.column) : "");
+            ~ (charColumn > 0 ? format!", column %s"(charColumn) : "");
     auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(error.kind)) ~ ": " ~ error.message;
     JSONValue data = ["kind": error.kind.to!string, "message": error.message];
     if (error.where.length)
@@ -219,15 +222,15 @@ ToolResult errorAnswer(in ScriptError error, string script)
         data["hint"] = error.hint;
     if (error.line > 0)
         data["line"] = error.line;
-    if (error.column > 0)
-        data["column"] = error.column;
-    size_t caret;
-    const code = codeAt(script, error.line, error.column, caret);
-    if (code.length)
+    if (charColumn > 0)
+        data["column"] = charColumn;
+    if (!line.isNull && line.get.length)
     {
+        size_t caret;
+        const code = codeAt(line.get, charColumn, caret);
         data["code"] = code;
         text ~= "\n  " ~ code;
-        if (error.column > 0)
+        if (charColumn > 0)
         {
             import std.array : replicate;
 
@@ -243,36 +246,59 @@ ToolResult errorAnswer(in ScriptError error, string script)
 private:
 
 import std.conv : to;
+import std.typecons : Nullable;
 
 // The characters of a line of the program shown around its column at most
 enum size_t codeChars = 120;
 
-// The line `line` (from 1) of `script`, cut to codeChars around `column` (from 1; 0: none), and
-// where the column is in what is returned; empty if the program has no such line
-string codeAt(string script, int line, int column, out size_t caret)
+// The line `line` (from 1) of `script`, without its end; null if it has no such line. Lines end as QuickJS and
+// log_script/script_run count them: at "\n" ("\r\n" too), not at "\v", "\f" or a lone "\r"
+Nullable!string lineOf(string script, int line)
 {
-    import std.algorithm.comparison : max, min;
-    import std.string : lineSplitter;
+    import std.algorithm.iteration : splitter;
+    import std.string : chomp;
 
     if (line <= 0)
-        return null;
+        return Nullable!string.init;
     int at = 1;
-    foreach (text; script.lineSplitter)
+    foreach (text; script.splitter('\n'))
         if (at++ == line)
-        {
-            const chars = text.to!dstring;
-            const target = column > 0 ? min(cast(size_t)(column - 1), chars.length) : 0;
-            if (chars.length <= codeChars)
-            {
-                caret = target;
-                return text.idup;
-            }
-            const start = min(target > codeChars / 2 ? target - codeChars / 2 : 0, chars.length - codeChars);
-            const end = start + codeChars;
-            caret = target - start + (start > 0 ? 1 : 0);
-            return (start > 0 ? "…" : "") ~ chars[start .. end].to!string ~ (end < chars.length ? "…" : "");
-        }
-    return null;
+            return Nullable!string(text.chomp("\r"));
+    return Nullable!string.init;
+}
+
+// The column `byteColumn` of QuickJS (in bytes of UTF-8, from 1) of `line`, in characters (code points): the column
+// the model sees in its program. A byte inside a character is of that character; past the end of the line, the
+// characters of the line plus the bytes past it
+int characterColumn(string line, int byteColumn)
+in (byteColumn > 0)
+{
+    import std.utf : count, stride;
+
+    size_t end = 0;
+    while (end < line.length && end + stride(line, end) < byteColumn)
+        end += stride(line, end);
+    const past = byteColumn - 1 > line.length ? byteColumn - 1 - line.length : 0;
+    return cast(int)(line[0 .. end].count + past + 1);
+}
+
+// `line` of the program cut to codeChars around `column` (from 1, in characters; 0: none), and where the column is
+// in what is returned
+string codeAt(string line, int column, out size_t caret)
+{
+    import std.algorithm.comparison : min;
+
+    const chars = line.to!dstring;
+    const target = column > 0 ? min(cast(size_t)(column - 1), chars.length) : 0;
+    if (chars.length <= codeChars)
+    {
+        caret = target;
+        return line;
+    }
+    const start = min(target > codeChars / 2 ? target - codeChars / 2 : 0, chars.length - codeChars);
+    const end = start + codeChars;
+    caret = target - start + (start > 0 ? 1 : 0);
+    return (start > 0 ? "…" : "") ~ chars[start .. end].to!string ~ (end < chars.length ? "…" : "");
 }
 
 // The answer of a value the output can't show yet: no operation gives one now
@@ -606,6 +632,36 @@ unittest
     const shown = lines[1].to!dstring, caret = lines[2].to!dstring;
     assert(shown[0 .. 3] == "  …", long_.text);
     assert(shown[caret.length - 1 .. caret.length + 2] == "BAD" && caret[$ - 1] == '^', long_.text);
+}
+
+@("errorAnswer: the column of QuickJS, in bytes, told and marked in characters on a line not in ASCII")
+unittest
+{
+    // `where` is the 34th character of the line and starts at its 40th byte: "ошибка" is 6 characters, 12 bytes
+    const script = "const msg = \"ошибка\"; return msg.where(1);";
+    const answer = errorAnswer(ScriptError(ScriptErrorKind.script, "TypeError: not a function", null, null, 1, 40),
+        script);
+    assert(answer.text == "Error at line 1, column 34: TypeError: not a function\n"
+        ~ "  const msg = \"ошибка\"; return msg.where(1);\n"
+        ~ "                                   ^", answer.text);
+    assert(answer.structured["error"]["column"].integer == 34, answer.text);
+
+    // A byte inside a character is of that character: the 15th byte is the second of "о", the 14th character
+    const inside = errorAnswer(ScriptError(ScriptErrorKind.script, "SyntaxError", null, null, 1, 15), script);
+    assert(inside.structured["error"]["column"].integer == 14, inside.text);
+    // Past the line (48 bytes, 42 characters) the bytes past it are characters past it
+    const past = errorAnswer(ScriptError(ScriptErrorKind.script, "SyntaxError", null, null, 1, 50), script);
+    assert(past.structured["error"]["column"].integer == 44, past.text);
+}
+
+@("errorAnswer: the lines of a program are those of QuickJS: \\n and \\r\\n end one, \\v and \\f don't")
+unittest
+{
+    const script = "const a = '\v\f';\r\nreturn a.where(1);";
+    const answer = errorAnswer(ScriptError(ScriptErrorKind.script, "TypeError: not a function", null, null, 2, 10),
+        script);
+    assert(answer.structured["error"]["code"].str == "return a.where(1);", answer.text);
+    assert(answer.structured["error"]["column"].integer == 10, answer.text);
 }
 
 @("noteSaving: the fields saved and deleted, in a note and the data; why none were, and nothing claimed")
