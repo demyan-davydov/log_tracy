@@ -368,7 +368,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
   their lists made anew only when they change; the last line is the time range of the log:
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
-  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration;
+  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration, then "times in order" or "times out of order" (`inOrder` of the answer, absent while the time summary doesn't tell it);
   no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
   is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection

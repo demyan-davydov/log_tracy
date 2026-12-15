@@ -96,6 +96,23 @@ struct TimeBlocks
         return _summary is null || _summary.ordered(_length);
     }
 
+    //! @brief The time of the last record with one among the records of the blocks (the `last` of the
+    //! last block with a time)
+    //! @returns false if none of them has a time (or there is no block)
+    bool lastTime(out long time) const pure nothrow @nogc
+    {
+        foreach_reverse (i; 0 .. _length)
+        {
+            const b = (*_summary)[i];
+            if (b.timed != 0)
+            {
+                time = b.last;
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! TimeSummary.firstReaching of the blocks
     size_t firstReaching(long t, bool after) const pure nothrow @nogc
     {
@@ -494,4 +511,19 @@ unittest
     assert(summary.records == 0 && summary.blockCount(2) == 0);
     fill(summary, [7, 8]);
     assert(summary.blockCount(2) == 1 && summary[0].first == 7);
+}
+
+@("TimeBlocks.lastTime: the last time of the last block that has one")
+unittest
+{
+    auto summary = summaryOf(2);
+    fill(summary, [5, 3, 9, 7, none, none]);
+    long time;
+    assert(summary.blocks(6).lastTime(time) && time == 7, "a block of no time skipped");
+    assert(summary.blocks(2).lastTime(time) && time == 3, "only the blocks read");
+    assert(!summary.blocks(1).lastTime(time), "no full block");
+    auto timeless = summaryOf(2);
+    fill(timeless, [none, none]);
+    assert(!timeless.blocks(2).lastTime(time), "no time");
+    assert(!TimeBlocks.init.lastTime(time), "no summary");
 }

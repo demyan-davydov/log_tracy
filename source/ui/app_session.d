@@ -50,7 +50,6 @@ import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 import utils.interval_set : Interval;
-import domain.time_search : TimeRange;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 static import utils.file_manager;
@@ -1385,29 +1384,35 @@ final class AppSession
     }
 
     /// The time range of the log of the document as File Info shows it: {from, to, ms} of
-    /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeRangeOf).
-    /// Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as the log
-    /// grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log loads, or once
-    /// its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates, as the log tables
-    /// write them
+    /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeFactsOf),
+    /// and `inOrder` after them while the summary tells it: whether the times of the log never go back
+    /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
+    /// behind it). Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as
+    /// the log grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log
+    /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
+    /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
     {
-        import domain.time_search : timeRangeOf;
+        import domain.time_search : TimeFacts, timeFactsOf, TimeOrder;
         import ui.row_cells : timeRangeTexts;
 
         if (!sourcePathOf(docId).length)
             return "null";
         auto document = _documents.doc(docId);
         document.wantTimeSummary();
-        TimeRange range;
+        TimeFacts facts;
         {
             auto lease = document.leaseRecords();
             // By the blocks alone while the log loads: each step of the load asks again (updateFileInfo)
-            if (!timeRangeOf(lease.records, document.sourceLost || !document.state.loaded, range))
+            const lost = document.sourceLost;
+            if (!timeFactsOf(lease.records, lost || !document.state.loaded, lost, facts))
                 return "null";
         }
-        const texts = timeRangeTexts(range, zone, order);
-        return JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]).toString();
+        const texts = timeRangeTexts(facts.range, zone, order);
+        auto answer = JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]);
+        if (facts.order != TimeOrder.unknown)
+            answer["inOrder"] = JSONValue(facts.order == TimeOrder.inOrder);
+        return answer.toString();
     }
 
     /// Reads the descriptions at `path` (a FIBEX file or folder) for the document, in the

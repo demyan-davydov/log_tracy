@@ -441,6 +441,8 @@
     "there is no {path} in the archive": "в архиве нет {path}",
     "this log can't be decoded by a FIBEX": "этот лог нельзя расшифровать по FIBEX",
     "this log has no columns to filter by": "в этом журнале нет колонок для фильтрации",
+    "times in order": "время по порядку",
+    "times out of order": "время не по порядку",
     "too many files are open at once: close some of the logs": "открыто слишком много файлов: закройте часть логов",
     "to|range": "до",
     "transfer failed": "ошибка передачи",
@@ -623,6 +625,12 @@
     "cancelled": "отменен",
     "file...|object": "файл...",
     "folder...|object": "папку...",
+    "in time order": "по порядку времени",
+    "not in time order ({count} place)": {
+      "many": "не по порядку времени ({count} мест)",
+      "one": "не по порядку времени ({count} место)",
+      "few": "не по порядку времени ({count} места)"
+    },
     "open|stream": "открыть",
     "priority: low": "приоритет: низкий",
     "priority: normal": "приоритет: обычный",

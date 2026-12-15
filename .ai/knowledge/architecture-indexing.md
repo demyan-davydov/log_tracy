@@ -454,7 +454,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
     the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`; the File Info page
-    asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`), and only in a
+    asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`, and whether its times go in order, both by `time_search.timeFactsOf` in one read of the records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is)), and only in a
     pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the

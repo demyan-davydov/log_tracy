@@ -407,7 +407,7 @@ class MainWindow : SciterWindow
             answer(_session.documentInfoJson(docParam()));
             return true;
         case "getTimeRange":
-            // getTimeRange(docId) -> {from, to, ms}, null if not known or not open; asks for the time summary
+            // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open; asks for the time summary
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
         case "loadDescriptions":

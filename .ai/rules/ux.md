@@ -440,7 +440,7 @@ modules stay: without them an agent makes its own.
     are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
     as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
     whole in the tooltip. The second line is the time range of the log: the earliest time, the latest
-    and the duration between them; no line while it is not known or the log has no time. The third
+    and the duration between them; no line while it is not known or the log has no time. Its last piece, one that never breaks, tells whether the times of the log go in order (" · times in order", " · times out of order"; no count: it would depend on the size of the blocks of the summary), only once the time summary tells it, also for a log of one time. The third
     line has the pieces below, separated by " · ", each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
     The pieces: the size (physical size with the record count next to it, of what is kept;

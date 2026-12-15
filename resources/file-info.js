@@ -62,16 +62,20 @@ export function durationText(ms) {
     return parts.length ? parts.map(p => texts[p.unit](p.count)).join(" ") : tr("less than a second");
 }
 
-// The time range of a log, `range` of backend.timeRange ({from, to, ms}), as the Summary shows it: the
-// earliest and the latest time and the duration between them, the one time alone when they are the
-// same and nothing is between them (a log without dates may come to the same time of another day); null if it isn't
-// known. A time keeps its date and its time of day on one line: a no-break space between them, the line wraps only at
-// the separators
+// The time range of a log, `range` of backend.timeRange ({from, to, ms, inOrder?}), as the Summary shows it:
+// the earliest and the latest time and the duration between them, the one time alone when they are the
+// same and nothing is between them (a log without dates may come to the same time of another day); null if it
+// isn't known. `inOrder` (absent while the time summary doesn't tell it) adds a last piece that never breaks,
+// "times in order" or "times out of order". A time keeps its date and its time of day on one line: a no-break
+// space between them, the line wraps only at the separators
 export function timeRangeText(range) {
     if (!range) return null;
     const whole = (time) => time.replaceAll(" ", "\u00a0");
-    if (range.from === range.to && !range.ms) return whole(range.from);
-    return `${whole(range.from)} — ${whole(range.to)} · ${durationText(range.ms)}`;
+    const order = typeof range.inOrder !== "boolean" ? null
+        : whole(range.inOrder ? tr("times in order") : tr("times out of order"));
+    const times = range.from === range.to && !range.ms ? whole(range.from)
+        : `${whole(range.from)} — ${whole(range.to)} · ${durationText(range.ms)}`;
+    return order ? `${times} · ${order}` : times;
 }
 
 // What of the log of `info` (backend.documentInfo) is gone, null if nothing: the ring of a stream
