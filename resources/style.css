@@ -1009,10 +1009,12 @@ frameset > splitter:active {
     text-overflow: path-ellipsis;
 }
 
-/* A finding: its records (each number a link), the name of its log, the
-   comment wrapped; one that leads nowhere is grey with why */
+/* A finding: its number, and in a column beside it its records (each number a link), the name of its log, the
+   comment wrapped, so every line under the records starts where their icon does; one that leads nowhere is grey
+   with why */
 .mcp-finding {
-    flow: vertical;
+    flow: horizontal;
+    border-spacing: 0.3em;
     padding: 3dip 5dip;
     border-radius: 4dip;
     cursor: pointer;
@@ -1024,6 +1026,11 @@ frameset > splitter:active {
 
 .mcp-finding:focus {
     box-shadow: inset 0 0 0 1dip var(--border-focus);
+}
+
+.mcp-finding-body {
+    width: 1*;
+    flow: vertical;
 }
 
 .mcp-finding-head {
@@ -1047,8 +1054,8 @@ frameset > splitter:active {
     text-decoration: underline;
 }
 
-/* The number of a finding, for the user to name it to the AI (findingNumber): at the start of its records, a space
-   after it, not the border-spacing of the head */
+/* The number of a finding, for the user to name it to the AI (findingNumber): before its records, as wide as its
+   digits */
 .mcp-finding-number {
     white-space: nowrap;
     color: var(--text-label);
@@ -1120,6 +1127,7 @@ frameset > splitter:active {
     cursor: not-allowed;
 }
 
+.mcp-finding.unavailable .mcp-finding-number,
 .mcp-finding.unavailable .mcp-finding-head,
 .mcp-finding.unavailable .mcp-finding-comment {
     opacity: 0.55;
