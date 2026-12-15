@@ -26,6 +26,12 @@ test("cases: only the series asked for, every name of the form kind:...", () => 
     assert.equal(new Set(chains.map((c) => `${c.log} ${c.name}`)).size, chains.length, "no case twice");
 });
 
+test("cases: the neighbours, by the summary or without it, not in the series by default", () => {
+    const neighbours = cases(["neighbours"]);
+    assert.ok(neighbours.length > 0 && neighbours.every((c) => c.series === "neighbours" && /^neighbours:e?\d+:\d+:\d+:(summary|none)$/.test(c.name)));
+    assert.ok(!cases(parseArgs([]).series).some((c) => c.series === "neighbours"));
+});
+
 test("parseOutput: the line of the result and the answer", () => {
     const parsed = parseOutput(
         "result: chain:first5:late threads=5 ms=56.2,56.4,56.1 cpu=282,280,281 read=1376256 peak=1062 loaded=1061\n"

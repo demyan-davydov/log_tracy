@@ -11,7 +11,8 @@ module log_algebra.time_operations;
 
 import log_algebra.caveats : Caveated, Caveats, caveatsBy;
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.log_source : Direction, LogSources;
+import log_algebra.clock : LogClock;
+import log_algebra.log_source : Direction, LogSources, TimedRecord;
 import log_algebra.table : Table;
 import domain.time_search : TimeInterval;
 import log_algebra.time_windows : TimeWindows;
@@ -113,15 +114,7 @@ Caveated!ComputedRecords within(LogSources logs, const Caveated!ComputedRecords 
     }
     auto source = logs.of(records.value.reading.log.log, "within");
     const reading = source.reading;
-    TimeInterval[] own; // the offset keeps them in order; saturated at an end of the axis, some meet: joined
-    foreach (w; windows.value.intervals)
-    {
-        const window = TimeInterval(reading.clock.ofAxis(w.from), reading.clock.ofAxis(w.to));
-        if (own.length && window.from <= own[$ - 1].to)
-            own[$ - 1].to = window.to > own[$ - 1].to ? window.to : own[$ - 1].to;
-        else
-            own ~= window;
-    }
+    const own = windows.value.inOwnTime(reading.clock);
     auto caveats = caveatsBy(records, reading).join(windows.caveats);
     foreach (ref made; windows.value.sources)
         caveats = caveats.join(Caveats.relating(made, reading));
@@ -175,12 +168,36 @@ private enum Neighbourhood
     notFollowedBy,
 }
 
-// The neighbourhood `kind` of the records of `x` among those of `y`
+// How many records of y a record of x is worth narrowing y for: its window costs two searches of the
+// time summary, one by one (LogSource.inTimes), a record of y a read of its time in parallel and its
+// place in a sort. On a log of 9 M records and 5 threads the narrowing pays at about 55; with more
+// threads, later (docs/experiments/2026-12-15-neighbours-narrowing.md)
+private enum recordsAWindow = 64;
+
+// The windows of the common axis where a record can be a neighbour of one of `xTimes` (their own
+// times, read by `xClock`): [t - dt, t] (`before`) or [t, t + dt], saturated, kept as they are: `t`
+// and `t ± dt` in, as neighbours judges them (TimeWindows.upTo(t - dt, t) would leave `t` out)
+private TimeWindows neighbourWindows(const(TimedRecord)[] xTimes, in LogClock xClock, bool before, Elapsed dt)
+{
+    import log_algebra.clock : plus;
+
+    auto intervals = new TimeInterval[xTimes.length];
+    foreach (i, timed; xTimes)
+    {
+        const t = xClock.onAxis(timed.ns);
+        intervals[i] = before ? TimeInterval(plus(t, -dt.ns), t) : TimeInterval(t, plus(t, dt.ns));
+    }
+    return TimeWindows.of(intervals);
+}
+
+// The neighbourhood `kind` of the records of `x` among those of `y`; of `y` only the records in the windows
+// of `x` read when `x` is small for it (recordsAWindow) and its log in order
 private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
     const Caveated!ComputedRecords x, const Caveated!ComputedRecords y, Elapsed dt, Verdict which)
 {
     import log_algebra.clock : plus;
     import log_algebra.core_error : badArgument;
+    import log_algebra.computed_records : heldBy;
     import log_algebra.log_ref : mayGrow, sharedReading;
     import log_algebra.numbers : RecordNumbers;
     import log_algebra.time_join : byTime, nearestOf, TimePoint;
@@ -196,7 +213,16 @@ private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
     auto xs = logs.of(xSet.reading.log.log, op), ys = logs.of(ySet.reading.log.log, op);
     const xRead = xs.reading, yRead = ys.reading;
     const xTimes = xs.timesOf(xSet, op);
-    const yTimes = ys.timesOf(ySet, op);
+    // Only the records of y in a window of a record of x can be its neighbour: y is narrowed to them
+    // when x is small for the records of y the log still holds (those timesOf reads; the windows not
+    // even made else) and the log of y is in order by its time summary: a window found by a search
+    // of it, no record read (else the times of the records in the windows would be read twice, by the
+    // narrowing and below). A narrowing only: the nearest in a window is the same; whether a window
+    // is passed is judged below on the whole log of y
+    const yHeld = heldBy(ySet.numbers, sharedReading(ySet.reading, yRead, op)).length;
+    const near = xTimes.length * recordsAWindow <= yHeld && ys.inOrder(op)
+        ? ys.inTimes(ySet, neighbourWindows(xTimes, xRead.clock, before, dt).inOwnTime(yRead.clock), op) : ySet;
+    const yTimes = ys.timesOf(near, op);
     auto points = new TimePoint[yTimes.length];
     foreach (i, timed; yTimes)
         points[i] = TimePoint(yRead.clock.onAxis(timed.ns), yRead.log.log, timed.record);
@@ -624,6 +650,27 @@ unittest
     assert(within(t.evaluation, all(t.evaluation, one), windows).value.numbers.empty, "both at the end of the axis");
 }
 
+@("within: a window to the end of the axis takes the records of the log saturated there")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([10, 60, 100])]);
+    t.logs.clocks[one] = LogClock(TimeKind.None, long.max - 50 * second, true); // 50 s and later: long.max
+    const windows = Caveated!TimeWindows(TimeWindows.of([TimeInterval(long.max, long.max)]));
+    assert(within(t.evaluation, all(t.evaluation, one), windows).value.numbers.array == [1, 2]);
+}
+
+@("notFollowedBy: y out of order is read whole, not narrowed: the same neighbours")
+unittest
+{
+    double[] times = [31, 11];
+    foreach (i; 0 .. 3 * recordsAWindow)
+        times ~= 100 + i;
+    auto t = TestEvaluation([one: canStore([30, 10, 20]), two: canStore(times)]);
+    const x = all(t.evaluation, one), y = all(t.evaluation, two);
+    assert(notFollowedBy(t.evaluation, x, y, lasting(2)).value.numbers.array == [2]);
+    assert(t.progress.positions >= times.length, "y read whole");
+}
+
 @("precededBy: logs of clocks not aligned: marked")
 unittest
 {
@@ -631,6 +678,47 @@ unittest
     t.logs.clocks[two] = LogClock(TimeKind.SinceBoot);
     const found = precededBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(2));
     assert(found.value.numbers.array == [0] && found.caveats.unaligned == [one, two]);
+}
+
+@("notFollowedBy: a few records against a long log read the times of their windows, not of the whole log")
+unittest
+{
+    double[] times;
+    foreach (i; 0 .. 40_000)
+        times ~= i;
+    auto t = TestEvaluation([one: canStore([100, 20_000, 30_000]), two: canStore(times, 4096)]);
+    const x = all(t.evaluation, one), y = all(t.evaluation, two);
+    assert(followedBy(t.evaluation, x, y, lasting(1)).value.numbers.array == [0, 1, 2]);
+    assert(notFollowedBy(t.evaluation, x, y, lasting(1)).value.numbers.empty);
+    assert(t.progress.positions < 100, "read only near 100, 20 000 and 30 000");
+}
+
+@("followedBy: records of x out of order, y narrowed to their windows: the same neighbours")
+unittest
+{
+    double[] times = [11, 31];
+    foreach (i; 0 .. 3 * recordsAWindow)
+        times ~= 100 + i; // enough records of y for the windows of x to narrow it
+    auto t = TestEvaluation([one: canStore([30, 10, 20]), two: canStore(times)]);
+    const x = all(t.evaluation, one), y = all(t.evaluation, two);
+    assert(followedBy(t.evaluation, x, y, lasting(2)).value.numbers.array == [0, 1]);
+    assert(notFollowedBy(t.evaluation, x, y, lasting(2)).value.numbers.array == [2]);
+    assert(precededBy(t.evaluation, x, y, lasting(2)).value.numbers.empty);
+}
+
+@("followedBy: y narrowed at the end of the axis keeps its records saturated there")
+unittest
+{
+    double[] times;
+    foreach (i; 1 .. recordsAWindow + 1)
+        times ~= i * 0.5; // in order before the end of the axis by its clock, and enough for x to narrow y
+    times ~= 100; // at the end of the axis, as the record of x
+    auto t = TestEvaluation([one: canStore([60]), two: canStore(times)]);
+    const late = LogClock(TimeKind.None, long.max - 50 * second, true); // 50 s of its own time and later: long.max
+    t.logs.clocks[one] = late;
+    t.logs.clocks[two] = late;
+    assert(followedBy(t.evaluation, all(t.evaluation, one), all(t.evaluation, two), lasting(0)).value.numbers.array
+        == [0]);
 }
 
 @("clockOffsets: the differences of the nearest records of two logs in their own times")

@@ -5,11 +5,13 @@
 //! a log of a clock not aligned (log_algebra/caveats).
 //! A window is [from, end) to a program and to the model: its end is the first time past it. It is
 //! kept with both of its times in (TimeInterval [from, end - 1], as domain/time_search searches);
-//! upTo makes one of what is given, endOf tells its end. A window around a record is [t - before,
-//! t + after) too; a window of a span holds its last record: it ends a microsecond past it
-//! (through), a time the model sees to the microsecond and gives back as it is.
+//! upTo makes one of what is given, endOf tells its end, inOwnTime lays them on a log's own time.
+//! A window around a record is [t - before, t + after) too; a window of a span holds its last
+//! record: it ends a microsecond past it (through), a time the model sees to the microsecond and
+//! gives back as it is.
 module log_algebra.time_windows;
 
+import log_algebra.clock : LogClock;
 import log_algebra.log_ref : LogReading;
 
 import domain.time_search : TimeInterval; // a window kept: from, to, both included, ns
@@ -88,6 +90,25 @@ struct TimeWindows
         return _sources;
     }
 
+    //! @returns the windows in the own time of a log read by `clock` (LogClock.ofAxis), in order
+    //!   and apart as LogSource.inTimes takes them: those an end of the log's time made meet are
+    //!   joined. An end of the axis is the end of the log's own time: the axis saturates there,
+    //!   its time stands for every own time past it
+    TimeInterval[] inOwnTime(in LogClock clock) const pure nothrow
+    {
+        TimeInterval[] own;
+        own.reserve(_intervals.length);
+        foreach (w; _intervals)
+        {
+            const window = TimeInterval(w.from == long.min ? long.min : clock.ofAxis(w.from),
+                w.to == long.max ? long.max : clock.ofAxis(w.to));
+            if (own.length && window.from <= own[$ - 1].to)
+                own[$ - 1].to = window.to > own[$ - 1].to ? window.to : own[$ - 1].to;
+            else
+                own ~= window;
+        }
+        return own;
+    }
 }
 
 @("TimeWindows.of: the windows in order, those that overlap or touch joined")
@@ -127,4 +148,18 @@ unittest
     const reading = LogReading(LogRef(DocumentId(1), 1), 10);
     const w = TimeWindows.of([TimeInterval(1, 2)], [reading]);
     assert(w.sources == [reading]);
+}
+
+@("TimeWindows.inOwnTime: an end of the axis stays an end of the log's own time")
+unittest
+{
+    import log_core.log_message : TimeKind;
+
+    enum long second = 1_000_000_000;
+    const late = LogClock(TimeKind.None, 10 * second, true);
+    assert(TimeWindows.of([TimeInterval(long.max - 1, long.max)]).inOwnTime(late)
+        == [TimeInterval(long.max - 1 - 10 * second, long.max)]);
+    const early = LogClock(TimeKind.None, -10 * second, true);
+    assert(TimeWindows.of([TimeInterval(long.min, long.min + 1)]).inOwnTime(early)
+        == [TimeInterval(long.min, long.min + 1 + 10 * second)]);
 }

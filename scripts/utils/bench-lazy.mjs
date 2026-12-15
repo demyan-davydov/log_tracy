@@ -5,11 +5,11 @@
 // The pure part, tested by tests/js/bench-lazy.test.mjs: the series, what a run prints, the table.
 
 /// What `--help` prints.
-export const usage = `Measures the chains, the call per record and the scan queue of the engine (scripts/utils/bench_lazy.d).
+export const usage = `Measures the chains, the call per record, the scan queue and the neighbours in time of the engine (scripts/utils/bench_lazy.d).
 
   node scripts/utils/bench-lazy.mjs [options]
 
-  --series S     chains, calls, queue (comma separated; all by default)
+  --series S     chains, calls, queue, neighbours (comma separated; the first three by default)
   --reps N       repeats of a case inside its process (5; cold: 3)
   --threads N    threads of the pool (5, as AgentScans by default: half the cores)
   --cold         every repeat on a file purged from the system cache (needs sudo; asks once)
@@ -104,6 +104,13 @@ export function cases(series) {
         for (const n of [100, 10000, 1000000]) for (const kind of ["base", "axis", "buf64", "buf256", "adapt64", "adapt256"]) add("calls", "dlt", `sparse:${kind}:${n}:freq`);
     }
     if (series.includes("queue")) list.push(...queueCases());
+    if (series.includes("neighbours")) {
+        // notFollowedBy(x, y, dt): few records of x to many of y (y narrowed to the windows of x) and the reverse
+        // (y read whole); x spread over the log (eN: every N-th record) around the threshold of the narrowing
+        // (recordsAWindow of log_algebra/time_operations), each record of x a window of its own at 1 ms
+        for (const summary of ["summary", "none"]) for (const [x, y] of [[10, 0], [10000, 0], ["e16", 0], ["e33", 0], ["e45", 0],
+            ["e64", 0], ["e100", 0], ["e1000", 0], [0, 0], [0, 1000]]) for (const dt of [1_000_000, 1_000_000_000]) add("neighbours", "dlt", `neighbours:${x}:${y}:${dt}:${summary}`);
+    }
     return list;
 }
 

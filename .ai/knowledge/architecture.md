@@ -211,7 +211,7 @@ ptable  ←  ptable_text  ←  ui
   answer of MCP, `firstTimeUtc` and `timeRange` of a program; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined where they
   overlap or touch; a program and the model see each as [from, end), `upTo` and `endOf` turn one
-  into the other, a window of `around` [t - before, t + after), one of a span ending a microsecond
+  into the other, `inOwnTime` lays them on a log's own time (an end of the axis stays an end of it), a window of `around` [t - before, t + after), one of a span ending a microsecond
   past its last record (`through`: a time the model sees and gives back as it is, on the grid of
   microseconds; the relations of spans keep a span from its first time to its last), with the
   readings of the logs that made them, by the clock they were made by: `within` refuses them,
@@ -325,7 +325,8 @@ ptable  ←  ptable_text  ←  ui
   the utilities of the engine only live in `log_algebra/utils/`),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
-  marked, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
+  marked, `y` read only in the windows of `x` (`inTimes`) when `x` is small for it
+  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice`, `starts` / `ends`, `spanWindows` (the
