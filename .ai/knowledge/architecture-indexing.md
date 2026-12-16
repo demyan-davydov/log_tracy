@@ -501,9 +501,10 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` → `LogIndex.wantOrder`
     between passes), in a pass of its
     own (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
-    (`viewsBehind`), and after the time summary while it waits for it (`LogIndex.orderWaitsForTimes`: the summary
-    behind the records loaded when the sort was asked, after a cancel, none of its blocks going back so far; the sort
-    takes the blocks known in order). A sort asked while a pass runs, the one of the load building the summary of its
+    (`viewsBehind`) and the time summary covers their full blocks (`timesBehind`; the summary may tell they go by time
+    already, the sort takes the blocks known in order). The pass of the views builds the summary as its last stage, so
+    it is behind them only after a pass cut amid it whose records came with no new byte (ranges closed, the end of the
+    source): a pass of the summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
     last part too, waits for its end (`OrderWait.otherPass`).
     It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only

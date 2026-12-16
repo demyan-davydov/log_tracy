@@ -626,8 +626,8 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor. A sort waits for the time summary of the
-               //!< records loaded when it was asked too: it may tell they go by time already
+    otherPass, //!< another pass: of the file read further, of an anchor, of the time summary (LogIndex.wantOrder:
+               //!< a sort waits for it too, it may tell the records go by time already)
 }
 
 //! @brief The order the views of a document show its records in, and the change of it asked for

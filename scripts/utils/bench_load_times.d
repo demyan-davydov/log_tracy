@@ -1,11 +1,16 @@
-//! Measures what reading the time of every record costs in the load (RecordStore.findRecords and append on one
-//! thread), by Records.timeOf, by TimedFormat.timeOf alone and by the short readers of the experiment (their probes
-//! here: they read the time only, the remaining lines of the format unchecked), against a pass of the time summary of
-//! its own after the load and a summary that follows the load in parts on the pool, as LogIndex builds it
-//! (docs/experiments/2026-12-16-time-in-load.md). A DLT log (.dlt) or logcat threadtime (any other), the best of
-//! `rounds` (5), the file read once before into the page cache; "profile": the format's timeOf only, for a sampler.
+//! Measures what reading the time of every record costs in the load, which splits the file into records on one
+//! thread through the window of LogIndex (domain/index/scan_window: blocks read into a buffer, not the mapping):
+//! A, the time read in the load itself, from the bytes of the window just split (TimedFormat.timeOf, or the probes of
+//! the short readers: they read the time only, the rest of a line unchecked), the blocks of the summary on the thread
+//! of the load; B, the summary following the load in parts on the pool, through the mapping (Records.timeOf), as
+//! LogIndex builds it; a pass of the summary of its own after the load (master before the summary in the load). A
+//! DLT log (.dlt) or logcat threadtime (any other), the best of `rounds` (5); the file is read once before into the
+//! page cache unless `cold` (one round, the cache as it is). "only <name>": the variant `name` alone, `rounds` times,
+//! the cache as it is, to run each variant in a process of its own by turns on a file bigger than the cache leaves
+//! room for (a round each: `<log> 1 only <name>`).
+//! "profile <name>": the variant `name` in a loop, for a sampler (docs/experiments/2026-12-16-time-in-load.md).
 //!
-//! node scripts/build.mjs bench --bench load-times --against <rev> <log> [rounds] [profile]
+//! node scripts/build.mjs bench --bench load-times --against <rev> <log> [rounds] [cold | only <name> | profile <name>]
 import core.memory : GC;
 import core.time : MonoTime;
 import std.conv : to;
@@ -13,11 +18,12 @@ import std.parallelism : TaskPool, totalCPUs;
 import std.stdio : writefln;
 
 import domain.index.record_store : Bunch, RecordStore;
+import domain.index.scan_window : ScanWindow;
 import domain.index.time_scan : foldTimeBlocks;
 import domain.index.time_summary : TimeBlock, TimeSummaryOptions;
 import formats.dlt.format : DltFormat;
 import formats.logcat : LogcatFormat;
-import log_core.byte_source : FileSource;
+import log_core.byte_source : FileSource, ReadableSource;
 import log_core.log_format : LogFormat;
 import log_core.log_message : TimeKind;
 import log_core.text.text_parsing : isValidDate, noYear, toEpochNs;
@@ -25,16 +31,17 @@ import log_core.text.text_parsing : isValidDate, noYear, toEpochNs;
 enum size_t followRecords = 16 * 16 * 1024; // LogIndex.followRecords
 
 string kind;
-FileSource source;
+string path;
 
 LogFormat newFormat()
 {
     return kind == "dlt" ? cast(LogFormat) new DltFormat(true) : new LogcatFormat(LogcatFormat.Variant.Threadtime);
 }
 
+// A store over the file opened anew, as a document opens it: a mapping of its own, no page of it touched yet
 RecordStore newStore()
 {
-    return new RecordStore(source, newFormat(), TimeSummaryOptions.init);
+    return new RecordStore(new FileSource(path), newFormat(), TimeSummaryOptions.init);
 }
 
 // What a variant read: records with a time and the sum of their times, the same for all to be fair
@@ -61,7 +68,7 @@ struct Blocks
             ++answer.timed;
             answer.sum += ns;
         }
-        if (++inBlock == 4096)
+        if (++inBlock == store.timeBlockLength)
         {
             store.appendTimeBlock(block);
             block = TimeBlock.init;
@@ -131,11 +138,93 @@ struct LogcatTimes
     }
 }
 
-// --- the variants ---
+// --- the load ---
 
-bool nextBunch(RecordStore store, out size_t before, out const(size_t)[] offsets, ref Bunch bunch)
+// The window of the stand: ScanWindow's way (blocks of 4 MB read after the place of the scan, the tail of a record
+// carried, a lead kept before it), but its bytes and their place in the file are there to read: variant A reads the
+// times in them. No limit of the window: the records of the logs measured are short
+struct Window
 {
-    bunch = store.findRecords(store.data, true);
+    enum size_t block = ScanWindow.defaultBlock, ahead = ScanWindow.defaultAhead, lead = ScanWindow.lead;
+
+    ReadableSource source;
+    ubyte[] buffer;
+    size_t base, have;
+
+    const(ubyte)[] bytes() const return => buffer[0 .. have];
+
+    // The records after what `store` scanned, the window read further when too few bytes are left in it
+    Bunch findRecords(RecordStore store, size_t tail)
+    {
+        import core.stdc.string : memmove;
+
+        const from = store.scannedBytes;
+        bool more = false;
+        for (;;)
+        {
+            const kept = from < lead ? from : lead;
+            if (from < base || from > base + have)
+            {
+                base = from - kept;
+                have = 0;
+            }
+            bool reaches = base + have >= tail;
+            if (!reaches && (more || base + have - from < ahead))
+            {
+                if (from - base > kept)
+                {
+                    const gone = from - base - kept;
+                    memmove(buffer.ptr, buffer.ptr + gone, have - gone);
+                    have -= gone;
+                    base += gone;
+                }
+                const want = block < tail - (base + have) ? block : tail - (base + have);
+                if (buffer.length < have + want)
+                    buffer.length = (have + want) * 2;
+                size_t got = 0;
+                while (got < want)
+                {
+                    const n = source.readAt(base + have + got, buffer[have + got .. have + want]);
+                    if (n == 0)
+                        break;
+                    got += n;
+                }
+                have += got;
+                reaches = base + have >= tail;
+            }
+            auto bunch = store.findRecords(buffer[0 .. have], base, reaches);
+            if (reaches || bunch.found.count > 0 || bunch.found.next != from || bunch.end)
+                return bunch;
+            more = true;
+        }
+    }
+}
+
+enum Load
+{
+    mapped, // RecordStore.findRecords over the mapping: the load before read-window
+    window, // ScanWindow, as LogIndex.scanOffsets
+    copy, // the Window of the stand
+}
+
+// The next bunch of records of `store`, appended: false at the end of the file. `before`: the records of the store
+// before it; `offsets`: where in the file its records start (Bunch.records)
+bool nextBunch(RecordStore store, Load load, ref ScanWindow scan, ref Window window, out size_t before,
+    out const(size_t)[] offsets, ref Bunch bunch)
+{
+    const tail = store.data.length;
+    final switch (load)
+    {
+    case Load.mapped:
+        bunch = store.findRecords(store.data, true);
+        break;
+    case Load.window:
+        bunch = scan.findRecords(store, tail, true);
+        break;
+    case Load.copy:
+        bunch = window.findRecords(store, tail);
+        break;
+    }
     if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
         return false;
     before = store.length;
@@ -144,29 +233,51 @@ bool nextBunch(RecordStore store, out size_t before, out const(size_t)[] offsets
     return true;
 }
 
-Answer loadOnly(RecordStore store)
+// The loads of a store, one a variant
+struct Loader
 {
+    RecordStore store;
+    Load load;
+    ScanWindow scan;
+    Window window;
     Bunch bunch;
     size_t before;
     const(size_t)[] offsets;
-    while (nextBunch(store, before, offsets, bunch))
+
+    this(RecordStore store, Load load)
+    {
+        this.store = store;
+        this.load = load;
+        scan = ScanWindow(store.readableSource, ScanWindow.defaultBlock);
+        window.source = store.readableSource;
+    }
+
+    @disable this(this);
+
+    bool next() => nextBunch(store, load, scan, window, before, offsets, bunch);
+}
+
+// --- the variants ---
+
+Answer loadOnly(RecordStore store, Load load)
+{
+    auto loader = Loader(store, load);
+    while (loader.next())
     {
     }
     return Answer(0, 0, store.length);
 }
 
-// The reader of today (Records.timeOf: TimedFormat.timeOf through the format) on the records just appended
-Answer inLoadToday(RecordStore store)
+// The reader of before the summary in the load (Records.timeOf: through the mapping) on the records just appended
+Answer inLoadRecords(RecordStore store, Load load)
 {
     Answer answer;
     auto blocks = Blocks(store, TimeBlock.init, 0, &answer);
-    Bunch bunch;
-    size_t before;
-    const(size_t)[] offsets;
-    while (nextBunch(store, before, offsets, bunch))
+    auto loader = Loader(store, load);
+    while (loader.next())
     {
         const records = store.records;
-        foreach (r; before .. store.length)
+        foreach (r; loader.before .. store.length)
         {
             long ns;
             const has = records.timeOf(r, ns);
@@ -177,23 +288,20 @@ Answer inLoadToday(RecordStore store)
     return answer;
 }
 
-// A short reader on the offsets the scan found, the bytes just read (as RecordStore.findRecords reads the marks)
-Answer inLoadShort(RecordStore store)
+// A: the time of each record from the bytes of the window it was just split from, by `read` (offset in them)
+Answer inLoadWindow(RecordStore store, scope bool delegate(const(ubyte)[] bytes, size_t at, out long ns) read)
 {
     Answer answer;
     auto blocks = Blocks(store, TimeBlock.init, 0, &answer);
-    LogcatTimes logcat;
-    const dlt = kind == "dlt";
-    Bunch bunch;
-    size_t before;
-    const(size_t)[] offsets;
-    while (nextBunch(store, before, offsets, bunch))
+    auto loader = Loader(store, Load.copy);
+    while (loader.next())
     {
-        const data = store.data;
-        foreach (offset; offsets)
+        const bytes = loader.window.bytes;
+        const base = loader.window.base;
+        foreach (offset; loader.offsets)
         {
             long ns;
-            const has = dlt ? fastDltTime(data, offset, ns) : logcat.timeOf(data, offset, ns);
+            const has = read(bytes, offset - base, ns);
             blocks.add(has, ns);
         }
     }
@@ -201,30 +309,25 @@ Answer inLoadShort(RecordStore store)
     return answer;
 }
 
-// The format's reader of today (TimedFormat.timeOf) on the offsets the scan found: without Records.timeOf around it
+// A by the format (TimedFormat.timeOf: the readers of the formats as they are)
 Answer inLoadFormat(RecordStore store)
 {
     import log_core.log_format : TimedFormat;
 
-    Answer answer;
-    auto blocks = Blocks(store, TimeBlock.init, 0, &answer);
     const timed = cast(const TimedFormat) store.format;
-    Bunch bunch;
-    size_t before;
-    const(size_t)[] offsets;
-    while (nextBunch(store, before, offsets, bunch))
-    {
-        const data = store.data;
-        foreach (offset; offsets)
-        {
-            long ns;
-            TimeKind kind;
-            const has = timed.timeOf(data, offset, ns, kind) && ns != 0;
-            blocks.add(has, ns);
-        }
-    }
-    answer.records = store.length;
-    return answer;
+    return inLoadWindow(store, (const(ubyte)[] bytes, size_t at, out long ns) {
+        TimeKind kind;
+        return timed.timeOf(bytes, at, ns, kind) && ns != 0;
+    });
+}
+
+// A by the probes of the short readers
+Answer inLoadShort(RecordStore store)
+{
+    LogcatTimes logcat;
+    const dlt = kind == "dlt";
+    return inLoadWindow(store, (const(ubyte)[] bytes, size_t at, out long ns)
+        => dlt ? fastDltTime(bytes, at, ns) : logcat.timeOf(bytes, at, ns));
 }
 
 Answer summaryOf(RecordStore store, TaskPool pool)
@@ -243,13 +346,11 @@ Answer summaryOf(RecordStore store, TaskPool pool)
 Answer follower(RecordStore store, TaskPool pool)
 {
     Answer answer;
-    Bunch bunch;
-    size_t before;
-    const(size_t)[] offsets;
+    auto loader = Loader(store, Load.window);
     size_t partStart = 0;
     for (;;)
     {
-        const more = nextBunch(store, before, offsets, bunch);
+        const more = loader.next();
         if (!more || store.length - partStart >= followRecords)
         {
             answer.timed += summaryOf(store, pool).timed;
@@ -267,60 +368,76 @@ void main(string[] args)
     import std.algorithm : endsWith;
 
     kind = args[1].endsWith(".dlt") ? "dlt" : "logcat";
-    source = new FileSource(args[1]);
-    const rounds = args.length > 2 ? args[2].to!size_t : 5;
+    path = args[1];
+    const cold = args.length > 3 && args[3] == "cold";
+    const rounds = cold ? 1 : args.length > 2 ? args[2].to!size_t : 5;
     auto pool = new TaskPool(totalCPUs - 1);
     scope (exit)
         pool.finish(true);
 
-    long[string] best;
-    string[string] answers;
-    void measure(string name, scope Answer delegate(RecordStore) run)
-    {
-        foreach (_; 0 .. rounds)
-        {
-            auto store = newStore();
-            GC.collect();
-            const at = MonoTime.currTime;
-            const answer = run(store);
-            const us = (MonoTime.currTime - at).total!"usecs";
-            if (name !in best || us < best[name])
-                best[name] = us;
-            answers[name] = answer.records.to!string ~ " records, " ~ answer.timed.to!string ~ " timed"
-                ~ (answer.sum ? ", sum " ~ answer.sum.to!string : "");
-        }
-        writefln("%s: %.1f ms (%s)", name, best[name] / 1000.0, answers[name]);
-    }
+    Answer delegate(RecordStore)[string] variants = [
+        "load, mapped": (s) => loadOnly(s, Load.mapped),
+        "load": (s) => loadOnly(s, Load.window),
+        "load, the window of the stand": (s) => loadOnly(s, Load.copy),
+        "load + Records.timeOf": (s) => inLoadRecords(s, Load.window),
+        "A: load + format timeOf in the window": (s) => inLoadFormat(s),
+        "A: load + short probe in the window": (s) => inLoadShort(s),
+        "B: load, summary follows": (s) => follower(s, pool),
+        "load, then summary": (s) { loadOnly(s, Load.window); return summaryOf(s, pool); },
+    ];
+    const order = ["load, mapped", "load", "load, the window of the stand", "load + Records.timeOf",
+        "A: load + format timeOf in the window", "A: load + short probe in the window", "B: load, summary follows",
+        "load, then summary"];
 
-    if (args.length > 3 && args[3] == "profile")
+    if (args.length > 4 && args[3] == "profile")
     {
         foreach (_; 0 .. rounds)
-            inLoadFormat(newStore());
+            variants[args[4]](newStore());
         return;
     }
-    loadOnly(newStore()); // the file into the page cache
-    measure("load", (s) => loadOnly(s));
-    measure("load + time today", (s) => inLoadToday(s));
-    measure("load + format timeOf", (s) => inLoadFormat(s));
-    measure("load + short reader", (s) => inLoadShort(s));
-    measure("load, then summary", (s) { loadOnly(s); return summaryOf(s, pool); });
-    measure("load, summary follows", (s) => follower(s, pool));
-    // the pass of the summary alone, on a store loaded
-    foreach (_; 0 .. 1)
+
+    void measure(string name)
     {
-        long least = long.max;
+        long best = long.max;
         Answer answer;
-        foreach (r; 0 .. rounds)
+        foreach (_; 0 .. rounds)
         {
             auto store = newStore();
-            loadOnly(store);
             GC.collect();
             const at = MonoTime.currTime;
-            answer = summaryOf(store, pool);
+            answer = variants[name](store);
             const us = (MonoTime.currTime - at).total!"usecs";
-            if (us < least)
-                least = us;
+            store.release(); // its mapping goes
+            if (us < best)
+                best = us;
         }
-        writefln("summary pass alone: %.1f ms (%s timed, %s threads)", least / 1000.0, answer.timed, totalCPUs - 1);
+        writefln("%s: %.1f ms (%s records, %s timed%s)", name, best / 1000.0, answer.records, answer.timed,
+            answer.sum ? ", sum " ~ answer.sum.to!string : "");
     }
+
+    if (args.length > 4 && args[3] == "only") // one variant, one round, the cache as it is: a process a variant
+    {
+        measure(args[4]);
+        return;
+    }
+    if (!cold)
+        loadOnly(newStore(), Load.window); // the file into the page cache
+    foreach (name; order)
+        measure(name);
+    // The pass of the summary alone, on a store loaded (from the cache unless cold: then read anew from the disk)
+    long least = long.max;
+    Answer answer;
+    foreach (r; 0 .. rounds)
+    {
+        auto store = newStore();
+        loadOnly(store, Load.window);
+        GC.collect();
+        const at = MonoTime.currTime;
+        answer = summaryOf(store, pool);
+        const us = (MonoTime.currTime - at).total!"usecs";
+        store.release();
+        if (us < least)
+            least = us;
+    }
+    writefln("summary pass alone: %.1f ms (%s timed, %s threads)", least / 1000.0, answer.timed, totalCPUs - 1);
 }

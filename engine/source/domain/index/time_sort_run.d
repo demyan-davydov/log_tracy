@@ -72,7 +72,7 @@ struct OrderStep
 //! | pending | the same                                  | none, or pending to shown | (tellPending)   | pending to shown |
 //! | told    | the same; back to shown in a sort: cancel | none (tell shown, or cancelSort) | of the order: none | pending to shown |
 //!
-//! A sort waits for the time summary as for any pass (LogIndex: the summary goes first); asking back for the order shown
+//! A sort waits for the time summary as for any pass (LogIndex.wantOrder: the pass of the views builds it); asking back for the order shown
 //! while the pass of the order runs cancels it (cancelSort), as cancel does.
 struct OrderRequest
 {

@@ -118,7 +118,6 @@ struct LogIndex
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
     private OrderRun _orderRun; // the change of the order of the views asked for (wantOrder): a pass of its own
-    private size_t _orderTimesUpTo; // the records loaded when the order was asked: a sort waits for their summary
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -226,28 +225,22 @@ struct LogIndex
         _anchors = anchors;
     }
 
-    //! @brief The sort asked (wantOrder byTime) waits for the time summary (RecordStore.timesUsable), which the pass
-    //! of the views builds as it loads (runPass): it may tell the records go by time already, and the sort takes the
-    //! blocks it knows in order. Up to the records loaded when it
-    //! was asked (a log written on would hold it back without end), not once the summary found one going back.
-    //! Not while a pass runs
-    bool orderWaitsForTimes()
-    {
-        assert(!busy, "a pass is running");
-        return orderBehind && _orderRun.wanted == ViewOrder.byTime && _store.timesBehind(_orderTimesUpTo) && _store.records.timeBlocks.ordered;
-    }
-
     //! @brief The views are to show the records by time (`sorted`), or in the order of the file: a pass of
     //! its own builds the order and translates the views into it, once the views have nothing left to bring up
-    //! to date (viewsBehind); a sort after the time summary, while it waits for it (orderWaitsForTimes). Records added while they are sorted wait for the order
-    //! (a later stage): they are loaded, not shown. Asked while no pass runs
+    //! to date (viewsBehind) and the time summary, while usable, covers the full blocks (timesBehind; runPass). The
+    //! summary may tell the records go by time already, and the sort takes the blocks it knows in order. The pass of
+    //! the views builds it as its last stage, and a pass cancelled doesn't tell the bytes it took as seen, so the
+    //! views stay behind after it while it had new bytes: the summary is behind them only after a pass cut amid it
+    //! whose records came with no new byte (the messages of ranges closed, the end of the source). A pass of the
+    //! summary goes first then.
+    //! Records added while they are sorted wait for the order (a later stage): they are loaded, not shown. Asked
+    //! while no pass runs
     void wantOrder(ViewOrder order)
     {
         assert(!busy, "a pass is running");
         assert(order == ViewOrder.file || !_store.isStream && _store.first == 0,
             "the records of a stream are never sorted");
         _orderRun.want(order);
-        _orderTimesUpTo = _store.length;
     }
 
     //! @brief The pass of the order (buildsOrderOnly) gives up: the views stay as they were. Told from the UI
@@ -297,7 +290,8 @@ struct LogIndex
         return orderOf(_views);
     }
 
-    //! The time summary doesn't cover the full blocks of the records. For the worker, or while no pass runs
+    //! The time summary is usable and doesn't cover the full blocks of the records (RecordStore.timesBehind). For the
+    //! worker, or while no pass runs
     private bool timesBehind() const pure nothrow @nogc
     {
         return _store.timesBehind;
@@ -430,7 +424,7 @@ struct LogIndex
         return viewsBehind || !_store.lost && (orderBehind || timesBehind);
     }
 
-    //! behind() without the time summary: what the views and the load need. Not while a pass runs
+    //! behind() without the order and the time summary: what the views and the load need. Not while a pass runs
     bool viewsBehind()
     {
         assert(!busy, "a pass is running");
@@ -484,7 +478,8 @@ struct LogIndex
         if (_backgroundSlot.busy())
             return false;
         // Decided before it starts: the worker reads it
-        const ordersOnly = !viewsBehind && orderBehind && !orderWaitsForTimes;
+        // The order after the views and the time summary (wantOrder): a summary behind them alone is built first
+        const ordersOnly = !viewsBehind && !timesBehind && orderBehind;
         _orderRun.passStarts(ordersOnly);
 
         // Stays Failed unless the pass returns normally: an Error a test caught (utils/fatal) is a failure
@@ -2936,7 +2931,6 @@ unittest
     auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync(), TimeSummaryOptions(2));
     waitForOperation(index, () => true);
     index.wantOrder(ViewOrder.byTime);
-    assert(!index.orderWaitsForTimes, "the load built it");
     waitForOperation(index, () => index.runPass());
     assert(index.buildsOrderOnly && index.orderEnd == OrderChangeEnd.inOrder);
     assert(index.shownOrder == ViewOrder.file && !index.behind, "not shown, asked for no more");
@@ -2946,33 +2940,81 @@ unittest
     source.write(canAt([7, 8, 9, 10]));
     waitForOperation(index, () => index.runPass());
     assert(!index.buildsOrderOnly && index.messageCount == 10 && timeBlocksOf(index) == 5);
-    assert(!index.orderWaitsForTimes);
     waitForOperation(index, () => index.runPass());
     assert(index.buildsOrderOnly);
 }
 
-@("LogIndex.wantOrder: by time, the summary cut by a cancel goes first, a summary that went back no more")
+@("LogIndex.wantOrder: by time, a summary cut by a cancel is built by the next pass of the views, the sort after it")
 unittest
 {
-    import formats.can.candump : CandumpFormat;
     import utils.event_bus.event_bus_async : EventBusAsync;
 
     auto events = new EventBusAsync();
     auto index = cancelledAmidSummary(new GatedTimes(), events, 2001);
     index.wantOrder(ViewOrder.byTime);
-    assert(index.orderWaitsForTimes, "the summary, in order so far, first");
     waitForOperation(index, () => index.runPass());
     assert(!index.buildsOrderOnly && timeBlocksOf(index) == 1000);
     waitForOperation(index, () => index.runPass());
     assert(index.buildsOrderOnly && index.orderEnd == OrderChangeEnd.inOrder);
+}
 
-    auto back = LogIndex(new GrowingSource(canAt([2, 1, 3, 4])), new CandumpFormat(), new EventBusAsync(),
-        TimeSummaryOptions(2));
-    waitForOperation(back, () => true);
-    back.wantOrder(ViewOrder.byTime);
-    assert(!back.orderWaitsForTimes, "2 then 1: no wait can tell they go by time");
-    waitForOperation(back, () => back.runPass());
-    assert(back.buildsOrderOnly && back.shownOrder == ViewOrder.byTime);
+@("LogIndex.wantOrder: by time, a summary cut by a cancel after the end let a record out, no new bytes: the summary first")
+unittest
+{
+    auto events = new EventBusAsync();
+    auto index = cancelledAfterEnd([1, 2, 3, 4], events);
+    assert(timeBlocksOf(index) == 1);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    assert(!index.buildsOrderOnly && timeBlocksOf(index) == 2, "a pass of the summary first");
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsOrderOnly && index.orderEnd == OrderChangeEnd.inOrder);
+}
+
+@("LogIndex.wantOrder: by time, a summary gone back already and cut by a cancel holds the sort too: the summary first")
+unittest
+{
+    auto events = new EventBusAsync();
+    auto index = cancelledAfterEnd([3, 4, 1, 2, 5, 6], events);
+    assert(timeBlocksOf(index) == 2 && !index.leaseRecords.records.timeBlocks.ordered);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    assert(!index.buildsOrderOnly && timeBlocksOf(index) == 3, "a pass of the summary first");
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsOrderOnly && index.shownOrder == ViewOrder.byTime);
+}
+
+version (unittest)
+{
+    //! @returns an index over candump lines of the `seconds`, its summary of blocks of 2 records, whose last line
+    //!   has no line break: it waits for the end of the file, which lets it out with no byte more. The pass of that
+    //!   end is held amid the summary (GatedTimes) and cancelled: the views caught up (the bytes the same, the load
+    //!   over), the summary behind them by the last block. `seconds` of an even count
+    private LogIndex cancelledAfterEnd(const(size_t)[] seconds, EventBusAsync events)
+    {
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        auto source = new GrowingSource(4096);
+        const lines = canAt(seconds);
+        source.write(lines[0 .. $ - 1]);
+        auto format = new GatedTimes();
+        auto index = LogIndex(source, format, events, TimeSummaryOptions(2));
+        assert(endingOf(events).result == OperationFinished.Result.Completed);
+        assert(index.messageCount == seconds.length - 1);
+
+        format.arm();
+        source.finish();
+        assert(index.runPass());
+        while (!format.reached)
+            Thread.sleep(1.msecs);
+        index.cancelCurrentOperation();
+        format.open();
+        assert(endingOf(events).result == OperationFinished.Result.Cancelled);
+        assert(index.messageCount == seconds.length && timeBlocksOf(index) == seconds.length / 2 - 1
+            && !index.viewsBehind && index.behind, "the views caught up, the summary behind");
+        return index;
+    }
 }
 
 @("LogIndex.updateAnchor: sorted, an anchor is listed in the filtered view at its rank")
