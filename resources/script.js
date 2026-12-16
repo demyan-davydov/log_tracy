@@ -338,7 +338,7 @@ const orderWatch = new OrderWatch({
 });
 
 // Native: a change of the order of the document `docId` ended. json: its end, "shown" | "cancelled" | "tooBig" |
-// "noMemory" | "noTimes" | "inOrder" (source/ui/order_json.d): one that could not be done, or a sort of records in order
+// "noTimes" | "inOrder" (source/ui/order_json.d): one that could not be done, or a sort of records in order
 // already, is told by a notice under its tab
 // (none if the tab is closed meanwhile)
 globalThis.onOrderChangeEnded = function (docId, json) {

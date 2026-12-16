@@ -17,6 +17,7 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost;
 
 import std.json : JSONValue;
+import ui.reordering : Reorder, Reordering, reorderingOf;
 import ui.view_state_json : ForTablesOnly, viewStateJson;
 import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
@@ -38,8 +39,9 @@ struct SearchResultsView
     /// the main view is rebuilt), the table reloads then. Under one version
     /// the content only grows, see ReadyView.dataVersion of ui.main_view_fsm
     uint dataVersion;
-    /// The same results as of the version before, in another order: see ReadyView.reordered of ui.main_view_fsm
-    @ForTablesOnly bool reordered;
+    /// How the results are those of the version before, in another order: see ReadyView.reordering of
+    /// ui.main_view_fsm
+    @ForTablesOnly Reordering reordering;
 }
 
 /// A search is running
@@ -119,6 +121,7 @@ struct SearchViewContext
     SearchViewCommands commands;
     uint dataVersion; // see SearchResultsView.dataVersion
     uint reorderedVersion; // the version whose content is that of the one before, reordered; 0 if none (MainViewContext.reorderedVersion)
+    Reordering reordering; // of reorderedVersion: how (ui.reordering.reorderingOf)
     bool filterRuns; // the main view is built by a filter, not only by the load
     TrText error; // of the failed search, set before the transition to SearchFailed
     // The view a search that waits for the sort (SearchQueued) came over: its cancel goes back to it, as it was
@@ -137,7 +140,7 @@ enum SearchQueuedOver
 // The results complete, as the context has them now
 private SearchResultsView resultsView(in SearchViewContext c)
 {
-    return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion);
+    return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
 }
 
 alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, SearchQueued, Searching,
@@ -280,6 +283,7 @@ struct ShowingResults
     void on(in OrderReplaced e, ref SearchViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e, e.searchFrom);
         c.show(resultsView(c));
     }
 
@@ -317,6 +321,7 @@ struct SearchQueued
     void on(in OrderReplaced e, ref SearchViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e, e.searchFrom);
         c.show(queuedView(c));
     }
 
@@ -626,10 +631,22 @@ unittest
 
     auto f = Fixture.ready();
     f.process(OrderReplaced());
-    assert(f.sink.last == vm(SearchResultsView(2, true)), "a new version, of the same results reordered");
+    assert(f.sink.last == vm(SearchResultsView(2, Reordering(Reorder.sameRows))), "a new version, of the same results reordered");
     f.process(ContentGrown());
-    assert(f.sink.last == vm(SearchResultsView(2, true)), "shown again, the same version: still reordered");
-    assert("reordered" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+    assert(f.sink.last == vm(SearchResultsView(2, Reordering(Reorder.sameRows))), "shown again, the same version: still reordered");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+}
+
+@("SearchViewFsm: results merged into the order as the log grew are reordered content whose tables keep their scroll")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    OrderReplaced merged = {tailMerged: true, mainFrom: 7, searchFrom: 3};
+    f.process(merged);
+    assert(f.sink.last.match!((SearchResultsView v) => v.reordering == Reordering(Reorder.tailMerged, 3), _ => false),
+        "the rows of the search view from 3 on replaced");
 }
 
 @("SearchViewFsm: a failed load leaves the view waiting")

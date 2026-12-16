@@ -123,11 +123,18 @@ final class LogTableBehavior : SciterEventHandler
         _log.beforeMetrics = () { _host.setLook(_look.text); };
         _log.events.invalidate = &_host.repaint;
         _log.events.invalidateArea = &_host.repaintArea;
-        _log.events.capture = &_host.capture;
+        _log.events.capture = &capture;
         _log.events.needFrame = &requestFrame;
         _log.events.pointer = &pointer;
         _log.events.rowSelected = &rowChosen;
         _log.events.copyCut = &copyCut;
+    }
+
+    // A press or a drag needs the mouse: the host captures it, and the table holds the merges of its document
+    private void capture(bool on)
+    {
+        _host.capture(on);
+        _log.captured(on);
     }
 
     // The clipboard is the script's. An empty text leaves it as it was

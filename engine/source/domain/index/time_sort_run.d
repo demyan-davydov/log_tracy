@@ -4,7 +4,10 @@
 //! records: noTimeIn), and its work
 //! (orderViews): the order built (sortByTime), the indexes of the views translated into its ranks. What it
 //! builds no reader reads yet: its holder (LogIndex) publishes it (ViewIndexes.exchange), under its lock.
+//! How a sorted order grows as records are added is domain/index/order_growth.
 module domain.index.time_sort_run;
+
+import core.exception : onOutOfMemoryError;
 
 import domain.index.block_loop : ScanProgress;
 import domain.index.record_store : Records;
@@ -25,7 +28,6 @@ enum OrderChangeEnd : ubyte
     shown, //!< the views show the order asked for
     cancelled, //!< given up: cancelled, the file lost or closing
     tooBig, //!< the order would take more than its limit
-    noMemory, //!< memory could not be taken
     noTimes, //!< no record has a time: nothing to sort by (TimeSortUnavailable.noTimeRead from then on)
     inOrder, //!< not sorted: the records go by time already, the views stay in the order of the file (told to the user)
 }
@@ -312,7 +314,8 @@ TimesOfRecords timesOfRecords(Records records)
 //! @param progress - counts the records the sort goes through (sortByTime); null: none
 //! @param next - OrderedIndexes.init; left of no use unless the end is `shown`
 //! @return `shown` once `next` is built (the order of the file too); `inOrder` for records sorted in the order of
-//!   the file (nothing is translated: the views stay as they are); else why not
+//!   the file (nothing is translated: the views stay as they are); else why not. Memory not taken: an
+//!   `OutOfMemoryError` (the app ends, utils/fatal)
 OrderChangeEnd orderViews(ViewOrder order, TimesOfRecords times, ref const ViewIndexes views,
     scope bool delegate() cancelled, ScanProgress progress, ref OrderedIndexes next)
 {
@@ -331,7 +334,7 @@ OrderChangeEnd orderViews(ViewOrder order, TimesOfRecords times, ref const ViewI
     if (cancelled())
         return OrderChangeEnd.cancelled;
     if (!views.translateInto(next))
-        return OrderChangeEnd.noMemory;
+        onOutOfMemoryError(); // off the lock: `next` is read by no one yet
     return cancelled() ? OrderChangeEnd.cancelled : OrderChangeEnd.shown; // told while it translated: not shown
 }
 
@@ -345,8 +348,6 @@ private OrderChangeEnd changeEndOf(TimeSortEnd end) pure nothrow @nogc
         return OrderChangeEnd.cancelled;
     case TimeSortEnd.tooBig:
         return OrderChangeEnd.tooBig;
-    case TimeSortEnd.noMemory:
-        return OrderChangeEnd.noMemory;
     case TimeSortEnd.noTimes:
         return OrderChangeEnd.noTimes;
     }
@@ -560,4 +561,21 @@ unittest
     // To the order of the file: no sort, the cancel is asked before the translation only
     assert(orderViews(ViewOrder.file, ofRecords, views, () => true, null, next) == OrderChangeEnd.cancelled);
     assert(next.filter.length == 0 && rows(views) == [1, 2, 4]);
+}
+
+@("orderViews: memory not taken by the translation is an OutOfMemoryError: the app ends (utils/fatal)")
+unittest
+{
+    import core.exception : OutOfMemoryError;
+    import domain.index.time_summary : TimeBlocks;
+    import std.exception : assertThrown;
+    import utils.big_memory : withAllocationsFailing;
+
+    auto ofRecords = TimesOfRecords(6, TimeBlocks.init, (size_t record, out long ns) => false);
+    ViewIndexes views;
+    filteredViews(views);
+    OrderedIndexes next;
+    withAllocationsFailing({
+        assertThrown!OutOfMemoryError(orderViews(ViewOrder.file, ofRecords, views, () => false, null, next));
+    });
 }

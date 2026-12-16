@@ -445,7 +445,20 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (in the order of the file a rank is the record). `ViewIndexes` takes and gives records and positions: ranks
     stay in it, in `RecordOrder` and in the pass (the filter scans ranks, `MatchStage` counts them; `scanMatches`
     with `Found.positions` delivers positions, the search's turned into ranks by `mainRanksOf`). Records added
-    while sorted wait for the order (`recordsInOrder`: the length of the views, of what the filter covers);
+    while sorted (`recordsInOrder`: the length of the views, of what the filter covers; those past it are unshown)
+    join the order in the first stage of each round of the pass of the views (`LogIndex.growOrder`): those that go on
+    in time at once (`order_growth.inOrderEnd`), the rest wait for a batch (`domain/batch_wait`: 65 536 records or
+    a second, and 20 times as long as the last merge took, `LogIndex.lastMergeTime`: trial values; asked by the
+    document while neither the filter nor the search of the user runs nor a table holds a press,
+    `Document.holdMerges` by `AppSession.tableHolds`; after a hold the wait counts anew, `BatchWait.restart`, `LogIndex.markBatchDue`), merged off the lock
+    (`mergeIntoTail`: the old tail from `firstMovedRank` and the batch, the filter and the search of the batch
+    scanned by `LogIndex.batchMatches`). Whatever costs is worked out off the lock, and only put in under it: the
+    order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
+    quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew) and
+    the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.applyOrderTail`
+    and `replaceOrderTail`. `IndexGrown.tailMerged` → `OrderReplaced(tailMerged)` with the first row replaced of each
+    view, whose tables reorder keeping their scroll, and what is picked if it is all above that row
+    (`ModelChange.Kind.tailReplaced`, `Table.replaceTail`);
   - `MatchStage` (`match_stage`): how far the filter or the search of a pass has got;
   - `scanMatches` (`match_scan`): the parallel scan of a range for the anchored and
     matching records, over `Records` only: what another reader of the records (a search
@@ -510,7 +523,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
     `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
     are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
-    `OrderReplaced` (a new `dataVersion` of both views, marked `reordered`: the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
+    `OrderReplaced` (a new `dataVersion` of both views, marked by its `reordering` (`ui/reordering`): the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
     from them) and `OrderChangeEnded`, the state is `timeSortState` (JSON `ui/order_json`; the script hears the end
     as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
     nor a log a sort found no time in (`OrderChangeEnd.noTimes`: `noTimeRead` until it has more records), nor records
@@ -519,8 +532,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     sort asked still, from a menu opened before, ends `inOrder` at once, `OrderRequest.endedAtOnce`). A sort of
     records in order already ends `inOrder` (not shown: the order is the identity, nothing translated, the views stay
     in the order of the file and the records added to a file being written are shown at once; the window says so, the
-    progress ends whole: `sortByTime` counts the merge it needs not); growth
-    while sorted is a later stage. The order
+    progress ends whole: `sortByTime` counts the merge it needs not); records added while sorted join the
+    order as above (`LogIndex.growOrder`). The order
     and the buffers of the sort are of `utils/big_memory` (`bigAlloc`: pages of their own from 1 MB, a trial
     value), which go back to the system once freed: malloc keeps what it freed (macOS keeps even a block of
     128 MB), which the process would count as its own.

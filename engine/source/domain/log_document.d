@@ -31,6 +31,7 @@ import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThr
 import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions, withVariantOf;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
+import domain.batch_wait : BatchWait;
 import domain.format_recheck : FormatRecheck;
 import domain.held_wait : HeldWait;
 import domain.detected_stream_format : DetectedStreamFormat;
@@ -150,6 +151,8 @@ class LogDocument : Document
     private MonoTime _polledAt; // the last poll of the source
     private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
+    private BatchWait _batchWait; // when the records added after a sorted order that go back are to be merged
+    private size_t _pressesHeld; // by the holders of the views (holdMerges): no batch is merged meanwhile
     private string _path; // the "path" the document was opened by
     //! Where the format comes from, and whether more bytes may tell a better one
     private enum Told
@@ -672,6 +675,14 @@ class LogDocument : Document
         const held = _index.rangesHeldFrom;
         if (held != size_t.max && _heldWait.due(held, now))
             _index.closeRanges(held);
+        // Sorted, the records that go back wait to be merged a batch at a time; not while the user's filter or
+        // search runs, or a holder holds the views (holdMerges): the merge would move their positions under them
+        if (!_filtering && !_searching && _pressesHeld == 0)
+        {
+            const waiting = _index.unshown;
+            if (_batchWait.due(waiting.first, waiting.count, _index.lastMergeTime, now))
+                _index.markBatchDue();
+        }
     }
 
     //! @brief The format of a file empty when opened, by its first bytes, before a pass
@@ -817,6 +828,18 @@ class LogDocument : Document
     override void cancelTimeSort()
     {
         doOrderStep(_order.cancel(_index.shownOrder, _pass));
+    }
+
+    override void holdMerges()
+    {
+        ++_pressesHeld;
+    }
+
+    override void releaseMerges()
+    {
+        assert(_pressesHeld > 0, "a release for each hold");
+        if (--_pressesHeld == 0)
+            _batchWait.restart();
     }
 
     // Does what OrderRequest answered; starts no pass
@@ -1200,11 +1223,17 @@ class LogDocument : Document
     }
 
     //! The index added rows its positions don't tell of: a view no operation fills counts
-    //! them. Anchors listed with no search are told by the search, if it runs
+    //! them. Anchors listed with no search are told by the search, if it runs. Sorted, records merged into the
+    //! order replaced the rows from a position on (IndexGrown.tailMerged): OrderReplaced, after the rows added
     private void indexGrown(const IndexGrown e)
     {
         if (e.records || e.anchors && !_searching)
             _events.publish(ContentGrown());
+        if (e.tailMerged)
+        {
+            OrderReplaced replaced = {tailMerged: true, mainFrom: e.mainFrom, searchFrom: e.searchFrom};
+            _events.publish(replaced);
+        }
     }
 
     //! @brief A pass of the index ended: tells the end of the operations it
@@ -6717,6 +6746,139 @@ unittest
     waitIdle(doc);
     assert(doc.timeSortState.shown == ViewOrder.file && recordsOf(doc.mainView) == [0, 1, 2, 3, 4, 5]);
     assert(told == ["replaced", "shown", "replaced", "shown"]);
+}
+
+@("LogDocument: sorted, records added in time order are shown at once; those that go back once a batch waited")
+unittest
+{
+    import domain.batch_wait : BatchWait;
+
+    MemorySource source;
+    auto doc = canDocument([3, 1, 2], null, &source);
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    doc.startTimeSort();
+    waitIdle(doc);
+    assert(recordsOf(doc.mainView) == [1, 2, 0]);
+    string[] told;
+    OrderReplaced replaced;
+    doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; replaced = e; });
+
+    source.write(canAtSeconds([4]));
+    tickUntil(doc, LogDocument.pollInterval, () => recordsOf(doc.mainView).length == 4);
+    waitIdle(doc);
+    assert(recordsOf(doc.mainView) == [1, 2, 0, 3] && told.length == 0, "grown at the end");
+
+    source.write(canAtSeconds([2])); // before the last rank
+    tickUntil(doc, LogDocument.pollInterval, () => doc.messageCount == 5); // loaded
+    waitIdle(doc);
+    // Seen waiting by a poll: the poll of the tick before took the bytes. Polled after the clock moved
+    tickUntil(doc, LogDocument.pollInterval, () => true);
+    doc.dispatchEvents();
+    waitIdle(doc);
+    assert(recordsOf(doc.mainView) == [1, 2, 0, 3], "it waits");
+    tickUntil(doc, BatchWait.wait, () => recordsOf(doc.mainView).length == 5);
+    waitIdle(doc);
+    assert(recordsOf(doc.mainView) == [1, 2, 4, 0, 3] && told == ["replaced"], "merged: the rows replaced");
+    assert(replaced.tailMerged && replaced.mainFrom == 2 && replaced.searchFrom == 0, "from the row of the first record merged");
+}
+
+@("LogDocument: sorted, no batch is due while the user's filter or search runs, or the views are held: it waits; anew after a hold")
+unittest
+{
+    import domain.batch_wait : BatchWait;
+
+    import std.format : format;
+
+    enum Holds { filter, search, press }
+    foreach (holds; [Holds.filter, Holds.search, Holds.press])
+    {
+        MemorySource source;
+        auto doc = canDocument([3, 1, 2], null, &source);
+        testNow = MonoTime.currTime;
+        doc._clock = &testClock;
+        doc.startTimeSort();
+        waitIdle(doc);
+        source.write(canAtSeconds([2]));
+        tickUntil(doc, LogDocument.pollInterval, () => doc.messageCount == 4);
+        waitIdle(doc);
+        // A poll asks for the batch: the wait counts from here
+        tickUntil(doc, LogDocument.pollInterval, () => true);
+        doc.dispatchEvents();
+        waitIdle(doc);
+        // As a run of theirs leaves the document between its passes; a press as a table tells it
+        final switch (holds)
+        {
+        case Holds.filter:
+            doc._filtering = true;
+            break;
+        case Holds.search:
+            doc._searching = true;
+            break;
+        case Holds.press:
+            doc.holdMerges();
+            break;
+        }
+        foreach (i; 0 .. 3)
+        {
+            tickUntil(doc, BatchWait.wait, () => true);
+            doc.dispatchEvents();
+            waitIdle(doc);
+        }
+        assert(recordsOf(doc.mainView) == [1, 2, 0], format("not under the %s", holds));
+        if (holds == Holds.press)
+            doc.releaseMerges();
+        doc._searching = doc._filtering = false;
+        // Three polls, less than BatchWait.wait: enough to merge a batch that waited
+        foreach (i; 0 .. 3)
+        {
+            tickUntil(doc, LogDocument.pollInterval, () => true);
+            doc.dispatchEvents();
+            waitIdle(doc);
+        }
+        assert(recordsOf(doc.mainView).length == (holds == Holds.press ? 3 : 4),
+            format("after the %s: %s", holds, holds == Holds.press ? "they wait anew, what it picked stays a while"
+                : "they waited long enough"));
+        tickUntil(doc, BatchWait.wait, () => recordsOf(doc.mainView).length == 4);
+        waitIdle(doc);
+        assert(recordsOf(doc.mainView) == [1, 2, 3, 0], "once it ended (equal times: in the order of the file)");
+    }
+}
+
+@("LogDocument: sorted, a merge of a batch stopped by a filter asked is not told: the filter runs over the order, the batch waits")
+unittest
+{
+    import domain.batch_wait : BatchWait;
+    import domain.index.test_store : GatedTimes;
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    auto format = new GatedTimes();
+    MemorySource source;
+    auto doc = canDocument([3, 1, 2], format, &source);
+    scope (exit)
+        format.open();
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    doc.startTimeSort();
+    waitIdle(doc);
+    string[] told;
+    doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
+    source.write(canAtSeconds([2])); // odd: no; goes back
+    tickUntil(doc, LogDocument.pollInterval, () => doc.messageCount == 4);
+    waitIdle(doc);
+    tickUntil(doc, LogDocument.pollInterval, () => true); // the wait starts
+    doc.dispatchEvents();
+    waitIdle(doc);
+
+    format.arm(); // the merge holds on its first time
+    tickUntil(doc, BatchWait.wait, () => format.reached);
+    assert(format.reached && doc.passRunning, "the merge runs");
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("B")])); // the even seconds: records 2 and 3
+    format.open();
+    waitIdle(doc);
+    assert(told.length == 0, "no merge done: nothing replaced");
+    assert(recordsOf(doc.mainView) == [2], "the filter over the order, the record waiting not in it");
+    assert(doc._index.unshown.count == 1);
 }
 
 @("LogDocument.startTimeSort: sorted, a view tells the records of rows and the rows of records as runs, in their order")

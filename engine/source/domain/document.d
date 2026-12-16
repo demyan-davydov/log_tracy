@@ -378,6 +378,14 @@ interface Document
     //! with OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
     void cancelTimeSort();
 
+    //! @brief A holder of the views holds them (the user picks positions of theirs): till it releases them no
+    //! records that went back in time are merged into the sorted views, so that their positions don't move; they
+    //! wait for the release, and wait anew after it, so that what was picked stays a while. Counted: a release for
+    //! each hold
+    void holdMerges();
+    //! ditto
+    void releaseMerges();
+
     //! The order the views show the records in, and the change of it asked for. Taken on the thread of the
     //! document's store
     TimeSortState timeSortState();
@@ -592,10 +600,16 @@ struct TimeSummaryChanged
 
 //! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
 //! the same records at other rows, a new version of the data. Told before OrderChangeEnded; not when the rows stay
-//! (records in order already, sorted or shown in the order of the file again)
+//! (records in order already, sorted or shown in the order of the file again). Also while sorted, with no change of
+//! the order asked for: records added that went back in time were merged into the order, the rows from one on show
+//! other records and there are more of them (after their ContentGrown, no OrderChangeEnded): `tailMerged`
 struct OrderReplaced
 {
-    enum isOverridable = true;
+    // Not overridable: of a tail merged it tells the first position replaced, which another would lose; two in a
+    // round are two versions, which a table takes for a new list (ui/log_table/view_events)
+    bool tailMerged; //!< records merged as the log grew: the rows there were and more, a table's scroll stays where it was
+    size_t mainFrom; //!< of `tailMerged`: the first position of the main view replaced, those before stay
+    size_t searchFrom; //!< of `tailMerged`: likewise of the search view
 }
 
 //! A change of the order the views show the records in (Document.startTimeSort, showFileOrder) ended, however it

@@ -54,6 +54,31 @@ private enum double logRevealMargin = 24;
 // The width of a scroll bar in dips: the hover area at the edge, the wide thumb is 9 (12, a dip wider: the user, 2026-11-20); a trial value
 private enum double logScrollBarWidth = 13;
 
+/// A press of a table holds the merges of its document's views once however often the mouse is captured meanwhile,
+/// till it is let go or the table goes (`end`): a hold kept would stop the merges for good (Document.holdMerges)
+struct PressHold
+{
+    private bool _held;
+
+    /// The mouse captured (`on`) or let go: `hold` once a press began, `release` once it ended
+    void capture(bool on, scope void delegate() hold, scope void delegate() release)
+    {
+        if (on == _held)
+            return;
+        _held = on;
+        if (on)
+            hold();
+        else
+            release();
+    }
+
+    /// The table goes: a press held is let go
+    void end(scope void delegate() release)
+    {
+        capture(false, null, release);
+    }
+}
+
 final class LogTable
 {
     /// The look's metrics changed (the fonts, their sizes, the spacing): the host drops what it measured. Called before
@@ -68,11 +93,14 @@ final class LogTable
     private size_t _lookHandle;
     private LogColumnLook _columnLook; // what the columns are made with: the model reads it at every row
     private SortMark[string] _sortMarks; // how the table is sorted, by the ids of the columns: kept here, the columns are made anew
+    private TableSource _source;
+    private PressHold _press;
 
     /// The model listens to the document and the table to the look from now on, until `dispose`
     this(TableSource source, LogLook look, TextMeasurer measurer)
     {
         ColumnHost host = source.host;
+        _source = source;
         _look = look;
         _columnLook.look = look;
         _columnLook.measurer = measurer;
@@ -247,6 +275,14 @@ final class LogTable
     /// What the table tells its host (the table's and the bar's)
     ref TableEvents events() { return _scrolled.events; }
 
+    /// The host captured the mouse (`on`; a press or a drag of the table or its bars) or let it go: the document holds
+    /// the merges of its sorted views meanwhile, so that no rows move under the drag (AppSession.tableHolds)
+    void captured(bool on)
+    {
+        _press.capture(on, () => _source.session.tableHolds(_source.docId),
+            () => _source.session.tableLetsGo(_source.docId));
+    }
+
     /// The table and the model let go of the document and the column host. Silently: the tables of a host go together, and
     /// this is called while Sciter takes them off (`Table.detachSilently`)
     void dispose()
@@ -254,9 +290,29 @@ final class LogTable
         _look.unsubscribe(_lookHandle);
         _table.detachSilently(); // first: nothing after it may fit the widths of the host
         _table.cancelPress(); // a drag that was on goes with the table
+        _press.end(() => _source.session.tableLetsGo(_source.docId));
         _table.dispose();
         _model.dispose(); // the model stops hearing its source
     }
+}
+
+@("PressHold: one hold a press however often the mouse is captured, let go once, and by the end of the table")
+unittest
+{
+    string[] told;
+    PressHold press;
+    auto hold = () { told ~= "hold"; };
+    auto release = () { told ~= "letGo"; };
+    press.capture(true, hold, release);
+    press.capture(true, hold, release);
+    press.capture(false, hold, release);
+    press.capture(false, hold, release);
+    assert(told == ["hold", "letGo"], "captured twice in one press (the bar and the table): once");
+    press.end(release);
+    assert(told == ["hold", "letGo"], "none held: nothing to let go");
+    press.capture(true, hold, release);
+    press.end(release);
+    assert(told == ["hold", "letGo", "hold", "letGo"], "held as the table goes: let go");
 }
 
 @("applyLookChange: the host drops what it measured before the table reads its metrics, and only for a change of the fonts")

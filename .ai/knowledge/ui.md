@@ -241,11 +241,16 @@ of the past), else who called last or why it was closed. The page hears the pres
     copied never. A part of the label copies as the label; the cell selected whole on Cmd+C, its row, the cell from the menu copy the
     record's text, as a time cell gives its date. No search highlight inside it (no fragments asked). Glyphs: U+1F5CE for a file,
     U+1F5CB for a packet (a trial).
-- The records shown in another order (a sort by time, `OrderReplaced`): the machine of each view shows a new version marked
-  `reordered` (`ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
+- The records shown in another order (a sort by time, `OrderReplaced`): the machine of each view shows a new version marked by its
+  `reordering` (`ui/reordering`: `Reorder.sameRows`, or `tailMerged` of records merged into a sorted log as it grew, with the first
+  position replaced; `ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
   `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
   `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows from the same
-  first, else `everything` (a filter that waited for the sort, in the same round). The table (`Table.reorder`) keeps the current row
+  first (more rows only of `tailMerged`, told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
+  `Table.replaceTail` keeps the window where it was, a scroll under way goes on, and all that is picked if none of it is at
+  that row or below, else the current row alone; a table that captures the mouse, a press or a drag, holds the merges of
+  its document till it lets go, and they wait anew after it: `LogTable.captured` (`PressHold`) → `AppSession.tableHolds`,
+  `tableLetsGo` → `Document.holdMerges`, `releaseMerges`), else `everything` (a filter that waited for the sort, in the same round). The table (`Table.reorder`) keeps the current row
   by its id (`RowData.id`, read by `PickPorts.moved` whenever it moves), alone, not shown and not told the host (it would take it
   for a pick of the user's: the other table would follow), and puts the row the user saw first
   (`firstSeenAnchor`: seen whole, else its top seen, else the first) where it stood; following the end goes on. The rest of the

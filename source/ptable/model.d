@@ -86,9 +86,14 @@ struct ModelChange
         /// table keeps of them (the place of the window, the rows picked, the text selected, the press) goes with them
         headGone,
         /// the same items in another order: as many, each with the id it had (`RowData.id`), `indexOf` answers by the new order
-        /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`); `first`,
+        /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
+        /// the items from `first` on are others, and there may be more; those before it the same, each item with the id it
+        /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew).
+        /// The table's window stays where it was, as does a scroll under way; what is picked stays if all of it is before
+        /// `first`, else the current row alone, by its id (`Table.replaceTail`). `last` and `keepsFollowing` are not used
+        tailReplaced,
     }
 
     Kind kind;
@@ -182,6 +187,15 @@ version (unittest)
         {
             order = numbers;
             tell(ModelChange(ModelChange.Kind.reordered));
+        }
+
+        /// The items show the numbers of `numbers`, of which there are more: the rows from `first` on replaced as the
+        /// rows grew (`ModelChange.Kind.tailReplaced`)
+        void reorderGrown(ulong[] numbers, size_t first)
+        {
+            order = numbers;
+            count = numbers.length;
+            tell(ModelChange(ModelChange.Kind.tailReplaced, first));
         }
 
         size_t subscribe(ModelListener listener)

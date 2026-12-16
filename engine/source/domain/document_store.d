@@ -183,6 +183,14 @@ private class NullDocument : Document
     {
     }
 
+    override void holdMerges()
+    {
+    }
+
+    override void releaseMerges()
+    {
+    }
+
     override TimeSortState timeSortState()
     {
         return TimeSortState.init;

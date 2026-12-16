@@ -119,9 +119,9 @@ test("a change done before the delay shows no strip; one asked again is watched 
 });
 
 test("a change that could not be done is told why; one shown or cancelled says nothing", () => {
-    for (const end of ["tooBig", "noMemory", "noTimes"])
+    for (const end of ["tooBig", "noTimes"])
         assert.ok(orderEndMessage(end), end);
-    assert.notEqual(orderEndMessage("tooBig"), orderEndMessage("noMemory"));
+    assert.notEqual(orderEndMessage("tooBig"), orderEndMessage("noTimes"));
     assert.equal(orderEndMessage("shown"), null);
     assert.equal(orderEndMessage("cancelled"), null);
     assert.equal(orderEndMessage("inOrder"), "The records are already in time order.", "nothing moved: said so");

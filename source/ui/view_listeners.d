@@ -1,5 +1,5 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
-//! its content (and whether it is the content before reordered: `ViewVersion.reordered`), the filter rules of a document changed, the
+//! its content (and whether it is the content before reordered: `ViewVersion.reordering`), the filter rules of a document changed, the
 //! columns changed, the head of a stream's log gone, the same log read anew (`reread`); and the list of the
 //! listeners, each of one document. Knows no table: what a table makes of it is ui/log_table/view_events. The rule of the version is
 //! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; the ring of a
@@ -10,6 +10,7 @@ module ui.view_listeners;
 import domain.document_id : DocumentId;
 import std.sumtype : match;
 import ui.main_view_fsm : MainViewModel;
+import ui.reordering : Reorder, Reordering;
 import ui.search_view_fsm : SearchViewModel;
 
 /// The content version of a view shown; a view without content (cancelled, failed, lost) has none
@@ -17,8 +18,9 @@ struct ViewVersion
 {
     bool has;
     uint value;
-    /// the content is that of the version before, its records in another order (ReadyView.reordered of ui.main_view_fsm)
-    bool reordered;
+    /// how the content is that of the version before, its records in another order (ReadyView.reordering of
+    /// ui.main_view_fsm)
+    Reordering reordering;
 }
 
 /// The version of the content a view shows
@@ -35,8 +37,8 @@ ViewVersion versionOf(in SearchViewModel vm)
 
 private ViewVersion versionOfView(V)(in V view)
 {
-    static if (is(typeof(view.reordered)))
-        return ViewVersion(true, view.dataVersion, view.reordered);
+    static if (is(typeof(view.reordering)))
+        return ViewVersion(true, view.dataVersion, view.reordering);
     else static if (is(typeof(view.dataVersion)))
         return ViewVersion(true, view.dataVersion);
     else
@@ -261,7 +263,7 @@ unittest
     assert(versionOf(MainViewModel(FilteringView(0.5, 3))) == ViewVersion(true, 3));
     assert(!versionOf(MainViewModel(FilterCancelledView())).has);
     assert(versionOf(SearchViewModel(SearchResultsView(2))) == ViewVersion(true, 2));
-    assert(versionOf(MainViewModel(ReadyView(7, true))) == ViewVersion(true, 7, true), "reordered: told the tables");
-    assert(versionOf(SearchViewModel(SearchResultsView(2, true))) == ViewVersion(true, 2, true));
+    assert(versionOf(MainViewModel(ReadyView(7, Reordering(Reorder.sameRows)))) == ViewVersion(true, 7, Reordering(Reorder.sameRows)), "reordered: told the tables");
+    assert(versionOf(SearchViewModel(SearchResultsView(2, Reordering(Reorder.sameRows)))) == ViewVersion(true, 2, Reordering(Reorder.sameRows)));
     assert(!versionOf(SearchViewModel(SearchWaitingView())).has);
 }

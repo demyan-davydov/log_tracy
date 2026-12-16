@@ -275,6 +275,13 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   MCP call once it is answered (`RunningCalls.run`: a `RecordHold` let go on its thread). The one
   way to die on an `Error`: a new place calls `dieOn`, not `abort`. Tests catch it (`fatalsOf`):
   `dieOn` returns there, and the caller goes on as if its work had failed.
+- Memory a pass of `LogIndex` can't take for the indexes of the views (the filter, the search, the
+  anchors listed) and the order by time (`sortByTime`, the translation of `orderViews`) is fatal the
+  same way: the app ends, the reason in its log. Its caller throws `onOutOfMemoryError()` off the
+  lock (the types under it, `SortedNumbers`, `RecordOrder`, `bigAlloc` of `utils/big_memory`, say false or
+  null; `BigBuffer` throws it, so it is of what runs off the lock only).
+  Tests make every allocation of `utils/big_memory` and `SortedNumbers` fail
+  (`withAllocationsFailing`).
 - The other `BackgroundSlot`s (the works over files sent in a log, the descriptions, the listings
   of archives) hold no lock of the documents and live through an `Error`: they end failed, told
   whatever ended them (a `scope (exit)` or `onFinished`).

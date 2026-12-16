@@ -13,7 +13,9 @@ import log_core.log_format;
 import log_core.byte_source;
 
 import domain.index.match_scan : Found, RecordsOf, recordsArePositions, scanMatches;
-import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf, ViewOrder;
+import domain.index.order_growth : inOrderEnd, mergeIntoTail, OrderTail;
+import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf,
+    timesOfRecords, ViewOrder;
 static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
@@ -26,6 +28,7 @@ import domain.anchors;
 import domain.attachments : Attachment, AttachmentBytes, attachmentOf, HeldAttachment;
 import domain.index.transfers : Transfer, Transfers;
 import utils.background_slot;
+import utils.big_memory : BigBuffer;
 import utils.fatal : dieOn;
 import domain.document_item;
 import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished, ViewCounts;
@@ -36,7 +39,7 @@ import utils.lock_guard;
 
 import std.typecons;
 
-import core.time : MonoTime;
+import core.time : Duration, MonoTime;
 
 import core.sync.mutex : Mutex;
 
@@ -49,8 +52,12 @@ alias Message = LogMessage!wchar;
 //! a row, each tells its own rows
 struct IndexGrown
 {
-    bool records; // a source loaded to its end once got more records
+    bool records; // a source loaded to its end once got more records: rows the views show
     bool anchors; // the search view listed anchors, with no search filter
+    //! The order of sorted views had its tail replaced as records came (ViewIndexes.replaceOrderTail): the
+    //! rows from a position on show other records. Told at once, whatever the pass does next
+    bool tailMerged;
+    size_t mainFrom, searchFrom; //!< of tailMerged: the first position of the main view and of the search view replaced
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -118,6 +125,10 @@ struct LogIndex
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
     private OrderRun _orderRun; // the change of the order of the views asked for (wantOrder): a pass of its own
+    //! The records added after a sorted order that go back in time are due to be merged into it (markBatchDue): set by
+    //! the UI thread while no pass runs, cleared by the pass that merges them and by what changes the views
+    private bool _batchDue;
+    private Duration _lastMergeTime; // how long the last merge of a batch took (lastMergeTime): of the worker
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -212,6 +223,7 @@ struct LogIndex
         _view.restart(filter, _store.first); // from the first record left
         _search.restart(null, _views.mainFirst); // the search asked for went with the view it ran over
         _anchors = anchors;
+        _batchDue = false;
     }
 
     //! @brief The search view lists what `filter` finds in the main view (and
@@ -223,6 +235,7 @@ struct LogIndex
             _views.clearSearch();
         _search.restart(filter, _views.mainFirst);
         _anchors = anchors;
+        _batchDue = false;
     }
 
     //! @brief The views are to show the records by time (`sorted`), or in the order of the file: a pass of
@@ -233,14 +246,50 @@ struct LogIndex
     //! views stay behind after it while it had new bytes: the summary is behind them only after a pass cut amid it
     //! whose records came with no new byte (the messages of ranges closed, the end of the source). A pass of the
     //! summary goes first then.
-    //! Records added while they are sorted wait for the order (a later stage): they are loaded, not shown. Asked
-    //! while no pass runs
+    //! Records added while they are sorted join the order in the pass that loads them while they go on in time;
+    //! those that go back wait for a batch (markBatchDue). Asked while no pass runs
     void wantOrder(ViewOrder order)
     {
         assert(!busy, "a pass is running");
         assert(order == ViewOrder.file || !_store.isStream && _store.first == 0,
             "the records of a stream are never sorted");
         _orderRun.want(order);
+        _batchDue = false;
+    }
+
+    //! @brief The records added after the sorted order that go back in time (they wait: unshown) are to be
+    //! merged into it by the next pass (order_growth.mergeIntoTail), once the filter and the search cover the
+    //! order: the rows from the first rank they go before show other records then (IndexGrown.tailMerged).
+    //! The document asks it (domain/batch_wait) while neither runs for the user; what changes the views drops
+    //! it. Asked while no pass runs
+    void markBatchDue()
+    {
+        assert(!busy, "a pass is running");
+        _batchDue = true;
+    }
+
+    //! How long the last merge of a batch into the sorted order took, its work off the lock and its putting in under
+    //! the lock together: the next batch waits by it (domain/batch_wait). Zero before one. Asked while no pass runs
+    Duration lastMergeTime()
+    {
+        assert(!busy, "a pass is running");
+        return _lastMergeTime;
+    }
+
+    //! The records loaded that the sorted views don't show yet: they go back in time and wait for a batch
+    //! (markBatchDue). The records before `first` are shown; none waits in the order of the file
+    struct Unshown
+    {
+        size_t first; //!< the first record not shown
+        size_t count; //!< the records not shown: those from `first` on
+    }
+
+    //! ditto, read under one lock
+    Unshown unshown() nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        const first = _views.recordsInOrder(_store.length);
+        return Unshown(first, _store.length - first);
     }
 
     //! @brief The pass of the order (buildsOrderOnly) gives up: the views stay as they were. Told from the UI
@@ -441,6 +490,9 @@ struct LogIndex
         if (state.ended && !_loaded)
             return true;
         if (_view.behind(_views.recordsInOrder(_store.length)))
+            return true;
+        // Sorted, records that wait for a batch the document said is due (markBatchDue)
+        if (_batchDue && _views.recordsInOrder(_store.length) < _store.length)
             return true;
         return _search.behind(viewLength());
     }
@@ -758,7 +810,7 @@ struct LogIndex
         if (msgIndex < _store.first)
             return rows; // gone with the head of the log: no row shows it
         if (msgIndex >= _views.recordsInOrder(_store.length))
-            return rows; // added since the sort: shown once the order takes it
+            return rows; // added since the sort, waiting for a batch: shown once the order takes it
         // Of an anchor cleared: whether the message stays in each view by its own match.
         // Worked out before the lock: it decodes
         bool inView = true, inSearch = false;
@@ -907,6 +959,15 @@ struct LogIndex
             enforceSourceAvailable();
             bool worked = false;
 
+            // The order of sorted views, over the records the rounds before added (their times are what it reads)
+            if (_views.sorted && _views.recordsInOrder(_store.length) < _store.length)
+            {
+                const grown = growOrder(ctx, stage);
+                if (grown == OrderGrowth.stopped)
+                    return false;
+                worked |= grown == OrderGrowth.grew;
+            }
+
             // The offset index: over the bytes not split into records yet, and the
             // records held for the parts of a message once no more bytes will come
             if (offsetsBehind(bytes))
@@ -917,7 +978,8 @@ struct LogIndex
                 if (!scanOffsets(ctx, bytes, part, told))
                     return false;
                 worked = true;
-                _grown.records |= bytes.grows && _store.length != before;
+                // Sorted, the rows grow by the order (growOrder)
+                _grown.records |= bytes.grows && !_views.sorted && _store.length != before;
             }
             // The messages of ranges the document gives up, once the new bytes are split: they
             // may have closed the one waited for
@@ -928,7 +990,7 @@ struct LogIndex
                     synchronized (mutex)
                         _store.closeRanges();
                     worked = true;
-                    _grown.records |= bytes.grows && _store.length != _closeRangesFrom;
+                    _grown.records |= bytes.grows && !_views.sorted && _store.length != _closeRangesFrom;
                 }
                 _closeRangesFrom = size_t.max;
             }
@@ -953,8 +1015,7 @@ struct LogIndex
                 if (!collectMatches(ctx, false, from, to,
                         _views.sorted ? (size_t first, size_t[] into) => _views.recordsOfRanks(first, into)
                             : recordsArePositions, _view.filter,
-                        (size_t done) { _view.scanned = done; told(); },
-                        trText("the filter index can't grow: too many records or not enough memory")))
+                        (size_t done) { _view.scanned = done; told(); }))
                     return false;
                 worked = true;
                 coveringTold = false;
@@ -973,15 +1034,14 @@ struct LogIndex
             {
                 stage = Operation.BuildSearchIndex;
                 const from = _search.scanned;
-                const full = trText("the search index can't grow: too many records or not enough memory");
                 if (_search.filter is null)
                     // A view shown as ready by now counts them by IndexGrown
-                    _grown.anchors |= listAnchors(from, positions, full);
+                    _grown.anchors |= listAnchors(from, positions);
                 // The blocks read the filter index off the lock: nothing writes it while they run (the
                 // filter stage of this pass is done, anchors and filters change only with no pass running)
                 else if (!collectMatches(ctx, true, from, positions,
                         (size_t first, size_t[] into) => _views.mainRecordsAt(first, into),
-                        _search.filter, (size_t done) { _search.scanned = done; told(); }, full))
+                        _search.filter, (size_t done) { _search.scanned = done; told(); }))
                     return false;
                 worked = true;
                 stage = Operation.None;
@@ -1018,6 +1078,129 @@ struct LogIndex
         assert(!bytes.loading || bytes.filling);
         toldNow();
         return true;
+    }
+
+    // What growOrder did
+    private enum OrderGrowth
+    {
+        none, // the order is as it was
+        grew, // records joined it
+        stopped, // the pass was cancelled, or the index is closing
+    }
+
+    //! @brief The stage of the order of sorted views as the log grows (domain/index/order_growth): the records
+    //! after it that go on in time after its last rank are appended to it at once (the filter and the search
+    //! check their ranks in the stages after); the rest, once due (markBatchDue) and the filter and the search cover
+    //! the order, merged into its tail, the ranks of both indexes there with them, published at once
+    //! (IndexGrown.tailMerged). The order is read off the lock: only this thread writes it
+    //! @param stage - set to the filter or the search while it checks the records merged, as their stages do
+    //! @return grew if records joined the order: appended (_grown.records, published with the pass) or merged (an
+    //! IndexGrown of its own published already); stopped if cancelled or closing
+    private OrderGrowth growOrder(BackgroundSlot.Ctx* ctx, ref Operation stage)
+    {
+        import core.exception : onOutOfMemoryError;
+        import domain.index.order_tail : OrderTailPlan, planTail;
+        import domain.index.record_order : RecordSpan;
+
+        const times = timesOfRecords(_store.records);
+        const length = _views.recordsInOrder(_store.length);
+        const inOrder = inOrderEnd(times, _views.order);
+        enforceSourceAvailable(); // zeros of a lost file read as no time
+        auto grew = OrderGrowth.none;
+        if (inOrder > length)
+        {
+            RecordSpan[1] spans = [RecordSpan(cast(uint) length, cast(uint) inOrder)];
+            OrderTailPlan plan; // worked out off the lock: under it the spans are put in
+            if (!_views.order.planTail(length, spans[], plan))
+                onOutOfMemoryError();
+            synchronized (mutex)
+                _views.applyOrderTail(plan);
+            _grown.records = true;
+            grew = OrderGrowth.grew;
+        }
+        if (inOrder == times.length || !_batchDue || _view.behind(_views.recordsInOrder(_store.length))
+            || _search.behind(viewLength()))
+            return grew;
+
+        const mergeStart = MonoTime.currTime;
+        OrderTail tail;
+        if (!mergeIntoTail(times, _views, () => ctx.cancelled,
+                (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) =>
+                batchMatches(ctx, from, to, filterRecords, searchRecords, stage), tail))
+        {
+            if (!ctx.cancelled)
+                enforceSourceAvailable();
+            return OrderGrowth.stopped;
+        }
+        stage = Operation.None;
+        enforceSourceAvailable();
+        bool replaced;
+        synchronized (mutex)
+            replaced = _views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search);
+        if (!replaced) // thrown off the lock
+            onOutOfMemoryError();
+        _batchDue = false;
+        _lastMergeTime = MonoTime.currTime - mergeStart;
+        // Both checked the records merged: they cover the order and the main view as they did before
+        if (_view.live)
+            _view.scanned = _views.recordsInOrder(_store.length);
+        if (_search.live)
+            _search.scanned = viewLength();
+        _grown.records = true;
+        _grown.tailMerged = true;
+        _grown.mainFrom = _views.mainPositionOfRank(tail.rank); // of the worker, the only writer
+        _grown.searchFrom = _views.searchPositionOfRank(tail.rank);
+        _events.publish(_grown); // at once: the rows after the rank show other records now
+        _grown = IndexGrown.init;
+        return OrderGrowth.grew;
+    }
+
+    //! @brief The records [from, to) added after a sorted order, as its filter and search see them (BatchMatches):
+    //! into `filterRecords` those the filter of the main view shows (filtered, the filter not stopped), into
+    //! `searchRecords` those the search lists over the main view (none over a filter stopped). `stage` is the
+    //! filter's or the search's while it checks them. The rules are those of the stages of the filter, the
+    //! search and the anchors listed (runPass, collectMatches, listAnchors; ViewIndexes.listAnchors), checked
+    //! here a batch at a time: the stages scan positions, the anchors alone by their sorted list, a batch its
+    //! records. The test "the views after a batch merged are those of the whole log sorted anew" holds both to
+    //! one result. @return false if the pass was cancelled or the index is closing
+    private bool batchMatches(BackgroundSlot.Ctx* ctx, size_t from, size_t to, ref BigBuffer!uint filterRecords,
+        ref BigBuffer!uint searchRecords, ref Operation stage)
+    {
+        const filtered = _views.mainFiltered;
+        if (filtered && _view.live)
+        {
+            stage = Operation.BuildFilterIndex;
+            if (!scanFound(ctx, from, to, recordsArePositions, _view.filter, (size_t, const(uint)[] found) {
+                    foreach (record; found)
+                        filterRecords.append(record);
+                    return true;
+                }))
+                return false;
+        }
+        if (!_search.live || filtered && !_view.live)
+            return true;
+        stage = Operation.BuildSearchIndex;
+        // The records of the main view among them: the positions of the search over them
+        const(uint)[] shown = filtered ? filterRecords[] : null;
+        const count = filtered ? shown.length : to - from;
+        size_t recordOf(size_t position) => filtered ? shown[position] : from + position;
+        if (_search.filter is null)
+        {
+            // The anchors alone
+            foreach (position; 0 .. count)
+                if (_anchors.has(recordOf(position)))
+                    searchRecords.append(cast(uint) recordOf(position));
+            return true;
+        }
+        scope RecordsOf recordsOf = (size_t first, size_t[] into) {
+            foreach (i, ref record; into)
+                record = recordOf(first + i);
+        };
+        return scanFound(ctx, 0, count, recordsOf, _search.filter, (size_t, const(uint)[] positions) {
+            foreach (position; positions)
+                searchRecords.append(cast(uint) recordOf(position));
+            return true;
+        });
     }
 
     //! @brief Appends to the offset index the records of the bytes not split
@@ -1084,8 +1267,11 @@ struct LogIndex
         const shown = _orderRun.build(_store.records, _views, next); // the worker: no record is being appended
         enforceSourceAvailable(); // its zeros read as no time: the order is of no use
         if (shown)
+        {
             synchronized (mutex)
                 _views.exchange(next);
+            _batchDue = false; // every record is in it
+        }
     }
 
     //! @brief Appends to the time summary the blocks of the full blocks of records it doesn't
@@ -1113,19 +1299,20 @@ struct LogIndex
 
     //! @brief Appends to the search index the anchored messages the main view
     //! shows at the positions [from, to): what the search view lists without a search
-    //! @return true if there were any
-    private bool listAnchors(size_t from, size_t to, TrText full)
+    //! @return true if there were any. Memory not taken: an OutOfMemoryError (the app ends, utils/fatal)
+    private bool listAnchors(size_t from, size_t to)
     {
+        import core.exception : onOutOfMemoryError;
         import std.algorithm : sort;
 
         bool listed = false;
         auto anchored = _anchors.exportAnchors;
         sort(anchored);
+        bool appended;
         synchronized (mutex)
-        {
-            if (!_views.listAnchors(anchored, from, to, _store.length, listed))
-                throw new TrTextException(full);
-        }
+            appended = _views.listAnchors(anchored, from, to, _store.length, listed);
+        if (!appended) // thrown off the lock
+            onOutOfMemoryError();
         _search.scanned = to;
         return listed;
     }
@@ -1138,16 +1325,42 @@ struct LogIndex
     //! @param recordsOf - the message indexes of the positions, a run at a time (block_loop.RecordsOf)
     //! @param covered - told the position the index covers now, after every
     //!   block appended: a pass cancelled goes on from there
-    //! @param full - the error for the user when the index can't grow
-    //! @return false if the pass was cancelled
+    //! @return false if the pass was cancelled or the index is closing. Memory not taken: an OutOfMemoryError (the
+    //!   app ends, utils/fatal)
     private bool collectMatches(BackgroundSlot.Ctx* ctx, bool search, size_t from, size_t to,
         scope RecordsOf recordsOf, Filter filter,
-        scope void delegate(size_t done) covered, TrText full)
+        scope void delegate(size_t done) covered)
     {
+        import core.exception : onOutOfMemoryError;
+
         // The ranks of the rows of the main view a block of the search found, if the main view is filtered (else
         // its rows are the ranks): a block finds at most its length
         const translates = search && _views.mainFiltered;
         auto ranks = translates ? new uint[scanBlockLength] : null;
+        return scanFound(ctx, from, to, recordsOf, filter, (size_t done, const(uint)[] found) {
+                // Off the lock: the filter index the search runs over has no writer but this thread, a stage of the
+                // pass at a time (the filter's stage, the order's exchange)
+                assert(!translates || found.length <= ranks.length, "a block finds at most its length");
+                if (translates)
+                    _views.mainRanksOf(found, ranks[0 .. found.length]);
+                const(uint)[] searchRanks = translates ? ranks[0 .. found.length] : found;
+                bool appended;
+                synchronized (mutex)
+                    appended = search ? _views.appendSearch(searchRanks) : _views.appendMain(found);
+                if (!appended) // thrown off the lock
+                    onOutOfMemoryError();
+                covered(done);
+                return true;
+            });
+    }
+
+    //! @brief Tells `deliver(done, found)` the positions [from, to) of `recordsOf` that are anchored or match
+    //! `filter` (domain/index/match_scan), a block at a time in order, the positions done with it: what the
+    //! stages of the filter and the search scan. A cancel and a lost file are checked before each.
+    //! @return false if the pass was cancelled or the index is closing
+    private bool scanFound(BackgroundSlot.Ctx* ctx, size_t from, size_t to, scope RecordsOf recordsOf, Filter filter,
+        scope bool delegate(size_t done, const(uint)[] found) deliver)
+    {
         // The worker appends the records itself: they are all there for the blocks it starts
         const completed = scanMatches!(uint, Found.positions)(_store.records, from, to, recordsOf, filter, _anchors,
             () => ctx.cancelled,
@@ -1155,22 +1368,8 @@ struct LogIndex
                 if (ctx.cancelled)
                     return false;
                 enforceSourceAvailable();
-                // Off the lock: the filter index the search runs over has no writer but this thread, a stage of the
-                // pass at a time (the filter's stage, the order's exchange)
-                assert(!translates || found.length <= ranks.length, "a block finds at most its length");
-                if (translates)
-                    _views.mainRanksOf(found, ranks[0 .. found.length]);
-                const(uint)[] searchRanks = translates ? ranks[0 .. found.length] : found;
-                synchronized (mutex)
-                {
-                    const appended = search ? _views.appendSearch(searchRanks) : _views.appendMain(found);
-                    if (!appended)
-                        throw new TrTextException(full);
-                }
-                covered(done);
-                return true;
+                return deliver(done, found);
             });
-
         if (!completed)
         {
             // Cancelled: a file lost meanwhile doesn't make it a failure. Else the scan
@@ -1642,6 +1841,7 @@ version (unittest)
         private shared size_t _length;
         private shared bool _complete;
         private shared bool _disconnected;
+        shared bool isLost; //!< the file is no longer there: it can't be read
 
         this(size_t room)
         {
@@ -1691,9 +1891,9 @@ version (unittest)
         {
             import core.atomic : atomicLoad;
 
-            const ended = atomicLoad(_complete);
-            return State(data.length, ended ? Flow.ended : Flow.expectsMore,
-                atomicLoad(_disconnected) ? Link.disconnected : Link.online);
+            const ended = atomicLoad(_complete), lost = atomicLoad(isLost);
+            return State(data.length, ended || lost ? Flow.ended : Flow.expectsMore,
+                atomicLoad(_disconnected) || lost ? Link.disconnected : Link.online, lost);
         }
 
         override void close() nothrow @nogc
@@ -2896,7 +3096,7 @@ unittest
     assert(index.searchViewRecordAt(0, record) && record == 1);
 }
 
-@("LogIndex.wantOrder: the order waits for the views, and records added while sorted wait for the order")
+@("LogIndex.wantOrder: the order waits for the views, and records added while sorted that go back wait for a batch")
 unittest
 {
     import formats.can.candump : CandumpFormat;
@@ -2916,8 +3116,441 @@ unittest
 
     source.write(canAt([0]));
     waitForOperation(index, () => index.runPass());
-    assert(index.messageCount == 4 && !index.behind, "loaded, not shown: no pass after pass");
+    assert(index.messageCount == 4 && !index.behind, "loaded, not shown till a batch is due: no pass after pass");
     assert(mainRecords(index) == [1, 2, 0]);
+}
+
+@("LogIndex: sorted, records added in time order after the last rank are shown by the pass that loads them")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    assert(mainRecords(index) == [1, 2, 0]);
+    // The odd seconds; the search, second 5
+    waitForOperation(index, () => runBuildFilterIndex(index, SearchFilter.fromChips([SearchChip("A")]),
+        Anchors.init));
+    waitForOperation(index, () => runBuildSearchIndex(index, SearchFilter.fromChips([SearchChip("A5")]),
+        Anchors.init));
+    assert(mainRecords(index) == [1, 0]);
+
+    source.write(canAt([4, 5, 5]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 6 && index.unshown.count == 0 && !index.behind);
+    assert(mainRecords(index) == [1, 0, 4, 5]);
+    size_t record;
+    assert(index.searchViewItemsCount == 2 && index.searchViewRecordAt(1, record) && record == 5);
+}
+
+@("LogIndex: sorted, records added that go back in time wait; once a batch is due the views are as if sorted anew")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    Anchors anchors;
+    anchors.set(3, true); // a record still to come
+    // The odd seconds and the anchor; the search, second 7 and the anchor
+    waitForOperation(index, () => runBuildFilterIndex(index, SearchFilter.fromChips([SearchChip("A")]), anchors));
+    waitForOperation(index, () => runBuildSearchIndex(index, SearchFilter.fromChips([SearchChip("A7")]), anchors));
+    assert(mainRecords(index) == [1, 0]);
+
+    // Records 3 4 5; second 0 is no time: record 3 takes that of record 2. By time 1 2 3 0 5 4
+    source.write(canAt([0, 7, 6]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 6 && index.unshown == LogIndex.Unshown(3, 3), "they wait");
+    assert(!index.behind && mainRecords(index) == [1, 0]);
+
+    assert(index.lastMergeTime == Duration.zero, "none merged yet");
+    index.markBatchDue();
+    assert(index.viewsBehind);
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 0 && !index.behind);
+    assert(index.lastMergeTime > Duration.zero, "how long the merge took: the next batch waits by it");
+    assert(mainRecords(index) == [1, 3, 0, 4], "the odd seconds and the anchor by time");
+    size_t record;
+    assert(index.searchViewItemsCount == 2);
+    assert(index.searchViewRecordAt(0, record) && record == 3 && index.searchViewRecordAt(1, record) && record == 4);
+
+    // A batch due is dropped by a filter asked for: the next waits again
+    source.write(canAt([1]));
+    index.markBatchDue();
+    index.setViewFilter(null, Anchors.init);
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 1 && !index.behind);
+}
+
+@("LogIndex: sorted, the views after a batch merged are those of the whole log sorted anew, filter, search and anchors")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.format : format;
+    import std.random : Random, uniform;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    // The rules of the stages of the filter, the search and the anchors listed against those of a batch
+    // (batchMatches): every way they combine while they run
+    size_t[] searchRecords(ref LogIndex index)
+    {
+        size_t[] r;
+        size_t record;
+        foreach (p; 0 .. index.searchViewItemsCount)
+            if (index.searchViewRecordAt(p, record))
+                r ~= record;
+        return r;
+    }
+
+    auto rnd = Random(5);
+    size_t merged;
+    foreach (round; 0 .. 60)
+    {
+        size_t[] head, added;
+        foreach (i; 0 .. uniform(3, 12, rnd))
+            head ~= uniform(1, 30, rnd);
+        foreach (i; 0 .. uniform(1, 8, rnd))
+            added ~= uniform(0, 30, rnd); // 0: no time
+        const filterKind = uniform(0, 2, rnd), searchKind = uniform(0, 3, rnd);
+        // The payloads with an A; the search: every record (A or B), some, or the anchors alone
+        Filter filter = filterKind ? SearchFilter.fromChips([SearchChip("A")]) : null;
+        Filter search = searchKind == 2 ? SearchFilter.fromChips([SearchChip("A"), SearchChip("B")])
+            : searchKind == 1 ? SearchFilter.fromChips([SearchChip("A1")]) : null;
+        Anchors anchors;
+        foreach (i; 0 .. uniform(0, 4, rnd))
+            anchors.set(uniform(0, head.length + added.length, rnd), true);
+
+        auto source = new GrowingSource(1 << 16);
+        source.write(canAt(head));
+        auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+        waitForOperation(index, () => true);
+        index.wantOrder(ViewOrder.byTime);
+        waitForOperation(index, () => index.runPass());
+        if (index.shownOrder != ViewOrder.byTime)
+            continue; // in order by time already: not sorted (OrderChangeEnd.inOrder), nothing to merge into
+        waitForOperation(index, () => runBuildFilterIndex(index, filter, anchors));
+        waitForOperation(index, () => runBuildSearchIndex(index, search, anchors));
+        source.write(canAt(added));
+        waitForOperation(index, () => index.runPass());
+        index.markBatchDue();
+        waitForOperation(index, () => index.runPass());
+
+        auto whole = new GrowingSource(1 << 16);
+        whole.write(canAt(head ~ added));
+        auto anew = LogIndex(whole, new CandumpFormat(), new EventBusAsync());
+        waitForOperation(anew, () => true);
+        waitForOperation(anew, () => runBuildFilterIndex(anew, filter, anchors));
+        waitForOperation(anew, () => runBuildSearchIndex(anew, search, anchors));
+        anew.wantOrder(ViewOrder.byTime);
+        waitForOperation(anew, () => anew.runPass());
+
+        const what = format("round %s: %s + %s, filter %s, search %s", round, head, added, filterKind, searchKind);
+        assert(index.unshown.count == 0, what);
+        assert(mainRecords(index) == mainRecords(anew), format("%s: main %s, not %s", what, mainRecords(index),
+            mainRecords(anew)));
+        assert(searchRecords(index) == searchRecords(anew), format("%s: search %s, not %s", what,
+            searchRecords(index), searchRecords(anew)));
+        ++merged;
+    }
+    assert(merged > 20, "most rounds sorted");
+}
+
+@("LogIndex: sorted, a batch due is dropped by a search asked for and by an order asked for: the next waits again")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    source.write(canAt([1]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 1);
+
+    index.markBatchDue();
+    waitForOperation(index, () => runBuildSearchIndex(index, SearchFilter.fromChips([SearchChip("A")]), Anchors.init));
+    waitForOperation(index, () => index.runPass()); // a pass after the search's: no batch due
+    assert(index.unshown.count == 1 && !index.behind, "dropped by the search");
+
+    index.markBatchDue();
+    index.wantOrder(ViewOrder.byTime); // the order shown: no pass of it
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 1 && !index.behind, "dropped by the order asked for");
+}
+
+@("LogIndex: sorted, a batch due before the sort is dropped by it: a record that goes back after it waits")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    index.markBatchDue(); // of the order of the file: nothing waits
+    waitForOperation(index, () => index.runPass());
+    assert(index.shownOrder == ViewOrder.byTime);
+    source.write(canAt([1]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 1, "the sort took every record: no batch is due after it");
+}
+
+@("LogIndex: sorted, a batch over a stopped filter only moves its rows; a search over it lists none of the batch")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    // The odd seconds, stopped: the main view keeps what it found; a search over it
+    waitForOperation(index, () => runBuildFilterIndex(index, SearchFilter.fromChips([SearchChip("A")]), Anchors.init));
+    index.stopViewFilter();
+    waitForOperation(index, () => runBuildSearchIndex(index, SearchFilter.fromChips([SearchChip("A")]), Anchors.init));
+    assert(mainRecords(index) == [1, 0] && index.searchViewItemsCount == 2);
+
+    source.write(canAt([1])); // record 3: odd, goes back; by time 1 3 2 0
+    waitForOperation(index, () => index.runPass());
+    index.markBatchDue();
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 0 && !index.behind);
+    assert(mainRecords(index) == [1, 0], "the stopped filter checks no record merged");
+    size_t record;
+    assert(index.searchViewItemsCount == 2 && index.searchViewRecordAt(0, record) && record == 1
+        && index.searchViewRecordAt(1, record) && record == 0, "nor does the search over it");
+}
+
+@("LogIndex: sorted, a batch with the search stopped is checked by the filter alone")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    waitForOperation(index, () => runBuildFilterIndex(index, SearchFilter.fromChips([SearchChip("A")]), Anchors.init));
+    waitForOperation(index, () => runBuildSearchIndex(index, SearchFilter.fromChips([SearchChip("A")]), Anchors.init));
+    index.stopSearch();
+
+    source.write(canAt([1]));
+    waitForOperation(index, () => index.runPass());
+    index.markBatchDue();
+    waitForOperation(index, () => index.runPass());
+    assert(mainRecords(index) == [1, 3, 0], "the filter checked the record merged");
+    assert(index.searchViewItemsCount == 0, "the search stopped lists none");
+}
+
+version (unittest)
+{
+    // A filter that, once armed (`armed`), calls `onArmed` and then matches as `inner` does
+    private final class ArmedFilter : Filter
+    {
+        private Filter _inner;
+        private void delegate() _onArmed;
+        shared bool armed;
+
+        this(Filter inner, void delegate() onArmed)
+        {
+            _inner = inner;
+            _onArmed = onArmed;
+        }
+
+        override bool matches(scope ref const(Message) item) const
+        {
+            import core.atomic : atomicLoad;
+
+            if (atomicLoad(armed))
+                (cast() this)._onArmed();
+            return _inner.matches(item);
+        }
+
+        override Nullable!uint matchIndex(scope ref const(Message) item) const
+        {
+            return _inner.matchIndex(item);
+        }
+
+        override immutable(Filter) idup() const pure
+        {
+            assert(false);
+        }
+
+        override Filter dup() const pure
+        {
+            assert(false);
+        }
+    }
+}
+
+@("LogIndex: sorted, the filter failing on a batch fails the filter; the file lost amid it fails the source")
+unittest
+{
+    import core.atomic : atomicStore;
+    import formats.can.candump : CandumpFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    foreach (lose; [false, true])
+    {
+        auto events = new EventBusAsync();
+        auto source = new GrowingSource(4096);
+        source.write(canAt([3, 1, 2]));
+        auto index = LogIndex(source, new CandumpFormat(), events);
+        endingOf(events);
+        index.wantOrder(ViewOrder.byTime);
+        assert(index.runPass());
+        endingOf(events);
+        auto filter = new ArmedFilter(SearchFilter.fromChips([SearchChip("A")]), () {
+            if (lose)
+                atomicStore(source.isLost, true);
+            else
+                throw new Exception("the filter broke");
+        });
+        assert(runBuildFilterIndex(index, filter, Anchors.init));
+        endingOf(events);
+        source.write(canAt([1]));
+        assert(index.runPass());
+        endingOf(events);
+        assert(index.unshown.count == 1);
+
+        PassFinished finished;
+        events.subscribe((const PassFinished e) { finished = e; });
+        index.markBatchDue();
+        atomicStore(filter.armed, true);
+        assert(index.runPass());
+        assert(endingOf(events).result == OperationFinished.Result.Failed);
+        assert(finished.failed == (lose ? Document.Operation.None : Document.Operation.BuildFilterIndex), lose ? "the source" : "the filter");
+        assert(index.unshown.count == 1 && mainRecords(index) == [1, 0], "the views as they were");
+    }
+}
+
+@("LogIndex: sorted, records added while the sort runs join the order after it: at once in time, else in a batch")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import domain.index.test_store : GatedTimes;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto events = new EventBusAsync();
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto format = new GatedTimes();
+    auto index = LogIndex(source, format, events);
+    endingOf(events);
+    index.wantOrder(ViewOrder.byTime);
+    format.arm(); // the sort waits at its first time
+    assert(index.runPass());
+    while (!format.reached)
+        Thread.sleep(1.msecs);
+    source.write(canAt([5, 4]));
+    format.open();
+    endingOf(events);
+    assert(index.shownOrder == ViewOrder.byTime && mainRecords(index) == [1, 2, 0]);
+
+    assert(index.runPass()); // loads them: 5 goes on in time, 4 goes back
+    endingOf(events);
+    assert(mainRecords(index) == [1, 2, 0, 3] && index.unshown.count == 1);
+    index.markBatchDue();
+    assert(index.runPass());
+    endingOf(events);
+    assert(mainRecords(index) == [1, 2, 0, 4, 3] && index.unshown.count == 0);
+}
+
+@("LogIndex: sorted, a pass cancelled amid a batch leaves the views as they were; the next one merges it")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import domain.index.test_store : GatedTimes;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto events = new EventBusAsync();
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto format = new GatedTimes();
+    auto index = LogIndex(source, format, events);
+    endingOf(events); // of the load the constructor started
+    index.wantOrder(ViewOrder.byTime);
+    assert(index.runPass());
+    endingOf(events);
+    source.write(canAt([2, 1]));
+    assert(index.runPass());
+    endingOf(events);
+    assert(index.unshown.count == 2 && mainRecords(index) == [1, 2, 0]);
+
+    index.markBatchDue();
+    format.arm(); // the first time the pass reads: the order's, before the merge
+    assert(index.runPass());
+    while (!format.reached)
+        Thread.sleep(1.msecs);
+    index.cancelCurrentOperation();
+    format.open();
+    assert(endingOf(events).result == OperationFinished.Result.Cancelled);
+    assert(index.unshown.count == 2 && mainRecords(index) == [1, 2, 0] && index.viewsBehind, "as they were");
+
+    assert(index.runPass());
+    assert(endingOf(events).result == OperationFinished.Result.Completed);
+    assert(index.unshown.count == 0 && mainRecords(index) == [1, 4, 2, 3, 0]);
+}
+
+@("LogIndex: sorted, memory not taken by a batch merged into the order is fatal (utils/fatal): the app ends")
+unittest
+{
+    import core.exception : OutOfMemoryError;
+    import formats.can.candump : CandumpFormat;
+    import utils.big_memory : withAllocationsFailing;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import utils.fatal : fatalsOf;
+
+    auto events = new EventBusAsync();
+    auto source = new GrowingSource(4096);
+    source.write(canAt([3, 1, 2]));
+    auto index = LogIndex(source, new CandumpFormat(), events);
+    endingOf(events); // of the load the constructor started
+    index.wantOrder(ViewOrder.byTime);
+    assert(index.runPass());
+    endingOf(events);
+    source.write(canAt([0]));
+    assert(index.runPass());
+    endingOf(events);
+    index.markBatchDue();
+    const fatals = fatalsOf({
+        withAllocationsFailing({
+            assert(index.runPass());
+            endingOf(events);
+        });
+    });
+    assert(fatals.length == 1 && cast(OutOfMemoryError) fatals[0].error !is null);
 }
 
 @("LogIndex.wantOrder: by time, after the time summary the load built; of records in order the order is not shown")
@@ -3042,7 +3675,7 @@ unittest
     const back = index.updateAnchor(4, false, Anchors.init);
     assert(back.main && mainRecords(index) == [2, 1, 0]);
 
-    source.write(canAt([0]));
+    source.write(canAt([3])); // before the last rank: it waits for a batch
     waitForOperation(index, () => index.runPass());
     anchors.set(6, true);
     const added = index.updateAnchor(6, true, Anchors(anchors));
@@ -3226,4 +3859,53 @@ unittest
     });
     assert(fatals.length == 1 && fatals[0].error.msg == "a bug");
     assert(fatals[0].where.canFind("pass") && fatals[0].where.canFind("end"), fatals[0].where);
+}
+
+@("LogIndex: memory not taken by the filter, the search or the anchors listed is fatal (utils/fatal): the app ends")
+unittest
+{
+    import core.exception : OutOfMemoryError;
+    import formats.plain_text : PlainTextFormat;
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.file : remove;
+    import std.format : format;
+    import utils.big_memory : withAllocationsFailing;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import utils.fatal : fatalsOf;
+
+    const path = writeLines("log_index_no_memory", 100, (size_t i) => format("line %s%s", i, i % 2 ? " odd" : ""));
+    scope (exit)
+        remove(path);
+    Anchors anchors;
+    anchors.set(4, true);
+    auto odd = SearchFilter.fromChips([SearchChip("odd")]);
+
+    // A fresh index each (indexes keep the room they took), its pass `before` run (if any), then the pass `run`
+    // with no memory to take
+    void failsOn(string what, bool delegate(ref LogIndex) before, bool delegate(ref LogIndex) run)
+    {
+        auto events = new EventBusAsync();
+        auto index = LogIndex(new FileSource(path), new PlainTextFormat(), events);
+        endingOf(events); // of the load the constructor started
+        if (before !is null)
+        {
+            assert(before(index));
+            assert(endingOf(events).result == OperationFinished.Result.Completed);
+        }
+        const fatals = fatalsOf({
+            withAllocationsFailing({
+                assert(run(index));
+                endingOf(events);
+            });
+        });
+        assert(fatals.length == 1 && fatals[0].where == "a pass of the index"
+            && cast(OutOfMemoryError) fatals[0].error !is null, what);
+    }
+
+    auto filtered = (ref LogIndex index) => index.runBuildFilterIndex(odd, Anchors.init);
+    auto searched = (ref LogIndex index) => index.runBuildSearchIndex(odd, anchors);
+    failsOn("the filter", null, filtered);
+    failsOn("a search", null, searched);
+    failsOn("a search over the filter", filtered, searched);
+    failsOn("the anchors alone", null, (ref LogIndex index) => index.runBuildSearchIndex(null, anchors));
 }

@@ -390,6 +390,12 @@ final class Table
             invalidate();
             return;
         }
+        if (change.kind == ModelChange.Kind.tailReplaced)
+        {
+            replaceTail(change);
+            invalidate();
+            return;
+        }
         if (change.kind == ModelChange.Kind.looks || change.kind == ModelChange.Kind.headGone)
             _passOfTick = false; // the next paint reads the rows again, even of a frame whose tick read them
         if (_store.modelChanged(change))
@@ -409,6 +415,24 @@ final class Table
             forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
         }
         invalidate();
+    }
+
+    // The rows from `change.first` on replaced as they grew (`ModelChange.Kind.tailReplaced`), each with its id: the window
+    // stays, as does a scroll under way (its moves are pixels, the rows above `first` the same); all that is picked stays if it
+    // is above the rows replaced (`picksFrom`), else the current row alone, by its id, nobody told (the same row)
+    private void replaceTail(const ModelChange change)
+    {
+        const current = _current;
+        const touched = picksFrom(change.first);
+        _store.modelChanged(change);
+        if (touched)
+        {
+            forgetPicks();
+            size_t at;
+            if (rowOfKey(current, at))
+                _picker.pick(at, Pick.replace);
+        }
+        _placed = _viewport.state;
     }
 
     // The same rows in another order (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
@@ -441,6 +465,21 @@ final class Table
             _newList = true;
         }
         _placed = _viewport.state; // no move of the user's
+    }
+
+    // Whether something picked is at the row `row` or after it: the current row, the rows picked or where a range of them
+    // starts, the text selected, a press
+    private bool picksFrom(size_t row) const
+    {
+        const at = cast(long) row;
+        const ranges = _picker.rows.ranges;
+        if (_picker.currentRow >= at || _picker.anchorRow >= at || ranges.length && ranges[$ - 1].last >= row)
+            return true;
+        if (_picker.text.hasText && _picker.text.range.end.row >= row)
+            return true;
+        if (_picker.text.pressed && (!_picker.text.pressHasPosition || _picker.text.pressPosition.row >= row))
+            return true;
+        return _mouse.heldRow >= at;
     }
 
     // The current row moved (`PickPorts.moved`): its id is read now, while the rows are those the index was of
@@ -2754,6 +2793,76 @@ unittest
     f.table.paint(f.canvas);
     assert(f.table.currentRow(row) && row == 104, "current, though not shown");
     assert(f.table._viewport.topOf(999 - away.row) == away.at, "the window stays on what it showed, not on the current row");
+}
+
+@("Table: rows replaced from one on as they grew (tailReplaced): the window stays where it was, the current row is the same row")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.scrollBy(-6);
+    f.table.paint(f.canvas);
+    f.table.selectRow(300, Pick.replace); // off the screen
+    f.table.paint(f.canvas);
+    const before = f.table.position;
+    // 20 rows merged at 50: those from it on move down by 20
+    f.model.reorderGrown(chain(iota(50UL), iota(1000UL, 1020UL), iota(50UL, 1000UL)).array, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == before, "the window where it was");
+    long row;
+    assert(f.table.currentRow(row) && row == 320 && f.table.selectedCount == 1, "the current row by its id");
+}
+
+@("Table: rows reordered as they grew keep what was picked and the text selected above the first row replaced; else the current row alone")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(2, Pick.replace);
+    f.table.selectRow(4, Pick.extend);
+    f.table.selectBetween(30, 21 + 3, 60, 21 + 16 + 3); // the text of rows 0 to 1
+    const text = f.table.copyText();
+    f.model.reorderGrown(chain(iota(10UL), iota(1000UL, 1020UL), iota(10UL, 1000UL)).array, 10);
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 4 && f.table.selectedCount == 3, "the rows picked above it stay");
+    assert(f.table.hasTextSelected && f.table.copyText() == text, "the text selected above it stays");
+
+    f.model.reorderGrown(chain(iota(3UL), iota(2000UL, 2005UL), iota(3UL, 1000UL), iota(1000UL, 1020UL)).array, 3);
+    f.table.paint(f.canvas);
+    assert(f.table.currentRow(row) && row == 4 + 5 && f.table.selectedCount == 1, "touched: the current row alone");
+    assert(!f.table.hasTextSelected);
+}
+
+@("Table: rows reordered as they grew that touch what is picked keep a scroll under way: the window is not moved")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.events.needFrame = () {};
+    f.table.scrollTo(400);
+    f.table.paint(f.canvas);
+    f.table.selectRow(30, Pick.replace);
+    f.table.wheel(-40, 0); // a step of the wheel: it glides on the frames
+    assert(f.table.tick(16));
+    f.table.paint(f.canvas);
+    const moved = f.table.position;
+    f.model.reorderGrown(chain(iota(3UL), iota(2000UL, 2005UL), iota(3UL, 1000UL)).array, 3); // the current row moves
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 30 + 5, "touched: the current row alone");
+    assert(f.table.position == moved && f.table.tick(32), "the glide goes on");
+    f.table.paint(f.canvas);
+    assert(f.table.position != moved);
 }
 
 @("Table: rows reordered of which the current one and the one seen first are not found: at the top, nothing current")

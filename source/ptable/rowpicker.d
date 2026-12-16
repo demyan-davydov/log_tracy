@@ -62,6 +62,12 @@ final class RowPicker
         return _picks.current;
     }
 
+    /// Where a range picked by `extend` starts, -1 if nowhere
+    long anchorRow() const
+    {
+        return _picks.anchor;
+    }
+
     /// The rows picked
     ref const(RowRanges) rows() const
     {

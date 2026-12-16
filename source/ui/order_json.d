@@ -29,7 +29,7 @@ string stateJson(const TimeSortState state)
 }
 
 /// The end of a change of the order (`onOrderChangeEnded`) as a JSON string: "shown" | "cancelled" | "tooBig" |
-/// "noMemory" | "noTimes" | "inOrder"
+/// "noTimes" | "inOrder"
 string orderChangeEndJson(OrderChangeEnd end)
 {
     import std.conv : to;

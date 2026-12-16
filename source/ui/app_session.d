@@ -1433,6 +1433,22 @@ final class AppSession
             document.cancelTimeSort();
     }
 
+    /// A table of the document's views holds a press, or lets it go (Document.holdMerges, releaseMerges): the tables
+    /// drawn by D tell it as they capture the mouse (ui/log_table PressHold). Also while the window closes, so that
+    /// the holds and the lets go pair
+    void tableHolds(DocumentId docId)
+    {
+        if (auto document = _documents.doc(docId))
+            document.holdMerges();
+    }
+
+    /// ditto
+    void tableLetsGo(DocumentId docId)
+    {
+        if (auto document = _documents.doc(docId))
+            document.releaseMerges();
+    }
+
     /// The order of the document's views and the change of it under way (ui.order_json.stateJson), null if
     /// it isn't open or the window closes. Its end comes as onOrderChangeEnded
     string timeSortStateJson(DocumentId docId)
@@ -2142,7 +2158,7 @@ final class AppSession
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
         });
-        // The records shown in another order (a sort by time): both views are new content
+        // The records shown in another order (a sort by time, or records merged into it): both views are new content
         events.subscribe((const DocumentEvent!OrderReplaced e) {
             processDocumentEvent(e.docId, e.event);
         });
@@ -2666,6 +2682,8 @@ version (unittest)
         void startTimeSort() { orderCalls ~= "startTimeSort"; }
         void showFileOrder() { orderCalls ~= "showFileOrder"; }
         void cancelTimeSort() { orderCalls ~= "cancelTimeSort"; }
+        void holdMerges() { orderCalls ~= "hold"; }
+        void releaseMerges() { orderCalls ~= "letGo"; }
         TimeSortState timeSortState() { return sortState; }
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
@@ -4706,6 +4724,19 @@ unittest
     f.session.startTimeSort(gone); // none open: nothing
     f.session.cancelTimeSort(gone);
     f.session.showFileOrder(gone);
+}
+
+@("AppSession.tableHolds: a press of a table of a document holds the merges of its sorted views till it is let go")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.tableHolds(id);
+    f.session.tableLetsGo(id);
+    assert(doc.orderCalls == ["hold", "letGo"]);
+    f.session.tableHolds(DocumentId.init); // none open: nothing
+    f.session.tableLetsGo(DocumentId.init);
 }
 
 @("AppSession: once the window closes the order of a document is asked of it no more")

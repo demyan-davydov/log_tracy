@@ -20,6 +20,7 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
+import ui.reordering : Reorder, Reordering, reorderingOf;
 import ui.view_state_json : ForTablesOnly, viewStateJson;
 import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
@@ -54,9 +55,10 @@ struct ReadyView
     /// its rows, scroll and selection and only counts the new ones. A view of
     /// a source that never ends stays ready and grows.
     uint dataVersion;
-    /// The content is that of the version before, its records in another order (a sort by time, OrderReplaced): a
-    /// table keeps its place and its current record by them. Not for the script
-    @ForTablesOnly bool reordered;
+    /// How the content is that of the version before, its records in another order (a sort by time, or records
+    /// merged into the order as the log grew: OrderReplaced): a table keeps its place and its current record by them.
+    /// Not for the script
+    @ForTablesOnly Reordering reordering;
 }
 
 /// A filter is being applied
@@ -160,8 +162,9 @@ struct MainViewContext
     MainViewCommands commands;
     uint dataVersion; // see ReadyView.dataVersion
     // The version whose content is that of the version before, reordered (OrderReplaced), 0 if none: every view of it says so, the tables hear the
-    // last one shown of a round (ReadyView.reordered)
+    // last one shown of a round (ReadyView.reordering)
     uint reorderedVersion;
+    Reordering reordering; // of reorderedVersion: how (reorderingOf)
     float loadProgress = 0; // of the file being loaded, 0..1
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
@@ -183,7 +186,7 @@ enum QueuedOver
 // The content complete, as the context has it now
 private ReadyView readyView(in MainViewContext c)
 {
-    return ReadyView(c.dataVersion, c.dataVersion == c.reorderedVersion);
+    return ReadyView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
 }
 
 alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, FilterQueued, Filtering, FilterCancelled, FilterFailed,
@@ -349,10 +352,12 @@ struct Ready
         showContent(c, readyView(c));
     }
 
-    /// The same records in another order (a sort by time, done only while the view is complete): new content
+    /// The same records in another order (a sort by time, done only while the view is complete), or the rows from
+    /// one on replaced as records were merged into the order by time: new content
     void on(in OrderReplaced e, ref MainViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e, e.mainFrom);
         showContent(c, readyView(c));
     }
 
@@ -389,6 +394,7 @@ struct FilterQueued
     void on(in OrderReplaced e, ref MainViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e, e.mainFrom);
         c.show(queuedView(c));
     }
 
@@ -498,6 +504,13 @@ struct FilterCancelled
         c.show(FilterCancelledView());
     }
 
+    /// Records merged into the order by time moved the rows the view keeps: shown again, its rows read anew
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        ++c.dataVersion;
+        c.show(FilterCancelledView());
+    }
+
     Transition on(in OperationStarted e, ref MainViewContext c)
     {
         return e.operation == filterOperation ? To!Filtering : NoTransition;
@@ -528,6 +541,13 @@ struct FilterFailed
 
     void onEnter(ref MainViewContext c)
     {
+        c.show(FilterFailedView(c.error));
+    }
+
+    /// As FilterCancelled.on(OrderReplaced)
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        ++c.dataVersion;
         c.show(FilterFailedView(c.error));
     }
 
@@ -798,6 +818,24 @@ unittest
     assert(f.sink.last == MainViewModel(FilteringView(0, 3)), "the next filter starts over");
 }
 
+@("MainViewFsm: a cancelled or failed filter shows its view again when records merged by time moved its rows")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    foreach (result; [Result.Cancelled, Result.Failed])
+    {
+        auto f = Fixture.filtering();
+        f.finish(filterOperation, result);
+        const shown = f.sink.shown.length;
+        const last = f.sink.last;
+        f.process(OrderReplaced());
+        assert(f.sink.shown.length == shown + 1 && f.sink.last == last, "the same view, its rows read anew");
+        f.start(filterOperation);
+        assert(f.sink.last.match!((FilteringView v) => !v.waiting, _ => false), "the next filter as before");
+    }
+}
+
 @("MainViewFsm: a filter that waits for the sort shows its progress waiting over the rows there are, then runs")
 unittest
 {
@@ -983,6 +1021,21 @@ unittest
     assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
 }
 
+@("MainViewFsm: records merged into the order as the log grew are reordered content whose tables keep their scroll")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    OrderReplaced merged = {tailMerged: true, mainFrom: 7, searchFrom: 3};
+    f.process(merged);
+    assert(f.sink.last.match!((ReadyView v) => v.reordering == Reordering(Reorder.tailMerged, 7), _ => false),
+        "the rows of the main view from 7 on replaced");
+    f.process(OrderReplaced());
+    assert(f.sink.last.match!((ReadyView v) => v.reordering.how == Reorder.sameRows, _ => false), "a sort: the rows seen stay");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only");
+}
+
 @("MainViewFsm: the records shown in another order are a new content of the view")
 unittest
 {
@@ -991,11 +1044,11 @@ unittest
     auto f = Fixture.ready();
     const before = f.sink.last.match!((ReadyView v) => v.dataVersion, _ => uint.max);
     f.process(OrderReplaced());
-    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordered, _ => false),
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordering.how == Reorder.sameRows, _ => false),
         "a new version, of the same records reordered");
-    assert("reordered" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
     f.process(ContentGrown());
-    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordered, _ => false),
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordering.how == Reorder.sameRows, _ => false),
         "shown again in the same round, the same version: still reordered (the tables hear the last one shown)");
 }
 

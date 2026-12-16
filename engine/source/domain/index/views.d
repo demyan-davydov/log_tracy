@@ -8,7 +8,10 @@
 //! record itself). Both indexes hold ranks, ascending. What this module takes and gives is
 //! records and positions, but for the pass that fills the indexes (LogIndex): it appends ranks
 //! (appendMain, appendSearch) and reads them (recordsOfRanks, mainRanksOf, rankOf). A new order comes
-//! with the indexes translated into it (translateInto, exchange).
+//! with the indexes translated into it (translateInto, exchange). As the log grows a sorted order grows in
+//! place, worked out off the lock and put in under it: records after its last rank (applyOrderTail), or its
+//! tail from a rank on replaced with the ranks of both indexes there (replaceOrderTail, built by
+//! domain/index/order_growth mergeIntoTail): the positions of the rows after the rank show other records from then on.
 //!
 //! Not thread-safe: its holder (LogIndex) synchronizes it. A change of an index (appending,
 //! the in-place changes for an anchor: listMain, unlistMain, listSearch, unlistSearch; clearing,
@@ -20,8 +23,10 @@
 module domain.index.views;
 
 import domain.index.filter_index : FilterIndex;
+import domain.index.order_tail : applyTail, OrderTailPlan;
 import domain.index.record_order : RankSpan, RecordOrder, RecordSpan;
 import domain.index.search_index : SearchIndex;
+import utils.big_memory : BigBuffer;
 import utils.sorted_numbers : SortedNumbers;
 
 //! @brief An order of the records and the indexes of the views in its ranks: what ViewIndexes.exchange takes and
@@ -130,14 +135,14 @@ struct ViewIndexes
     }
 
     //! Appends the ranks of the records the filter found to the main view, in order
-    //! @return false if the index can't grow (2^32 entries, not enough memory)
+    //! @return false if memory can't be taken (ranks are below RecordStore.maxRecords)
     bool appendMain(const(FilterIndex.Type)[] ranks) nothrow @nogc
     {
         return _filterIndex.append(ranks);
     }
 
     //! Appends the ranks of the records the search found to the search view, in order
-    //! @return false if the index can't grow
+    //! @return false if memory can't be taken
     bool appendSearch(const(SearchIndex.Type)[] ranks) nothrow @nogc
     {
         return _searchIndex.append(ranks);
@@ -188,7 +193,7 @@ struct ViewIndexes
     //! @brief Appends to the search view the anchored records `anchored` the main view shows at
     //! the positions [from, to), in the order shown: sorts `anchored` so (in place)
     //! @param listed - set if there were any
-    //! @return false if the index can't grow
+    //! @return false if memory can't be taken
     bool listAnchors(size_t[] anchored, size_t from, size_t to, size_t records, out bool listed) nothrow @nogc
     {
         import std.algorithm.sorting : sort;
@@ -293,10 +298,94 @@ struct ViewIndexes
     }
 
     //! How many of `records` records the order holds: all of them in the order of the file, those of the order
-    //! when sorted (records added since wait for it)
+    //! when sorted (records added since that go back in time wait for a batch: LogIndex.markBatchDue)
     size_t recordsInOrder(size_t records) const pure nothrow @nogc
     {
         return _sorted ? _order.length : records;
+    }
+
+    //! The order the views show the records in when sorted (rank → record)
+    ref const(RecordOrder) order() const pure nothrow @nogc return
+    {
+        return _order;
+    }
+
+    //! @brief The first position of the main view whose rank is `rank` or after it: where its positions from `rank` on
+    //! begin.
+    //! Under the holder's lock, or of its writer
+    size_t mainPositionOfRank(size_t rank) const nothrow @nogc
+    {
+        return _filtered ? positionOfRank(_filterIndex, rank) : rank;
+    }
+
+    //! The first position of the search view whose rank is `rank` or after it: see mainPositionOfRank
+    size_t searchPositionOfRank(size_t rank) const nothrow @nogc
+    {
+        return positionOfRank(_searchIndex, rank);
+    }
+
+    private static size_t positionOfRank(ref const SortedNumbers index, size_t rank) nothrow @nogc
+    {
+        return rank > uint.max ? index.length : index.lowerBound(cast(uint) rank);
+    }
+
+    //! @brief Puts in the tail of the order `plan` was worked out for off the lock (order_tail.planTail: records
+    //! added to the log after its last rank, in the order shown): the rows of the main view without a filter grow;
+    //! the indexes get their ranks from the stages of the pass. Takes no memory. Sorted only
+    void applyOrderTail(ref OrderTailPlan plan) nothrow @nogc
+    {
+        assert(_sorted, "the order of the file grows by itself");
+        _order.applyTail(plan);
+    }
+
+    //! @brief Appends to `into` the ranks from `rank` on the filter index holds, ascending. Read off the holder's
+    //! lock while nothing changes the index
+    void filterRanksFrom(size_t rank, ref BigBuffer!uint into) const nothrow @nogc
+    {
+        ranksFrom(_filterIndex, rank, into);
+    }
+
+    //! Likewise of the search index: see filterRanksFrom
+    void searchRanksFrom(size_t rank, ref BigBuffer!uint into) const nothrow @nogc
+    {
+        ranksFrom(_searchIndex, rank, into);
+    }
+
+    private static void ranksFrom(ref const SortedNumbers index, size_t rank, ref BigBuffer!uint into) nothrow @nogc
+    {
+        if (rank > uint.max)
+            return;
+        size_t[4096] chunk = void; // copied a bucket at a time (SortedNumbers.copyTo), not a rank at a time
+        auto position = index.lowerBound(cast(uint) rank);
+        into.reserve(into.length + (index.length - position));
+        while (position < index.length)
+        {
+            const n = index.length - position < chunk.length ? index.length - position : chunk.length;
+            index.copyTo(position, chunk[0 .. n]);
+            foreach (value; chunk[0 .. n])
+                into.append(cast(uint) value);
+            position += n;
+        }
+    }
+
+    //! @brief Replaces the ranks of the order from `rank` on by the tail worked out off the lock (`order`:
+    //! order_tail.planTail) and those of both indexes from the bucket of `rank` on by `filterTail` and `searchTail`
+    //! (SortedNumbers.replaceFrom: their buckets taken): the filter index only while the main view is filtered.
+    //! Costs the spans of the tail and the buckets, no rank. The cursors of both views start anew. Sorted only
+    //! @return false if the directory of an index can't grow: the indexes maybe replaced, the order not (fatal for
+    //!   the caller: utils/fatal)
+    bool replaceOrderTail(size_t rank, ref OrderTailPlan order, ref SortedNumbers filterTail,
+        ref SortedNumbers searchTail) nothrow @nogc
+    {
+        assert(_sorted, "the order of the file grows by itself");
+        assert(rank <= uint.max);
+        if (_filtered && !_filterIndex.replaceFrom(cast(uint) rank, filterTail)
+            || !_searchIndex.replaceFrom(cast(uint) rank, searchTail))
+            return false;
+        _order.applyTail(order);
+        _mainCursor = _searchCursor = SortedNumbers.Cursor.init;
+        _mainOrderCursor = _searchOrderCursor = RecordOrder.Cursor.init;
+        return true;
     }
 
     //! @brief Fills `next.filter` and `next.search` with the ranks in `next.order` (`next.sorted`) of the records

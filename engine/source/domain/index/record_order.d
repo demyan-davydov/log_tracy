@@ -24,16 +24,19 @@ struct RankSpan
 //! @brief The order of the records of a log: the spans of records in a row in the order they are shown
 //! (a sort by time), or the order of the file (identity, no memory). The rank of a record is its place in
 //! that order: rank → record by the ranks the spans start at, record → rank by the spans sorted by their
-//! first record, both a binary search. Read from any thread once built; built again (build) only while no
-//! reader reads it: an order readers read is replaced by another, not rebuilt.
+//! first record, both a binary search. Not thread-safe: a writer (build; applyTail of domain/index/order_tail,
+//! which changes its tail in place as records are added) runs while no reader reads it, under its holder's lock
+//! (LogIndex) or before it is published; readers alone may run at the same time.
 struct RecordOrder
 {
-    private size_t _length; // records in the order
-    // The spans in the order they are shown, K of them; null: identity
-    private uint* _from; // the first record of each
-    private uint* _rankEnd; // the rank after each: the ranks before it and its own
-    private uint* _byFirst; // the spans by their first record, ascending: their places in the order
-    private size_t _spans; // K
+    package size_t _length; // records in the order
+    // The spans in the order they are shown, K of them, in one block of room for _capacity of each: null,
+    // identity
+    package uint* _from; // the first record of each: the block
+    package uint* _rankEnd; // the rank after each: the ranks before it and its own
+    package uint* _byFirst; // the spans by their first record, ascending: their places in the order
+    package size_t _spans; // K
+    package size_t _capacity; // spans the block has room for
 
     @disable this(this); // owns its memory
 
@@ -86,19 +89,16 @@ struct RecordOrder
             return true;
         }
         const bytes = kept * uint.sizeof;
-        auto from = cast(uint*) bigAlloc(bytes);
-        auto rankEnd = cast(uint*) bigAlloc(bytes);
-        auto byFirst = cast(uint*) bigAlloc(bytes);
+        auto from = cast(uint*) bigAlloc(3 * bytes);
         auto scratch = cast(uint*) bigAlloc(bytes);
         scope (exit)
             bigFree(scratch, bytes);
-        if (from is null || rankEnd is null || byFirst is null || scratch is null)
+        if (from is null || scratch is null)
         {
-            bigFree(from, bytes);
-            bigFree(rankEnd, bytes);
-            bigFree(byFirst, bytes);
+            bigFree(from, 3 * bytes);
             return false;
         }
+        auto rankEnd = from + kept, byFirst = from + 2 * kept;
         size_t k = size_t.max, rank;
         foreach (i, span; spans)
         {
@@ -110,22 +110,43 @@ struct RecordOrder
         foreach (uint i; 0 .. cast(uint) kept)
             byFirst[i] = i;
         radixSort!((uint i) => from[i])(byFirst[0 .. kept], scratch[0 .. kept]);
-        debug
-        {
-            uint next;
-            foreach (i; byFirst[0 .. kept])
-            {
-                assert(from[i] == next, "the spans hold every record once");
-                next = from[i] + (rankEnd[i] - (i == 0 ? 0 : rankEnd[i - 1]));
-            }
-        }
         release();
         _length = records;
         _from = from;
         _rankEnd = rankEnd;
         _byFirst = byFirst;
-        _spans = kept;
+        _spans = _capacity = kept;
+        debug if (_spans <= checkedSpans)
+            checkSpans();
         return true;
+    }
+
+    // Whether `spans` hold the records in a row from `record` on
+    package static bool continues(uint record, const(RecordSpan)[] spans) pure nothrow @nogc
+    {
+        foreach (span; spans)
+        {
+            if (span.from != record)
+                return false;
+            record = span.to;
+        }
+        return true;
+    }
+
+    // Orders of at most so many spans are checked in a debug build (checkSpans costs them all): those of tests, not
+    // those of big logs, whose writer holds the lock of their views
+    package enum size_t checkedSpans = 1 << 16;
+
+    // The spans hold every record once, the places by first record ascend
+    package void checkSpans() const nothrow @nogc
+    {
+        uint next;
+        foreach (i; _byFirst[0 .. _spans])
+        {
+            assert(_from[i] == next, "the spans hold every record once");
+            next = cast(uint)(_from[i] + (_rankEnd[i] - rankStart(i)));
+        }
+        assert(isIdentity || _rankEnd[_spans - 1] == _length, "the ranks of the spans are its records");
     }
 
     //! Records in the order
@@ -146,10 +167,10 @@ struct RecordOrder
         return _spans;
     }
 
-    //! The memory it takes, in bytes
+    //! The memory it takes, in bytes: the room of its block
     size_t reservedBytes() const pure nothrow @nogc @safe
     {
-        return bytesFor(_spans);
+        return bytesFor(_capacity);
     }
 
     //! The record at `rank`, rank < length
@@ -381,7 +402,7 @@ struct RecordOrder
     }
 
     // The place in the order of the span that holds `rank`: the first that ends after it
-    private size_t spanAt(size_t rank) const pure nothrow @nogc
+    package size_t spanAt(size_t rank) const pure nothrow @nogc
     {
         size_t low = 0, high = _spans - 1;
         while (low < high)
@@ -395,14 +416,11 @@ struct RecordOrder
         return low;
     }
 
-    private void release() nothrow @nogc
+    package void release() nothrow @nogc
     {
-        const bytes = _spans * uint.sizeof; // the spans kept: what build took
-        bigFree(_from, bytes);
-        bigFree(_rankEnd, bytes);
-        bigFree(_byFirst, bytes);
+        bigFree(_from, 3 * _capacity * uint.sizeof); // the block
         _from = _rankEnd = _byFirst = null;
-        _spans = 0;
+        _spans = _capacity = 0;
     }
 }
 

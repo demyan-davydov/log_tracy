@@ -137,11 +137,17 @@ final class RowStore : ColumnClient
             dropHead(change.last);
             return false; // the text selected goes with its rows: the table's (`Table.modelChanged`)
         }
+        if (change.kind == ModelChange.Kind.tailReplaced)
+        {
+            tailReplaced(change.first);
+            return true; // what is picked is the table's to keep or let go (`Table.reorder`)
+        }
         _fitDirty = true;
         final switch (change.kind)
         {
         case ModelChange.Kind.looks:
         case ModelChange.Kind.headGone:
+        case ModelChange.Kind.tailReplaced:
             assert(false);
         case ModelChange.Kind.everything:
         case ModelChange.Kind.columns:
@@ -158,6 +164,15 @@ final class RowStore : ColumnClient
             _cache.removeRange(change.first, change.last);
             return false;
         }
+    }
+
+    // The rows from `first` on are other ones, those before it the same: what is known of those stays, and the widths fit to the
+    // window too while `first` is below it
+    private void tailReplaced(size_t first)
+    {
+        _cache.removeFrom(first);
+        if (_fitFirst >= size_t.max - 1 || first < _fitFirst + _fitCount)
+            _fitDirty = true;
     }
 
     // The rows before `gone` went from the top: what is known of the others stays, as the rows they are now. The widths were fit to
@@ -400,6 +415,34 @@ unittest
     store.ensure();
     store.heightOf(3);
     assert(store.cache.fetches > fetched, "and the rows measured again");
+}
+
+@("RowStore: rows reordered as they grew (tailReplaced) keep what is known of those before the first replaced, the widths too if it is below the window")
+unittest
+{
+    import ptable.model : ModelChange, NumbersModel;
+
+    RowSlot[] window;
+    foreach (i; 0 .. 7)
+        window ~= RowSlot(10 + i, i * 16.0, 16);
+    auto model = new NumbersModel(1000);
+    auto host = new ColumnHost;
+    auto store = new RowStore(model, host, portsOf(new Painter), () => cast(const(RowSlot)[]) window);
+    bool widthChanged;
+    store.resize(400, 200, widthChanged);
+    store.ensure();
+    if (auto start = store.fitStart(window))
+        host.settle(start);
+    store.heightOf(12);
+    const fetched = store.cache.fetches;
+    auto merged = ModelChange(ModelChange.Kind.tailReplaced, 500);
+    store.modelChanged(merged);
+    store.heightOf(12);
+    assert(store.cache.fetches == fetched, "a row before the first replaced: read already");
+    assert(store.fitStart(window) is null, "the rows of the window the same: the widths stay");
+    merged.first = 14; // in the window
+    store.modelChanged(merged);
+    assert(store.fitStart(window) is host.least, "other rows in the window: fit anew");
 }
 
 @("RowStore: it hears the model and the layout until disposed")

@@ -188,6 +188,14 @@ modules stay: without them an agent makes its own.
     commands are in the menu of the tab. Several strips under a table: in the order they
     began, the one running on top, one that began later (waiting for it) under it (the
     user's, 2026-12-16).
+21b. **A sorted log grows without noise.** Records written to a log shown sorted by time that
+    come in time are shown at once; those that go back wait unshown and are merged a batch at
+    a time, with no message about them. A merge keeps the table's window and its scroll bar
+    where they were, and a scroll under way; what is picked stays if the merge touched none of
+    it, else only the current row stays. A press or a drag in a table holds the merges until
+    it is let go, and they wait anew after it, so that what it picked stays a while. A
+    keyboard pick (Shift+arrows) holds nothing. A clock that jumps back recomputes the rows
+    after it, the window stays (the user's, 2026-12-16).
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
     emoji, muted secondary text via theme variables. A title that only names the state ("No

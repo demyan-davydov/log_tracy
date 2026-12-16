@@ -2,7 +2,9 @@
 //! blocks come from malloc; from bigBytes on, pages straight from the system (mmap, VirtualAlloc): malloc
 //! keeps what it freed, which the process counts as its own (macOS 27 keeps even a block of 128 MB, and
 //! malloc_zone_pressure_relief gives none of it back). For the buffers of a big work that let go of them
-//! (the sort of a log). The caller tells the size of a block when it frees or grows it.
+//! (the sort of a log). The caller tells the size of a block when it frees or grows it. In tests,
+//! `withAllocationsFailing` makes every one fail, and those of the modules that ask `allocationFails`.
+//! BigBuffer: an array of them that grows.
 module utils.big_memory;
 
 //! From this size on a block is pages of its own (a trial value, 2026-12-15)
@@ -13,6 +15,9 @@ void* bigAlloc(size_t bytes) nothrow @nogc
 {
     import core.stdc.stdlib : malloc;
 
+    version (unittest)
+        if (allocationFails)
+            return null;
     return bytes < bigBytes ? malloc(bytes) : mapPages(bytes);
 }
 
@@ -23,6 +28,9 @@ void* bigCalloc(size_t count, size_t size) nothrow @nogc
 
     const bytes = count * size;
     assert(size == 0 || bytes / size == count, "too big");
+    version (unittest)
+        if (allocationFails)
+            return null;
     return bytes < bigBytes ? calloc(count, size) : mapPages(bytes); // pages come zeroed
 }
 
@@ -35,6 +43,9 @@ void* bigRealloc(void* block, size_t bytes, size_t wanted) nothrow @nogc
 
     if (block is null)
         return bigAlloc(wanted);
+    version (unittest)
+        if (allocationFails)
+            return null;
     if (bytes < bigBytes && wanted < bigBytes)
         return realloc(block, wanted);
     auto moved = bigAlloc(wanted);
@@ -56,6 +67,67 @@ void bigFree(void* block, size_t bytes) nothrow @nogc
         free(block);
     else
         unmapPages(block, bytes);
+}
+
+//! An array that grows, not of the GC (bigRealloc): let go with it. Memory not taken: an OutOfMemoryError (the
+//! app ends, utils/fatal)
+struct BigBuffer(T)
+{
+    private T* _items;
+    private size_t _length;
+    private size_t _capacity;
+
+    @disable this(this);
+
+    ~this() nothrow @nogc
+    {
+        bigFree(_items, _capacity * T.sizeof);
+    }
+
+    size_t length() const pure nothrow @nogc => _length;
+
+    inout(T)[] opIndex() inout pure nothrow @nogc => _items[0 .. _length];
+
+    ref inout(T) opIndex(size_t i) inout pure nothrow @nogc
+    {
+        assert(i < _length);
+        return _items[i];
+    }
+
+    //! Room for `capacity` items at least
+    void reserve(size_t capacity) nothrow @nogc
+    {
+        if (capacity <= _capacity)
+            return;
+        auto items = cast(T*) bigRealloc(_items, _capacity * T.sizeof, capacity * T.sizeof);
+        if (items is null)
+        {
+            import core.exception : onOutOfMemoryError;
+
+            onOutOfMemoryError();
+        }
+        _items = items;
+        _capacity = capacity;
+    }
+
+    //! Appends `item`, the room doubled when it is full, but never past `most` items
+    void append(T item, size_t most = size_t.max) nothrow @nogc
+    {
+        assert(_length < most);
+        if (_length == _capacity)
+        {
+            const doubled = _capacity ? 2 * _capacity : 1024;
+            reserve(doubled < most ? doubled : most);
+        }
+        _items[_length++] = item;
+    }
+
+    //! Keeps the first `length` items
+    void shrink(size_t length) nothrow @nogc
+    {
+        assert(length <= _length);
+        _length = length;
+    }
 }
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
@@ -104,6 +176,28 @@ else
 
 version (unittest)
 {
+    private shared bool failing;
+
+    //! Runs `test` with every allocation of here failing, and those of the modules that ask allocationFails (of
+    //! any thread): for the tests of what a failed one does
+    void withAllocationsFailing(scope void delegate() test)
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(failing, true);
+        scope (exit)
+            atomicStore(failing, false);
+        test();
+    }
+
+    //! True while withAllocationsFailing runs: an allocation fails
+    bool allocationFails() nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(failing);
+    }
+
     version (OSX)
     {
         private extern (C) uint mach_task_self() nothrow @nogc;
@@ -172,4 +266,17 @@ unittest
     assert(grown !is null);
     bigFree(grown, 2 << 20);
     bigFree(null, 0);
+}
+
+@("bigAlloc: every allocation fails while withAllocationsFailing runs, then they are taken again")
+unittest
+{
+    auto kept = bigAlloc(16);
+    withAllocationsFailing({
+        assert(bigAlloc(16) is null && bigAlloc(bigBytes) is null && bigCalloc(4, 4) is null);
+        assert(bigRealloc(kept, 16, 32) is null && bigRealloc(null, 0, 8) is null);
+    });
+    kept = bigRealloc(kept, 16, 32);
+    assert(kept !is null);
+    bigFree(kept, 32);
 }

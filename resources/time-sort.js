@@ -105,7 +105,6 @@ const alreadyByTime = () => tr("The records are already in time order.");
 export function orderEndMessage(end) {
     switch (end) {
     case "tooBig": return tr("The log is too big to sort by time.");
-    case "noMemory": return tr("Not enough memory to sort by time.");
     case "noTimes": return tr("No record of the log has a time.");
     case "inOrder": return alreadyByTime(); // not sorted: the table looks as before
     default: return null;
