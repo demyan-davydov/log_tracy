@@ -263,7 +263,7 @@ interface Document
         BuildSearchIndex,
     }
 
-    /// Subscription point for OperationStarted / OperationProgress / OperationFinished.
+    /// Subscription point for OperationWaits / OperationStarted / OperationProgress / OperationFinished.
     SignalConsumer events();
 
     /// Delivers queued events to subscribers. Must be called from the UI thread.
@@ -454,9 +454,26 @@ interface Document
     //! filter that runs with the load of the file is not cancelled);
     //! BuildSearchIndex — the running search alone, a filter running with it
     //! goes on. Loading the file is not cancelled.
-    //! A cancelled operation reports OperationFinished(Cancelled).
-    //! @return true if a running operation was asked to stop
-    bool requestCancel(Operation operation);
+    //! A cancelled operation reports OperationFinished(Cancelled); one that waits for the sort
+    //! by time (OperationWaits) is dropped alone (a search asked with a filter still runs after
+    //! the sort, the view is as it was) and reports it at once.
+    //! @return what was cancelled: the caller asks the view anew only for one stopped
+    CancelOutcome requestCancel(Operation operation);
+
+    //! What requestCancel did; none is false, the others true
+    enum CancelOutcome
+    {
+        none, /// nothing runs nor waits to be cancelled
+        stopped, /// a running operation was asked to stop: its view is left incomplete
+        dropped, /// one that waited for the sort by time was dropped: the view is as it was
+    }
+
+    //! Drops the filter that waits for the sort by time (OperationWaits), told
+    //! OperationFinished(Cancelled) at once, when the main view it would rebuild is complete: the
+    //! boxes went back to the filter the view shows. A search that waits stays.
+    //! @return false if none waits or the view must be built anew anyway (a cancel or a failure
+    //! left it incomplete): the caller asks the filter then
+    bool dropQueuedFilter();
 
     //! @return true once the source is lost to the document: it can't be read any more (the disk
     //! was removed, a read failed; the views are empty then), or the holder gave the document up
@@ -474,11 +491,21 @@ bool isSearchOperation(Document.Operation operation) pure nothrow @nogc @safe
 
 // ─── Document events ───────────────────────────────────────────────────────
 // Delivered on the UI thread by Document.dispatchEvents(). Order per
-// operation: Started, Progress*, Finished. Operations overlap: a filter and a
+// operation: [Waits], Started, Progress*, Finished; one that waits may end with
+// no Started (OperationWaits). Operations overlap: a filter and a
 // search asked for while the file loads run with the load, each over what the
 // one before it has found so far; a search runs with a filter likewise.
 
 struct OperationStarted
+{
+    Document.Operation operation;
+}
+
+//! A filter or a search asked while the sort by time runs waits for its end (the sort isn't stopped by it): told once
+//! (a quiet search, the anchors only, not). Its wait ends by its Started once the sort ended, Finished(Cancelled) if it
+//! is cancelled meanwhile, Finished(Failed) if no pass comes (the sort failed), SourceLost; a search dropped with the
+//! view it would run over (a filter asked anew, filterAnew) by the Started of that filter
+struct OperationWaits
 {
     Document.Operation operation;
 }
@@ -585,7 +612,8 @@ struct OrderChangeEnded
     OrderChangeEnd end;
 }
 
-//! Why the records of a document can't be sorted by time (TimeSortState)
+//! Why no change of the order of a document's records is offered (TimeSortState): they can't be sorted by time, or
+//! need not be
 enum TimeSortUnavailable
 {
     none, //!< they can
@@ -594,6 +622,8 @@ enum TimeSortUnavailable
     noTimeRead, //!< a sort found no record with a time (OrderChangeEnd.noTimes), and the log has no more records since
     stream, //!< a stream: its records come and go
     lost, //!< its source is lost, or it failed
+    alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf): neither Sort by Time nor Show in File
+                   //!< Order is offered (the order of the file is shown)
 }
 
 //! What a change of the order waits for (OrderChangePhase.waitsForViews)
@@ -602,7 +632,8 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor, of the time summary
+    otherPass, //!< another pass: of the file read further, of an anchor
+    timeSummary, //!< the time summary of the records loaded when it was asked (a sort only): it may tell they go by time
 }
 
 //! @brief The order the views of a document show its records in, and the change of it asked for

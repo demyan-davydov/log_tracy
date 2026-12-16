@@ -222,7 +222,7 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
-// end "shown" | "cancelled" | "tooBig" | "noMemory" | "noTimes" (source/ui/order_json.d). Nothing comes if the log
+// end "shown" | "cancelled" | "tooBig" | "noMemory" | "noTimes" | "inOrder" (source/ui/order_json.d). Nothing comes if the log
 // can't be sorted (timeSortState.unavailable: nothing is done) or the change is dropped while it waits (cancelTimeSort)
 export const startTimeSort = docId => xcall("startTimeSort", docId);
 // The views of the document show its records in the order of the file again, as startTimeSort

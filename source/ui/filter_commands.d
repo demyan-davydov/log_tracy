@@ -29,7 +29,7 @@ final class DocumentFilters
     private const(ColumnInfo)[] _columns;
     private bool _canDlf; // the log takes the filter files of DLT (canLoadDlf)
     private string _formatId; // FormatInfo.id of the log, written to the filter files
-    private void delegate(LogFilter!wchar) _apply;
+    private void delegate(LogFilter!wchar, bool) _apply;
     private FilterSet[] _sets;
     private TrText[RuleId] _problems; // why a rule isn't applied, by its id: found as it comes in
     private RuleMatcher _matcher; // compiled from _sets by rematch(); null: no rules
@@ -37,14 +37,16 @@ final class DocumentFilters
     private bool[] _appliedSets; // the boxes of the sets and rules (by id) when the view was complete
     private bool[RuleId] _appliedRules;
     private bool _marked; // the view was complete once: the boxes above are what it showed
+    private SavedFilter[] _appliedSaved; // the sets whole when the view was complete (saved()): its filter
 
     // The commands return their messages as TrText, the session puts them; what is made as text
     // here (the JSON of the panel, the name of a new set or rule) is put by the TextForUser
     // given, english if none
 
     //! @param format - of the log; its id is written to the filter files
-    //! @param apply - filters the main view of the document (null: no filter)
-    this(const(LogFormat) format, void delegate(LogFilter!wchar) apply)
+    //! @param apply - filters the main view of the document (null: no filter); told whether that is the filter of
+    //! the complete view (showsApplied): a request of another that still waits may be dropped then
+    this(const(LogFormat) format, void delegate(LogFilter!wchar filter, bool asApplied) apply)
     {
         _columns = format is null ? null : format.columns;
         _canDlf = canLoadDlf(format);
@@ -289,6 +291,7 @@ final class DocumentFilters
     void markApplied()
     {
         _marked = true;
+        _appliedSaved = saved();
         _appliedSets = _sets.map!(set => set.enabled).array;
         _appliedRules = null;
         foreach (set; _sets)
@@ -296,15 +299,21 @@ final class DocumentFilters
                 _appliedRules[rule.id] = rule.enabled;
     }
 
-    //! Puts the boxes as they were when the view was complete and filters it anew: for a filter the
-    //! user cancelled, which isn't applied, so no box may say it is. Before it was ever complete (the
-    //! first filter of a tab given to a document open for long, take; restore marks the view of a
-    //! log just opened) they stay: the view shows none
-    //! other, the cancel leaves it as it is
-    TrText restoreApplied()
+    //! Whether the sets are as they were when the view was complete (markApplied), boxes and rules:
+    //! the view shows their filter. False before it was ever complete
+    bool showsApplied() const
+    {
+        return _marked && saved() == _appliedSaved;
+    }
+
+    //! Puts the boxes as they were when the view was complete, filtering nothing: for a filter the
+    //! user cancelled while it waited (Document.CancelOutcome.dropped), which never touched the view.
+    //! Before the view was ever complete (the first filter of a tab given to a document open for long,
+    //! take; restore marks the view of a log just opened) they stay: the cancel leaves them as they are
+    void restoreBoxes()
     {
         if (!_marked)
-            return TrText.init;
+            return;
         foreach (i, ref set; _sets)
         {
             set.enabled = i < _appliedSets.length && _appliedSets[i];
@@ -312,6 +321,16 @@ final class DocumentFilters
                 rule.enabled = _appliedRules.get(rule.id, false);
         }
         rematch();
+    }
+
+    //! Puts the boxes as they were when the view was complete (restoreBoxes) and filters it anew: for
+    //! a running filter the user cancelled (Document.CancelOutcome.stopped), which left the view
+    //! incomplete, so no box may say it is applied
+    TrText restoreApplied()
+    {
+        if (!_marked)
+            return TrText.init;
+        restoreBoxes();
         apply();
         return TrText.init;
     }
@@ -564,7 +583,7 @@ final class DocumentFilters
     //! Filters the view with the enabled rules
     private void apply()
     {
-        _apply(viewFilter);
+        _apply(viewFilter, showsApplied());
     }
 }
 
@@ -580,11 +599,12 @@ version (unittest)
     {
         LogFilter!wchar applied;
         int applyCount;
+        bool asApplied; // told with the latest filter applied
         DocumentFilters filters;
 
         this(const(LogFormat) format = new DltFormat())
         {
-            filters = new DocumentFilters(format, (f) { applied = f; ++applyCount; });
+            filters = new DocumentFilters(format, (f, same) { applied = f; asApplied = same; ++applyCount; });
         }
 
         //! The first rule a record of the app matches
@@ -762,6 +782,51 @@ unittest
     assert(fx.filters.remove(0).empty);
     assert(fx.filters.restoreApplied().empty);
     assert(!fx.filters.sets[0].enabled, "the set that remains is the one that was off");
+}
+
+@("DocumentFilters: restoreBoxes puts the boxes as the complete view had them and filters nothing")
+unittest
+{
+    import std.file : remove;
+
+    const path = makeDlf("filters_restore_boxes.dlf", appFilter("APP1"), appFilter("APP2"));
+    scope (exit)
+        remove(path);
+
+    auto fx = new Fixture();
+    assert(fx.filters.loadFile(path).empty);
+    fx.filters.markApplied();
+    assert(fx.filters.enableRule(0, 1, false).empty);
+    const applies = fx.applyCount;
+    fx.filters.restoreBoxes();
+    assert(fx.filters.sets[0].rules[1].enabled, "the box as the view had it");
+    assert(fx.applyCount == applies, "the view shows them already");
+}
+
+@("DocumentFilters: the filter applied is told whether it is that of the complete view: its boxes and its rules as they were")
+unittest
+{
+    import std.file : remove;
+
+    const path = makeDlf("filters_as_applied.dlf", appFilter("APP1"), appFilter("APP2"));
+    scope (exit)
+        remove(path);
+
+    auto fx = new Fixture();
+    assert(fx.filters.loadFile(path).empty);
+    fx.filters.markApplied();
+    assert(fx.filters.enableRule(0, 1, false).empty);
+    assert(!fx.asApplied);
+    assert(fx.filters.enableRule(0, 1, true).empty);
+    assert(fx.asApplied, "back to what the view shows");
+    assert(fx.filters.updateRule(0, 0, appRule("Three", "APP3")).empty);
+    assert(!fx.asApplied, "a rule edited, its boxes the same: another filter");
+    assert(fx.filters.updateRule(0, 0, appRule("Three", "APP4")).empty);
+    assert(!fx.asApplied, "edited again");
+
+    auto fresh = new Fixture();
+    assert(fresh.filters.loadFile(path).empty);
+    assert(!fresh.asApplied, "no view complete yet");
 }
 
 @("DocumentFilters: a set and a rule are switched off and on, a removed set stops filtering")
@@ -1143,7 +1208,7 @@ unittest
     import utils.tr_text : marked;
 
     // A translation of every template: it marks what was put by it
-    auto filters = new DocumentFilters(new DltFormat(), (f) {});
+    auto filters = new DocumentFilters(new DltFormat(), (f, same) {});
     const broken = buildPath(tempDir, "log_tracy_filters_broken.logfilter");
     scope (exit) if (exists(broken)) remove(broken);
     write(broken, "not json");

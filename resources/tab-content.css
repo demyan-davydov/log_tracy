@@ -139,3 +139,11 @@
 .view-progress>button {
     margin: * 0;
 }
+
+/* No share known (status-view.js markStrip): the text takes the room of the bar, Cancel stays at the right; a text too
+   long for it is cut with an ellipsis (Sciter shows it whole as a tooltip) */
+.view-progress[nobar]>.view-progress-text {
+    width: *;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
+}

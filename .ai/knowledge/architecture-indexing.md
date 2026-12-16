@@ -77,6 +77,21 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   The anchors a file had last time (`importAnchors`, at open) are listed so too: a `quiet`
   search request (`PendingRequest`) builds the search stage anew with no operation told, so the
   view shows them as they come (`ContentGrown`) instead of a "Searching" it wasn't asked for.
+- A filter or a search asked while the sort by time runs waits for its end and is told so first
+  (`OperationWaits`, once; the told mark is the request's, `PendingRequest.told`;
+  `LogDocument.tellQueued`): the machines show it waiting (`FilterQueued`, `SearchQueued`:
+  `FilteringView`/`SearchingView.waiting`, the rows there were kept), its Cancel drops it at
+  once (`cancelQueued`: Finished(Cancelled); the main view goes back to what it was,
+  `MainViewContext.queuedOver`), no pass coming ends it failed (`endRunning`). A format asked
+  meanwhile waits for the sort untold. A filter dropped so is dropped alone: a search asked with
+  it still runs after the sort, over the view as it was.
+- `Document.requestCancel` tells what it did (`CancelOutcome`: none, stopped, dropped): the
+  session puts the boxes of the filters back to the view's (`DocumentFilters.restoreBoxes`) and
+  filters anew only a view a stopped filter left incomplete (`restoreApplied`). Boxes changed
+  back to the filter the complete view shows while another waits (`DocumentFilters.showsApplied`:
+  the sets whole, `saved()`, as `markApplied` took them) drop that one (`dropQueuedFilter`, not
+  over a view left incomplete) instead of asking it; `DocumentUi.builtNow` takes no waiting view
+  for one built.
 - The operations the views see (`OperationStarted / Progress / Finished` of the load, the
   filter, the search) overlap. They are the document's: `LogIndex` reports only its own
   facts, `PassProgress` (its positions: bytes split, records the filter covers, rows the
@@ -459,9 +474,12 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     "-" in a cell, no value in the answers of MCP and the keys of the engine),
     delivered in order, a block of a lost file never). Only once asked for
     (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
+    every file, not a stream, asks it once its load reached the end (`LogDocument.wantSummaryOfLoad`: one more
+    read of the times of the whole file, in the background; each document its own, no queue of them yet,
+    `docs/backlog.md`), for the order of its times (`time_search.timeOrderOf`, the menu of the order below);
     the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`; the File Info page
     asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`, and whether its times go in order, both by `time_search.timeFactsOf` in one read of the records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is)), and only in a
-    pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
+    pass started with nothing else behind, or for a sort that waits for it (`LogIndex.timesPassNext`, decided by `runPass`:
     `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
     document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
     user: no progress, no operation told; its end, however it ended, is told by
@@ -469,7 +487,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     only a lost file fails the pass. A poll of the source due goes first: such a pass doesn't start until the source
     was polled, and one running is stopped by it while the source isn't ended (a file never
     is, written or not: only a poll tells whether it got bytes, so each due poll stops the
-    pass), the next pass of the summary going on from its blocks. The summary grows with the
+    pass), the next pass of the summary going on from its blocks, unless a sort waits for the
+    summary (it would wait without end). The summary grows with the
     log a pass of its own after each load of new bytes, by whole blocks; a reader reads the
     records after them by their time alone (`domain/time_search.summaryTail`, past it a
     sample and decoding).
@@ -478,14 +497,24 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` → `LogIndex.wantOrder`
     between passes), in a pass of its
     own like the time summary (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
-    (`viewsBehind`) and before the summary. It runs no operation and is not stopped by a cancel of the pass: what is
+    (`viewsBehind`); a sort after the time summary while it waits for it (`LogIndex.orderWaitsForTimes`: the summary
+    asked for, behind the records loaded when the sort was asked, none of its blocks going back so far; the sort
+    takes the blocks known in order), else before it. A sort asked while the pass of the summary runs waits for its
+    end (`OrderWait.timeSummary`); a change back to the order of the file stops it (`OrderStep.Kind.cancelTimes`).
+    It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
     `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
     are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
     `OrderReplaced` (a new `dataVersion` of both views, marked `reordered`: the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
     from them) and `OrderChangeEnded`, the state is `timeSortState` (JSON `ui/order_json`; the script hears the end
     as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
-    nor a log a sort found no time in (`OrderChangeEnd.noTimes`: `noTimeRead` until it has more records); growth
+    nor a log a sort found no time in (`OrderChangeEnd.noTimes`: `noTimeRead` until it has more records), nor records
+    the time summary tells go by time already (`TimeSortUnavailable.alreadyByTime`, by `time_search.timeOrderOf`:
+    exact while the summary covers their full blocks, the records after them read; both items of the menu off; a
+    sort asked still, from a menu opened before, ends `inOrder` at once, `OrderRequest.endedAtOnce`). A sort of
+    records in order already ends `inOrder` (not shown: the order is the identity, nothing translated, the views stay
+    in the order of the file and the records added to a file being written are shown at once; the window says so, the
+    progress ends whole: `sortByTime` counts the merge it needs not); growth
     while sorted is a later stage. The order
     and the buffers of the sort are of `utils/big_memory` (`bigAlloc`: pages of their own from 1 MB, a trial
     value), which go back to the system once freed: malloc keeps what it freed (macOS keeps even a block of

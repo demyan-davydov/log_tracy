@@ -450,6 +450,45 @@ unittest
     assert(lengthOf(["00:01:00", "23:59:00", "00:02:00", "10:00:00"]) == 601, "the second one late");
 }
 
+//! @brief Whether the times of `records` never decrease, exactly: the order of the menu of a tab
+//! (TimeSortUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (asked
+//! after the load of a file, LogDocument.wantSummaryOfLoad, or by Document.wantTimeSummary) and the records after its
+//! blocks, read one by one (Records.timeOf) while they are no more than `tailRead`: a log being written is told
+//! while its summary is a little behind
+//! @param tailRead - the records after the blocks it reads at most (a trial value, as summaryTail)
+//! @returns inOrder: its blocks and the records after them never go back, and some has a time;
+//!   notInOrder: a step back found, in the blocks (a fact however far behind they are: they never change) or after
+//!   them; unknown: no Time column, no summary, more than `tailRead` records after its blocks, or no time at all
+TimeOrder timeOrderOf(Records records, size_t tailRead = summaryTail)
+{
+    import domain.time_column : NoTimeColumn;
+
+    TimeColumn column; // the first Time column (an empty id): the one of the summary
+    if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
+        return TimeOrder.unknown;
+    const blocks = blocksOf(records, column);
+    if (!blocks.exists)
+        return TimeOrder.unknown;
+    if (!blocks.ordered)
+        return TimeOrder.notInOrder; // O(1) (TimeSummary.ordered)
+    const tail = blocks.length * blocks.blockLength; // the first record after the blocks
+    if (records.length - tail > tailRead)
+        return TimeOrder.unknown;
+    long last; // of the records so far with a time
+    bool any = blocks.lastTime(last);
+    foreach (record; tail .. records.length)
+    {
+        long time;
+        if (!records.timeOf(record, time))
+            continue;
+        if (any && time < last)
+            return TimeOrder.notInOrder;
+        last = time;
+        any = true;
+    }
+    return any ? TimeOrder.inOrder : TimeOrder.unknown;
+}
+
 //! Which record of some a search by time takes: the first or the last one (by number)
 enum Edge
 {
@@ -492,8 +531,8 @@ version (unittest)
     private enum long second = 1_000_000_000;
 
     //! Records of candump lines at the times, in seconds, blocks of 2 records; no summary with
-    //! `summary` false
-    private Records recordsOf(const(long)[] times, bool summary = true)
+    //! `summary` false, a summary of no block built yet with `built` false
+    private Records recordsOf(const(long)[] times, bool summary = true, bool built = true)
     {
         import formats.can.candump : CandumpFormat;
         import std.format : format;
@@ -503,7 +542,8 @@ version (unittest)
             text ~= t == none ? "no time\n" : format!"(%s.000000) can0 123#00\n"(t);
         // A summary of no block at all is of no use from the first one
         auto store = storeOf(new TestSource(text), new CandumpFormat(), TimeSummaryOptions(2, summary ? size_t.max : 0));
-        summarizeTimes(store);
+        if (built)
+            summarizeTimes(store);
         return store.records;
     }
 
@@ -743,6 +783,36 @@ unittest
         "a record after the blocks goes back");
     assert(searchOf([1, 2, 3, 4, 5, 6, none, 2]).extent(min, max, inOrder, () {}) && !inOrder, "past a record of no time");
     assert(!searchOf([none, none, none]).extent(min, max, inOrder, () {}) && inOrder, "no time at all: in order");
+}
+
+@("timeOrderOf: exact while the summary covers the full blocks, the records after them read; a step back in the blocks is told at once")
+unittest
+{
+    assert(timeOrderOf(recordsOf([1, 2, none, 3, 3, 5, 6])) == TimeOrder.inOrder, "equal times and a record of no time");
+    assert(timeOrderOf(recordsOf([1, 2, 4, 3, 5, 6])) == TimeOrder.notInOrder, "within a block");
+    assert(timeOrderOf(recordsOf([1, 2, 3, 4, 2, 6])) == TimeOrder.notInOrder, "at a seam of the blocks");
+    assert(timeOrderOf(recordsOf([1, 2, 3, 4, 5, 6, 4])) == TimeOrder.notInOrder, "a record after the blocks goes back");
+    assert(timeOrderOf(recordsOf([1, 2, 3, 4], true, false)) == TimeOrder.inOrder,
+        "a few records after the blocks, the summary behind them: read");
+    assert(timeOrderOf(recordsOf([1, 2, 3, 4], true, false), 3) == TimeOrder.unknown, "more of them than read");
+    assert(timeOrderOf(recordsOf([1, 2, 4, 3, 5, 6], true, false), 4) == TimeOrder.unknown,
+        "past them not read either: not told");
+    assert(timeOrderOf(recordsOf([1, 2, 3, 4], false)) == TimeOrder.unknown, "no summary");
+    assert(timeOrderOf(recordsOf([none, none, none])) == TimeOrder.unknown, "no time at all: nothing to tell");
+    assert(timeOrderOf(Records.init) == TimeOrder.unknown, "no record, no column");
+}
+
+@("timeOrderOf: the order the File Info tells (timeFactsOf) wherever both tell one")
+unittest
+{
+    foreach (times; [[1L, 2, 3, 4, 5], [1L, 2, 4, 3, 5], [1L, 2, 3, 4, 5, 7, 6], [1L, none, 2, 2, 3]])
+        foreach (built; [true, false])
+        {
+            const records = recordsOf(times, true, built);
+            TimeFacts facts;
+            if (timeFactsOf(records, false, false, facts))
+                assert(facts.order == timeOrderOf(records));
+        }
 }
 
 @("timeFactsOf: the range and the order by the summary, the blocks alone only a place found, or all there is")

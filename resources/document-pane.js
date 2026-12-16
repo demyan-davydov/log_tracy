@@ -25,6 +25,7 @@ import { FilterPanel } from "filter-panel.js";
 import { AttachmentPanel } from "attachment-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
+import { markStrip, stackStrip } from "status-view.js";
 import { activeTabOf, collapseStep, tabClickCollapses } from "panel-sizes.js";
 
 // True if `element` is `root` or inside it (and still in the document)
@@ -63,6 +64,13 @@ function renderPane(splitters) {
                 {/* The progress of what fills the table while it shows rows
                     (status-view.js showProgress), under it: no row is covered */}
                 <div class="view-progress main-progress" style="display:none;">
+                    <span class="view-progress-text"></span>
+                    <progress value="0" max="100"></progress>
+                    <button class="btn-cancel" data-tr="Cancel" />
+                </div>
+                {/* A change of the order of the records under way (showOrderChange); the strips in the order
+                    they began (status-view.js stackStrip) */}
+                <div class="view-progress order-progress" style="display:none;">
                     <span class="view-progress-text"></span>
                     <progress value="0" max="100"></progress>
                     <button class="btn-cancel" data-tr="Cancel" />
@@ -261,6 +269,21 @@ export class DocumentPane {
         this.bind();
     }
 
+    // The strip of the change of the order under way (time-sort.js orderStrip: its text, its share, no bar without one;
+    // whether it waits),
+    // hidden for null: the focus its Cancel took goes to the panel then, not left on a hidden button
+    showOrderChange(strip) {
+        const element = this.root.$(".order-progress");
+        const focused = !strip && isInside(document.$(":focus"), element);
+        if (strip) {
+            element.$(".view-progress-text").innerText = strip.text;
+            markStrip(element, strip.waiting, strip.share !== null); // before it is placed
+            if (strip.share !== null) element.$("progress").value = Math.round(strip.share * 100);
+        }
+        stackStrip(element, strip !== null);
+        if (focused) this.defaultFocus().state.focus = true;
+    }
+
     get tables() {
         return [this.main, this.search];
     }
@@ -279,6 +302,7 @@ export class DocumentPane {
         const from = this.docId;
         this.docId = docId;
         this.follower.cancel();
+        this.showOrderChange(null); // a change of the order of before is over with its document
         const focused = document.$(":focus");
         const keys = this.tables.find(table => isInside(focused, table.logTable.element)) ?? null;
         for (const table of this.tables) table.retarget(docId);
@@ -766,6 +790,8 @@ export class DocumentPane {
     bind() {
         const root = this.root;
         const on = (event, selector, handler) => root.on(event, selector, handler);
+
+        on("click", ".order-progress > .btn-cancel", () => backend.cancelTimeSort(this.docId));
 
         on("click", ".bottom-tab", (evt, tab) => this.clickBottomTab(tab.getAttribute("data-page")));
         on("click", ".btn-bottom-panel", () => this.toggleBottomPanel());

@@ -30,7 +30,7 @@ struct DocumentEvent(E)
 }
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
-alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
+alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
     StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded, OrderReplaced, OrderChangeEnded);
 
@@ -254,7 +254,12 @@ private class NullDocument : Document
     {
     }
 
-    override bool requestCancel(Operation operation)
+    override CancelOutcome requestCancel(Operation operation)
+    {
+        return CancelOutcome.none;
+    }
+
+    override bool dropQueuedFilter()
     {
         return false;
     }

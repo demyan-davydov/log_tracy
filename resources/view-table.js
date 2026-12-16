@@ -12,7 +12,7 @@
 import * as backend from "backend.js";
 import { LogTableView, RowOf } from "log-table-view.js";
 import { noTable, tableStep, jumpStep, showsRowsOf } from "pane-state.js";
-import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus } from "status-view.js";
+import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus, stackStrip } from "status-view.js";
 
 // True if `element` is `root` or inside it (and still in the document)
 function isInside(element, root) {
@@ -133,9 +133,9 @@ export class ViewTable {
     showRunning(vm, next) {
         const strip = this.progress;
         const focused = !vm && isInside(document.$(":focus"), strip);
-        strip.style.display = vm ? "" : "none";
+        if (vm) showProgress(strip, vm, this.statusTexts); // marked waiting or not before it is placed
+        stackStrip(strip, vm !== null);
         if (focused) next.state.focus = true;
-        if (vm) showProgress(strip, vm, this.statusTexts);
         return vm;
     }
 

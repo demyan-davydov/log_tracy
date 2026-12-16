@@ -176,9 +176,12 @@ modules stay: without them an agent makes its own.
     (`.view-progress`), no row covered; before the first row is found too, the table empty:
     the progress of a filter or a search is always under the table, never over it (a file
     whose anchors or matches come at once and one where they don't look the same). After
-    a cancel or a failure: the status view. The one exception, the user's (2026-12-15): a sort
-    by time, which shows nothing until it ends, shows a modal window of its progress with
-    Cancel when it takes long, not a strip; its commands are in the menu of the tab.
+    a cancel or a failure: the status view. A sort by time, which shows nothing until it
+    ends, shows its progress and Cancel in a strip under the table too when it takes long,
+    the window live meanwhile (the user's, 2026-12-16: a modal window froze the rest); its
+    commands are in the menu of the tab. Several strips under a table: in the order they
+    began, the one running on top, one that began later (waiting for it) under it (the
+    user's, 2026-12-16).
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
     emoji, muted secondary text via theme variables. A title that only names the state ("No

@@ -26,6 +26,7 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.index.time_sort_run : OrderRequest, OrderStep, PassNow;
+import domain.time_search : timeOrderOf, TimeOrder;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions, withVariantOf;
 static import formats.registry;
@@ -95,6 +96,16 @@ class LogDocument : Document
         LogFilter!wchar filter;
         bool requested;
         bool quiet; // only the anchors are listed anew: no operation is told
+        // Told waiting for the sort by time (OperationWaits, tellQueued): dropped with the request, kept when it is asked
+        // anew in its place (anew)
+        bool told;
+    }
+
+    // `next` asked in place of the request `was`: a wait told of it stays told (OperationWaits once)
+    private static PendingRequest anew(in PendingRequest was, PendingRequest next) pure nothrow @nogc
+    {
+        next.told = was.requested && was.told;
+        return next;
     }
 
     private PendingRequest _pendingViewFilter;
@@ -650,8 +661,9 @@ class LogDocument : Document
         {
             // The time summary is no operation of the user: what a source not ended got goes
             // first. A file is never ended, written or not, and only a poll tells if it got
-            // bytes: each due poll stops the pass, the next one goes on from its blocks
-            if (_pass == PassKind.times && !_index.sourceEnded)
+            // bytes: each due poll stops the pass, the next one goes on from its blocks. Not when a sort
+            // waits for the summary, it would wait without end (it waits for the records loaded when it was asked)
+            if (_pass == PassKind.times && !_index.sourceEnded && !sortWaitsForSummary)
                 _index.cancelCurrentOperation();
             return;
         }
@@ -786,13 +798,18 @@ class LogDocument : Document
     {
         if (_failed || sourceLost)
             return;
-        if (passRunning)
-        {
-            _timesWanted = true; // the pass running goes on: the summary comes after it anyway
-            return;
-        }
-        _index.wantTimes();
+        askTimes();
         startPassIfBehind();
+    }
+
+    //! The index is told the summary is asked for (LogIndex.wantTimes) once no pass runs: at the end of the one
+    //! running, which goes on (the summary comes after it anyway), or now
+    private void askTimes()
+    {
+        if (passRunning)
+            _timesWanted = true;
+        else
+            _index.wantTimes();
     }
 
     override void startTimeSort()
@@ -807,10 +824,22 @@ class LogDocument : Document
 
     private void askOrder(ViewOrder order)
     {
-        if (timeSortUnavailable != TimeSortUnavailable.none)
+        const unavailable = timeSortUnavailable;
+        // Asked from a menu opened before the summary told it (none is asked then): not silently
+        if (unavailable == TimeSortUnavailable.alreadyByTime && order == ViewOrder.byTime)
+            return endInOrderAtOnce();
+        if (unavailable != TimeSortUnavailable.none)
             return;
         doOrderStep(_order.ask(order, _index.shownOrder, _pass));
         startPassIfBehind();
+    }
+
+    //! The sort asked of records the time summary tells go by time already: it ends so at once, as the pass of the
+    //! order would end it (OrderChangeEnd.inOrder), the views in the order of the file
+    private void endInOrderAtOnce()
+    {
+        _order.endedAtOnce(OrderChangeEnd.inOrder);
+        _events.publish(OrderChangeEnded(OrderChangeEnd.inOrder));
     }
 
     override void cancelTimeSort()
@@ -845,14 +874,28 @@ class LogDocument : Document
         state.asked = _order.asked(state.shown);
         state.phase = _order.phase(state.shown, _pass);
         if (state.phase == OrderChangePhase.waitsForViews)
-            state.waitsFor = _filtering ? OrderWait.filter : _searching ? OrderWait.search : OrderWait.otherPass;
+            state.waitsFor = _filtering ? OrderWait.filter : _searching ? OrderWait.search
+                : sortWaitsForSummary ? OrderWait.timeSummary : OrderWait.otherPass;
         if (state.phase == OrderChangePhase.runs)
             state.done = _index.orderDone;
         state.lastEnd = _order.lastEnd;
         return state;
     }
 
-    //! Why the records can't be sorted by time, none if they can
+    //! @brief The sort asked waits for the time summary (OrderWait.timeSummary): the pass of the summary runs (it ends
+    //! at the records it took when it started), or comes next (LogIndex.orderWaitsForTimes, which runPass goes by). What
+    //! the state tells, and why a poll lets that pass go on
+    private bool sortWaitsForSummary()
+    {
+        const shown = _index.shownOrder;
+        if (shown != ViewOrder.file || _order.asked(shown) != ViewOrder.byTime)
+            return false;
+        return passRunning ? _pass == PassKind.times : _index.orderWaitsForTimes;
+    }
+
+    //! @brief Why no change of the order is offered (TimeSortState.unavailable), none if one is: the records can't be
+    //! sorted, or go by time already. The latter only while no change is asked (its strip polls the state): it reads
+    //! the times after the blocks of the summary under a lease (timeOrderOf)
     private TimeSortUnavailable timeSortUnavailable()
     {
         if (_failed || sourceLost)
@@ -865,6 +908,12 @@ class LogDocument : Document
             return TimeSortUnavailable.noTimeColumn;
         if (_order.noTimeIn(messageCount))
             return TimeSortUnavailable.noTimeRead;
+        if (_order.idle && _index.shownOrder == ViewOrder.file)
+        {
+            auto lease = _index.leaseRecords; // the records it reads stay while it reads them
+            if (timeOrderOf(lease.records) == TimeOrder.inOrder)
+                return TimeSortUnavailable.alreadyByTime;
+        }
         return TimeSortUnavailable.none;
     }
 
@@ -933,7 +982,7 @@ class LogDocument : Document
     {
         if (sourceLost || _failed)
             return;
-        _pendingViewFilter = PendingRequest(filter, true);
+        _pendingViewFilter = anew(_pendingViewFilter, PendingRequest(filter, true));
         applyPending();
     }
 
@@ -945,7 +994,7 @@ class LogDocument : Document
     {
         if (sourceLost || _failed)
             return;
-        _pendingSearch = PendingRequest(filter, true);
+        _pendingSearch = anew(_pendingSearch, PendingRequest(filter, true));
         applyPending();
     }
 
@@ -967,8 +1016,8 @@ class LogDocument : Document
         {
             // Its pass lists the anchors, the search view restarts with none: the search of before
             // is not repeated over it
-            _pendingViewFilter = PendingRequest(viewFilter, true);
-            _pendingSearch = PendingRequest.init;
+            _pendingViewFilter = anew(_pendingViewFilter, PendingRequest(viewFilter, true));
+            _pendingSearch = PendingRequest.init; // told waiting: its view is built anew (the filter's Started)
             _searchFilter = null;
         }
         else if (searched)
@@ -997,7 +1046,9 @@ class LogDocument : Document
 
     //! @brief Gives the pending requests to the index and starts a pass: the
     //! view filter first, since the search runs over the (filtered) main view.
-    //! While a pass runs it is only asked to stop: its PassFinished comes here.
+    //! While a pass runs it is only asked to stop: its PassFinished comes here. The sort by time
+    //! is not stopped so (only its own cancel or the closing stops it): what it was asked waits,
+    //! told so (tellQueued, OperationWaits).
     //! With no pass started, the filter and the search asked end Completed (nothing to build,
     //! or ReopenWanted), wait for the pass put off till the first bytes are told, or fail when
     //! the source got lost meanwhile (endRunning: the document is not marked failed)
@@ -1008,6 +1059,8 @@ class LogDocument : Document
             return;
         if (passRunning)
         {
+            if (_pass == PassKind.sort)
+                tellQueued();
             _index.cancelCurrentOperation();
             return;
         }
@@ -1124,7 +1177,7 @@ class LogDocument : Document
             return;
         if (_reopenWanted || detectPending || _offerRounds)
             return; // not split by the format its name tells, while its bytes may tell another
-        if (pollDue && _index.onlyTimesBehind)
+        if (pollDue && _index.timesPassNext)
             return; // the poll first: dispatchEvents starts it after
         if (!_index.runPass())
             return;
@@ -1160,8 +1213,21 @@ class LogDocument : Document
         if (!running(operation))
             return;
         running(operation) = false;
-        _loadCompleted |= operation == Operation.BuildOffsetIndex && result == OperationFinished.Result.Completed;
+        const loaded = operation == Operation.BuildOffsetIndex && result == OperationFinished.Result.Completed;
+        if (loaded && !_loadCompleted)
+            wantSummaryOfLoad();
+        _loadCompleted |= loaded;
         _events.publish(OperationFinished(operation, result, error, MonoTime.currTime - _started[operation]));
+    }
+
+    //! @brief The load of a file reached its end: its time summary is asked for (as wantTimeSummary), so that the
+    //! order of its times is known (timeSortState, TimeSortUnavailable.alreadyByTime). Not of a stream (its records
+    //! come and go). Told while the pass runs (passProgress) or by its end (passFinished): the pass after it builds it
+    private void wantSummaryOfLoad()
+    {
+        if (_index.isStream || _failed || sourceLost)
+            return;
+        askTimes();
     }
 
     //! A search that didn't complete leaves no results: nothing is found, and
@@ -1299,6 +1365,11 @@ class LogDocument : Document
     {
         alias Result = OperationFinished.Result;
 
+        // What waited for the sort and was told so ends as the operations that run
+        if (_pendingViewFilter.told)
+            _events.publish(OperationFinished(Operation.BuildFilterIndex, OperationFinished.Result.Failed, error));
+        if (_pendingSearch.told)
+            _events.publish(OperationFinished(Operation.BuildSearchIndex, OperationFinished.Result.Failed, error));
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
         _pendingAnchors = null;
@@ -1402,11 +1473,58 @@ class LogDocument : Document
             _pendingSearch = PendingRequest(_searchFilter, true, quiet);
     }
 
-    override bool requestCancel(Operation operation)
+    //! A filter or a search asked while the sort by time runs waits for it (the sort isn't stopped by them): told so
+    //! once (OperationWaits; a quiet search, the anchors only, not). Its wait ends by its Started once the sort ended,
+    //! Finished(Cancelled) at its cancel (cancelQueued), Finished(Failed) if no pass comes (endRunning); a search
+    //! dropped with the view it would run over (filterAnew) by the Started of the filter
+    private void tellQueued()
+    {
+        if (_pendingViewFilter.requested && !_pendingViewFilter.told)
+        {
+            _pendingViewFilter.told = true;
+            _events.publish(OperationWaits(Operation.BuildFilterIndex));
+        }
+        if (_pendingSearch.requested && !_pendingSearch.quiet && !_pendingSearch.told)
+        {
+            _pendingSearch.told = true;
+            _events.publish(OperationWaits(Operation.BuildSearchIndex));
+        }
+    }
+
+    //! The filter or the search `operation` that waits for the sort (told, tellQueued) is cancelled: dropped alone and
+    //! told cancelled at once, the views as they were (a search asked with the filter runs after the sort, over the view
+    //! it has); the search is not the one before either (none is repeated after the sort). False if `operation` waits
+    //! for nothing
+    private bool cancelQueued(Operation operation)
+    {
+        if (operation == Operation.BuildFilterIndex)
+        {
+            if (!_pendingViewFilter.told)
+                return false;
+            _pendingViewFilter = PendingRequest.init;
+            _events.publish(OperationFinished(Operation.BuildFilterIndex, OperationFinished.Result.Cancelled));
+            return true;
+        }
+        if (!_pendingSearch.told)
+            return false;
+        _pendingSearch = PendingRequest.init;
+        _searchFilter = null; // replaced by the one cancelled
+        _events.publish(OperationFinished(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
+        return true;
+    }
+
+    override bool dropQueuedFilter()
+    {
+        return !_viewStopped && cancelQueued(Operation.BuildFilterIndex);
+    }
+
+    override CancelOutcome requestCancel(Operation operation)
     {
         const bool filter = operation == Operation.BuildFilterIndex;
         if (!filter && operation != Operation.BuildSearchIndex)
-            return false; // the load is not cancelled
+            return CancelOutcome.none; // the load is not cancelled
+        if (cancelQueued(operation))
+            return CancelOutcome.dropped;
 
         _pendingSearch = PendingRequest.init; // a search goes with the view it would run over
         if (filter)
@@ -1415,13 +1533,13 @@ class LogDocument : Document
             // A filter that runs with the load isn't stopped: the main view
             // would be left incomplete while the file still loads
             if (!_filtering || _loading)
-                return false;
+                return CancelOutcome.none;
             _cancelFilter = true;
         }
         else
         {
             if (!_searching)
-                return false;
+                return CancelOutcome.none;
             _cancelSearch = true;
         }
         if (!passRunning)
@@ -1429,10 +1547,10 @@ class LogDocument : Document
             // Put off till the first bytes are told (applyPending): no pass to stop, it ends here
             _cancelFilter = _cancelSearch = false;
             endCancelled(filter);
-            return true;
+            return CancelOutcome.stopped;
         }
         _index.cancelCurrentOperation();
-        return true;
+        return CancelOutcome.stopped;
     }
 
     //! @brief A cancel asked for ends (no pass runs now): the filter (running), if `filter`,
@@ -4081,6 +4199,7 @@ unittest
         log ~= e.operation.to!string ~ " " ~ e.result.to!string;
     });
     dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc); // the time summary after the load: built
 
     auto first = new GateFilter(1000); // the first search is held in the first part of the file
     scope (exit)
@@ -4233,6 +4352,7 @@ unittest
     OperationFinished[] finished;
     doc.events.subscribe((const OperationFinished e) { finished ~= e; });
     dispatchUntil(doc, () => views.mainReady);
+    waitIdle(doc); // the time summary after the load: built
     finished = null;
 
     doc.applySearchFilter(new ConstFilter(true));
@@ -4386,13 +4506,15 @@ unittest
 
 version (unittest)
 {
-    /// Opens a test document and waits until it is loaded
+    /// Opens a test document and waits until it is loaded, and its time summary after the load built: a request then
+    /// starts at once
     private LogDocument openLoaded(string name, size_t messageCount, out string path)
     {
         path = writeTestDlt(name, messageCount);
         auto doc = new LogDocument(path);
         auto views = new Views(doc);
         dispatchUntil(doc, () => views.mainReady);
+        waitIdle(doc);
         return doc;
     }
 
@@ -6607,7 +6729,7 @@ version (unittest)
     }
 }
 
-@("LogDocument.wantTimeSummary: the summary is built by a pass of its own after the load, no operation told, and as the log grows")
+@("LogDocument: the time summary of a file is built by a pass of its own after the load, no operation told, and as the log grows")
 unittest
 {
     import formats.can.candump : CandumpFormat;
@@ -6619,21 +6741,20 @@ unittest
     source.write(canLines(1, 2 * perBlock + 5));
     auto doc = new LogDocument(source, new CandumpFormat());
     auto views = new Views(doc);
-    dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc);
-    assert(timeBlocks(doc) == 0, "not asked: none");
-
     Document.Operation[] started;
     size_t passesEnded;
     doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
     doc.events.subscribe((const TimeSummaryPassEnded e) { ++passesEnded; });
-    doc.wantTimeSummary();
-    dispatchUntil(doc, () => timeBlocks(doc) == 2);
-    assert(timeBlocks(doc) == 2);
+    dispatchUntil(doc, () => views.mainReady);
+    const ofLoad = started.length;
     waitIdle(doc);
-    assert(started.length == 0, "no operation of the user");
+    assert(timeBlocks(doc) == 2, "asked by the load: not by the File Info");
+    assert(started.length == ofLoad, "no operation of the user");
     assert(passesEnded == 1, "the end of its pass told");
     assert(views.mainReady);
+    doc.wantTimeSummary();
+    waitIdle(doc);
+    assert(passesEnded == 1, "asked again: built already");
 
     source.write(canLines(10_000, perBlock));
     dispatchUntil(doc, () => timeBlocks(doc) == 3);
@@ -6689,7 +6810,8 @@ version (unittest)
     }
 
     //! @brief Candump whose times, once armed, hold the thread reading them till it is opened: the sort of a pass
-    //! of the order is held so, and a cancel or a loss comes while it runs
+    //! of the order is held so, and a cancel or a loss comes while it runs. Not the thread that armed it (the
+    //! document's: timeSortState reads the times after the time summary, timeOrderOf)
     import log_core.log_format : FormatInfo, ScanResult, TimedFormat;
 
     private final class GatedTimes : LogFormat, TimedFormat
@@ -6699,6 +6821,7 @@ version (unittest)
 
         private CandumpFormat _candump;
         private shared bool _armed, _scanArmed, _reached, _open;
+        private static bool armedHere; // thread-local, for every GatedTimes: a thread that armed one is never held
 
         this()
         {
@@ -6709,6 +6832,7 @@ version (unittest)
         {
             import core.atomic : atomicStore;
 
+            armedHere = true;
             atomicStore(_armed, true);
         }
 
@@ -6755,7 +6879,7 @@ version (unittest)
             import core.thread : Thread;
             import core.time : msecs;
 
-            if (atomicLoad(_armed))
+            if (atomicLoad(_armed) && !armedHere)
                 hold();
             return _candump.timeOf(data, offset, ns, kind);
         }
@@ -6855,12 +6979,10 @@ unittest
 @("LogDocument.startTimeSort: asked while the filter runs, it waits for it, then shows the filter's rows by time")
 unittest
 {
-    import std.file : remove;
+    import std.array : array;
+    import std.range : iota, retro;
 
-    string path;
-    auto doc = openLoaded("dlt_document_sort_waits.dlt", 2000, path);
-    scope (exit)
-        remove(path);
+    auto doc = canDocument(iota(size_t(1), size_t(2001)).retro.array); // by time: from the last record to the first
     auto gate = new GateFilter(1000);
     scope (exit)
         gate.open();
@@ -6875,18 +6997,16 @@ unittest
     waitIdle(doc);
     state = doc.timeSortState;
     assert(state.shown == ViewOrder.byTime && state.phase == OrderChangePhase.none);
-    assert(doc.mainView.itemsCount == 2000, "in order already: the same rows");
+    assert(doc.mainView.itemsCount == 2000 && recordsOf(doc.mainView)[0] == 1999, "the filter's rows, by time");
 }
 
 @("LogDocument.timeSortState: a sort asked while the search runs waits for the search; then for nothing")
 unittest
 {
-    import std.file : remove;
+    import std.array : array;
+    import std.range : iota, retro;
 
-    string path;
-    auto doc = openLoaded("dlt_document_sort_waits_search.dlt", 2000, path);
-    scope (exit)
-        remove(path);
+    auto doc = canDocument(iota(size_t(1), size_t(2001)).retro.array); // out of time order: to be sorted
     auto gate = new GateFilter(1000);
     scope (exit)
         gate.open();
@@ -6964,6 +7084,221 @@ unittest
     assert(recordsOf(doc.mainView) == [0, 1, 2] && !doc._index.behind);
 }
 
+@("LogDocument.startTimeSort: a filter and a search asked while the sort runs are told waiting, started after it")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const OperationWaits e) { told ~= "waits " ~ e.operation.to!string; });
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")])); // asked again: told once
+    doc.dispatchEvents();
+    assert(told == ["waits BuildFilterIndex", "waits BuildSearchIndex"], told.to!string);
+    format.open();
+    waitIdle(doc);
+    assert(told == ["waits BuildFilterIndex", "waits BuildSearchIndex", "started BuildFilterIndex",
+        "started BuildSearchIndex"], told.to!string);
+    assert(recordsOf(doc.mainView) == [2, 1, 0] && recordsOf(doc.searchView) == [1]);
+}
+
+@("LogDocument.requestCancel: a filter or a search that waits for the sort is dropped at once, told cancelled; the sort goes on")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    doc.events.subscribe((const OperationFinished e) {
+        told ~= "finished " ~ e.operation.to!string ~ " " ~ e.result.to!string;
+    });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex) == Document.CancelOutcome.dropped);
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex) == Document.CancelOutcome.dropped);
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex) == Document.CancelOutcome.none);
+    doc.dispatchEvents();
+    assert(told == ["finished BuildSearchIndex Cancelled", "finished BuildFilterIndex Cancelled"], told.to!string);
+    format.open();
+    waitIdle(doc);
+    assert(told.length == 2, "nothing runs after the sort: " ~ told.to!string);
+    assert(doc.timeSortState.shown == ViewOrder.byTime && recordsOf(doc.mainView) == [2, 4, 1, 3, 0, 5]);
+}
+
+@("LogDocument.requestCancel: a filter that waits for the sort is dropped alone: the search asked with it runs after the sort, over the view as it was")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    doc.events.subscribe((const OperationFinished e) {
+        told ~= "finished " ~ e.operation.to!string ~ " " ~ e.result.to!string;
+    });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    assert(doc.requestCancel(Document.Operation.BuildFilterIndex) == Document.CancelOutcome.dropped);
+    doc.dispatchEvents();
+    assert(told == ["finished BuildFilterIndex Cancelled"], told.to!string);
+    format.open();
+    waitIdle(doc);
+    assert(told == ["finished BuildFilterIndex Cancelled", "started BuildSearchIndex",
+        "finished BuildSearchIndex Completed"], told.to!string);
+    assert(recordsOf(doc.mainView) == [2, 4, 1, 3, 0, 5], "the view as it was, sorted");
+}
+
+@("LogDocument.dropQueuedFilter: a filter that waits for the sort is dropped, told cancelled, unless the view it would rebuild was left incomplete")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const OperationFinished e) {
+        told ~= "finished " ~ e.operation.to!string ~ " " ~ e.result.to!string;
+    });
+    assert(!doc.dropQueuedFilter(), "nothing waits");
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    assert(doc.dropQueuedFilter());
+    assert(!doc.dropQueuedFilter(), "dropped already");
+    doc.dispatchEvents();
+    assert(told == ["finished BuildFilterIndex Cancelled"], told.to!string);
+
+    doc._viewStopped = true; // as a cancel of a filter that ran left it
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    assert(!doc.dropQueuedFilter(), "the view is to be built anew");
+}
+
+@("LogDocument.requestCancel: a search told waiting and dropped with the view it would run over waits no more")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    doc.filterAnew(SearchFilter.fromChips([SearchChip("A")]), null); // the search goes with the view
+    format.open();
+    waitIdle(doc);
+    assert(!doc.requestCancel(Document.Operation.BuildSearchIndex), "no search waits, none runs");
+}
+
+@("LogDocument.startTimeSort: the file lost while a filter and a search wait for the sort: their wait ends by SourceLost")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    MemorySource source;
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format, &source);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const SourceLost e) { told ~= "lost"; });
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    doc.dispatchEvents();
+    source.isLost = true;
+    format.open();
+    waitIdle(doc);
+    assert(told == ["lost"], told.to!string);
+    assert(!doc.requestCancel(Document.Operation.BuildFilterIndex), "nothing waits any more");
+}
+
+@("LogDocument.requestCancel: a search cancelled while it waits for the sort is not the one before it, repeated")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    waitIdle(doc);
+    string[] told;
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("A")]));
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A5")]));
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
+    format.open();
+    waitIdle(doc);
+    assert(told == ["started BuildFilterIndex"], told.to!string);
+    assert(recordsOf(doc.searchView).length == 0, "no result of the search before");
+}
+
+@("LogDocument.showFileOrder: asked while the sort runs, the sort is given up, the order of the file stays")
+unittest
+{
+    auto format = new GatedTimes();
+    auto doc = canDocument([3, 1, 2], format);
+    scope (exit)
+        format.open();
+    string[] told;
+    doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
+    doc.events.subscribe((const OrderChangeEnded e) { told ~= e.end == OrderChangeEnd.cancelled ? "cancelled" : "other"; });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+
+    doc.showFileOrder();
+    assert(doc.timeSortState.phase == OrderChangePhase.none && doc.timeSortState.asked == ViewOrder.file);
+    format.open();
+    waitIdle(doc);
+    assert(told == ["cancelled"], "the views not replaced");
+    assert(doc.timeSortState.shown == ViewOrder.file && recordsOf(doc.mainView) == [0, 1, 2]);
+}
+
 @("LogDocument.startTimeSort: the file lost while the sort runs, it ends cancelled and is asked for no more")
 unittest
 {
@@ -7033,19 +7368,50 @@ unittest
     assert(stream.timeSortState.phase == OrderChangePhase.none);
 }
 
-@("LogDocument.startTimeSort: a log in order already, its rows stay: shown by time, OrderReplaced not told")
+@("LogDocument.startTimeSort: a log in order already, told by its time summary after the load: not offered; asked still, it ends inOrder at once, the rows as they are")
 unittest
 {
     auto doc = canDocument([1, 2, 3]);
     string[] told;
     doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
-    doc.events.subscribe((const OrderChangeEnded e) { told ~= e.end == OrderChangeEnd.shown ? "shown" : "other"; });
-    doc.startTimeSort();
-    waitIdle(doc);
-    assert(told == ["shown"] && doc.timeSortState.shown == ViewOrder.byTime);
+    doc.events.subscribe((const OrderChangeEnded e) {
+        told ~= e.end == OrderChangeEnd.inOrder ? "inOrder" : e.end == OrderChangeEnd.shown ? "shown" : "other";
+    });
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime, "the summary of the load tells it");
+    doc.startTimeSort(); // from a menu opened before it was known
+    assert(!doc.passRunning, "no pass: the summary told it");
+    doc.dispatchEvents(); // the end told is delivered
+    assert(told == ["inOrder"]);
+    assert(doc.timeSortState.shown == ViewOrder.file && doc.timeSortState.lastEnd == OrderChangeEnd.inOrder);
     doc.showFileOrder();
     waitIdle(doc);
-    assert(told == ["shown", "shown"] && doc.timeSortState.shown == ViewOrder.file);
+    assert(told == ["inOrder"] && doc.timeSortState.shown == ViewOrder.file, "shown already: nothing to tell");
+}
+
+@("LogDocument: the time summary of a file is built after its load, its order told; out of order, the sort is offered")
+unittest
+{
+    auto inOrder = canDocument([1, 2, 3, 3, 5]);
+    waitIdle(inOrder);
+    assert(inOrder.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime);
+
+    auto shuffled = canDocument([2, 1, 3]);
+    waitIdle(shuffled);
+    assert(shuffled.timeSortState.unavailable == TimeSortUnavailable.none);
+}
+
+@("LogDocument.timeSortState: a log in order that grows is offered the sort while it grows in order no more")
+unittest
+{
+    MemorySource source;
+    auto doc = canDocument([1, 2, 3], null, &source);
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime);
+    source.write(canAtSeconds([4, 5]));
+    dispatchUntil(doc, () => doc.messageCount == 5 && !doc.passRunning);
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime, "on in order");
+    source.write(canAtSeconds([2]));
+    dispatchUntil(doc, () => doc.messageCount == 6 && !doc.passRunning);
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.none, "2 after 5");
 }
 
 @("LogDocument.startTimeSort: a log with a Time column but no time at all ends noTimes, then can't be sorted")
@@ -7112,25 +7478,82 @@ unittest
     assert(doc.timeSortState.shown == ViewOrder.file && doc.timeSortState.lastEnd == OrderChangeEnd.none);
 }
 
-@("LogDocument.startTimeSort: asked while the time summary is built, it sorts, and the summary is whole after")
+@("LogDocument.startTimeSort: asked while the time summary is built after the load, it waits for it, told so; of records in order it ends inOrder, the views in the order of the file")
 unittest
 {
-    import formats.can.candump : CandumpFormat;
-
-    enum blocks = 40; // a pass of the summary long enough to be met running; the end state holds if it isn't
-    auto source = new MemorySource(1 << 24);
-    source.stream = false;
-    source.write(canLines(1, blocks * 4096));
-    auto doc = new LogDocument(source, new CandumpFormat());
-    auto views = new Views(doc);
-    dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc);
-    doc.wantTimeSummary(); // the pass of the summary starts at once
+    auto format = new GatedTimes();
+    auto doc = summaryHeld(format, 20);
+    scope (exit)
+        format.open();
     doc.startTimeSort();
-    assert(doc.timeSortState.asked == ViewOrder.byTime);
+    const state = doc.timeSortState;
+    assert(state.asked == ViewOrder.byTime && state.phase == OrderChangePhase.waitsForViews);
+    assert(state.waitsFor == OrderWait.timeSummary && state.unavailable == TimeSortUnavailable.none);
+    format.open();
     waitIdle(doc);
-    assert(doc.timeSortState.shown == ViewOrder.byTime && doc.timeSortState.lastEnd == OrderChangeEnd.shown);
-    assert(doc.leaseRecords.records.timeBlocks.length == blocks);
+    assert(doc.timeSortState.shown == ViewOrder.file && doc.timeSortState.lastEnd == OrderChangeEnd.inOrder);
+    assert(doc.leaseRecords.records.timeBlocks.length == 20, "the summary was not cut short");
+    assert(doc.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime);
+}
+
+@("LogDocument.cancelTimeSort: a sort that waits for the time summary is dropped, the summary goes on, no order is built")
+unittest
+{
+    auto format = new GatedTimes();
+    auto doc = summaryHeld(format, 20);
+    scope (exit)
+        format.open();
+    size_t ends;
+    doc.events.subscribe((const OrderChangeEnded e) { ++ends; });
+    doc.startTimeSort();
+    doc.cancelTimeSort();
+    assert(doc.timeSortState.phase == OrderChangePhase.none);
+    format.open();
+    waitIdle(doc);
+    assert(ends == 0 && doc.timeSortState.lastEnd == OrderChangeEnd.none, "no pass of the order");
+    assert(doc.leaseRecords.records.timeBlocks.length == 20);
+}
+
+@("LogDocument: a poll due while a sort waits for the time summary lets the pass of the summary go on")
+unittest
+{
+    import core.time : seconds;
+
+    auto format = new GatedTimes();
+    auto doc = summaryHeld(format, 20);
+    scope (exit)
+        format.open();
+    size_t passes;
+    doc.events.subscribe((const TimeSummaryPassEnded e) { ++passes; });
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    doc.startTimeSort();
+    testNow += 10.seconds; // a poll is due: a file still written (not ended)
+    doc.dispatchEvents();
+    format.open();
+    waitIdle(doc);
+    assert(passes == 1, "one pass of the summary, not cut short");
+    assert(doc.timeSortState.lastEnd == OrderChangeEnd.inOrder);
+}
+
+version (unittest)
+{
+    //! A file of `blocks` blocks of the time summary, in time order, of `format`, loaded: the pass of its summary after
+    //! the load is held by the times of `format`, armed (GatedTimes). More than summaryTail records (16 blocks), or
+    //! their order is read past the summary at once (timeOrderOf)
+    private LogDocument summaryHeld(GatedTimes format, size_t blocks)
+    {
+        assert(blocks * 4096 > 65_536, "the summary far enough behind");
+        auto source = new MemorySource(1 << 23);
+        source.stream = false;
+        source.write(canLines(1, blocks * 4096));
+        format.arm(); // the load reads no time: the pass of the summary is held
+        auto doc = new LogDocument(source, format);
+        auto views = new Views(doc);
+        dispatchUntil(doc, () => views.mainReady && format.reached);
+        assert(doc.passRunning && doc._pass == PassNow.times);
+        return doc;
+    }
 }
 
 @("LogDocument.wantTimeSummary: asked while a pass runs, the index is told once it ends")

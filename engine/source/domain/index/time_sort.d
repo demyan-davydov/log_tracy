@@ -57,6 +57,7 @@ TimeSortEnd sortByTime(TimesOfRecords times, size_t maxBytes, scope bool delegat
         if (runStarts.length <= 1)
         {
             order = RecordOrder(times.length); // in order
+            work.finish(2 * times.length); // no merge to go: the progress ends whole, as it does when merged
             work.end(TimeSortEnd.sorted);
             return TimeSortEnd.sorted;
         }
@@ -95,6 +96,13 @@ private struct Work
         count();
         _stopped = _stopped || _cancelled();
         return !_stopped;
+    }
+
+    // What is left of `total` records to go through is not to be gone through: counted done
+    void finish(size_t total)
+    {
+        if (_done < total)
+            _done = total;
     }
 
     // Counts what is left to the progress; `how` the end of the sort, `cancelled` if it was. @return the end
@@ -555,6 +563,22 @@ unittest
     RecordOrder order;
     assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted);
     assert(progress.positions == 2 * times.length, "the runs, then the merge");
+}
+
+@("sortByTime: records in order already end the progress whole, the merge they need not counted done")
+unittest
+{
+    auto times = new long[10 * stopCheckRecords];
+    foreach (i, ref t; times)
+        t = 1 + i;
+    auto input = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        ns = times[record];
+        return true;
+    });
+    auto progress = new ScanProgress;
+    RecordOrder order;
+    assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted && order.isIdentity);
+    assert(progress.positions == 2 * times.length, "no merge to go: done");
 }
 
 @("sortByTime: what the sort and its order took goes back to the system once let go")

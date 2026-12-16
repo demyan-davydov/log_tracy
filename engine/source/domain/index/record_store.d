@@ -658,6 +658,12 @@ final class RecordStore
         return _times.behind(timesDecided);
     }
 
+    //! @returns true if the time summary is usable and doesn't cover the full blocks of the first `records` records
+    bool timesBehind(size_t records) const pure nothrow @nogc
+    {
+        return _times.behind(records);
+    }
+
     //! @returns the records the time summary covers: the next block it takes starts there
     size_t timesCovered() const pure nothrow @nogc
     {

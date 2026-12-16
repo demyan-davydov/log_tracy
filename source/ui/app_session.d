@@ -1241,9 +1241,21 @@ final class AppSession
     void cancelMainView(DocumentId docId)
     {
         if (auto ui = _documentUis.get(docId, null))
-            // The cancelled filter isn't applied: the boxes go back to what the view shows
-            if (ui.pressMainCancel())
+        {
+            // The cancelled filter isn't applied: the boxes go back to what the view shows; one that waited for the sort
+            // never touched the view, one stopped left it incomplete, built anew
+            final switch (ui.pressMainCancel())
+            {
+            case Document.CancelOutcome.none:
+                break;
+            case Document.CancelOutcome.dropped:
+                filterCommand(docId, (DocumentFilters filters) { filters.restoreBoxes(); return TrText.init; });
+                break;
+            case Document.CancelOutcome.stopped:
                 filterCommand(docId, (DocumentFilters filters) => filters.restoreApplied());
+                break;
+            }
+        }
     }
 
     void cancelSearchView(DocumentId docId)
@@ -1413,11 +1425,11 @@ final class AppSession
         import ui.order_json : stateJson;
 
         auto doc = orderedDocument(docId);
-        return doc is null ? "null" : stateJson(doc.timeSortState); // closing too: a wait shown closes
+        return doc is null ? "null" : stateJson(doc.timeSortState); // closing too: the strip of a change stops
     }
 
-    // The document `docId` whose order is asked: null if it isn't open, or the session closes (a call from under a
-    // modal dialog, as processDocuments)
+    // The document `docId` whose order is asked: null if it isn't open, or the session closes (a poll of the strip of a
+    // change, time-sort.js OrderWatch, may come while the window closes)
     private Document orderedDocument(DocumentId docId)
     {
         return _closing || !sourcePathOf(docId).length ? null : _documents.doc(docId);
@@ -2107,6 +2119,9 @@ final class AppSession
             writeln("Operation ", e.event.operation, " started, doc ", e.docId.toInt());
             processDocumentEvent(e.docId, e.event);
         });
+        events.subscribe((const DocumentEvent!OperationWaits e) {
+            processDocumentEvent(e.docId, e.event);
+        });
         events.subscribe((const DocumentEvent!OperationProgress e) {
             processDocumentEvent(e.docId, e.event);
         });
@@ -2567,7 +2582,18 @@ version (unittest)
         size_t[] exportAnchors() const pure { return anchored.dup; }
         size_t imports; // importAnchors was called
         void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; ++imports; }
-        bool requestCancel(Operation operation) { current = null; return true; }
+        CancelOutcome cancelled = CancelOutcome.stopped; // what requestCancel tells
+        CancelOutcome requestCancel(Operation operation) { current = null; return cancelled; }
+        bool queued; // a filter waits for the sort: dropQueuedFilter drops it
+        size_t drops; // filters dropQueuedFilter dropped
+        bool dropQueuedFilter()
+        {
+            if (!queued)
+                return false;
+            queued = false;
+            ++drops;
+            return true;
+        }
         bool lost;
         bool sourceLost() { return lost; }
         FormatChoice choice = FormatChoice("plain-text", 0); // what formatChoice() tells
@@ -3412,6 +3438,26 @@ unittest
     assert(f.session.takeScriptCalls().canFind!(c => c.name == "onMainViewChanged" && c.docId == cast(int) id.toInt()));
 }
 
+@("AppSession: a filter and a search that wait for the sort are told the views as waiting")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    f.session.openFile(path);
+    f.docOf(path).bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    f.docOf(path).bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.docOf(path).bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.docOf(path).bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    const workspace = parseJSON(f.session.workspaceInfoJson())[0];
+    assert(workspace["mainView"]["status"].str == "filtering" && workspace["mainView"]["waiting"].boolean,
+        workspace.toString);
+    assert(workspace["searchView"]["status"].str == "searching" && workspace["searchView"]["waiting"].boolean,
+        workspace.toString);
+}
+
 @("AppSession: the mark of a stream's tab is in the snapshot and told when it changes; a file has none")
 unittest
 {
@@ -3837,7 +3883,7 @@ unittest
     auto settings = AppSettings.init;
     auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
     file.anchors = [3, 5];
-    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {});
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter, same) {});
     assert(made.newSet().empty && made.addRule(0,
         `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
     file.filters = made.saved;
@@ -5017,6 +5063,66 @@ unittest
     assert(parseJSON(f.session.searchHistoryJson(id)) == parseJSON("[" ~ error ~ "]"));
     assert(f.session.settingsDue, "the change is saved");
     assert(!f.session.removeSearch(id, warn), "it is gone");
+}
+
+@("AppSession: a cancel of a filter that waited for the sort puts the boxes back and filters nothing; of one that ran, filters anew")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    f.session.filterCommand(id, (DocumentFilters filters) {
+        filters.newSet();
+        return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+    });
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents(); // the view complete: the boxes are its
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    doc.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    const asked = doc.viewFilters.length;
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(doc.viewFilters.length == asked, "the view shows the boxes put back already");
+    assert(f.session.filters(id).sets[0].enabled);
+
+    doc.bus.publish(OperationFinished(Document.Operation.BuildFilterIndex, OperationFinished.Result.Cancelled));
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    doc.bus.publish(OperationStarted(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.viewFilters.length == asked + 2, "the view left incomplete is filtered anew");
+    assert(f.session.filters(id).sets[0].enabled);
+}
+
+@("AppSession: boxes back to those of the view while a filter waits for the sort drop it, nothing filtered")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    f.session.filterCommand(id, (DocumentFilters filters) {
+        filters.newSet();
+        return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+    });
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    const asked = doc.viewFilters.length;
+    doc.queued = true;
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, true));
+    assert(doc.drops == 1 && doc.viewFilters.length == asked, "the view shows these already");
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    assert(doc.viewFilters.length == asked + 1, "another filter: asked");
 }
 
 @("AppSession: a file removed from the recent list loses its filters, the change is saved")

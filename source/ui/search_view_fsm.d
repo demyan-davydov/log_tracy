@@ -1,6 +1,6 @@
 //! @brief State machine of the search view of one document: the search
-//! results, the running search, a cancelled or failed one, the wait for the
-//! main view and the loss of the file.
+//! results, a search that waits for the sort by time (OperationWaits) or runs,
+//! a cancelled or failed one, the wait for the main view and the loss of the file.
 //!
 //! The search runs over the main view: while the file loads or a filter
 //! rebuilds the main view there is no result to show, and the document repeats
@@ -13,7 +13,7 @@ module ui.search_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
 import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
-    OrderReplaced,
+    OperationWaits, OrderReplaced,
     SourceLost;
 
 import std.json : JSONValue;
@@ -51,6 +51,8 @@ struct SearchingView
     /// The content the view is being filled with, see SearchResultsView.dataVersion:
     /// what the search found so far is shown
     uint dataVersion;
+    /// It waits for the sort by time to end (OperationWaits): the results there were are shown, no progress yet
+    bool waiting;
 }
 
 /// The search was cancelled: no result until the next search
@@ -127,7 +129,7 @@ private SearchResultsView resultsView(in SearchViewContext c)
     return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion);
 }
 
-alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, Searching,
+alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, SearchQueued, Searching,
     SearchCancelled, SearchFailed, SearchLost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
@@ -229,6 +231,12 @@ struct WaitingForView
         return onSearchOrFilterStarted(e, c);
     }
 
+    /// A search asked while the sort runs over the view left (it may be sorted so): it waits as from the results
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+    }
+
     Transition on(in SourceLost e, ref SearchViewContext c)
     {
         return To!SearchLost;
@@ -259,6 +267,61 @@ struct ShowingResults
     {
         c.reorderedVersion = ++c.dataVersion;
         c.show(resultsView(c));
+    }
+
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+    }
+
+    Transition on(in SourceLost e, ref SearchViewContext c)
+    {
+        return To!SearchLost;
+    }
+}
+
+// The search waits for the sort by time: no share of it yet, the results the view has
+private SearchingView queuedView(in SearchViewContext c)
+{
+    return SearchingView(0, c.dataVersion, true);
+}
+
+/// A search asked while the sort by time runs waits for its end (OperationWaits): the results there were stay, the sort
+/// may show them in another order meanwhile; its Started fills the view anew, its Cancel is that of a search that runs
+struct SearchQueued
+{
+    void onEnter(ref SearchViewContext c)
+    {
+        c.show(queuedView(c));
+    }
+
+    /// The sort ended before it: the same results in another order, new content (ShowingResults.on(OrderReplaced))
+    void on(in OrderReplaced e, ref SearchViewContext c)
+    {
+        c.reorderedVersion = ++c.dataVersion;
+        c.show(queuedView(c));
+    }
+
+    Transition on(in OperationStarted e, ref SearchViewContext c)
+    {
+        return onSearchOrFilterStarted(e, c);
+    }
+
+    Transition on(in OperationFinished e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        if (e.result == OperationFinished.Result.Failed)
+        {
+            c.error = e.error;
+            return To!SearchFailed;
+        }
+        return e.result == OperationFinished.Result.Cancelled ? To!SearchCancelled : To!ShowingResults;
+    }
+
+    void on(in SearchCancelPressed e, ref SearchViewContext c)
+    {
+        c.commands.cancelSearch(); // the transition follows on OperationFinished(Cancelled)
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -322,6 +385,11 @@ struct SearchCancelled
         return onSearchOrFilterStarted(e, c);
     }
 
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+    }
+
     Transition on(in SourceLost e, ref SearchViewContext c)
     {
         return To!SearchLost;
@@ -338,6 +406,11 @@ struct SearchFailed
     Transition on(in OperationStarted e, ref SearchViewContext c)
     {
         return onSearchOrFilterStarted(e, c);
+    }
+
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -570,6 +643,50 @@ unittest
     assert(f.sink.last == vm(SearchingView(0, 3)), "the next search starts over");
 }
 
+@("SearchViewFsm: a search that waits for the sort shows its progress waiting over the results there are, then runs")
+unittest
+{
+    import domain.document : OperationWaits, OrderReplaced;
+
+    auto f = Fixture.ready();
+    const v = f.sink.last.match!((SearchResultsView r) => r.dataVersion, _ => uint.max);
+    f.process(OperationWaits(searchOperation));
+    assert(f.sink.last == vm(SearchingView(0, v, true)), "the results there are stay");
+    assert(toJson(f.sink.last)["waiting"].boolean, "the script is told it waits");
+    f.process(OperationWaits(filterOperation));
+    assert(f.sink.last == vm(SearchingView(0, v, true)), "a filter that waits is the main view's");
+    f.process(OrderReplaced());
+    assert(f.sink.last == vm(SearchingView(0, v + 1, true)), "the sort shown: new content, still waiting");
+    f.start(searchOperation);
+    assert(f.sink.last == vm(SearchingView(0, v + 2)), "it runs: it fills the view anew");
+}
+
+@("SearchViewFsm: a search that waits is cancelled, fails or is lost as one that runs; one asked over a main view left waits too")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.ready();
+    f.process(OperationWaits(searchOperation));
+    f.process(SearchCancelPressed());
+    assert(f.commands.cancelCalls == 1);
+    f.finish(searchOperation, Result.Cancelled);
+    assert(f.sink.last == vm(SearchCancelledView()));
+    f.process(OperationWaits(searchOperation));
+    f.finish(searchOperation, Result.Failed, "no pass");
+    assert(f.sink.last == vm(SearchFailedView(plainText("no pass"))));
+    f.process(OperationWaits(searchOperation));
+    f.process(SourceLost());
+    assert(f.sink.last == vm(SearchLostView()));
+
+    auto left = Fixture.ready();
+    left.start(filterOperation);
+    left.finish(filterOperation, Result.Cancelled); // the main view left incomplete
+    assert(left.sink.last == vm(SearchWaitingView()));
+    left.process(OperationWaits(searchOperation));
+    assert(left.sink.last.match!((SearchingView s) => s.waiting, _ => false));
+}
+
 @("SearchViewFsm: a failed search waits for the next one")
 unittest
 {
@@ -708,7 +825,7 @@ unittest
 
     check(SearchWaitingView(), `{"status": "waitingForView", "canCancel": false}`);
     check(SearchResultsView(3), `{"status": "ready", "canCancel": false, "dataVersion": 3}`);
-    check(SearchingView(0.25, 2), `{"status": "searching", "canCancel": true, "progress": 0.25, "dataVersion": 2}`);
+    check(SearchingView(0.25, 2), `{"status": "searching", "canCancel": true, "progress": 0.25, "dataVersion": 2, "waiting": false}`);
     check(SearchCancelledView(), `{"status": "searchCancelled", "canCancel": false}`);
     check(SearchFailedView(plainText("e")), `{"status": "searchFailed", "canCancel": false, "error": "e"}`);
     check(SearchLostView(), `{"status": "sourceLost", "canCancel": false}`);

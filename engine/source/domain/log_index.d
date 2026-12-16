@@ -116,6 +116,7 @@ struct LogIndex
     private bool _timesWanted; // the time summary was asked for (wantTimes): a pass builds it
     private bool _timesOnlyPass; // the pass running was started with only the summary behind: it builds it
     private OrderRun _orderRun; // the change of the order of the views asked for (wantOrder): a pass of its own
+    private size_t _orderTimesUpTo; // the records loaded when the order was asked: a sort waits for their summary
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -224,23 +225,36 @@ struct LogIndex
 
     //! @brief The time summary of the records is asked for (Records.timeBlocks): from now on
     //! a pass builds it over the records loaded, a pass of its own after the others have
-    //! nothing left (onlyTimesBehind), and it grows with the log. Asked while no pass runs
+    //! nothing left (timesPassNext), and it grows with the log. Asked while no pass runs
     void wantTimes()
     {
         assert(!busy, "a pass is running");
         _timesWanted = true;
     }
 
-    //! @returns true if the time summary is all a pass has to bring up to date (behind)
-    bool onlyTimesBehind()
+    //! @returns true if a pass of the time summary is what comes next (behind): the views have nothing to do and the
+    //!   order asked waits for it (orderWaitsForTimes), or none is asked
+    bool timesPassNext()
     {
         assert(!busy, "a pass is running");
-        return !viewsBehind && !orderBehind && timesBehind;
+        return !viewsBehind && timesBehind && (!orderBehind || orderWaitsForTimes);
+    }
+
+    //! @brief The sort asked (wantOrder byTime) waits for the time summary asked for (wantTimes): it may tell the
+    //! records go by time already, and the sort takes the blocks it knows in order. Up to the records loaded when it
+    //! was asked (a log written on would hold it back without end), not once the summary found one going back.
+    //! Not while a pass runs
+    bool orderWaitsForTimes()
+    {
+        assert(!busy, "a pass is running");
+        return orderBehind && _orderRun.wanted == ViewOrder.byTime && _timesWanted
+            && _store.timesBehind(_orderTimesUpTo) && _store.records.timeBlocks.ordered;
     }
 
     //! @brief The views are to show the records by time (`sorted`), or in the order of the file: a pass of
     //! its own builds the order and translates the views into it, once the views have nothing left to bring up
-    //! to date (viewsBehind), before the time summary. Records added while they are sorted wait for the order
+    //! to date (viewsBehind); a sort after the time summary asked for, while it waits for it (orderWaitsForTimes), else
+    //! before it. Records added while they are sorted wait for the order
     //! (a later stage): they are loaded, not shown. Asked while no pass runs
     void wantOrder(ViewOrder order)
     {
@@ -248,6 +262,7 @@ struct LogIndex
         assert(order == ViewOrder.file || !_store.isStream && _store.first == 0,
             "the records of a stream are never sorted");
         _orderRun.want(order);
+        _orderTimesUpTo = _store.length;
     }
 
     //! @brief The pass of the order (buildsOrderOnly) gives up: the views stay as they were. Told from the UI
@@ -298,7 +313,7 @@ struct LogIndex
     }
 
     //! @returns true if the pass running (or the last one) was started to build the time
-    //!   summary only (onlyTimesBehind): no operation of the user. While no pass runs, or
+    //!   summary only (timesPassNext): no operation of the user. While no pass runs, or
     //!   right after runPass
     bool buildsTimesOnly() const pure nothrow @nogc
     {
@@ -476,7 +491,7 @@ struct LogIndex
     //! filter, and the anchors with no search follow the load but not a filter
     //! alone, listed at its end; a rebuild is the same pass from zero. The time
     //! summary, once asked for (wantTimes), is built only in a pass none of them
-    //! has anything to do in: a pass of its own (onlyTimesBehind), no operation. Reports
+    //! has anything to do in: a pass of its own (timesPassNext), no operation. Reports
     //! its own facts only, which operations they are of is the document's to say:
     //! PassProgress* (how far it got: throttled, and every time the load reaches the end
     //! of its bytes or the filter covers the records after it), IndexGrown when it added
@@ -493,9 +508,9 @@ struct LogIndex
             return false;
         // Decided before it starts: the worker reads it, and a pass that only finds the views
         // up to date doesn't build the summary (the next one does, told as such)
-        const ordersOnly = !viewsBehind && orderBehind;
+        const ordersOnly = !viewsBehind && orderBehind && !orderWaitsForTimes;
         _orderRun.passStarts(ordersOnly);
-        _timesOnlyPass = !ordersOnly && onlyTimesBehind;
+        _timesOnlyPass = !ordersOnly && timesPassNext;
 
         // Stays Failed unless the pass returns normally: an Error a test caught (utils/fatal) is a failure
         auto finished = PassFinished(OperationFinished.Result.Failed,
@@ -2740,15 +2755,15 @@ unittest
     assert(timeBlocksOf(index) == 0 && !index.behind, "not asked: no summary is built");
 
     index.wantTimes();
-    assert(index.behind && index.onlyTimesBehind);
+    assert(index.behind && index.timesPassNext);
     waitForOperation(index, () => index.runPass());
     assert(timeBlocksOf(index) == 2 && !index.behind, "the full blocks of 5 records");
 
     source.write(canLines(6, 4));
-    assert(index.behind && !index.onlyTimesBehind, "the new bytes first");
+    assert(index.behind && !index.timesPassNext, "the new bytes first");
     waitForOperation(index, () => index.runPass());
     assert(index.messageCount == 9 && timeBlocksOf(index) == 2, "the pass of the load builds no time");
-    assert(index.behind && index.onlyTimesBehind);
+    assert(index.behind && index.timesPassNext);
     waitForOperation(index, () => index.runPass());
     assert(timeBlocksOf(index) == 4 && !index.behind);
 }
@@ -2858,6 +2873,57 @@ unittest
     waitForOperation(index, () => index.runPass());
     assert(index.messageCount == 4 && !index.behind, "loaded, not shown: no pass after pass");
     assert(mainRecords(index) == [1, 2, 0]);
+}
+
+@("LogIndex.wantOrder: by time, the time summary asked goes first, up to the records loaded when asked; of records in order the order is not shown")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([1, 2, 3, 4, 5, 6]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync(), TimeSummaryOptions(2));
+    waitForOperation(index, () => true);
+    index.wantTimes();
+    index.wantOrder(ViewOrder.byTime);
+    assert(index.orderWaitsForTimes && index.timesPassNext, "the summary first");
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsTimesOnly && !index.orderWaitsForTimes);
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsOrderOnly && index.orderEnd == OrderChangeEnd.inOrder);
+    assert(index.shownOrder == ViewOrder.file && !index.behind, "not shown, asked for no more");
+
+    // Records added after the ask: the summary behind them doesn't hold the order back
+    index.wantOrder(ViewOrder.byTime);
+    source.write(canAt([7, 8, 9, 10]));
+    waitForOperation(index, () => index.runPass());
+    assert(!index.buildsOrderOnly && index.messageCount == 10);
+    assert(!index.orderWaitsForTimes && !index.timesPassNext);
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsOrderOnly);
+}
+
+@("LogIndex.wantOrder: by time, a time summary that went back already holds the order back no more")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(canAt([2, 1, 3, 4]));
+    auto index = LogIndex(source, new CandumpFormat(), new EventBusAsync(), TimeSummaryOptions(2));
+    waitForOperation(index, () => true);
+    index.wantTimes();
+    waitForOperation(index, () => index.runPass());
+    source.write(canAt([5, 6]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 6 && index.timesPassNext);
+
+    index.wantOrder(ViewOrder.byTime);
+    assert(!index.orderWaitsForTimes && !index.timesPassNext, "2 then 1: no wait can tell they go by time");
+    waitForOperation(index, () => index.runPass());
+    assert(index.buildsOrderOnly && index.shownOrder == ViewOrder.byTime);
 }
 
 @("LogIndex.updateAnchor: sorted, an anchor is listed in the filtered view at its rank")

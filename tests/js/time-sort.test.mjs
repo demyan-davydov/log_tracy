@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { orderChanging, orderEndMessage, orderMenuItems, orderWaitShare, orderWaitText, orderWaitTitle }
+import { OrderWatch, orderChanging, orderEndMessage, orderMenuItems, orderPollPeriod, orderStrip, orderStripDelay }
     from "../../resources/time-sort.js";
 
 const state = (fields = {}) => ({ shown: "file", asked: "file", phase: "none", unavailable: "none", ...fields });
@@ -17,17 +17,21 @@ test("the menu of a tab: the order shown current; off, saying why, while the log
         [[false, "Loading..."], [false, "Loading..."]]);
     assert.deepEqual(orderMenuItems(state({ unavailable: "noTimeRead" })).map(item => item.why),
         ["No record has a time", "No record has a time"]);
+    assert.deepEqual(orderMenuItems(state({ unavailable: "alreadyByTime" })).map(item => [item.enabled, item.current, item.why]),
+        [[false, false, "The records are already in time order."], [false, true, "The records are already in time order."]],
+        "in time order already: no order to offer, the file's shown");
     for (const unavailable of ["stream", "noTimeColumn", "lost"])
         assert.deepEqual(orderMenuItems(state({ unavailable })), [], unavailable + ": never, the items hidden");
     assert.deepEqual(orderMenuItems(null), []);
 });
 
-test("the wait is titled by the change, its bar shows the share of the sort, none where none is known", () => {
-    assert.equal(orderWaitTitle(state({ asked: "byTime", phase: "runs" })), "Sort by Time");
-    assert.equal(orderWaitTitle(state({ shown: "byTime", asked: "file", phase: "runs" })), "Show in File Order");
-    assert.equal(orderWaitShare(state({ asked: "byTime", phase: "runs", done: 0.25 })), 0.25);
-    assert.equal(orderWaitShare(state({ asked: "byTime", phase: "waitsForViews", waitsFor: "filter" })), null);
-    assert.equal(orderWaitShare(state({ shown: "byTime", asked: "file", phase: "runs" })), null);
+test("the menu of a tab while the order changes or waits: both items off, the strip's text saying why", () => {
+    assert.deepEqual(orderMenuItems(state({ asked: "byTime", phase: "runs", done: 0.42 })).map(item => [item.enabled, item.why]),
+        [[false, "Sorting by time... 42%"], [false, "Sorting by time... 42%"]]);
+    assert.deepEqual(orderMenuItems(state({ asked: "byTime", phase: "waitsForViews", waitsFor: "filter" }))
+        .map(item => [item.enabled, item.why]), [[false, "Sorting by time: waiting"], [false, "Sorting by time: waiting"]]);
+    assert.deepEqual(orderMenuItems(state({ shown: "byTime", asked: "file", phase: "runs" })).map(item => item.why),
+        ["Showing in file order...", "Showing in file order..."]);
 });
 
 test("a change under way while its phase isn't none; none for no log", () => {
@@ -37,13 +41,78 @@ test("a change under way while its phase isn't none; none for no log", () => {
     assert.equal(orderChanging(null), false, "the tab closed meanwhile");
 });
 
-test("the wait says what it waits for, or what it does", () => {
-    const waits = waitsFor => orderWaitText(state({ asked: "byTime", phase: "waitsForViews", waitsFor }));
-    assert.equal(waits("filter"), "Waiting for the filter to finish...");
-    assert.equal(waits("search"), "Waiting for the search to finish...");
-    assert.equal(waits("otherPass"), "Waiting for the log...");
-    assert.equal(orderWaitText(state({ asked: "byTime", phase: "runs", done: 0.2 })), "Sorting by time...");
-    assert.equal(orderWaitText(state({ shown: "byTime", asked: "file", phase: "runs" })), "Showing in file order...");
+test("the strip of a change says that it waits, or what it does; its bar only with a share", () => {
+    const waits = waitsFor => orderStrip(state({ asked: "byTime", phase: "waitsForViews", waitsFor }));
+    for (const waitsFor of ["filter", "search", "otherPass"])
+        assert.deepEqual(waits(waitsFor), { text: "Sorting by time: waiting", share: null, waiting: true }, waitsFor);
+    assert.deepEqual(waits("timeSummary"), { text: "Sorting by time: waiting for the time summary", share: null, waiting: true },
+        "said what it waits for: no strip of its own tells it");
+    assert.deepEqual(orderStrip(state({ asked: "byTime", phase: "runs", done: 0.42 })),
+        { text: "Sorting by time... 42%", share: 0.42, waiting: false });
+    assert.deepEqual(orderStrip(state({ shown: "byTime", asked: "file", phase: "runs" })),
+        { text: "Showing in file order...", share: null, waiting: false });
+    assert.equal(orderStrip(state()), null, "no change: no strip");
+    assert.equal(orderStrip(null), null, "the tab closed");
+});
+
+// Timers the test fires by hand
+function handTimers() {
+    const timers = { next: 1, pending: new Map() };
+    const add = (kind, run, ms) => { const id = timers.next++; timers.pending.set(id, { kind, run, ms }); return id; };
+    timers.setTimeout = (run, ms) => add("timeout", run, ms);
+    timers.setInterval = (run, ms) => add("interval", run, ms);
+    timers.clearTimeout = timers.clearInterval = id => { timers.pending.delete(id); };
+    // Fires every timer pending once (a timeout is gone after it)
+    timers.fire = () => {
+        for (const [id, timer] of [...timers.pending]) {
+            if (timer.kind === "timeout") timers.pending.delete(id);
+            timer.run();
+        }
+    };
+    return timers;
+}
+
+function watchOf(states) {
+    const shown = [];
+    const timers = handTimers();
+    const watch = new OrderWatch({ state: docId => states[docId], show: (docId, strip) => shown.push([docId, strip]), timers });
+    return { watch, shown, timers };
+}
+
+test("a change that takes long shows its strip after the delay and polls it until it ends", () => {
+    const states = { 1: state({ asked: "byTime", phase: "runs", done: 0.1 }) };
+    const { watch, shown, timers } = watchOf(states);
+    watch.watch(1);
+    assert.deepEqual(shown, [], "nothing at once");
+    assert.equal([...timers.pending.values()][0].ms, orderStripDelay);
+    timers.fire();
+    assert.deepEqual(shown, [[1, { text: "Sorting by time... 10%", share: 0.1, waiting: false }]]);
+    assert.equal([...timers.pending.values()][0].ms, orderPollPeriod);
+    states[1] = state({ asked: "byTime", phase: "runs", done: 0.5 });
+    timers.fire();
+    assert.deepEqual(shown.at(-1), [1, { text: "Sorting by time... 50%", share: 0.5, waiting: false }]);
+    states[1] = state({ shown: "byTime", asked: "byTime" });
+    timers.fire();
+    assert.deepEqual(shown.at(-1), [1, null], "ended: the strip hidden");
+    assert.equal(timers.pending.size, 0, "no more polls");
+});
+
+test("a change done before the delay shows no strip; one asked again is watched once; a stop hides it at once", () => {
+    const states = { 1: state({ asked: "byTime", phase: "runs" }), 2: state({ asked: "byTime", phase: "runs" }) };
+    const { watch, shown, timers } = watchOf(states);
+    watch.watch(1);
+    states[1] = state({ shown: "byTime", asked: "byTime" });
+    timers.fire();
+    assert.equal(timers.pending.size, 0);
+    assert.ok(shown.every(([, strip]) => strip === null), "never shown");
+    watch.watch(2);
+    watch.watch(2);
+    assert.equal(timers.pending.size, 1, "one watch for a document");
+    timers.fire();
+    watch.stop(2);
+    assert.deepEqual(shown.at(-1), [2, null]);
+    assert.equal(timers.pending.size, 0);
+    watch.stop(3); // never watched: nothing
 });
 
 test("a change that could not be done is told why; one shown or cancelled says nothing", () => {
@@ -52,4 +121,5 @@ test("a change that could not be done is told why; one shown or cancelled says n
     assert.notEqual(orderEndMessage("tooBig"), orderEndMessage("noMemory"));
     assert.equal(orderEndMessage("shown"), null);
     assert.equal(orderEndMessage("cancelled"), null);
+    assert.equal(orderEndMessage("inOrder"), "The records are already in time order.", "nothing moved: said so");
 });

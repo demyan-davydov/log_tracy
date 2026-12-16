@@ -333,11 +333,25 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Sorting a log by time (the backend: `startTimeSort`, `showFileOrder`, `cancelTimeSort`, `timeSortState`, the event
   `onOrderChangeEnded`): the two items of the menu of a tab (`script.js` `orderMenuElements`; the order shown bold;
   hidden for a log that never can be sorted (a stream, no Time column) or is lost, off with their reason in a tooltip while it
-  can't yet), the decisions in `time-sort.js` (Sciter-free: the items, whether a change is under way, the title, text
-  and share of its wait, the notice of its end). A change still under way after `orderDialogDelay` shows its wait in
-  the modal `time-sort-progress.htm` (one at once for a tab; polls `timeSortState`, null once the tab or the window
-  closes; Cancel cancels it; no share known: the bar runs with no end); one that could not be done is told by a
-  notice under its tab (`showNotice` at "under", the tab by `TabStrip.tabOf`). How the tables keep their place: the log table, below.
+  can't yet), the decisions in `time-sort.js` (Sciter-free: the items, whether a change is under way, the text and
+  share of its strip, `OrderWatch`, the notice of its end). A change still under way after `orderStripDelay` shows its
+  strip under the main table (`.order-progress`, `DocumentPane.showOrderChange`; one watch for a document, polling
+  `timeSortState` every `orderPollPeriod` till it ends, null once the tab or the window closes; Cancel cancels it; no
+  share known: no bar, the text only); the strips under a table go in the order they began (`status-view.js`
+  `stackStrip`, rule 21a). The window stays live: a filter, a search or a format asked meanwhile waits for the sort
+  (only its own cancel or the closing stops it); a filter and a search are told waiting (`OperationWaits`): their
+  strip says "Filtering: waiting" / "Searching: waiting" with no bar (`nobar`: Cancel stays at the right), under the
+  sort's, which goes above a strip that waits (`waiting`); the sort's says "Sorting by time: waiting" while it waits,
+  "Sorting by time: waiting for the time summary" while it waits for the summary (`waitsFor` "timeSummary": no strip
+  of its own tells it); a text too long for a `nobar` strip is cut with an ellipsis (`tab-content.css`);
+  a Cancel of a filter that waits leaves the table as it was, the boxes put back, nothing filtered anew (boxes changed
+  back so drop it too), a search asked with it still waits; the items of the order are off while a change runs or
+  waits, the strip's text as their tooltip, and both off for records that go by time already (`unavailable`
+  "alreadyByTime": the time summary tells it, "Show in File Order" bold, the text of the `inOrder` notice as their
+  tooltip; a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits
+  untold; one that could not be done, or a sort that found the records in order (`inOrder`: "The records are already
+  in time order.", the table in the order of the file), is
+  told by a notice under its tab (`showNotice` at "under", the tab by `TabStrip.tabOf`). How the tables keep their place: the log table, below.
 - Opening an archive (`script.js` `opened`, `onArchiveListed`, the decisions in `archive-open.js`:
   one window of progress per archive, its files opened as it was, one at once, of more a choice):
   the window of progress of a long listing `archive-progress.htm` (shown after

@@ -5,9 +5,10 @@ module ui.order_json;
 import domain.document : OrderChangeEnd, OrderChangePhase, OrderWait, TimeSortState;
 
 /// @brief `{shown, asked, phase, waitsFor?, done?, unavailable}`: `shown`, `asked` "file" | "byTime"; `phase` "none" |
-/// "waitsForViews" | "runs"; `waitsFor` "filter" | "search" | "otherPass", only while it waits; `done` 0..1, only while a sort
-/// runs (not a change back to the order of the file); `unavailable` "none" | "loading" | "stream" | "noTimeColumn" |
-/// "noTimeRead" | "lost". The end of a change is told by an event instead (onOrderChangeEnded)
+/// "waitsForViews" | "runs"; `waitsFor` "filter" | "search" | "otherPass" | "timeSummary", only while it waits; `done` 0..1,
+/// only while a sort runs (not a change back to the order of the file); `unavailable` "none" | "loading" | "stream" |
+/// "noTimeColumn" | "noTimeRead" | "lost" | "alreadyByTime". The end of a change is told by an event instead
+/// (onOrderChangeEnded)
 string stateJson(const TimeSortState state)
 {
     import domain.document : ViewOrder;
@@ -28,7 +29,7 @@ string stateJson(const TimeSortState state)
 }
 
 /// The end of a change of the order (`onOrderChangeEnded`) as a JSON string: "shown" | "cancelled" | "tooBig" |
-/// "noMemory" | "noTimes"
+/// "noMemory" | "noTimes" | "inOrder"
 string orderChangeEndJson(OrderChangeEnd end)
 {
     import std.conv : to;
@@ -73,4 +74,5 @@ unittest
 {
     assert(orderChangeEndJson(OrderChangeEnd.tooBig) == `"tooBig"`);
     assert(orderChangeEndJson(OrderChangeEnd.noTimes) == `"noTimes"`);
+    assert(orderChangeEndJson(OrderChangeEnd.inOrder) == `"inOrder"`);
 }

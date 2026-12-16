@@ -200,6 +200,9 @@ struct TimeSummary
     private TimeSummaryOptions _options;
     private ptrdiff_t _column = -1; // -1: no summary
     private bool _failed; // a block could not be kept: of no use from then on
+    private size_t _backAt = size_t.max; // the first block whose times go back (within it or at its seam), max if none
+    private bool _anyTime; // a block appended had a time
+    private long _lastTime; // the `last` of the last block appended with a time
 
     @disable this(this); // owns its memory
 
@@ -248,8 +251,18 @@ struct TimeSummary
     {
         if (!usable)
             return false;
+        const at = _blocks.length;
         _failed = _blocks.length == _options.maxBlocks || !_blocks.append(block);
-        return !_failed;
+        if (_failed)
+            return false;
+        if (block.timed != 0)
+        {
+            if (_backAt == size_t.max && (!block.ordered || (_anyTime && block.first < _lastTime)))
+                _backAt = at;
+            _anyTime = true;
+            _lastTime = block.last;
+        }
+        return true;
     }
 
     //! @returns the blocks a reader of the first `records` records reads: those of them built
@@ -275,22 +288,11 @@ struct TimeSummary
     }
 
     //! @returns true if the times of the records of blocks [0, blocks) never decrease: within
-    //!   each and at the seams (a block of no time leaves the seam to the next one)
+    //!   each and at the seams (a block of no time leaves the seam to the next one). O(1): the first
+    //!   block going back is kept as they are appended
     bool ordered(size_t blocks) const pure nothrow @nogc
     {
-        bool any; // a block with a time before
-        long last; // of the last one
-        foreach (i; 0 .. blocks)
-        {
-            const b = _blocks[i];
-            if (b.timed == 0)
-                continue;
-            if (!b.ordered || (any && b.first < last))
-                return false;
-            any = true;
-            last = b.last;
-        }
-        return true;
+        return blocks <= _backAt;
     }
 
     //! @returns the first of blocks [0, blocks) whose records reach `t` (a time not before it,

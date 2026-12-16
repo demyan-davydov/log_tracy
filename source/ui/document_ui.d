@@ -26,7 +26,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     private MainViewFsm _mainView;
     private SearchViewFsm _searchView;
     private DocumentFilters _filters;
-    private bool _filterCancelAsked; // set by cancelOperation, read by pressMainCancel
+    private Document.CancelOutcome _filterCancel; // of the cancel the machine asked (cancelOperation), for pressMainCancel
 
     MainViewModel mainViewShown; // the latest view shown by the machine
     bool mainViewChanged; // shown since it was last sent to JS
@@ -87,7 +87,11 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         if (_filters is null)
         {
             auto doc = _documents.doc(_docId);
-            _filters = new DocumentFilters(doc.format, (filter) { doc.applyViewFilter(filter); });
+            // Boxes back to the filter the view shows while another waits for the sort: that one is dropped
+            _filters = new DocumentFilters(doc.format, (filter, asApplied) {
+                if (!(asApplied && doc.dropQueuedFilter()))
+                    doc.applyViewFilter(filter);
+            });
         }
         return _filters;
     }
@@ -105,12 +109,13 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         return _filters is null ? "" : _filters.colorOf(id);
     }
 
-    /// Returns: true if a running filter was asked to stop
-    bool pressMainCancel()
+    /// Returns: what the cancel did, as the document tells it (none if the view had nothing to cancel): the
+    /// boxes go back to the view's, and only a view a stopped filter left incomplete is filtered anew
+    Document.CancelOutcome pressMainCancel()
     {
-        _filterCancelAsked = false;
+        _filterCancel = Document.CancelOutcome.none;
         _mainView.process(CancelPressed());
-        return _filterCancelAsked;
+        return _filterCancel;
     }
 
     void pressSearchCancel()
@@ -123,7 +128,8 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     private static bool builtNow(in MainViewModel before, in MainViewModel now)
     {
         // A wait of a stream is shown instead of the content: it says whether that is built yet
-        const building = before.match!((in FilteringView _) => true, (in LoadingFileView _) => true,
+        // A filter that waits for the sort builds nothing: dropped, the view is as it was
+        const building = before.match!((in FilteringView v) => !v.waiting, (in LoadingFileView _) => true,
             (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading,
             (in StreamUnkeptView v) => v.loading, (in _) => false);
         const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
@@ -152,13 +158,13 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     // filter is stopped with it, the search alone
     bool cancelOperation()
     {
-        _filterCancelAsked = _documents.doc(_docId).requestCancel(Document.Operation.BuildFilterIndex);
-        return _filterCancelAsked;
+        _filterCancel = _documents.doc(_docId).requestCancel(Document.Operation.BuildFilterIndex);
+        return _filterCancel != Document.CancelOutcome.none;
     }
 
     bool cancelSearch()
     {
-        return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
+        return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex) != Document.CancelOutcome.none;
     }
 }
 
@@ -180,4 +186,6 @@ unittest
     assert(built(MainViewModel(StreamUnkeptView(true)), MainViewModel(StreamUnkeptView(false))),
         "the load of a stream that can't be kept");
     assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamUnkeptView(true))), "still loading");
+    assert(!built(MainViewModel(FilteringView(0, 1, true)), MainViewModel(ReadyView(1))),
+        "a filter that waited, dropped: the view is as it was, its boxes not those asked");
 }
