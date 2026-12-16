@@ -575,7 +575,8 @@
         const mcpSaved = params.mcp ?? null;
         const mcpCalls = params.mcpCalls ?? null;
         const mcpDraft = mcpSaved ? draftOf(mcpSaved) : null;
-        // With the draft's port and token: { stdio (Claude Code), codex, gemini, vscode, http }.
+        // With the draft's port and token: { stdio (Claude Code), codex, gemini, vscode, opencode and json
+        // (blocks to paste in a file of settings: OpenCode's mcp.servers, the universal mcpServers), http }.
         // HTTP clients (their command and the token) are not offered for now, the server still
         // serves them. The port isn't shown either: `--mcp` finds it, the setting stays
         let mcpCommands = { stdio: "", http: "" };
@@ -596,7 +597,10 @@
         function renderMcpCommands() {
             for (const button of $$("button.mcp-client"))
                 button.state.checked = button.getAttribute("value") === mcpClient;
-            $("#mcp-command").textContent = mcpCommands[mcpClient] ?? "";
+            // a block shown on one line; Copy takes it as it is, on its lines
+            $("#mcp-command").textContent = (mcpCommands[mcpClient] ?? "").replace(/\s*\n\s*/g, " ");
+            $("#mcp-opencode-hint").style.display = mcpClient === "opencode" ? "" : "none";
+            $("#mcp-json-hint").style.display = mcpClient === "json" ? "" : "none";
         }
 
         // The value of the radio button of `name` checked
@@ -817,7 +821,7 @@
                     <span id="mcp-enabled-text"></span>
                 </div>
                 <div id="mcp-state"></div>
-                <div class="hint" data-tr="AI clients such as Claude Code read your logs through the MCP server of the window."></div>
+                <div class="hint" data-tr="AI clients such as Claude Code read your logs through the MCP server of the window, whatever model they run (DeepSeek, Qwen...)."></div>
                 <div class="setting-group">
                     <label data-tr="Connect a Client"></label>
                     <div id="mcp-clients">
@@ -825,11 +829,15 @@
                         <button name="mcp-client" class="mcp-client" value="codex">Codex</button>
                         <button name="mcp-client" class="mcp-client" value="gemini">Gemini CLI</button>
                         <button name="mcp-client" class="mcp-client" value="vscode">VS Code</button>
+                        <button name="mcp-client" class="mcp-client" value="opencode">OpenCode</button>
+                        <button name="mcp-client" class="mcp-client" value="json" data-tr="Universal"></button>
                     </div>
                     <div class="mcp-line">
                         <span class="mcp-code" id="mcp-command"></span>
                         <button id="btn-mcp-copy" data-tr-title="Copy"></button>
                     </div>
+                    <div class="hint" id="mcp-opencode-hint" data-tr="Paste it in the global opencode.json of OpenCode (~/.config/opencode/ on macOS and Linux). If the file has mcp.servers already, add only the log-tracy entry to it."></div>
+                    <div class="hint" id="mcp-json-hint" data-tr="For Cursor, Claude Desktop, Cline, Windsurf, Qwen Code and others: paste it in the file of the client's MCP servers. If the file has mcpServers already, add only the log-tracy entry to it."></div>
                 </div>
                 <div class="setting-group" id="mcp-limits">
                     <label data-tr="Limits"></label>

@@ -841,7 +841,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   settings say (a debug build on, a release one off; `mcpEnabled`); a server on gets its
   token once (`ensureMcpToken`), kept from then on. Edited in the MCP section of Settings
   (`resources/mcp-settings.js`); the section offers the `--mcp` command of each client
-  (`ConnectCommands`: Claude Code, Codex, Gemini CLI, VS Code). HTTP clients are not offered
+  (`ConnectCommands`: Claude Code, Codex, Gemini CLI, VS Code; `opencode`, the block of `mcp.servers` for
+  OpenCode's file, and `json`, the Universal block of `mcpServers` to paste for the rest). HTTP clients are not offered
   for now and the port is not shown (`--mcp` finds it): the HTTP command, the token and the
   port field are gone, while `ConnectCommands.http`, `newMcpToken`, `checkMcpPort`,
   `maskedToken` and `maskedCommand` stay, unused by the UI. `AppSession.setMcpSettings` keeps "on as the build" while that is what was

@@ -29,14 +29,16 @@ import utils.posted_work : Poster;
 import utils.ui_text : UiText;
 
 //! The commands that add the server of the window to an AI client, each for every project of
-//! the user. All but `http` run the program with `--mcp`, relayed to the window running: no
-//! port, no token
+//! the user (`opencode` and `json` blocks to paste, not commands). All but `http` run the
+//! program with `--mcp`, relayed to the window running: no port, no token
 struct ConnectCommands
 {
     string stdio; /// Claude Code
     string codex; /// Codex (OpenAI)
     string gemini; /// Gemini CLI
     string vscode; /// VS Code (GitHub Copilot)
+    string opencode; /// OpenCode: the block of `mcp.servers` (its config V2) for its opencode.json; not a command
+    string json; /// the block of `mcpServers` for the clients of a JSON file (Cursor, Claude Desktop...); not a command
     string http; /// to the port, with the token; not shown for now (HTTP clients aren't offered)
 }
 
@@ -56,6 +58,10 @@ ConnectCommands connectCommands(string program, ushort port, string token, bool 
     commands.gemini = format!"gemini mcp add --scope user log-tracy %s -- --mcp"(path);
     const server = `{"name":"log-tracy","command":` ~ jsonString(program) ~ `,"args":["--mcp"]}`;
     commands.vscode = "code --add-mcp " ~ shellQuoted(server, windows);
+    commands.opencode = "{\n  \"mcp\": {\n    \"servers\": {\n      \"log-tracy\": {\n        \"type\": \"local\",\n"
+        ~ "        \"command\": [" ~ jsonString(program) ~ ", \"--mcp\"]\n      }\n    }\n  }\n}";
+    commands.json = "{\n  \"mcpServers\": {\n    \"log-tracy\": {\n      \"command\": " ~ jsonString(program)
+        ~ ",\n      \"args\": [\"--mcp\"]\n    }\n  }\n}";
     commands.http = format!`claude mcp add --scope user --transport http log-tracy http://127.0.0.1:%s%s --header "Authorization: Bearer %s"`(
         port, mcpPath, token);
     return commands;
@@ -367,7 +373,8 @@ final class WindowMcpHost : McpControl
             enum windows = false;
         const commands = connectCommands(_program, port, token, windows);
         return JSONValue(["stdio": commands.stdio, "codex": commands.codex, "gemini": commands.gemini,
-            "vscode": commands.vscode, "http": commands.http]).toString;
+            "vscode": commands.vscode, "opencode": commands.opencode,
+            "json": commands.json, "http": commands.http]).toString;
     }
 
     //! @brief Stops the server, removes the endpoint file; nothing is started after. Once is
@@ -1097,6 +1104,54 @@ unittest
     assert(win.codex == `codex mcp add log-tracy -- "C:\Program Files\Log Tracy\log_tracy.exe" --mcp`, win.codex);
     assert(win.vscode == `code --add-mcp "{\"name\":\"log-tracy\",\"command\":\"C:\\Program Files\\Log Tracy\\log_tracy.exe\",`
         ~ `\"args\":[\"--mcp\"]}"`, win.vscode);
+}
+
+@("connectCommands: the universal block of mcpServers runs the program with --mcp, its path a string of JSON")
+unittest
+{
+    assert(connectCommands("/Users/Jo Doe/log_tracy", 1, "t", false).json == `{
+  "mcpServers": {
+    "log-tracy": {
+      "command": "/Users/Jo Doe/log_tracy",
+      "args": ["--mcp"]
+    }
+  }
+}`);
+    auto win = connectCommands(`C:\Program Files\Log "Tracy"\log_tracy.exe`, 1, "t", true);
+    assert(win.json == `{
+  "mcpServers": {
+    "log-tracy": {
+      "command": "C:\\Program Files\\Log \"Tracy\"\\log_tracy.exe",
+      "args": ["--mcp"]
+    }
+  }
+}`, win.json);
+}
+
+@("connectCommands: the block of OpenCode is its `mcp.servers` (V2), a local server whose command is an array of the program and --mcp")
+unittest
+{
+    assert(connectCommands("/Users/Jo Doe/log_tracy", 1, "t", false).opencode == `{
+  "mcp": {
+    "servers": {
+      "log-tracy": {
+        "type": "local",
+        "command": ["/Users/Jo Doe/log_tracy", "--mcp"]
+      }
+    }
+  }
+}`);
+    auto win = connectCommands(`C:\Program Files\Log Tracy\log_tracy.exe`, 1, "t", true);
+    assert(win.opencode == `{
+  "mcp": {
+    "servers": {
+      "log-tracy": {
+        "type": "local",
+        "command": ["C:\\Program Files\\Log Tracy\\log_tracy.exe", "--mcp"]
+      }
+    }
+  }
+}`, win.opencode);
 }
 
 @("WindowMcpHost: the port of a server just stopped, a client served on it, is free to check again")

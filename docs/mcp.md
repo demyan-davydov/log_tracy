@@ -40,11 +40,20 @@ second once the log is loaded.
 1. Settings, MCP Server: **Turn On**. The server listens on this machine only (`127.0.0.1`) and
    asks every client for a token; release builds keep it off until you turn it on.
 2. Under **Connect a Client** pick Claude Code, Codex, Gemini CLI or VS Code, copy the command and
-   run it in a terminal once. For Claude Code it looks like this:
+   run it in a terminal once (any of them works whatever model it runs: Claude Code on DeepSeek
+   too). For Claude Code it looks like this:
 
    ```sh
    claude mcp add --scope user log-tracy -- /Applications/LogTracy.app/Contents/MacOS/log_tracy --mcp
    ```
+
+   For OpenCode pick **OpenCode**: a block of `mcp.servers` (its config V2) for its global
+   `opencode.json`, `~/.config/opencode/` on macOS and Linux (if the file has `mcp.servers`
+   already, add only the `log-tracy` entry to it).
+
+   For other clients (Cursor, Claude Desktop, Cline, Windsurf, Qwen Code...) pick **Universal**:
+   a block of `mcpServers` to paste in the client's file of MCP servers. If the file has
+   `mcpServers` already, add only the `log-tracy` entry to it.
 
    The client starts `log_tracy --mcp`, which finds the running window and relays the client to
    it: the model works with the window you look at. With no window open the connection fails and

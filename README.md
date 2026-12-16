@@ -13,8 +13,8 @@ text logs of many gigabytes on macOS, Linux and Windows.
 
 ## Ask an AI About Your Logs (MCP)
 
-Log Tracy has an MCP server: Claude Code, Codex, Gemini CLI, VS Code and other AI clients
-investigate your logs through the window you have open. They see your tabs with their filters,
+Log Tracy has an MCP server: Claude Code, Codex, Gemini CLI, VS Code, OpenCode, Cursor, Claude
+Desktop and other AI clients investigate your logs through the window you have open. They see your tabs with their filters,
 search and anchors, and pin what they find as findings you open with a click.
 
 **Built to save tokens.** The log never enters the conversation. Instead of reading lines, the

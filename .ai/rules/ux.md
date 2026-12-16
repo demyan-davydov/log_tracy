@@ -576,3 +576,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     small icon: running (a triangle, the color of a stream online), done (a check, the color of a thing done), failed (a
     cross, the color of errors), cancelled (a grey square); the text of its state stays
     (user, 2026-12-14).
+69. **Choices go from the most convenient to the least.** Among options side by side (the AI
+    clients of the MCP Server page), the one that works at once comes first and the one that
+    asks most of the user comes last: the Universal block, pasted in a file by hand, after the
+    clients that take one command (user, 2026-12-16).
