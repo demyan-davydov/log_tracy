@@ -52,17 +52,10 @@ struct RecordOrder
         _length = records;
     }
 
-    //! @brief The bytes an order of `spans` spans takes (0 is identity): to tell before it is built
-    //! whether it fits a limit
+    //! The bytes an order of `spans` spans takes (0 is identity)
     static size_t bytesFor(size_t spans) pure nothrow @nogc @safe
     {
         return spans * bytesPerSpan;
-    }
-
-    //! @brief The most spans an order of at most `bytes` bytes keeps: bytesFor the other way
-    static size_t spansFor(size_t bytes) pure nothrow @nogc @safe
-    {
-        return bytes / bytesPerSpan;
     }
 
     private enum size_t bytesPerSpan = 3 * uint.sizeof; // _from, _rankEnd, _byFirst
@@ -626,13 +619,11 @@ unittest
     assert(told == 2, "a false stops it");
 }
 
-@("RecordOrder.bytesFor: 12 bytes a span, none for the identity; spansFor the other way")
+@("RecordOrder.bytesFor: 12 bytes a span, none for the identity")
 unittest
 {
     assert(RecordOrder.bytesFor(0) == 0);
     assert(RecordOrder.bytesFor(1000) == 12_000);
-    assert(RecordOrder.spansFor(12_000) == 1000 && RecordOrder.spansFor(12_011) == 1000);
-    assert(RecordOrder.spansFor(11) == 0);
 }
 
 @("RecordOrder: ranksOf and recordsOf of a few records among many (sorted without a bitmap)")

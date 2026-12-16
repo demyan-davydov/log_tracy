@@ -356,8 +356,10 @@ It is not in the program: its modules are compiled only for the unittests and wi
 `bench` measures this working tree against `master` (`--against` another ref) with
 `scripts/utils/bench_rows.d` (scrolling, the default), `--bench index` (`scripts/utils/bench_index.d`,
 building the indexes) or a benchmark of the record sets: `--bench exact-keys` (group and blocks, one
-case a run, its peak memory its own), `group-extract` (where and group), `time-summary` (the pass of the
-time summary). Both sides build the working tree's benchmark, so the ref must have what it calls: those
+case a run, its peak memory its own), `group-extract` (where and group), `time-summary` (the time
+summary of a log built alone), `time-sort` (the sort by time and what reads its order; a log of
+`gen-log --time-order`) or `load-times` (the times of the records read in the load: the summary after it or
+following it). Both sides build the working tree's benchmark, so the ref must have what it calls: those
 of the record sets build against the branch `record-sets` and later, not against `master`. It checks
 the ref out into a temporary worktree, puts this tree's benchmark into it, builds both sides
 alike, reads the log once into the page cache, runs the sides by turns, each going first in every
@@ -365,7 +367,9 @@ other run (`--runs`, 3), and prints the median and the spread of every number of
 their difference (`~ noise` when the spreads overlap); `--json <file>` keeps every run. The lines `answer: …` a benchmark prints (what it found: groups,
 records) must be the same in every run of both sides: the first that differs is printed under the
 table and `bench` exits with 1. Without a log it takes one the generator writes once
-(`build/tools/bench-dlt-256M-seed1.dlt`). How to read the numbers: `docs/performance.md`.
+(`build/tools/bench-dlt-256M-seed1.dlt`). How to read the numbers: `docs/performance.md`. The growth of a log
+sorted by time has a stand of its own outside `bench`, synthetic and of no other side: its header says how to
+build it (`scripts/utils/bench_grow.d`).
 
 ```sh
 node scripts/build.mjs bench big.dlt failed value

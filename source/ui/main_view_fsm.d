@@ -1,5 +1,5 @@
 //! @brief State machine of the main view of one document: what the user sees
-//! while the file loads, a filter waits for the sort by time (OperationWaits) or runs, after a
+//! while the file loads, a filter waits for the change of the order (OperationWaits) or runs, after a
 //! failure or the loss of the file, and why a stream with no record waits.
 //!
 //! Input: the operation events of the document (StreamWaitChanged too), where a document open for
@@ -11,7 +11,7 @@
 //! Transitions follow the facts reported by the document, not the requests:
 //! a filter request may wait in the document's queue, so the view becomes
 //! Filtering on OperationStarted, not when the user applies the filter; one that waits
-//! for the sort by time is told so first (FilterQueued on OperationWaits).
+//! for the change of the order is told so first (FilterWaits on OperationWaits).
 module ui.main_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
@@ -70,7 +70,7 @@ struct FilteringView
     /// The content the view is being filled with, see ReadyView.dataVersion:
     /// the records the filter found so far are shown
     uint dataVersion;
-    /// It waits for the sort by time to end (OperationWaits): the rows there were are shown, no progress yet
+    /// It waits for the change of the order to end (OperationWaits): the rows there were are shown, no progress yet
     bool waiting;
 }
 
@@ -169,14 +169,15 @@ struct MainViewContext
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
     TrText error; // of the failed operation, set before the transition to the failed state
-    // The view a filter that waits for the sort (FilterQueued) came over: its cancel goes back to it, the view as it was
-    QueuedOver queuedOver;
+    // The view a filter that waits for the change of the order (FilterWaits) came over: its cancel goes back to it, the
+    // view as it was
+    WaitsOver waitsOver;
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
     bool byPort; // the stream is had from a port: only carried to its views, which word it so
 }
 
-/// The view a filter that waits for the sort came over (MainViewContext.queuedOver)
-enum QueuedOver
+/// The view a filter that waits for the change of the order came over (MainViewContext.waitsOver)
+enum WaitsOver
 {
     ready, /// complete
     cancelled, /// left incomplete by a cancel (FilterCancelled)
@@ -189,7 +190,7 @@ private ReadyView readyView(in MainViewContext c)
     return ReadyView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
 }
 
-alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, FilterQueued, Filtering, FilterCancelled, FilterFailed,
+alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, FilterWaits, Filtering, FilterCancelled, FilterFailed,
     LoadFailed, Lost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
@@ -342,8 +343,8 @@ struct Ready
     {
         if (e.operation != filterOperation)
             return NoTransition;
-        c.queuedOver = QueuedOver.ready;
-        return To!FilterQueued;
+        c.waitsOver = WaitsOver.ready;
+        return To!FilterWaits;
     }
 
     /// The source of the document got more: the view shows more rows
@@ -357,7 +358,7 @@ struct Ready
     void on(in OrderReplaced e, ref MainViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
-        c.reordering = reorderingOf(e, e.mainFrom);
+        c.reordering = reorderingOf(e.tailMerged, e.mainFrom);
         showContent(c, readyView(c));
     }
 
@@ -367,17 +368,18 @@ struct Ready
     }
 }
 
-// The filter waits for the sort by time: no share of it yet, the rows the view has
-private FilteringView queuedView(in MainViewContext c)
+// The filter waits for the change of the order: no share of it yet, the rows the view has
+private FilteringView waitingView(in MainViewContext c)
 {
-    return FilteringView(0, c.dataVersion, true);
+    FilteringView view = {dataVersion: c.dataVersion, waiting: true};
+    return view;
 }
 
-/// A filter asked while the sort by time runs waits for its end (OperationWaits): the rows the view had stay, the sort may
-/// show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a filter that
-/// runs, but leaves the view as it was (the filter never began): ready, or cancelled or failed (queuedOver); its failure
-/// and the loss are as of one that runs
-struct FilterQueued
+/// A filter asked while the order of the views changes waits for its end (OperationWaits): the rows the view had stay,
+/// the change may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a
+/// filter that runs, but leaves the view as it was (the filter never began): ready, or cancelled or failed (waitsOver);
+/// its failure and the loss are as of one that runs
+struct FilterWaits
 {
     /// Kept for the view once this state is left
     void on(in StreamWaitChanged e, ref MainViewContext c)
@@ -387,15 +389,15 @@ struct FilterQueued
 
     void onEnter(ref MainViewContext c)
     {
-        c.show(queuedView(c));
+        c.show(waitingView(c));
     }
 
     /// The sort ended before it: the same records in another order, new content (Ready.on(OrderReplaced))
     void on(in OrderReplaced e, ref MainViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
-        c.reordering = reorderingOf(e, e.mainFrom);
-        c.show(queuedView(c));
+        c.reordering = reorderingOf(e.tailMerged, e.mainFrom);
+        c.show(waitingView(c));
     }
 
     Transition on(in OperationStarted e, ref MainViewContext c)
@@ -416,13 +418,13 @@ struct FilterQueued
             return To!Ready; // done with no Started: not told so by LogDocument (Started first), the view complete
         // Cancelled: it never began, the view is as it was (ready: the rows of the filter before, no status; the user's,
         // 2026-12-16)
-        final switch (c.queuedOver)
+        final switch (c.waitsOver)
         {
-        case QueuedOver.ready:
+        case WaitsOver.ready:
             return To!Ready;
-        case QueuedOver.cancelled:
+        case WaitsOver.cancelled:
             return To!FilterCancelled;
-        case QueuedOver.failed:
+        case WaitsOver.failed:
             return To!FilterFailed; // its error is still in the context
         }
     }
@@ -520,8 +522,8 @@ struct FilterCancelled
     {
         if (e.operation != filterOperation)
             return NoTransition;
-        c.queuedOver = QueuedOver.cancelled;
-        return To!FilterQueued;
+        c.waitsOver = WaitsOver.cancelled;
+        return To!FilterWaits;
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -560,8 +562,8 @@ struct FilterFailed
     {
         if (e.operation != filterOperation)
             return NoTransition;
-        c.queuedOver = QueuedOver.failed;
-        return To!FilterQueued;
+        c.waitsOver = WaitsOver.failed;
+        return To!FilterWaits;
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -836,7 +838,7 @@ unittest
     }
 }
 
-@("MainViewFsm: a filter that waits for the sort shows its progress waiting over the rows there are, then runs")
+@("MainViewFsm: a filter that waits for the change of the order shows its progress waiting over the rows there are, then runs")
 unittest
 {
     import domain.document : OperationWaits, OrderReplaced;

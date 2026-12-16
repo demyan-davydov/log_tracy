@@ -27,7 +27,6 @@ enum TimeSortEnd
 {
     sorted, //!< the order is built
     cancelled, //!< cancelled() came true
-    tooBig, //!< the order would take more than its limit
     noTimes, //!< no record has a time (or there are none): nothing to sort by
 }
 
@@ -37,14 +36,12 @@ enum TimeSortEnd
 //! the order of the file (no memory); no record with a time: `noTimes`. `order` is left as it was unless the end is `sorted`. Its buffers are
 //! not of the GC and are let go however it ends. Records lost on the way read as no time: the order is of
 //! no use then, and the caller, who knows the records were lost, drops it. Memory not taken: an
-//! `OutOfMemoryError`, `order` left as it was.
-//! @param maxBytes - the most the order may take (RecordOrder.reservedBytes): past it, `tooBig`. The sort
-//!   takes about 2.5 times that while it builds it
+//! `OutOfMemoryError`, `order` left as it was. The sort takes about 2.5 times the memory of the order while it builds it.
 //! @param cancelled - asked every stopCheckRecords records: true stops the sort, `cancelled`
 //! @param progress - counts the records gone through, 2 * times.length in all (each read by the runs, then
 //!   by the merge); null: none
 //! @param order - RecordOrder.init: one no reader reads yet, to be published by its owner
-TimeSortEnd sortByTime(TimesOfRecords times, size_t maxBytes, scope bool delegate() cancelled, ScanProgress progress,
+TimeSortEnd sortByTime(TimesOfRecords times, scope bool delegate() cancelled, ScanProgress progress,
     ref RecordOrder order)
 {
     assert(times.length <= uint.max, "record numbers are uint");
@@ -65,9 +62,7 @@ TimeSortEnd sortByTime(TimesOfRecords times, size_t maxBytes, scope bool delegat
             work.end(TimeSortEnd.sorted);
             return TimeSortEnd.sorted;
         }
-        if (RecordOrder.bytesFor(runStarts.length) > maxBytes)
-            return work.end(TimeSortEnd.tooBig); // as many spans at least
-        const merged = work.end(merge(times, runStarts[], RecordOrder.spansFor(maxBytes), work, spans));
+        const merged = work.end(merge(times, runStarts[], work, spans));
         if (merged != TimeSortEnd.sorted)
             return merged;
     }
@@ -455,8 +450,8 @@ private struct RunHeap
 // Merges the runs that start at `runStarts` into `spans` by a heap of their next records, by (effective
 // time, record). From the run on top, a block of the summary whose times are all before the next record
 // of the other runs comes out whole, unread; the last run left, all its records at once. Records of a run
-// that come out one after another make one span. More than `maxSpans` spans: tooBig
-private TimeSortEnd merge(TimesOfRecords times, const(uint)[] runStarts, size_t maxSpans, ref Work work,
+// that come out one after another make one span
+private TimeSortEnd merge(TimesOfRecords times, const(uint)[] runStarts, ref Work work,
     ref BigBuffer!RecordSpan spans)
 {
     RunHeap heap;
@@ -476,14 +471,7 @@ private TimeSortEnd merge(TimesOfRecords times, const(uint)[] runStarts, size_t 
     bool emit(uint from, uint to)
     {
         if (!spans.length || spans[spans.length - 1].to != from)
-        {
-            if (spans.length == maxSpans)
-            {
-                ended = TimeSortEnd.tooBig;
-                return false;
-            }
-            spans.append(RecordSpan(from, from), maxSpans);
-        }
+            spans.append(RecordSpan(from, from));
         spans[spans.length - 1].to = to;
         if (!work.add(to - from))
         {
@@ -582,7 +570,7 @@ version (unittest)
     // Sorts `times`, summarized by blocks of `blockLength` up to `summarized` records (0: none),
     // the times read counted into `reads`
     private TimeSortEnd sorted(const(long)[] times, size_t blockLength, size_t summarized, ref RecordOrder order,
-        out size_t reads, size_t maxBytes = size_t.max)
+        out size_t reads)
     {
         auto summary = summaryOf(times, blockLength, summarized);
         size_t count;
@@ -592,7 +580,7 @@ version (unittest)
                 ns = times[record];
                 return ns != none;
             });
-        const end = sortByTime(input, maxBytes, () => false, null, order);
+        const end = sortByTime(input, () => false, null, order);
         reads = count;
         return end;
     }
@@ -681,18 +669,6 @@ unittest
     assert(reads < 16, "the blocks of a run before the other one's head come out whole");
 }
 
-@("sortByTime: past the limit of its memory the order is too big and left as it was")
-unittest
-{
-    const long[] times = [4, 3, 2, 1];
-    RecordOrder order;
-    size_t reads;
-    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(3)) == TimeSortEnd.tooBig);
-    assert(order.isIdentity && order.length == 0, "unchanged");
-    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(4)) == TimeSortEnd.sorted);
-    assert(recordsByRank(order) == [3, 2, 1, 0]);
-}
-
 @("sortByTime: progress counts the records gone through, twice each, up to twice the records")
 unittest
 {
@@ -705,7 +681,7 @@ unittest
     });
     auto progress = new ScanProgress;
     RecordOrder order;
-    assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted);
+    assert(sortByTime(input, () => false, progress, order) == TimeSortEnd.sorted);
     assert(progress.positions == 2 * times.length, "the runs, then the merge");
 }
 
@@ -721,7 +697,7 @@ unittest
     });
     auto progress = new ScanProgress;
     RecordOrder order;
-    assert(sortByTime(input, size_t.max, () => false, progress, order) == TimeSortEnd.sorted && order.isIdentity);
+    assert(sortByTime(input, () => false, progress, order) == TimeSortEnd.sorted && order.isIdentity);
     assert(progress.positions == 2 * times.length, "no merge to go: done");
 }
 
@@ -744,7 +720,7 @@ unittest
     const before = footprint();
     {
         RecordOrder order;
-        assert(sortByTime(input, size_t.max, () => false, null, order) == TimeSortEnd.sorted);
+        assert(sortByTime(input, () => false, null, order) == TimeSortEnd.sorted);
         assert(order.recordAt(0) == 1 && order.spans > 1);
     }
     version (OSX)
@@ -774,7 +750,7 @@ unittest
         reads = 0;
         size_t readsAtCancel = size_t.max;
         RecordOrder order;
-        const end = sortByTime(input, size_t.max, () {
+        const end = sortByTime(input, () {
             if (reads >= cancelAt && readsAtCancel == size_t.max)
                 readsAtCancel = reads;
             return readsAtCancel != size_t.max;
@@ -796,19 +772,8 @@ unittest
         return ns != 0;
     });
     RecordOrder order;
-    assert(sortByTime(input, size_t.max, () => false, null, order) == TimeSortEnd.sorted,
+    assert(sortByTime(input, () => false, null, order) == TimeSortEnd.sorted,
         "an order of some kind: the caller sees the file lost and drops it");
-}
-
-@("sortByTime: an order of few runs but more spans than the limit is too big, found by the merge")
-unittest
-{
-    // Two runs, [1, 3] and [2, 4], merged into four spans
-    const long[] times = [1, 3, 2, 4];
-    RecordOrder order;
-    size_t reads;
-    assert(sorted(times, 1, 0, order, reads, RecordOrder.bytesFor(3)) == TimeSortEnd.tooBig);
-    assert(order.isIdentity && order.length == 0, "unchanged");
 }
 
 @("sortByTime: memory not taken is an OutOfMemoryError, the order left: the app ends (utils/fatal)")

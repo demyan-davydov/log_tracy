@@ -7,18 +7,20 @@
 //! a rank, the place of a record in the order the views show (in the order of the file, the
 //! record itself). Both indexes hold ranks, ascending. What this module takes and gives is
 //! records and positions, but for the pass that fills the indexes (LogIndex): it appends ranks
-//! (appendMain, appendSearch) and reads them (recordsOfRanks, mainRanksOf, rankOf). A new order comes
+//! (appendMain, appendSearch), reads them (recordsOfRanks, mainRanksOf, rankOf, filterRanksFrom, searchRanksFrom)
+//! and the positions of ranks (mainPositionOfRank, searchPositionOfRank), and replaces them from one on
+//! (replaceOrderTail). A new order comes
 //! with the indexes translated into it (translateInto, exchange). As the log grows a sorted order grows in
-//! place, worked out off the lock and put in under it: records after its last rank (applyOrderTail), or its
+//! place, worked out off the lock and put in under it: records after its last rank (appendOrderTail), or its
 //! tail from a rank on replaced with the ranks of both indexes there (replaceOrderTail, built by
 //! domain/index/order_growth mergeIntoTail): the positions of the rows after the rank show other records from then on.
 //!
 //! Not thread-safe: its holder (LogIndex) synchronizes it. A change of an index (appending,
 //! the in-place changes for an anchor: listMain, unlistMain, listSearch, unlistSearch; clearing,
-//! trim) may move what it holds (utils/sorted_numbers), so another thread reads an index only
-//! under the holder's lock or while nothing changes it. A row read by its position (mainRecordAt,
-//! searchRecordAt) moves the cursor of its view, a write: only under the holder's lock, even with
-//! no writer; mainRecordsAt doesn't. The rows of the records before a cut go
+//! trim; a new order, exchange; a tail replaced, replaceOrderTail) may move what it holds (utils/sorted_numbers),
+//! so another thread reads an index only under the holder's lock or while nothing changes it. A row read by its
+//! position (mainRecordAt, searchRecordAt) moves the cursor of its view, a write: only under the holder's lock,
+//! even with no writer; mainRecordsAt doesn't. The rows of the records before a cut go
 //! from the top (trim), the positions of the others stay.
 module domain.index.views;
 
@@ -332,7 +334,7 @@ struct ViewIndexes
     //! @brief Puts in the tail of the order `plan` was worked out for off the lock (order_tail.planTail: records
     //! added to the log after its last rank, in the order shown): the rows of the main view without a filter grow;
     //! the indexes get their ranks from the stages of the pass. Takes no memory. Sorted only
-    void applyOrderTail(ref OrderTailPlan plan) nothrow @nogc
+    void appendOrderTail(ref OrderTailPlan plan) nothrow @nogc
     {
         assert(_sorted, "the order of the file grows by itself");
         _order.applyTail(plan);

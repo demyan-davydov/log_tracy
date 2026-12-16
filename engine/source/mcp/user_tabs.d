@@ -22,7 +22,7 @@ struct TabInfo
     SharedTab tab;
     LogInfo info; // its log as the server would have it: `elapsed` is 0
     size_t[] anchors; // the records of its anchors (Document.exportAnchors), in no order
-    bool sortedByTime; // its views show the records by time (Document.timeSortState.shown); the record numbers are the same
+    bool sortedByTime; // its views show the records by time (Document.shownOrder); the record numbers are the same
 }
 
 //! @brief The tabs of the user for an MCP server. Thread-safe
@@ -79,7 +79,7 @@ final class UserTabs
                 auto info = LogInfo(id, tab.path, doc.formatInfo, doc.columns, doc.state);
                 info.generation = _store.generation(id);
                 info.choice = doc.formatChoice;
-                found ~= TabInfo(tab, info, doc.exportAnchors(), doc.timeSortState.shown == ViewOrder.byTime);
+                found ~= TabInfo(tab, info, doc.exportAnchors(), doc.shownOrder == ViewOrder.byTime);
             }
         }, null);
         // After the read of the window: a release of one of them meanwhile is overwritten, it was a tab as read

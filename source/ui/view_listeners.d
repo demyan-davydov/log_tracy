@@ -35,12 +35,27 @@ ViewVersion versionOf(in SearchViewModel vm)
     return vm.match!((in v) => versionOfView(v));
 }
 
+// The fields of the type Reordering of a view
+private enum size_t reorderingFields(V) = () {
+    size_t n;
+    static foreach (F; typeof(V.tupleof))
+        static if (is(F == Reordering))
+            ++n;
+    return n;
+}();
+
+// The version of a view with content, and how it is reordered: its field of the type Reordering, whatever its name
 private ViewVersion versionOfView(V)(in V view)
 {
-    static if (is(typeof(view.reordering)))
-        return ViewVersion(true, view.dataVersion, view.reordering);
-    else static if (is(typeof(view.dataVersion)))
-        return ViewVersion(true, view.dataVersion);
+    static if (is(typeof(view.dataVersion)))
+    {
+        auto shown = ViewVersion(true, view.dataVersion);
+        static assert(reorderingFields!V <= 1, V.stringof ~ ": one field of the type Reordering at most");
+        static foreach (i, F; typeof(V.tupleof))
+            static if (is(F == Reordering))
+                shown.reordering = view.tupleof[i];
+        return shown;
+    }
     else
         return ViewVersion(false, 0);
 }

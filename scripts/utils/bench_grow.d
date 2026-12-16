@@ -6,7 +6,8 @@
 //!   jitter - the clock jitters by ±`jitter` µs around 1 ms a record: most records go on, a few go back;
 //!   jump   - the clock of the records added starts again at 0: each batch goes before the whole order;
 //!   future - one record of the order far in the future: none goes on after it, every batch is merged.
-//! Notes of a run: docs/experiments/2026-12-16-time-sort-growth.md.
+//! Notes of a run: docs/experiments/2026-12-16-time-sort-growth.md. Not of `build.mjs bench`: it reads no log, and
+//! there is no side to compare with (the growth of a sorted order is new in the time sort), so it is built by hand.
 //!
 //! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
 //!     scripts/utils/bench_grow.d -of=build/bench_grow && build/bench_grow [n] [jitter]
@@ -14,7 +15,7 @@
 module bench_grow;
 
 import core.time : MonoTime;
-import domain.index.order_growth : inOrderEnd, mergeIntoTail, OrderTail;
+import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail;
 import domain.index.order_tail : OrderTailPlan, planTail;
 import domain.index.record_order : RecordSpan;
 import domain.index.time_sort : TimesOfRecords;
@@ -96,7 +97,7 @@ void run(string kind, size_t n, size_t batch, bool filtered, long jitter)
             OrderTailPlan plan;
             enforce(views.order.planTail(length, span[], plan));
             const applied = MonoTime.currTime;
-            views.applyOrderTail(plan);
+            views.appendOrderTail(plan);
             applyMs = msSince(applied);
         }
         const inOrderMs = msSince(start);
@@ -105,7 +106,7 @@ void run(string kind, size_t n, size_t batch, bool filtered, long jitter)
             writefln("%-7s r%s: all in order, %.2f ms (under the lock %.2f ms)", kind, round, inOrderMs, applyMs);
             continue;
         }
-        OrderTail tail;
+        MergedTail tail;
         start = MonoTime.currTime;
         enforce(mergeIntoTail(timesOf(records), views, () => false,
             (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {

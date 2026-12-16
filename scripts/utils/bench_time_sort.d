@@ -121,7 +121,7 @@ void main(string[] args)
         auto at = MonoTime.currTime;
         auto progress = new ScanProgress;
         long runsMs = -1;
-        const end = sortByTime(timesOf(records), size_t.max, () {
+        const end = sortByTime(timesOf(records), () {
             if (runsMs < 0 && progress.positions >= n)
                 runsMs = (MonoTime.currTime - at).total!"msecs";
             return false;
@@ -135,7 +135,7 @@ void main(string[] args)
         size_t peak = before;
         {
             RecordOrder sampled;
-            sortByTime(timesOf(records), size_t.max, () {
+            sortByTime(timesOf(records), () {
                 const now = mallocBytes();
                 if (now > peak)
                     peak = now;

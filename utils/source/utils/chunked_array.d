@@ -196,46 +196,10 @@ size_t lowerBoundBy(alias key, Array, Value)(ref const Array array, size_t from,
 }
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
-// Zeroed read-write memory straight from the system (utils/big_memory: mapPages, unmapPages): the pages
-// are taken from physical memory only once they are written to.
+// Zeroed read-write memory straight from the system (utils/big_memory): the pages are taken from physical memory
+// only once they are written to.
 
-import utils.big_memory : mapPages, unmapPages;
-
-version (Windows)
-{
-    //! Address space only: commitPages() before writing to it
-    //! @returns null if the address space can't be taken
-    private void* reservePages(size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualAlloc, MEM_RESERVE, PAGE_READWRITE;
-
-        return VirtualAlloc(null, bytes, MEM_RESERVE, PAGE_READWRITE);
-    }
-
-    //! Commits the pages of reserved memory that hold [address, address + bytes).
-    //! Committing a page again does nothing.
-    private bool commitPages(void* address, size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualAlloc, MEM_COMMIT, PAGE_READWRITE;
-
-        return VirtualAlloc(address, bytes, MEM_COMMIT, PAGE_READWRITE) !is null;
-    }
-}
-else version (Posix)
-{
-    //! Pages of mmap are taken only once written to: reserving is mapping
-    private void* reservePages(size_t bytes) nothrow @nogc
-    {
-        return mapPages(bytes);
-    }
-
-    private bool commitPages(void* address, size_t bytes) nothrow @nogc
-    {
-        return true;
-    }
-}
-else
-    static assert(false, "ChunkedArray: no page allocation for this platform");
+import utils.big_memory : commitPages, mapPages, reservePages, unmapPages;
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
 

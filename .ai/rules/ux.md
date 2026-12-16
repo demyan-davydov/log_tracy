@@ -531,7 +531,7 @@ modules stay: without them an agent makes its own.
     recent list ("Open as", a submenu: the file is not open). One action in three places is on
     purpose: each is where the user is looking at that log or file. The list is the same in all
     three: "Detect automatically" first, then the formats by their own names, the one the log is
-    open in bold (the menus have no check), the one detection picks for the file marked
+    open in bold (no check here), the one detection picks for the file marked
     "auto-detected" at the right, in the grey of a shortcut. Custom text is disabled where no
     columns are found in the lines of the log, a binary one too (user, 2026-12-21), and says
     why in its tooltip, not in the item (user, 2026-12-21); not where nothing is known of the log (no byte yet, a file of
@@ -653,3 +653,7 @@ modules stay: without them an agent makes its own.
     and its history, an editable list) draws its arrow inside its own frame, on its ground, as a
     part of it: not a button beside it. The focus ring goes round the whole field, the arrow too,
     and the list drops as wide as the field (user, 2026-12-17).
+74. **A switch of two menu items shows a check and turns the applied one off.** Sort by Time and
+    Show in File Order: a check at the right of what is true of the log as shown, both for a log
+    whose file order goes by time already; a checked item is disabled, drawn as any disabled item,
+    check and all; no bold (user, 2026-12-16).

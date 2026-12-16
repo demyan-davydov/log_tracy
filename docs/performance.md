@@ -214,8 +214,9 @@ memory it can't.
 
 ## The time summary of the records: `record-sets` stage 6 against master at f3e49fe (2026-11-23)
 
-The summary is now a stage of its own, built on request (the last subsection); what follows
-first measured it inside the pass of offsets, which led to that.
+The summary was then made a stage of its own, built on request (the last subsection); since `time-sort` it is built
+with the load again, as the last stage of each round of the pass ("The time summary in the load" below). What follows
+first measured it inside the pass of offsets, which led to the stage of its own.
 
 The pass of offsets also read the time of each record (`TimedFormat.timeOf`, by the headers or
 the first line, no decoding) and keeps the times by blocks of 4096 records (`TimeSummary`,
@@ -260,7 +261,7 @@ record. The pass was +42.9 % (350.8 ms), then +31.9 % (319.9 ms) before them.
 Memory: 40 bytes a block, about 2 200 blocks for this log, taken by chunks of 1024 blocks: about
 120 KB (by the arithmetic: not measured), against about 36 MB of the offset index.
 
-### The summary as a stage of its own, on request
+### The summary as a stage of its own, on request (until `time-sort`)
 
 The load reads no time again; the summary is built by a pass of its own once asked for
 (`LogIndex.wantTimes`), in parallel (`domain/index/time_scan`), after the load, the filter and
@@ -347,7 +348,7 @@ against a commit of the branch. The details: `docs/experiments/2026-12-15-time-s
 The index of a filter of every 10th record goes to ranks in 9–88 ms and back in 9–18 ms.
 
 
-### The summary in the load (2026-12-16)
+## The time summary in the load: `time-sort` against master (2026-12-16)
 
 The summary is the last stage of each round of the pass of the views (`LogIndex.runPass`): the load goes in parts of
 `followRecords` while it follows, and the summary of a part reads its records while their pages are in the cache; it
@@ -382,6 +383,12 @@ later. The stand `bench --bench load-times` reads the mapping in its load and sh
 
 The load of a file is told before the summary of its last part, which follows in the same pass; the summaries of the
 parts before it come before the end of the load, so its end is told later (logcat: about 90 ms a GB on this
-machine). Taken as the price: no work is added (master summarized every file after its load too), the summary is
-ready sooner. A file read cold (one
+machine). Work is added to every file of a format with times: master built the summary only when asked (the File
+Info page, an agent's lease), this tree for every file as it loads it (the user's decision, so that the sort and
+the File Info have it at once). The summary of a file never asked for is the price; one asked for is ready sooner.
+
+It also reads every page of the mapping of the file, which both sides map, so they all become resident: `bench --bench rows --against master` (DLT 256 MB, the
+median of 3) tells the resident memory after the load at 16.5 MB on master 70867262 and 272.6 MB on this tree, the
+footprint 14.3 and 15.0 MB. The pages are clean pages of the file, which the OS takes back for free; after the
+first search both sides hold them (275 MB). A file larger than the memory was not measured. A file read cold (one
 that doesn't fit the page cache) was not measured: there the summary in the load saves a second read of the file.

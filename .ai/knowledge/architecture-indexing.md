@@ -80,10 +80,10 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   view shows them as they come (`ContentGrown`) instead of a "Searching" it wasn't asked for.
 - A filter or a search asked while the sort by time runs waits for its end and is told so first
   (`OperationWaits`, once; the told mark is the request's, `PendingRequest.told`;
-  `LogDocument.tellQueued`): the machines show it waiting (`FilterQueued`, `SearchQueued`:
+  `LogDocument.tellWaiting`): the machines show it waiting (`FilterWaits`, `SearchWaits`:
   `FilteringView`/`SearchingView.waiting`, the rows there were kept), its Cancel drops it at
-  once (`cancelQueued`: Finished(Cancelled); the main view goes back to what it was,
-  `MainViewContext.queuedOver`, `SearchViewContext.queuedOver`), no pass coming ends it failed
+  once (`cancelWaiting`: Finished(Cancelled); the main view goes back to what it was,
+  `MainViewContext.waitsOver`, `SearchViewContext.waitsOver`), no pass coming ends it failed
   (`endRunning`). A format asked meanwhile waits for the sort untold. A filter dropped so is
   dropped alone: a search asked with it still runs after the sort, over the view as it was. A
   search dropped leaves the one before it, its results and its query (`cancelSearchView` answers
@@ -95,7 +95,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   only a view a stopped filter left incomplete (`restoreShownAndFilter`). Sets changed back to the
   filter the complete view shows while another waits (`DocumentFilters.asShown`: boxes and
   rules as `markShown` copied them, names aside) are told so (its `dropWaiting` delegate:
-  `dropQueuedFilter`, not over a view left incomplete) instead of filtering; `DocumentUi.builtNow`
+  `dropWaitingFilter`, not over a view left incomplete) instead of filtering; `DocumentUi.builtNow`
   takes no waiting view for one built.
 - The operations the views see (`OperationStarted / Progress / Finished` of the load, the
   filter, the search) overlap. They are the document's: `LogIndex` reports only its own
@@ -444,7 +444,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     row of a view, a record its number in the file, a rank its place in the order shown; both indexes hold ranks
     (in the order of the file a rank is the record). `ViewIndexes` takes and gives records and positions: ranks
     stay in it, in `RecordOrder` and in the pass (the filter scans ranks, `MatchStage` counts them; `scanMatches`
-    with `Found.positions` delivers positions, the search's turned into ranks by `mainRanksOf`). Records added
+    with `Found.offsets` delivers places in the range, the search's turned into ranks by `mainRanksOf`). Records added
     while sorted (`recordsInOrder`: the length of the views, of what the filter covers; those past it are unshown)
     join the order in the first stage of each round of the pass of the views (`LogIndex.growOrder`): those that go on
     in time at once (`order_growth.inOrderEnd`), the rest wait for a batch (`domain/batch_wait`: 65 536 records or
@@ -455,7 +455,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     scanned by `LogIndex.batchMatches`). Whatever costs is worked out off the lock, and only put in under it: the
     order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
     quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew) and
-    the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.applyOrderTail`
+    the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.appendOrderTail`
     and `replaceOrderTail`. `IndexGrown.tailMerged` → `OrderReplaced(tailMerged)` with the first row replaced of each
     view, whose tables reorder keeping their scroll, and what is picked if it is all above that row
     (`ModelChange.Kind.tailReplaced`, `Table.replaceTail`);
@@ -511,9 +511,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     decoding).
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
-    asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` → `LogIndex.wantOrder`
+    asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` (`domain/order_request`) → `LogIndex.wantOrder`
     between passes), in a pass of its
-    own (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
+    own (`buildsOrderOnly`, `PassNow.order`), after the views have nothing left
     (`viewsBehind`) and the time summary covers their full blocks (`timesBehind`; the summary may tell they go by time
     already, the sort takes the blocks known in order). The pass of the views builds the summary as its last stage, so
     it is behind them only after a pass cut amid it whose records came with no new byte (ranges closed, the end of the
@@ -524,12 +524,13 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
     are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
     `OrderReplaced` (a new `dataVersion` of both views, marked by its `reordering` (`ui/reordering`): the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
-    from them) and `OrderChangeEnded`, the state is `timeSortState` (JSON `ui/order_json`; the script hears the end
+    from them) and `OrderChangeEnded`, the state is `orderState` (JSON `ui/order_json`; the script hears the end
     as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
-    nor a log a sort found no time in (`OrderChangeEnd.noTimes`: `noTimeRead` until it has more records), nor records
-    the time summary tells go by time already (`TimeSortUnavailable.alreadyByTime`, by `time_search.timeOrderOf`:
-    exact while the summary covers their full blocks, the records after them read; both items of the menu off; a
-    sort asked still, from a menu opened before, ends `inOrder` at once, `OrderRequest.endedAtOnce`). A sort of
+    nor a log of no time (`noTimeRead`: the time summary tells it, `TimeOrder.noTime`, or a sort found none,
+    `OrderChangeEnd.noTimes`, until it has more records), nor records the time summary tells go by time already
+    (`OrderUnavailable.alreadyByTime`; both by `time_search.timeOrderOf`: exact while the summary covers their full
+    blocks, the records after them read; both items of the menu off; a sort asked still, from a menu opened before,
+    ends at once, `inOrder` or `noTimes`, `OrderRequest.endedAtOnce`). A sort of
     records in order already ends `inOrder` (not shown: the order is the identity, nothing translated, the views stay
     in the order of the file and the records added to a file being written are shown at once; the window says so, the
     progress ends whole: `sortByTime` counts the merge it needs not); records added while sorted join the
@@ -549,8 +550,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     array of their lower 16 bits (2 bytes a record) up to `arrayLimit` and a bitmap of 8 KB past
     it, never back. A change may move what a bucket holds: another thread reads them only under
     the mutex of `LogIndex`, or while nothing writes them (the blocks of the search stage read the
-    filter index, which only the filter stage, done before it, and anchors with no pass running
-    write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
+    filter index, which only the stages done before it, the order's growth and the filter's, the pass of the
+    order, `exchange`, and anchors with no pass running write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
     one in `ViewIndexes`, so the table's rows read one after another are cheap; reading a row moves it,
     a write: `mainRecordAt` / `searchRecordAt` only under the mutex, even with no writer): a scan over the rows of a view reads them a
     run at a time (`ViewIndexes.mainRecordsAt`, `copyTo`; the `recordsOf` form of `scanMatches`

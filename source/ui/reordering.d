@@ -1,8 +1,7 @@
 //! How the content of a version of a view is that of the version before, reordered (OrderReplaced): what the tables
 //! of the views hear of it (ReadyView, SearchResultsView, ViewVersion), so as to keep their place and what is picked.
+//! A tail merged (OrderReplaced.tailMerged) reaches the table as ModelChange.Kind.tailReplaced (ui/log_table/view_events).
 module ui.reordering;
-
-import domain.document : OrderReplaced;
 
 /// How the content is that of the version before
 enum Reorder : ubyte
@@ -20,9 +19,9 @@ struct Reordering
     size_t from; /// of tailMerged: the first position replaced, those before it stay
 }
 
-/// How the content after `e` is that of the version before; of a tail merged, `from` is the first position of the view
-/// replaced (OrderReplaced.mainFrom or searchFrom)
-Reordering reorderingOf(in OrderReplaced e, size_t from)
+/// How the content after an OrderReplaced is that of the version before: of a tail merged (`tailMerged`), `from` is the
+/// first position of the view replaced (OrderReplaced.mainFrom or searchFrom)
+Reordering reorderingOf(bool tailMerged, size_t from) pure nothrow @nogc @safe
 {
-    return e.tailMerged ? Reordering(Reorder.tailMerged, from) : Reordering(Reorder.sameRows);
+    return tailMerged ? Reordering(Reorder.tailMerged, from) : Reordering(Reorder.sameRows);
 }

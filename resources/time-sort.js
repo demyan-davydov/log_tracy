@@ -1,7 +1,7 @@
 //! The sort of a log by time as the window shows it: the items of the menu of a tab (Sort by Time, Show in File
 //! Order), the strip of a change under way under the table (what it says, when it is shown, its poll: OrderWatch), the
 //! message of a change that could not be done or moved nothing. Sciter-free;
-//! the state is backend.timeSortState, the end onOrderChangeEnded (source/ui/order_json.d). Tests:
+//! the state is backend.orderState, the end onOrderChangeEnded (source/ui/order_json.d). Tests:
 //! tests/js/time-sort.test.mjs.
 import { tr } from "./i18n/i18n.js";
 
@@ -14,24 +14,25 @@ export const orderPollPeriod = 100;
 // How long the notice of a change that could not be done stays, in ms (a trial value)
 export const orderEndNoticeMs = 6000;
 
-// The two items of the menu of a tab for `state` (backend.timeSortState): { order ("byTime" | "file", as the state
-// names it), label, current (the order shown, drawn bold as the format a log is open in), enabled, why (off: the reason,
-// shown as its tooltip; "" if on) }. Both off while the log can't be sorted yet or goes by time already (no order to
-// offer: the file's is shown), and while a change of the order runs or
+// The two items of the menu of a tab for `state` (backend.orderState): { order ("byTime" | "file", as the state
+// names it), label, checked (what is true of the order shown, marked by a check: both for records that go by time
+// already), enabled, why (off for a reason: shown as its tooltip; "" if on, or off only for being checked) }. A checked
+// item is off. Both off while the log can't be sorted yet or goes by time already, and while a change of the order runs or
 // waits (its strip's text says why; its Cancel is on the strip). None for no state (no log open), nor for a log that
 // never can be sorted (a stream, no Time column) or is lost (rule 5 of ux.md: what can't be used is hidden)
 export function orderMenuItems(state) {
     if (!state || ["stream", "noTimeColumn", "lost"].includes(state.unavailable)) return [];
     const changing = orderStrip(state);
     const why = state.unavailable === "loading" ? tr("Loading...")
-        : state.unavailable === "noTimeRead" ? tr("No record has a time")
+        : state.unavailable === "noTimeRead" ? noTime()
         : state.unavailable === "alreadyByTime" ? alreadyByTime()
         : changing ? changing.text : "";
-    const enabled = state.unavailable === "none" && !changing;
-    return [
-        { order: "byTime", label: tr("Sort by Time"), current: state.shown === "byTime", enabled, why },
-        { order: "file", label: tr("Show in File Order"), current: state.shown === "file", enabled, why },
-    ];
+    const byTimeAlready = state.unavailable === "alreadyByTime";
+    const item = (order, label) => {
+        const checked = state.shown === order || byTimeAlready;
+        return { order, label, checked, enabled: state.unavailable === "none" && !changing && !checked, why };
+    };
+    return [item("byTime", tr("Sort by Time")), item("file", tr("Show in File Order"))];
 }
 
 // Whether a change of the order is under way for `state`: its strip is to be shown (or stay)
@@ -46,7 +47,7 @@ export function orderStrip(state) {
     if (!orderChanging(state)) return null;
     // One text whatever it waits for (the strip of the filter or the search it waits for is next to it). The way back to
     // the order of the file says so: it isn't a sort
-    if (state.phase === "waitsForViews") {
+    if (state.phase === "waitsForPass") {
         const text = state.asked === "file" ? tr("Showing in file order: waiting") : tr("Sorting by time: waiting");
         return { text, share: null, waiting: true };
     }
@@ -56,7 +57,7 @@ export function orderStrip(state) {
 }
 
 // The changes of the order the window watches, one for a document: a change still under way after orderStripDelay
-// shows its strip (show(docId, strip)) and polls its state (state(docId): backend.timeSortState) every orderPollPeriod
+// shows its strip (show(docId, strip)) and polls its state (state(docId): backend.orderState) every orderPollPeriod
 // until it ends, hidden then (show(docId, null)); one done sooner shows none. stop: it ended (onOrderChangeEnded)
 export class OrderWatch {
     constructor({ state, show, timers = globalThis }) {
@@ -97,15 +98,15 @@ export class OrderWatch {
 }
 
 // Why there is no order to offer, and what a sort asked of such records says: one text
-const alreadyByTime = () => tr("The records are already in time order.");
+const alreadyByTime = () => tr("The records are already in time order");
+const noTime = () => tr("No record has a time");
 
 // The notice for the user of a change that ended `end` (onOrderChangeEnded): one that could not be done, or a sort that
 // moved nothing (inOrder: else the table looks as before it); null when there is none to say (shown, cancelled: the user
 // did it or the tab tells a lost file)
 export function orderEndMessage(end) {
     switch (end) {
-    case "tooBig": return tr("The log is too big to sort by time.");
-    case "noTimes": return tr("No record of the log has a time.");
+    case "noTimes": return noTime();
     case "inOrder": return alreadyByTime(); // not sorted: the table looks as before
     default: return null;
     }

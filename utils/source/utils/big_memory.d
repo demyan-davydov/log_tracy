@@ -4,7 +4,8 @@
 //! malloc_zone_pressure_relief gives none of it back). For the buffers of a big work that let go of them
 //! (the sort of a log). The caller tells the size of a block when it frees or grows it. In tests,
 //! `withAllocationsFailing` makes every one fail, and those of the modules that ask `allocationFails`.
-//! BigBuffer: an array of them that grows.
+//! BigBuffer: an array of them that grows. Pages: mapPages, unmapPages, reservePages, commitPages, the calls of the
+//! system for the blocks of utils/chunked_array too.
 module utils.big_memory;
 
 //! From this size on a block is pages of its own (a trial value, 2026-12-15)
@@ -110,15 +111,11 @@ struct BigBuffer(T)
         _capacity = capacity;
     }
 
-    //! Appends `item`, the room doubled when it is full, but never past `most` items
-    void append(T item, size_t most = size_t.max) nothrow @nogc
+    //! Appends `item`, the room doubled when it is full
+    void append(T item) nothrow @nogc
     {
-        assert(_length < most);
         if (_length == _capacity)
-        {
-            const doubled = _capacity ? 2 * _capacity : 1024;
-            reserve(doubled < most ? doubled : most);
-        }
+            reserve(_capacity ? 2 * _capacity : 1024);
         _items[_length++] = item;
     }
 
@@ -132,7 +129,8 @@ struct BigBuffer(T)
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
 // Zeroed read-write memory straight from the system: the pages are taken from physical memory only once
-// they are written to, and go back to it once unmapped. Also of utils/chunked_array.
+// they are written to, and go back to it once unmapped; an address space reserved and committed a part at a time
+// (reservePages, commitPages: utils/chunked_array).
 
 version (Windows)
 {
@@ -150,6 +148,24 @@ version (Windows)
         import core.sys.windows.windows : VirtualFree, MEM_RELEASE;
 
         VirtualFree(pages, 0, MEM_RELEASE); // the whole allocation: the size must be 0
+    }
+
+    //! Address space only: commitPages() before writing to it (utils/chunked_array)
+    //! @returns null if the address space can't be taken
+    void* reservePages(size_t bytes) nothrow @nogc
+    {
+        import core.sys.windows.windows : VirtualAlloc, MEM_RESERVE, PAGE_READWRITE;
+
+        return VirtualAlloc(null, bytes, MEM_RESERVE, PAGE_READWRITE);
+    }
+
+    //! Commits the pages of reserved memory that hold [address, address + bytes).
+    //! Committing a page again does nothing.
+    bool commitPages(void* address, size_t bytes) nothrow @nogc
+    {
+        import core.sys.windows.windows : VirtualAlloc, MEM_COMMIT, PAGE_READWRITE;
+
+        return VirtualAlloc(address, bytes, MEM_COMMIT, PAGE_READWRITE) !is null;
     }
 }
 else version (Posix)
@@ -169,6 +185,18 @@ else version (Posix)
         import core.sys.posix.sys.mman : munmap;
 
         munmap(pages, bytes);
+    }
+
+    //! Pages of mmap are taken only once written to: reserving is mapping (utils/chunked_array)
+    void* reservePages(size_t bytes) nothrow @nogc
+    {
+        return mapPages(bytes);
+    }
+
+    //! ditto: nothing to commit
+    bool commitPages(void* address, size_t bytes) nothrow @nogc
+    {
+        return true;
     }
 }
 else

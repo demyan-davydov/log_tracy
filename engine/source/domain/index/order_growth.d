@@ -1,6 +1,6 @@
 //! The growth of an order sorted by time as records are added to the log: those that go on in time after its
 //! last rank (inOrderEnd, appended as they are), the rest merged into its tail with the ranks of the indexes of
-//! the views there (mergeIntoTail: OrderTail, put in by ViewIndexes.replaceOrderTail). A record added is told
+//! the views there (mergeIntoTail: MergedTail, put in by ViewIndexes.replaceOrderTail). A record added is told
 //! apart by its number: at or past the length of the order. Worked out off the holder's lock (LogIndex.growOrder).
 module domain.index.order_growth;
 
@@ -16,7 +16,7 @@ import utils.sorted_numbers : SortedNumbers;
 //! @brief The first record after `order` (sorted by time over the first order.length records of `times`)
 //! whose effective time goes back: below that of the last rank, or of a record after the order before it;
 //! times.length if none does. The records before it come after the last rank as they are
-//! (ViewIndexes.applyOrderTail). Reads each record after the order once
+//! (ViewIndexes.appendOrderTail). Reads each record after the order once
 size_t inOrderEnd(TimesOfRecords times, ref const RecordOrder order)
 {
     const length = order.length;
@@ -36,7 +36,7 @@ size_t inOrderEnd(TimesOfRecords times, ref const RecordOrder order)
 
 //! @brief The new tail of an order and of the indexes of the views in its ranks (mergeIntoTail), for
 //! ViewIndexes.replaceOrderTail; not of the GC
-struct OrderTail
+struct MergedTail
 {
     size_t rank; //!< the first rank replaced
     TailSpans spans; //!< the records from `rank` on, in the order shown
@@ -61,10 +61,10 @@ alias BatchMatches = bool delegate(size_t from, size_t to, ref BigBuffer!uint fi
 //! @param times - the records: those of the order and the ones added after it, at least one
 //! @param cancelled - asked as it merges (mergeAdded), after `matches` and as it builds the tails of the indexes
 //!   (every `cancelChecks` ranks): true stops it
-//! @param tail - OrderTail.init
+//! @param tail - MergedTail.init
 //! @return false if cancelled: `tail` of no use
 bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, scope bool delegate() cancelled,
-    scope BatchMatches matches, ref OrderTail tail)
+    scope BatchMatches matches, ref MergedTail tail)
 {
     const order = &views.order();
     const length = order.length;
@@ -272,7 +272,7 @@ unittest
             RecordSpan[1] span = [RecordSpan(cast(uint) length, cast(uint) head)];
             OrderTailPlan plan;
             assert(views.order.planTail(length, span[], plan));
-            views.applyOrderTail(plan);
+            views.appendOrderTail(plan);
             // The filter and the search of the pass go over the ranks appended
             foreach (rank; length .. head)
             {
@@ -285,7 +285,7 @@ unittest
         }
         if (head < n)
         {
-            OrderTail tail;
+            MergedTail tail;
             const merged = mergeIntoTail(timesOf(times), views, () => false,
                 (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
                     foreach (record; from .. to)
@@ -329,7 +329,7 @@ unittest
 
     bool matched;
     size_t asked; // after the matches
-    OrderTail tail;
+    MergedTail tail;
     const merged = mergeIntoTail(timesOf(times), views, () => matched && ++asked > 1,
         (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
             foreach (record; from .. to)

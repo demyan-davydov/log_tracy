@@ -316,29 +316,30 @@ function showListingLater(archive) {
     }, listingDialogDelay);
 }
 
-// The items of the order of the tab `docId` in its menu, after a line (time-sort.js orderMenuItems): the order shown
-// bold, as the format a log is open in; none for a log that never can be sorted; off, with the reason in their
-// tooltip (`title`), while it can't be yet or its order changes (the text of the strip, as the menu opens)
+// The items of the order of the tab `docId` in its menu, after a line (time-sort.js orderMenuItems): a check at
+// the right of what is true of the order shown; no items for a log that never can be sorted; a checked one is off, and
+// all are, with the reason in their tooltip (`title`), while it can't be sorted yet or its order changes (the text of the
+// strip, as the menu opens)
 function orderMenuElements(docId, state) {
     const items = orderMenuItems(state);
     if (!items.length) return [];
     return [<hr />, ...items.map(item => {
-        const current = item.current ? "format-current" : "";
-        return item.enabled
-            ? <li command="change-order" order={item.order} docid={docId} class={current}>{item.label}</li>
-            : <li disabled class={current} title={item.why}>{item.label}</li>;
+        const check = item.checked ? <span class="menu-check"></span> : [];
+        if (item.enabled) return <li command="change-order" order={item.order} docid={docId}>{item.label}{check}</li>;
+        // No empty tooltip for an item off only for being checked
+        return item.why ? <li disabled title={item.why}>{item.label}{check}</li> : <li disabled>{item.label}{check}</li>;
     })];
 }
 
 // A change of the order of a document that takes long shows its strip under its table, with Cancel, polled till it
 // ends (time-sort.js OrderWatch); one done sooner shows none
 const orderWatch = new OrderWatch({
-    state: docId => backend.timeSortState(docId),
+    state: docId => backend.orderState(docId),
     show: (docId, strip) => panes.get(docId)?.showOrderChange(strip),
 });
 
-// Native: a change of the order of the document `docId` ended. json: its end, "shown" | "cancelled" | "tooBig" |
-// "noTimes" | "inOrder" (source/ui/order_json.d): one that could not be done, or a sort of records in order
+// Native: a change of the order of the document `docId` ended. json: its end, "shown" | "cancelled" | "noTimes" |
+// "inOrder" (source/ui/order_json.d): one that could not be done, or a sort of records in order
 // already, is told by a notice under its tab
 // (none if the tab is closed meanwhile)
 globalThis.onOrderChangeEnded = function (docId, json) {
@@ -594,7 +595,7 @@ function setupEvents() {
             <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
             {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, info.unfit, tab.id) : []}
-            {info?.format ? orderMenuElements(tab.id, backend.timeSortState(parseInt(tab.id))) : []}
+            {info?.format ? orderMenuElements(tab.id, backend.orderState(parseInt(tab.id))) : []}
         </menu>);
         return true;
     });

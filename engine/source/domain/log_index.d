@@ -13,7 +13,7 @@ import log_core.log_format;
 import log_core.byte_source;
 
 import domain.index.match_scan : Found, RecordsOf, recordsArePositions, scanMatches;
-import domain.index.order_growth : inOrderEnd, mergeIntoTail, OrderTail;
+import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail;
 import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf,
     timesOfRecords, ViewOrder;
 static import match_scan = domain.index.match_scan;
@@ -238,7 +238,7 @@ struct LogIndex
         _batchDue = false;
     }
 
-    //! @brief The views are to show the records by time (`sorted`), or in the order of the file: a pass of
+    //! @brief The views are to show the records by time (`ViewOrder.byTime`), or in the order of the file: a pass of
     //! its own builds the order and translates the views into it, once the views have nothing left to bring up
     //! to date (viewsBehind) and the time summary, while usable, covers the full blocks (timesBehind; runPass). The
     //! summary may tell the records go by time already, and the sort takes the blocks it knows in order. The pass of
@@ -514,12 +514,15 @@ struct LogIndex
     //! alone, listed at its end; a rebuild is the same pass from zero. The time
     //! summary (RecordStore.timesUsable) is the last stage of each round of the pass: it builds every full block
     //! the stages before added, so the load goes in parts while it follows (partOf) and the summary has
-    //! no pass of its own; a pass with only the summary behind runs that stage alone, no operation. Reports
+    //! no pass of its own; a pass with only the summary behind runs that stage alone, no operation. Sorted by time,
+    //! the first stage of each round grows the order (growOrder: the records in time appended, a batch due merged
+    //! into its tail). A change of the order asked for (wantOrder) runs as a pass of its own once nothing else is
+    //! behind (buildsOrderOnly: decided as it starts). Reports
     //! its own facts only, which operations they are of is the document's to say:
     //! PassProgress* (how far it got: throttled, and every time the load reaches the end
     //! of its bytes or the filter covers the records after it), IndexGrown when it added
     //! rows its positions don't tell of (a source that was loaded got more, anchors
-    //! listed with no search), then PassFinished, after the slot is idle.
+    //! listed with no search, a batch merged: tailMerged, amid the pass), then PassFinished, after the slot is idle.
     //! A pass that was cancelled leaves what it did: the next one goes on. An Error in
     //! the pass or its end is fatal (utils/fatal): it may leave the mutex of the index held.
     //! @return false if a pass is running
@@ -1038,7 +1041,8 @@ struct LogIndex
                     // A view shown as ready by now counts them by IndexGrown
                     _grown.anchors |= listAnchors(from, positions);
                 // The blocks read the filter index off the lock: nothing writes it while they run (the
-                // filter stage of this pass is done, anchors and filters change only with no pass running)
+                // order and filter stages of this pass are done, the pass of the order is another pass, anchors and
+                // filters change only with no pass running)
                 else if (!collectMatches(ctx, true, from, positions,
                         (size_t first, size_t[] into) => _views.mainRecordsAt(first, into),
                         _search.filter, (size_t done) { _search.scanned = done; told(); }))
@@ -1114,7 +1118,7 @@ struct LogIndex
             if (!_views.order.planTail(length, spans[], plan))
                 onOutOfMemoryError();
             synchronized (mutex)
-                _views.applyOrderTail(plan);
+                _views.appendOrderTail(plan);
             _grown.records = true;
             grew = OrderGrowth.grew;
         }
@@ -1123,7 +1127,7 @@ struct LogIndex
             return grew;
 
         const mergeStart = MonoTime.currTime;
-        OrderTail tail;
+        MergedTail tail;
         if (!mergeIntoTail(times, _views, () => ctx.cancelled,
                 (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) =>
                 batchMatches(ctx, from, to, filterRecords, searchRecords, stage), tail))
@@ -1339,7 +1343,7 @@ struct LogIndex
         auto ranks = translates ? new uint[scanBlockLength] : null;
         return scanFound(ctx, from, to, recordsOf, filter, (size_t done, const(uint)[] found) {
                 // Off the lock: the filter index the search runs over has no writer but this thread, a stage of the
-                // pass at a time (the filter's stage, the order's exchange)
+                // pass at a time (the filter's stage, the order's: its growth (replaceOrderTail) and its pass (exchange))
                 assert(!translates || found.length <= ranks.length, "a block finds at most its length");
                 if (translates)
                     _views.mainRanksOf(found, ranks[0 .. found.length]);
@@ -1362,7 +1366,7 @@ struct LogIndex
         scope bool delegate(size_t done, const(uint)[] found) deliver)
     {
         // The worker appends the records itself: they are all there for the blocks it starts
-        const completed = scanMatches!(uint, Found.positions)(_store.records, from, to, recordsOf, filter, _anchors,
+        const completed = scanMatches!(uint, Found.offsets)(_store.records, from, to, recordsOf, filter, _anchors,
             () => ctx.cancelled,
             (size_t done, const(uint)[] found) {
                 if (ctx.cancelled)
@@ -3096,7 +3100,7 @@ unittest
     assert(index.searchViewRecordAt(0, record) && record == 1);
 }
 
-@("LogIndex.wantOrder: the order waits for the views, and records added while sorted that go back wait for a batch")
+@("LogIndex.wantOrder: the order waits for the pass of the views, and records added while sorted that go back wait for a batch")
 unittest
 {
     import formats.can.candump : CandumpFormat;

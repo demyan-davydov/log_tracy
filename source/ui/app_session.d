@@ -1425,12 +1425,12 @@ final class AppSession
             document.showFileOrder();
     }
 
-    /// The change of the order of the document's views asked for is given up (Document.cancelTimeSort): also the
+    /// The change of the order of the document's views asked for is given up (Document.cancelOrderChange): also the
     /// one back to the order of the file
-    void cancelTimeSort(DocumentId docId)
+    void cancelOrderChange(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-            document.cancelTimeSort();
+            document.cancelOrderChange();
     }
 
     /// A table of the document's views holds a press, or lets it go (Document.holdMerges, releaseMerges): the tables
@@ -1451,12 +1451,12 @@ final class AppSession
 
     /// The order of the document's views and the change of it under way (ui.order_json.stateJson), null if
     /// it isn't open or the window closes. Its end comes as onOrderChangeEnded
-    string timeSortStateJson(DocumentId docId)
+    string orderStateJson(DocumentId docId)
     {
         import ui.order_json : stateJson;
 
         auto doc = orderedDocument(docId);
-        return doc is null ? "null" : stateJson(doc.timeSortState); // closing too: the strip of a change stops
+        return doc is null ? "null" : stateJson(doc.orderState); // closing too: the strip of a change stops
     }
 
     // The document `docId` whose order is asked: null if it isn't open, or the session closes (a poll of the strip of a
@@ -1492,7 +1492,7 @@ final class AppSession
         }
         const texts = timeRangeTexts(facts.range, zone, order);
         auto answer = JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]);
-        if (facts.order != TimeOrder.unknown)
+        if (facts.order == TimeOrder.inOrder || facts.order == TimeOrder.notInOrder)
             answer["inOrder"] = JSONValue(facts.order == TimeOrder.inOrder);
         return answer.toString();
     }
@@ -2626,13 +2626,13 @@ version (unittest)
                 current = null;
             return cancelled;
         }
-        bool queued; // a filter waits for the sort: dropQueuedFilter drops it
-        size_t drops; // filters dropQueuedFilter dropped
-        bool dropQueuedFilter()
+        bool waitingFilter; // a filter waits for the sort: dropWaitingFilter drops it
+        size_t drops; // filters dropWaitingFilter dropped
+        bool dropWaitingFilter()
         {
-            if (!queued)
+            if (!waitingFilter)
                 return false;
-            queued = false;
+            waitingFilter = false;
             ++drops;
             return true;
         }
@@ -2678,13 +2678,14 @@ version (unittest)
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
         string[] orderCalls; // the calls of the order, by name
-        TimeSortState sortState; // what timeSortState tells
+        OrderState sortState; // what orderState tells
         void startTimeSort() { orderCalls ~= "startTimeSort"; }
         void showFileOrder() { orderCalls ~= "showFileOrder"; }
-        void cancelTimeSort() { orderCalls ~= "cancelTimeSort"; }
+        void cancelOrderChange() { orderCalls ~= "cancelOrderChange"; }
         void holdMerges() { orderCalls ~= "hold"; }
         void releaseMerges() { orderCalls ~= "letGo"; }
-        TimeSortState timeSortState() { return sortState; }
+        OrderState orderState() { return sortState; }
+        ViewOrder shownOrder() { return sortState.shown; }
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
         {
@@ -4713,16 +4714,16 @@ unittest
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     f.session.startTimeSort(id);
-    f.session.cancelTimeSort(id);
+    f.session.cancelOrderChange(id);
     f.session.showFileOrder(id);
-    assert(doc.orderCalls == ["startTimeSort", "cancelTimeSort", "showFileOrder"]);
+    assert(doc.orderCalls == ["startTimeSort", "cancelOrderChange", "showFileOrder"]);
     doc.sortState.phase = OrderChangePhase.runs;
-    assert(parseJSON(f.session.timeSortStateJson(id))["phase"].str == "runs");
+    assert(parseJSON(f.session.orderStateJson(id))["phase"].str == "runs");
 
     const gone = DocumentId.init;
-    assert(f.session.timeSortStateJson(gone) == "null");
+    assert(f.session.orderStateJson(gone) == "null");
     f.session.startTimeSort(gone); // none open: nothing
-    f.session.cancelTimeSort(gone);
+    f.session.cancelOrderChange(gone);
     f.session.showFileOrder(gone);
 }
 
@@ -4748,8 +4749,8 @@ unittest
     f.session.saveOnClose(`{}`);
     f.session.startTimeSort(id);
     f.session.showFileOrder(id);
-    f.session.cancelTimeSort(id);
-    assert(doc.orderCalls.length == 0 && f.session.timeSortStateJson(id) == "null");
+    f.session.cancelOrderChange(id);
+    assert(doc.orderCalls.length == 0 && f.session.orderStateJson(id) == "null");
 }
 
 @("AppSession: the end of a change of the order is told to the script with the document")
@@ -4758,9 +4759,9 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     f.session.takeScriptCalls();
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.tooBig));
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
     f.session.dispatchEvents();
-    assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"tooBig"`)));
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"noTimes"`)));
 }
 
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
@@ -5206,7 +5207,7 @@ unittest
 
     f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
     const asked = doc.viewFilters.length;
-    doc.queued = true;
+    doc.waitingFilter = true;
     f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, true));
     assert(doc.drops == 1 && doc.viewFilters.length == asked, "the view shows these already");
     f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));

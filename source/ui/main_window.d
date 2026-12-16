@@ -415,16 +415,16 @@ class MainWindow : SciterWindow
             // showFileOrder(docId): its views show the records in the order of the file again
             _session.showFileOrder(docParam());
             return true;
-        case "cancelTimeSort":
-            // cancelTimeSort(docId): the change of the order under way is given up (a sort, or the way back)
-            _session.cancelTimeSort(docParam());
+        case "cancelOrderChange":
+            // cancelOrderChange(docId): the change of the order under way is given up (a sort, or the way back)
+            _session.cancelOrderChange(docParam());
             return true;
-        case "getTimeSortState":
-            // getTimeSortState(docId) -> {shown, asked, phase, waitsFor?, done?, unavailable}, null if not open
-            answer(_session.timeSortStateJson(docParam()));
+        case "getOrderState":
+            // getOrderState(docId) -> {shown, asked, phase, waitsFor?, done?, unavailable}, null if not open
+            answer(_session.orderStateJson(docParam()));
             return true;
         case "getTimeRange":
-            // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open; asks for the time summary
+            // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
         case "loadDescriptions":

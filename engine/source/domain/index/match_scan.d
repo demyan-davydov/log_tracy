@@ -1,6 +1,6 @@
 //! scanMatches: the records of a range of positions that are anchored or that a filter
 //! matches, scanned in parallel blocks (utils/parallel_scan) and delivered in the order of
-//! the positions: their numbers, or their positions (Found). It reads the records through
+//! the positions: their numbers, or their offsets in the range (Found). It reads the records through
 //! Records only: what its caller was given, read from the threads of the pool, so the caller
 //! keeps the store open until it returns.
 module domain.index.match_scan;
@@ -21,8 +21,8 @@ import std.parallelism : TaskPool;
 enum Found
 {
     records, //!< the numbers of the records
-    positions, //!< their positions in the range scanned: of a filter of the main view its ranks, of a search the
-               //!< rows of the main view (not the positions of views.d, the rows of a view)
+    offsets, //!< their places in the range scanned: of a filter of the main view its ranks, of a search the
+             //!< positions of the main view
 }
 
 //! @brief Scans the positions [from, to) in parallel blocks for the records that are in
@@ -142,7 +142,7 @@ unittest
     assert(all == iota(1, to).map!(p => cast(uint)(2 * p)).filter!(r => r % 7 == 0).array);
 }
 
-@("scanMatches: Found.positions delivers the positions of the records found, not their numbers")
+@("scanMatches: Found.offsets delivers the places of the records found in the range scanned, not their numbers")
 unittest
 {
     import log_core.search_filter : SearchChip, SearchFilter;
@@ -156,7 +156,7 @@ unittest
     const to = lines / 2;
     uint[] all;
     // The record of a position is twice the position
-    const completed = scanMatches!(uint, Found.positions)(records, 1, to, (size_t first, size_t[] into) {
+    const completed = scanMatches!(uint, Found.offsets)(records, 1, to, (size_t first, size_t[] into) {
             foreach (i, ref record; into)
                 record = 2 * (first + i);
         }, SearchFilter.fromChips([SearchChip("seven")]), anchors, () => false,

@@ -228,26 +228,26 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
-// end "shown" | "cancelled" | "tooBig" | "noTimes" | "inOrder" (source/ui/order_json.d). Nothing comes if the log
-// can't be sorted (timeSortState.unavailable: nothing is done) or the change is dropped while it waits (cancelTimeSort)
+// end "shown" | "cancelled" | "noTimes" | "inOrder" (source/ui/order_json.d). A log that can't be sorted
+// (orderState.unavailable) ends at once "inOrder" (alreadyByTime) or "noTimes" (noTimeRead), else nothing comes;
+// nothing comes either if the change is dropped while it waits (cancelOrderChange)
 export const startTimeSort = docId => xcall("startTimeSort", docId);
 // The views of the document show its records in the order of the file again, as startTimeSort
 export const showFileOrder = docId => xcall("showFileOrder", docId);
 // The change of the order under way is given up: a sort, and the way back to the order of the file too. One that
 // waits is dropped and nothing is told; one that runs ends as onOrderChangeEnded(docId, "cancelled"), or "shown"
 // if it was about to be shown (its views built already)
-export const cancelTimeSort = docId => xcall("cancelTimeSort", docId);
+export const cancelOrderChange = docId => xcall("cancelOrderChange", docId);
 // The order of the document's views and the change of it under way: { shown, asked ("file" | "byTime"), phase
-// ("none" | "waitsForViews" | "runs"), waitsFor ("filter" | "search" | "otherPass", while it waits), done (0..1, while
-// a sort runs), unavailable ("none" | "loading" | "stream" | "noTimeColumn" | "noTimeRead" | "lost") }; null if
-// it isn't open (source/ui/order_json.d)
-export const timeSortState = docId => parsed(xcall("getTimeSortState", docId), null);
+// ("none" | "waitsForPass" | "runs"), waitsFor ("filter" | "search" | "otherPass", while it waits), done (0..1, while
+// a sort runs), unavailable ("none" | "loading" | "stream" | "noTimeColumn" | "noTimeRead" | "alreadyByTime" |
+// "lost") }; null if it isn't open (source/ui/order_json.d)
+export const orderState = docId => parsed(xcall("getOrderState", docId), null);
 // The time range of the log of the document for its File Info page: {from, to, ms, inOrder?}, from and to the
 // earliest and the latest time to the second as its tables write them, ms the milliseconds between
 // them, and `inOrder` while the time summary tells whether the times of the log never go back (absent while it
-// doesn't); null if it isn't known or the document isn't open. Asks for the time summary of the log: it
-// is built from then on, for the life of the document, and onFileInfoChanged tells when it grew
-// (source/ui/app_session.d, timeRangeJson)
+// doesn't); null if it isn't known or the document isn't open. Asks for nothing: the passes of a file build its
+// time summary as they load it, and onFileInfoChanged tells when it grew (source/ui/app_session.d, timeRangeJson)
 export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 
 // The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open

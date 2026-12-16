@@ -381,6 +381,7 @@ enum TimeOrder
     unknown, //!< not told: the summary doesn't cover the log, and no place found
     inOrder, //!< the times never decrease
     notInOrder, //!< some record goes back
+    noTime, //!< no record has a time (an empty log too): the summary and the records read after it tell all the log
 }
 
 //! What the time summary tells of a log (timeFactsOf)
@@ -451,14 +452,15 @@ unittest
 }
 
 //! @brief Whether the times of `records` never decrease, exactly: the order of the menu of a tab
-//! (TimeSortUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (built by the
+//! (OrderUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (built by the
 //! passes of a file as they load it, LogIndex.runPass) and the records after its
 //! blocks, read one by one (Records.timeOf) while they are no more than `tailRead`: a log being written is told
 //! while its summary is a little behind
 //! @param tailRead - the records after the blocks it reads at most (a trial value, as summaryTail)
 //! @returns inOrder: its blocks and the records after them never go back, and some has a time;
 //!   notInOrder: a step back found, in the blocks (a fact however far behind they are: they never change) or after
-//!   them; unknown: no Time column, no summary, more than `tailRead` records after its blocks, or no time at all
+//!   them; noTime: no record has a time (an empty log too); unknown: no Time column, no summary, more than
+//!   `tailRead` records after its blocks
 TimeOrder timeOrderOf(Records records, size_t tailRead = summaryTail)
 {
     import domain.time_column : NoTimeColumn;
@@ -486,7 +488,7 @@ TimeOrder timeOrderOf(Records records, size_t tailRead = summaryTail)
         last = time;
         any = true;
     }
-    return any ? TimeOrder.inOrder : TimeOrder.unknown;
+    return any ? TimeOrder.inOrder : TimeOrder.noTime;
 }
 
 //! Which record of some a search by time takes: the first or the last one (by number)
@@ -798,7 +800,9 @@ unittest
     assert(timeOrderOf(recordsOf([1, 2, 4, 3, 5, 6], true, false), 4) == TimeOrder.unknown,
         "past them not read either: not told");
     assert(timeOrderOf(recordsOf([1, 2, 3, 4], false)) == TimeOrder.unknown, "no summary");
-    assert(timeOrderOf(recordsOf([none, none, none])) == TimeOrder.unknown, "no time at all: nothing to tell");
+    assert(timeOrderOf(recordsOf([none, none, none])) == TimeOrder.noTime, "no time at all, the summary of all the log");
+    assert(timeOrderOf(recordsOf([none, none, none], true, false)) == TimeOrder.noTime, "nor after its blocks");
+    assert(timeOrderOf(recordsOf([none, none, none], true, false), 2) == TimeOrder.unknown, "more of them than read");
     assert(timeOrderOf(Records.init) == TimeOrder.unknown, "no record, no column");
 }
 

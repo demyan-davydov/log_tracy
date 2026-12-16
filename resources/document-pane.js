@@ -606,7 +606,7 @@ export class DocumentPane {
         const box = this.root.$(".file-info");
         const path = box.$(".file-path");
         if (path.innerText !== (facts?.path ?? "")) path.innerText = facts?.path ?? "";
-        // Asks for the time summary of the log: built from then on, onFileInfoChanged tells it grew
+        // Of the time summary the load builds: onFileInfoChanged tells it grew
         const range = timeRangeText(backend.timeRange(this.docId)) ?? "";
         const rangeLine = box.$(".file-range");
         if (rangeLine.innerText !== range) rangeLine.innerText = range;
@@ -791,7 +791,7 @@ export class DocumentPane {
         const root = this.root;
         const on = (event, selector, handler) => root.on(event, selector, handler);
 
-        on("click", ".order-progress > .btn-cancel", () => backend.cancelTimeSort(this.docId));
+        on("click", ".order-progress > .btn-cancel", () => backend.cancelOrderChange(this.docId));
 
         on("click", ".bottom-tab", (evt, tab) => this.clickBottomTab(tab.getAttribute("data-page")));
         on("click", ".btn-bottom-panel", () => this.toggleBottomPanel());

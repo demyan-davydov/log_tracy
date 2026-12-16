@@ -179,7 +179,7 @@ private class NullDocument : Document
     {
     }
 
-    override void cancelTimeSort()
+    override void cancelOrderChange()
     {
     }
 
@@ -191,9 +191,14 @@ private class NullDocument : Document
     {
     }
 
-    override TimeSortState timeSortState()
+    override OrderState orderState()
     {
-        return TimeSortState.init;
+        return OrderState.init;
+    }
+
+    override ViewOrder shownOrder()
+    {
+        return ViewOrder.init;
     }
 
     override RecordsLease leaseRecords()
@@ -263,7 +268,7 @@ private class NullDocument : Document
         return CancelOutcome.none;
     }
 
-    override bool dropQueuedFilter()
+    override bool dropWaitingFilter()
     {
         return false;
     }

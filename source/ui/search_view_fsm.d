@@ -1,5 +1,5 @@
 //! @brief State machine of the search view of one document: the search
-//! results, a search that waits for the sort by time (OperationWaits) or runs,
+//! results, a search that waits for the change of the order (OperationWaits) or runs,
 //! a cancelled or failed one, the wait for the main view and the loss of the file.
 //!
 //! The search runs over the main view: while the file loads or a filter
@@ -53,7 +53,7 @@ struct SearchingView
     /// The content the view is being filled with, see SearchResultsView.dataVersion:
     /// what the search found so far is shown
     uint dataVersion;
-    /// It waits for the sort by time to end (OperationWaits): the results there were are shown, no progress yet
+    /// It waits for the change of the order to end (OperationWaits): the results there were are shown, no progress yet
     bool waiting;
 }
 
@@ -124,12 +124,13 @@ struct SearchViewContext
     Reordering reordering; // of reorderedVersion: how (ui.reordering.reorderingOf)
     bool filterRuns; // the main view is built by a filter, not only by the load
     TrText error; // of the failed search, set before the transition to SearchFailed
-    // The view a search that waits for the sort (SearchQueued) came over: its cancel goes back to it, as it was
-    SearchQueuedOver queuedOver;
+    // The view a search that waits for the change of the order (SearchWaits) came over: its cancel goes back to it, as
+    // it was
+    SearchWaitsOver waitsOver;
 }
 
-/// The view a search that waits for the sort came over (SearchViewContext.queuedOver)
-enum SearchQueuedOver
+/// The view a search that waits for the change of the order came over (SearchViewContext.waitsOver)
+enum SearchWaitsOver
 {
     results, /// the results of the search before (ShowingResults)
     waitingForView, /// the wait for the main view a filter left incomplete
@@ -143,7 +144,7 @@ private SearchResultsView resultsView(in SearchViewContext c)
     return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
 }
 
-alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, SearchQueued, Searching,
+alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, SearchWaits, Searching,
     SearchCancelled, SearchFailed, SearchLost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
@@ -250,8 +251,8 @@ struct WaitingForView
     {
         if (e.operation != searchOperation)
             return NoTransition;
-        c.queuedOver = SearchQueuedOver.waitingForView;
-        return To!SearchQueued;
+        c.waitsOver = SearchWaitsOver.waitingForView;
+        return To!SearchWaits;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -283,7 +284,7 @@ struct ShowingResults
     void on(in OrderReplaced e, ref SearchViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
-        c.reordering = reorderingOf(e, e.searchFrom);
+        c.reordering = reorderingOf(e.tailMerged, e.searchFrom);
         c.show(resultsView(c));
     }
 
@@ -291,8 +292,8 @@ struct ShowingResults
     {
         if (e.operation != searchOperation)
             return NoTransition;
-        c.queuedOver = SearchQueuedOver.results;
-        return To!SearchQueued;
+        c.waitsOver = SearchWaitsOver.results;
+        return To!SearchWaits;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -301,28 +302,29 @@ struct ShowingResults
     }
 }
 
-// The search waits for the sort by time: no share of it yet, the results the view has
-private SearchingView queuedView(in SearchViewContext c)
+// The search waits for the change of the order: no share of it yet, the results the view has
+private SearchingView waitingView(in SearchViewContext c)
 {
-    return SearchingView(0, c.dataVersion, true);
+    SearchingView view = {dataVersion: c.dataVersion, waiting: true};
+    return view;
 }
 
-/// A search asked while the sort by time runs waits for its end (OperationWaits): the results there were stay, the sort
-/// may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a search
-/// that runs, but leaves the view as it was (queuedOver): the results of the search before, no status
-struct SearchQueued
+/// A search asked while the order of the views changes waits for its end (OperationWaits): the results there were stay,
+/// the change may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a
+/// search that runs, but leaves the view as it was (waitsOver): the results of the search before, no status
+struct SearchWaits
 {
     void onEnter(ref SearchViewContext c)
     {
-        c.show(queuedView(c));
+        c.show(waitingView(c));
     }
 
     /// The sort ended before it: the same results in another order, new content (ShowingResults.on(OrderReplaced))
     void on(in OrderReplaced e, ref SearchViewContext c)
     {
         c.reorderedVersion = ++c.dataVersion;
-        c.reordering = reorderingOf(e, e.searchFrom);
-        c.show(queuedView(c));
+        c.reordering = reorderingOf(e.tailMerged, e.searchFrom);
+        c.show(waitingView(c));
     }
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
@@ -343,15 +345,15 @@ struct SearchQueued
             return To!ShowingResults; // done with no Started: not told so by LogDocument (Started first), complete
         // Cancelled: it never began, the view is as it was (the results of the search before, no status: the user's,
         // 2026-12-16)
-        final switch (c.queuedOver)
+        final switch (c.waitsOver)
         {
-        case SearchQueuedOver.results:
+        case SearchWaitsOver.results:
             return To!ShowingResults;
-        case SearchQueuedOver.waitingForView:
+        case SearchWaitsOver.waitingForView:
             return To!WaitingForView;
-        case SearchQueuedOver.cancelled:
+        case SearchWaitsOver.cancelled:
             return To!SearchCancelled;
-        case SearchQueuedOver.failed:
+        case SearchWaitsOver.failed:
             return To!SearchFailed; // its error is still in the context
         }
     }
@@ -426,8 +428,8 @@ struct SearchCancelled
     {
         if (e.operation != searchOperation)
             return NoTransition;
-        c.queuedOver = SearchQueuedOver.cancelled;
-        return To!SearchQueued;
+        c.waitsOver = SearchWaitsOver.cancelled;
+        return To!SearchWaits;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -452,8 +454,8 @@ struct SearchFailed
     {
         if (e.operation != searchOperation)
             return NoTransition;
-        c.queuedOver = SearchQueuedOver.failed;
-        return To!SearchQueued;
+        c.waitsOver = SearchWaitsOver.failed;
+        return To!SearchWaits;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -698,7 +700,7 @@ unittest
     assert(f.sink.last == vm(SearchingView(0, 3)), "the next search starts over");
 }
 
-@("SearchViewFsm: a search that waits for the sort shows its progress waiting over the results there are, then runs")
+@("SearchViewFsm: a search that waits for the change of the order shows its progress waiting over the results there are, then runs")
 unittest
 {
     import domain.document : OperationWaits, OrderReplaced;

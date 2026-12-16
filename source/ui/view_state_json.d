@@ -5,8 +5,8 @@ module ui.view_state_json;
 import std.json : JSONValue;
 import utils.tr_text : say, TextForUser, TrText;
 
-/// A field of a view the script is not told (`viewStateJson` leaves it out): the tables read it (ui/view_listeners versionOfView,
-/// by its name: the one field so marked is `reordering`, a field of another name is not heard there)
+/// A field of a view the script is not told (`viewStateJson` leaves it out): the tables read it (the one so marked, of the type
+/// `Reordering`, is read by its type by ui/view_listeners versionOfView)
 struct ForTablesOnly
 {
 }

@@ -183,7 +183,7 @@ void main(string[] args)
                 doc.dispatchEvents();
                 Thread.sleep(1.msecs);
             }
-            assert(ended && doc.timeSortState.shown == ViewOrder.byTime, "not sorted");
+            assert(ended && doc.orderState.shown == ViewOrder.byTime, "not sorted");
             writefln("sorted by time in %.1f ms", ms(t0));
             memory("after the sort");
             version (OSX)

@@ -1,8 +1,8 @@
 //! What the UI knows of an open log: the Document (its views, filter, search, anchors, its
 //! format and the choice to open it so again, the descriptions its records are decoded by,
 //! read in the background, the files sent in it), the DocumentView (the rows of one view), the
-//! order the views show the records in (TimeSortState: the order of the file, or by time) and
-//! the events a document publishes.
+//! order the views show the records in (OrderState: the order of the file, or by time; the views held so that no
+//! records are merged into them meanwhile, holdMerges) and the events a document publishes.
 module domain.document;
 
 import log_core.log_message;
@@ -12,7 +12,8 @@ import core.time : Duration;
 
 import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
-public import domain.index.time_sort_run : OrderChangeEnd, OrderChangePhase, ViewOrder;
+public import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
+public import domain.order_request : OrderChangePhase;
 import domain.document_id;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
@@ -79,7 +80,9 @@ struct AnchorChange
 
 //! The rows of one view of a document. What the view shows (loading, ready,
 //! failed...) is told by the operation events of the document, see
-//! ui.main_view_fsm and ui.search_view_fsm.
+//! ui.main_view_fsm and ui.search_view_fsm. Under one version of a view its positions keep their records, but a view
+//! sorted by time whose records were merged as the log grew (OrderReplaced.tailMerged): the positions from the
+//! first one replaced on show other records, and there are more of them.
 interface DocumentView
 {
     size_t itemsCount() nothrow @nogc;
@@ -92,10 +95,10 @@ interface DocumentView
     //! @return false past the rows, or for a row gone with the head of the log
     bool recordAt(size_t index, out size_t record) nothrow;
 
-    //! @returns true if the records rise with the positions (the order of the file); false while the view shows them
-    //!   sorted by time: recordRunsOf tells them then. Its callers take a path of their own while true (the records of
-    //!   rows found by a few recordAt, table_script.pickedRecordsOf), which calls nothing of theirs under the lock of
-    //!   the index, as recordRunsOf calls `run`
+    //! @returns true if the records rise with the positions (the order of the file); false while the view is sorted by
+    //!   time, even by an order equal to the file's (the identity): recordRunsOf tells them then. Its callers take a
+    //!   path of their own while true (the records of rows found by a few recordAt, table_script.pickedRecordsOf),
+    //!   which calls nothing of theirs under the lock of the index, as recordRunsOf calls `run`
     bool recordsRise() nothrow;
 
     //! @brief Tells `run(record, count)` the records of the positions [positionFirst, positionLast] as runs of
@@ -365,8 +368,9 @@ interface Document
     //! @brief The views are to show the records by time: a pass of its own sorts them and translates the
     //! views, once the filter and the search running have ended (asked meanwhile, it waits for them). A filter
     //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
-    //! (if the rows moved) and OrderChangeEnded; no Operation events. Nothing if the records can't be sorted
-    //! (timeSortState.unavailable)
+    //! (if the rows moved) and OrderChangeEnded; no Operation events. If the records can't be sorted
+    //! (orderState.unavailable): OrderChangeEnded at once if they go by time already (inOrder) or have no time
+    //! (noTimes, noTimeRead), else nothing
     void startTimeSort();
 
     //! The views are to show the records in the order of the file again, as startTimeSort asks. Asked while the
@@ -376,7 +380,7 @@ interface Document
     //! @brief The change of the order asked for (startTimeSort, showFileOrder) is given up: the views stay as
     //! they are. One waiting is dropped at once, and nothing is told; the pass of one running is cancelled and ends
     //! with OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
-    void cancelTimeSort();
+    void cancelOrderChange();
 
     //! @brief A holder of the views holds them (the user picks positions of theirs): till it releases them no
     //! records that went back in time are merged into the sorted views, so that their positions don't move; they
@@ -388,7 +392,10 @@ interface Document
 
     //! The order the views show the records in, and the change of it asked for. Taken on the thread of the
     //! document's store
-    TimeSortState timeSortState();
+    OrderState orderState();
+
+    //! The order the views show the records in (orderState.shown), read of nothing else: cheap
+    ViewOrder shownOrder();
 
     //! How far the document has got with its log now: what was loaded, whether the load
     //! is over or failed. Cheap: taken on the thread of the document's store
@@ -475,7 +482,7 @@ interface Document
     //! filter sets went back to the filter the view shows. A search that waits stays.
     //! @return false if none waits or the view must be built anew anyway (a cancel or a failure
     //! left it incomplete): the caller asks the filter then
-    bool dropQueuedFilter();
+    bool dropWaitingFilter();
 
     //! @return true once the source is lost to the document: it can't be read any more (the disk
     //! was removed, a read failed; the views are empty then), or the holder gave the document up
@@ -620,21 +627,22 @@ struct OrderChangeEnded
     OrderChangeEnd end;
 }
 
-//! Why no change of the order of a document's records is offered (TimeSortState): they can't be sorted by time, or
+//! Why no change of the order of a document's records is offered (OrderState): they can't be sorted by time, or
 //! need not be
-enum TimeSortUnavailable
+enum OrderUnavailable
 {
     none, //!< they can
     loading, //!< the load hasn't reached the end of the file yet
     noTimeColumn, //!< its format reads no time of a record (it has no Time column)
-    noTimeRead, //!< a sort found no record with a time (OrderChangeEnd.noTimes), and the log has no more records since
+    noTimeRead, //!< no record has a time: the time summary tells it (timeOrderOf), or a sort found none
+                //!< (OrderChangeEnd.noTimes) and the log has no more records since
     stream, //!< a stream: its records come and go
     lost, //!< its source is lost, or it failed
     alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf): neither Sort by Time nor Show in File
                    //!< Order is offered (the order of the file is shown)
 }
 
-//! What a change of the order waits for (OrderChangePhase.waitsForViews)
+//! What a change of the order waits for (OrderChangePhase.waitsForPass)
 enum OrderWait : ubyte
 {
     none, //!< it waits for nothing
@@ -645,16 +653,16 @@ enum OrderWait : ubyte
 }
 
 //! @brief The order the views of a document show its records in, and the change of it asked for
-//! (Document.timeSortState)
-struct TimeSortState
+//! (Document.orderState)
+struct OrderState
 {
     ViewOrder shown; //!< the order the views show
     ViewOrder asked; //!< the order asked for last: `shown` unless a change is under way (phase)
     OrderChangePhase phase;
-    OrderWait waitsFor; //!< what it waits for while phase is waitsForViews, else none
+    OrderWait waitsFor; //!< what it waits for while phase is waitsForPass, else none
     double done = 0; //!< of the sort running (phase runs), 0 to 1; 0 while the change is back to the order of the
                      //!< file (no sort)
-    TimeSortUnavailable unavailable; //!< why the records can't be sorted; none if they can
+    OrderUnavailable unavailable; //!< why the records can't be sorted; none if they can
     OrderChangeEnd lastEnd; //!< how the last change ended
 }
 

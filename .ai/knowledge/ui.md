@@ -335,13 +335,13 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`document-pane.js`), the menu of a tab and the menu of a recent file (`script.js`,
   `recent-file-menu.js`: when the item is on)
 - Tabs: `tabs.js`, `drag-strip.js`, `drag-order.js`
-- Sorting a log by time (the backend: `startTimeSort`, `showFileOrder`, `cancelTimeSort`, `timeSortState`, the event
-  `onOrderChangeEnded`): the two items of the menu of a tab (`script.js` `orderMenuElements`; the order shown bold;
+- Sorting a log by time (the backend: `startTimeSort`, `showFileOrder`, `cancelOrderChange`, `orderState`, the event
+  `onOrderChangeEnded`): the two items of the menu of a tab (`script.js` `orderMenuElements`; a check at the right of the one shown;
   hidden for a log that never can be sorted (a stream, no Time column) or is lost, off with their reason in a tooltip while it
   can't yet), the decisions in `time-sort.js` (Sciter-free: the items, whether a change is under way, the text and
   share of its strip, `OrderWatch`, the notice of its end). A change still under way after `orderStripDelay` shows its
   strip under the main table (`.order-progress`, `DocumentPane.showOrderChange`; one watch for a document, polling
-  `timeSortState` every `orderPollPeriod` till it ends, null once the tab or the window closes; Cancel cancels it; no
+  `orderState` every `orderPollPeriod` till it ends, null once the tab or the window closes; Cancel cancels it; no
   share known: no bar, the text only); the strips under a table go in the order they began (`status-view.js`
   `stackStrip`, rule 21a). The window stays live: a filter, a search or a format asked meanwhile waits for the sort
   (only its own cancel or the closing stops it); a filter and a search are told waiting (`OperationWaits`): their
@@ -355,8 +355,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   asked with it still waits; a Cancel of a search that waits keeps the search before, its results and its query in
   the bar in its colors (`cancelSearchView` gives its chips, `pane-commands.js` `keptSearch`), no status; the items of the order are off while a change runs or
   waits, the strip's text as their tooltip, and both off for records that go by time already (`unavailable`
-  "alreadyByTime": the time summary tells it, "Show in File Order" bold, the text of the `inOrder` notice as their
-  tooltip; a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits
+  "alreadyByTime": the time summary tells it, both items checked, the text of the `inOrder` notice as their
+  tooltip; a checked item is off (`checked` of `orderMenuItems`, `.menu-check` of `main-menu.css`); a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits
   untold; one that could not be done, or a sort that found the records in order (`inOrder`: "The records are already
   in time order.", the table in the order of the file), is
   told by a notice under its tab (`showNotice` at "under", the tab by `TabStrip.tabOf`). How the tables keep their place: the log table, below.

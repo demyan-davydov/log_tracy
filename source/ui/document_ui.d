@@ -91,7 +91,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
             auto doc = _documents.doc(_docId);
             // Sets back to the filter the view shows while another waits for the sort: that one is dropped
             _filters = new DocumentFilters(doc.format, (filter) { doc.applyViewFilter(filter); },
-                    () => doc.dropQueuedFilter());
+                    () => doc.dropWaitingFilter());
         }
         return _filters;
     }
