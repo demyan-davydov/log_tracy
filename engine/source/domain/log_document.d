@@ -884,8 +884,9 @@ class LogDocument : Document
     }
 
     //! @brief Why no change of the order is offered (OrderState.unavailable), none if one is: the records can't be
-    //! sorted, or go by time already. The latter only while no change is asked (its strip polls the state): it reads
-    //! the times after the blocks of the summary under a lease (timeOrderOf)
+    //! sorted, or go by time already. The latter only while no change is asked (its strip polls the state): a sort
+    //! found them in order and the log has no more records (OrderRequest.inOrderIn), else it reads the times after the
+    //! blocks of the summary under a lease (timeOrderOf)
     private OrderUnavailable orderUnavailable()
     {
         if (_failed || sourceLost)
@@ -900,6 +901,8 @@ class LogDocument : Document
             return OrderUnavailable.noTimeRead;
         if (_order.idle && _index.shownOrder == ViewOrder.file)
         {
+            if (_order.inOrderIn(messageCount))
+                return OrderUnavailable.alreadyByTime; // the summary may not tell it: no read
             auto lease = _index.leaseRecords; // the records it reads stay while it reads them
             const order = timeOrderOf(lease.records);
             if (order == TimeOrder.inOrder)

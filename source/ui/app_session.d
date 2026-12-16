@@ -35,7 +35,7 @@ import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.table_script : PickedRecords;
-import ui.view_listeners : versionOf, ViewListener, ViewListeners, ViewVersion;
+import ui.view_listeners : OrderShown, versionOf, ViewListener, ViewListeners, ViewVersion;
 import ui.translations : Catalog, CatalogFile, parseCatalog, Translation, findTranslations,
     catalogLanguagesJson = languagesJson, catalogTranslationJson = translationJson;
 import ui.main_view_fsm : toJson;
@@ -358,7 +358,8 @@ final class AppSession
     /// of the save of a file (onAttachmentSaved), the ends of the reads of the
     /// text of a file (onAttachmentText), then the documents opened and
     /// the anchors applied (onAnchorApplied), as they came, then the views that
-    /// changed. An anchor comes before the views of
+    /// changed, each followed by the order its views show (to the tables drawn by D, ViewListener.orderChanged: a
+    /// reorder after the rows reordered). An anchor comes before the views of
     /// its round: the table edits the row of the anchor in place before it
     /// counts the rows its view grew by, which take that row in already
     ScriptCall[] takeScriptCalls()
@@ -385,6 +386,8 @@ final class AppSession
                 _scriptCalls ~= ScriptCall("onSearchViewChanged", idOf(docId),
                     toJson(ui.searchViewShown, &textForUser).toString());
             }
+            if (ui.orderChanged)
+                tellOrder(docId, ui);
             if (ui.attachmentsChanged)
             {
                 ui.attachmentsChanged = false;
@@ -409,8 +412,10 @@ final class AppSession
     }
 
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
-    /// through the script), the head of its log gone at the dispatch of the trim (before the views of the round), and a change of
-    /// the columns of any document. Returns the handle for `unsubscribeViews`.
+    /// through the script), the order its views show after them (once for a document opened in its tab, then as it may change:
+    /// a change asked or cancelled, its end, the records reordered, the load or a pass done, the source lost, the log grown while
+    /// its records went by time), the head of its log gone at the dispatch of the trim (before the views of the round), and a
+    /// change of the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
         return _viewListeners.subscribe(docId, listener);
@@ -425,6 +430,32 @@ final class AppSession
     private void tellViewShown(DocumentId docId, bool search, ViewVersion shown)
     {
         _viewListeners.viewShown(docId, search, shown);
+    }
+
+    // The order the views of the document show may be another one (DocumentUi.orderChanged): read once, told to its tables
+    private void tellOrder(DocumentId docId, DocumentUi ui)
+    {
+        ui.orderChanged = false;
+        auto document = _documents.doc(docId);
+        if (document is null)
+            return;
+        ui.lastOrderShown = OrderShown.of(document.orderState);
+        _viewListeners.orderChanged(docId, ui.lastOrderShown);
+    }
+
+    /// The order the views of the document showed when its tables were told last (ViewListener.orderChanged): what a
+    /// table made later starts with; the order of the file before the first tell, or if it isn't open
+    OrderShown lastOrderShown(DocumentId docId)
+    {
+        auto ui = _documentUis.get(docId, null);
+        return ui is null ? OrderShown.init : ui.lastOrderShown;
+    }
+
+    // The order the views of the document show may change: told to its tables in the round (takeScriptCalls)
+    private void orderMayChange(DocumentId docId)
+    {
+        if (auto ui = _documentUis.get(docId, null))
+            ui.orderChanged = true;
     }
 
     private void tellColumnsChanged()
@@ -1415,14 +1446,20 @@ final class AppSession
     void startTimeSort(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
+        {
             document.startTimeSort();
+            orderMayChange(docId);
+        }
     }
 
     /// The views of the document are to show its records in the order of the file (Document.showFileOrder)
     void showFileOrder(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
+        {
             document.showFileOrder();
+            orderMayChange(docId);
+        }
     }
 
     /// The change of the order of the document's views asked for is given up (Document.cancelOrderChange): also the
@@ -1430,7 +1467,10 @@ final class AppSession
     void cancelOrderChange(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
+        {
             document.cancelOrderChange();
+            orderMayChange(docId);
+        }
     }
 
     /// A table of the document's views holds a press, or lets it go (Document.holdMerges, releaseMerges): the tables
@@ -1468,14 +1508,16 @@ final class AppSession
 
     /// The time range of the log of the document as File Info shows it: {from, to, ms} of
     /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeFactsOf),
-    /// and `inOrder` after them while the summary tells it: whether the times of the log never go back
+    /// and `inOrder` after them while the summary tells it, or a sort found the records in order (the one fact of
+    /// OrderUnavailable.alreadyByTime): whether the times of the log never go back
     /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
     /// behind it). The passes of a file build its time summary as they load it; onFileInfoChanged tells each one
-    /// that changed it (TimeSummaryChanged). While the log
+    /// that changed it (TimeSummaryChanged), and a sort that ended inOrder. While the log
     /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
     /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
     {
+        import domain.document : OrderUnavailable;
         import domain.time_search : TimeFacts, timeFactsOf, TimeOrder;
         import ui.row_cells : timeRangeTexts;
 
@@ -1492,8 +1534,11 @@ final class AppSession
         }
         const texts = timeRangeTexts(facts.range, zone, order);
         auto answer = JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]);
-        if (facts.order == TimeOrder.inOrder || facts.order == TimeOrder.notInOrder)
-            answer["inOrder"] = JSONValue(facts.order == TimeOrder.inOrder);
+        // the one fact the menu and the sort marks read too, a sort may have found it (OrderUnavailable.alreadyByTime)
+        const timesOrder = facts.order == TimeOrder.notInOrder ? facts.order
+            : facts.orderKnown(document.orderState.unavailable == OrderUnavailable.alreadyByTime);
+        if (timesOrder == TimeOrder.inOrder || timesOrder == TimeOrder.notInOrder)
+            answer["inOrder"] = JSONValue(timesOrder == TimeOrder.inOrder);
         return answer.toString();
     }
 
@@ -2157,10 +2202,16 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
+            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime); else growth
+            // makes no other order (what it changes else is told at the end of its pass)
+            if (auto ui = _documentUis.get(e.docId, null))
+                if (ui.lastOrderShown.unavailable == OrderUnavailable.alreadyByTime)
+                    ui.orderChanged = true;
         });
         // The records shown in another order (a sort by time, or records merged into it): both views are new content
         events.subscribe((const DocumentEvent!OrderReplaced e) {
             processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId);
         });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= Reopening(e.docId, e.event.told);
@@ -2181,6 +2232,11 @@ final class AppSession
             import ui.order_json : orderChangeEndJson;
 
             _scriptCalls ~= ScriptCall("onOrderChangeEnded", idOf(e.docId), orderChangeEndJson(e.event.end));
+            orderMayChange(e.docId);
+            // a sort found the records in order: the File Info tells it now (timeRangeJson), the summary may not have
+            if (e.event.end == OrderChangeEnd.inOrder)
+                if (auto ui = _documentUis.get(e.docId, null))
+                    ui.fileInfoChanged = true;
         });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
@@ -2214,6 +2270,7 @@ final class AppSession
         events.subscribe((const DocumentEvent!TimeSummaryChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
+            orderMayChange(e.docId); // the summary may tell the records go by time, or not now
         });
         // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
         // begins at its first now), and File Info shows the live part
@@ -2225,6 +2282,7 @@ final class AppSession
         events.subscribe((const DocumentEvent!SourceLost e) {
             writeln("Source lost, doc ", e.docId.toInt(), ": ", _documents.sourcePath(e.docId));
             processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId); // a change waiting is dropped, none can be asked
         });
         events.subscribe((const DocumentEvent!OperationFinished e) {
             writeln("Operation ", e.event.operation, " ", e.event.result, ", doc ", e.docId.toInt(),
@@ -2241,6 +2299,7 @@ final class AppSession
                     _loadStarted.remove(e.docId);
                 }
             processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId); // the load done (what can be sorted is known), or a pass a change waited for
         });
     }
 
@@ -4764,6 +4823,21 @@ unittest
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"noTimes"`)));
 }
 
+@("AppSession: a sort that found the records in order tells the File Info; another end does not")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.session.takeScriptCalls();
+    const fileInfo = ScriptCall("onFileInfoChanged", cast(int) id.toInt());
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
+    f.session.dispatchEvents();
+    assert(!f.session.takeScriptCalls().canFind(fileInfo));
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.inOrder));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(fileInfo), "the File Info tells it in order now");
+}
+
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
 unittest
 {
@@ -4783,6 +4857,123 @@ unittest
     assert(heard == ["trimmed"], "at once");
     const calls = f.session.takeScriptCalls();
     assert(heard[0] == "trimmed" && calls.canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())), "the live numbers changed");
+}
+
+version (unittest)
+{
+    // What a table of a document hears of its order ("order <shown> <phase>") and of its views ("shown"), in turn
+    private final class OrderHeard
+    {
+        string[] heard;
+
+        bool told() const
+        {
+            import std.algorithm : startsWith;
+
+            return heard.canFind!(h => h.startsWith("order"));
+        }
+    }
+
+    private OrderHeard hearOrder(ref Fixture f, DocumentId docId)
+    {
+        import std.algorithm : startsWith;
+        import std.conv : to;
+
+        auto ears = new OrderHeard;
+        ViewListener listener;
+        listener.viewShown = (bool search, ViewVersion v) { ears.heard ~= "shown"; };
+        listener.orderChanged = (in OrderShown order) {
+            ears.heard ~= "order " ~ order.shown.to!string ~ " " ~ order.phase.to!string;
+        };
+        f.session.subscribeViews(docId, listener);
+        return ears;
+    }
+}
+
+@("AppSession: the order shown is told to the tables once for a document opened, and when it changes, after the views of the round")
+unittest
+{
+    import std.algorithm : count, startsWith;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file none"), "once for the document opened");
+    ears.heard = null;
+    f.session.takeScriptCalls();
+    assert(ears.heard.length == 0, "nothing changed: not told again");
+
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.startTimeSort(id);
+    doc.sortState.asked = ViewOrder.byTime;
+    doc.sortState.phase = OrderChangePhase.waitsForPass;
+    f.session.takeScriptCalls();
+    assert(ears.heard == ["order file waitsForPass"], "from the moment it is asked");
+    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, OrderChangePhase.waitsForPass));
+
+    ears.heard = null;
+    doc.sortState = OrderState.init;
+    doc.sortState.shown = doc.sortState.asked = ViewOrder.byTime;
+    doc.bus.publish(OrderReplaced());
+    doc.bus.publish(OrderChangeEnded(OrderChangeEnd.shown));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime none", "after the views of the round");
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1, "one tell for the round");
+}
+
+@("AppSession: a change of the order cancelled, a lost source, the end of a pass tell the order to the tables")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    void heardAfter(void delegate() what, string why)
+    {
+        ears.heard = null;
+        what();
+        f.session.dispatchEvents();
+        f.session.takeScriptCalls();
+        assert(ears.told, why);
+    }
+
+    heardAfter(() { f.session.cancelOrderChange(id); }, "cancelled");
+    heardAfter(() { f.session.showFileOrder(id); }, "back to the order of the file");
+    heardAfter(() { doc.bus.publish(SourceLost()); }, "a change waiting is dropped with the source");
+    heardAfter(() { doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex)); }, "the load done: what can be sorted is known");
+    heardAfter(() { doc.bus.publish(TimeSummaryChanged()); }, "the summary may tell the records go by time");
+}
+
+@("AppSession: a log that grows tells the tables its order only while its records went by time")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    ears.heard = null;
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(!ears.told, "not by time: growth can't make it so");
+
+    doc.sortState.unavailable = OrderUnavailable.alreadyByTime;
+    doc.bus.publish(TimeSummaryChanged());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    ears.heard = null;
+    doc.sortState.unavailable = OrderUnavailable.none; // a record went back
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.canFind("order file none"), "by time: a record that goes back is told");
 }
 
 @("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")

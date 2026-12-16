@@ -1,5 +1,6 @@
 //! The table of a log: the rows of a view of a document (its model), the table that
-//! draws them in the look of the log table, and the scroll bar beside it, made and let go of together. It has the measurer it is given
+//! draws them in the look of the log table, and the scroll bar beside it, made and let go of together; the sort marks of its titles
+//! by the order the document shows, which it hears itself (`showOrder`). It has the measurer it is given
 //! and knows no Sciter: the behavior that shows it (ui/log_table_behavior) joins it to an element.
 module ui.log_table.log_table;
 
@@ -22,7 +23,10 @@ import ui.app_session : AppSession;
 import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentTableModel;
 import ui.log_table.log_look : LogLook;
 import ui.log_table.painter : LogPainter, LogScrollBarPainter;
+import ui.log_table.log_columns : indexColumnId;
+import ui.log_table.order_marks : orderMarksOf;
 import ui.log_table.sort_mark : SortMark;
+import ui.view_listeners : OrderShown, ViewListener;
 
 /// What a log table shows: a view of a document and the column host the tables of the document share
 struct TableSource
@@ -93,6 +97,7 @@ final class LogTable
     private size_t _lookHandle;
     private LogColumnLook _columnLook; // what the columns are made with: the model reads it at every row
     private SortMark[string] _sortMarks; // how the table is sorted, by the ids of the columns: kept here, the columns are made anew
+    private size_t _orderHandle; // the table hears the order its document shows (showOrder) while it is there
     private TableSource _source;
     private PressHold _press;
 
@@ -118,6 +123,10 @@ final class LogTable
         _table.followEnd(true); // the rows of a document grow (a file being written): the table at its end follows it, as a terminal does
         _scrolled = new ScrolledTable(_table, new ScrollBar(new LogScrollBarPainter(look)), new ScrollBar(new LogScrollBarPainter(look)));
         _scrolled.bar.width = _scrolled.across.width = logScrollBarWidth;
+        showOrder(source.session.lastOrderShown(source.docId)); // a table made later starts as its document shows
+        ViewListener ears;
+        ears.orderChanged = (in OrderShown order) { showOrder(order); };
+        _orderHandle = source.session.subscribeViews(source.docId, ears);
         _lookHandle = look.subscribe((const LookChange change) {
             host.setMargins(sidesOf(look)); // nothing told when they are the same
             readSpacing(_columnLook, look);
@@ -166,16 +175,22 @@ final class LogTable
         _table.restyle(LookChange.metrics); // the columns are made again, the dates written anew
     }
 
-    /// Whether the table is sorted by the column `columnId` (`SortMark.none`: not by it), shown over its title: it only shows the mark, it
-    /// sorts nothing. A mark lasts while the table does, whatever columns the format gives
-    void setSortMark(string columnId, SortMark mark)
+    /// The order the views of the document show (`OrderShown`) as the sort marks over the titles (ui/log_table/order_marks): of
+    /// the Index and of the column a sort by time goes by (Document.timeSortColumnId), the marks before replaced whole (none left on
+    /// a column of another format). It only shows them: it sorts nothing. The table hears it itself (ViewListener.orderChanged)
+    void showOrder(in OrderShown order)
     {
-        if (_sortMarks.get(columnId, SortMark.none) == mark)
+        const marks = orderMarksOf(order);
+        SortMark[string] now;
+        if (marks.index != SortMark.none)
+            now[indexColumnId] = marks.index;
+        auto document = _source.session.doc(_source.docId);
+        const time = document is null ? "" : document.timeSortColumnId;
+        if (marks.time != SortMark.none && time.length)
+            now[time] = marks.time;
+        if (now == _sortMarks)
             return;
-        if (mark == SortMark.none)
-            _sortMarks.remove(columnId);
-        else
-            _sortMarks[columnId] = mark;
+        _sortMarks = now;
         _table.updateHeader();
     }
 
@@ -288,6 +303,7 @@ final class LogTable
     void dispose()
     {
         _look.unsubscribe(_lookHandle);
+        _source.session.unsubscribeViews(_orderHandle);
         _table.detachSilently(); // first: nothing after it may fit the widths of the host
         _table.cancelPress(); // a drag that was on goes with the table
         _press.end(() => _source.session.tableLetsGo(_source.docId));
@@ -347,7 +363,11 @@ version (unittest)
         }
     }
 
-    private TestLog openTestLog(string name, size_t lines)
+    // Three lines of candump (a Time column) out of time order: a sort is offered
+    private enum outOfOrder = "(1600000002.000000) can0 123#00\n(1600000001.000000) can0 123#00\n(1600000003.000000) can0 123#00\n";
+
+    // A log of `lines` lines of plain text, or of the `lines` lines of `text` (candump: a Time column), loaded in a session
+    private TestLog openTestLog(string name, size_t lines, string text = null)
     {
         import core.thread : Thread;
         import core.time : msecs;
@@ -362,7 +382,7 @@ version (unittest)
 
         TestLog log;
         log.path = buildPath(tempDir(), name);
-        write(log.path, "a line of the log with some words in it\n".replicate(lines));
+        write(log.path, text !is null ? text : "a line of the log with some words in it\n".replicate(lines));
         log.session = new AppSession(AppSettings.init, new DocumentStore(),
             (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), (in AppSettings s) {});
         log.id = log.session.openFile(log.path).docId;
@@ -370,8 +390,8 @@ version (unittest)
         {
             log.session.dispatchEvents();
             log.session.takeScriptCalls();
-            if (log.session.doc(log.id).mainView.itemsCount == lines)
-                break;
+            if (log.session.doc(log.id).mainView.itemsCount == lines && log.session.doc(log.id).state.loaded)
+                break; // loaded: what can be sorted is known, and told
             Thread.sleep(10.msecs);
         }
         assert(log.session.doc(log.id).mainView.itemsCount == lines, "the log is loaded");
@@ -546,18 +566,18 @@ unittest
     assert(cut.table.rowHeight(0) < wrapped.table.rowHeight(0), "the Payload is cut, not wrapped");
 }
 
-@("LogTable.setSortMark: the title of the column shows the mark, also once the columns are made again; only the header is painted again")
+@("LogTable.showOrder: the titles mark the order its document shows, from the start, also once the columns are made again; only the header is painted again")
 unittest
 {
+    import domain.document : OrderChangePhase, OrderUnavailable, ViewOrder;
     import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
     import ptable_text.testing : FakeMeasurer;
-    import ui.log_table.log_columns : indexColumnId;
     import ui.log_table.log_look : defaultLogLook;
 
     static final class SortMarks : Canvas
     {
         Color mark;
-        size_t marks;
+        size_t marks; // the corners of the marks sorted
         void fillRect(Rect area, Color color) {}
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
@@ -571,33 +591,65 @@ unittest
     }
 
     auto look = defaultLogLook();
-    auto opened = openTestLog("log_tracy_log_table_sort_mark.log", 5);
+    auto opened = openTestLog("log_tracy_log_table_sort_mark.log", 3, outOfOrder);
     scope (exit) opened.close();
+    assert(opened.session.doc(opened.id).timeSortColumnId.length, "candump: a Time column");
     auto log = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), look, new FakeMeasurer);
     scope (exit) log.dispose();
-    log.table.resize(400, 300);
-    size_t paint()
+    log.table.resize(600, 300);
+    SortMarks paint()
     {
         auto canvas = new SortMarks;
         canvas.mark = look.palette.headerSortMark;
         log.table.paint(canvas);
-        return canvas.marks;
+        return canvas;
     }
 
-    assert(paint() == 0, "no marks of its own: whoever makes the table sets them");
+    assert(paint().marks == 1, "the order of the file from the start: the Index");
     Rect[] areas;
     size_t whole;
     log.events.invalidateArea = (Rect r) { areas ~= r; };
     log.events.invalidate = () { ++whole; };
-    log.setSortMark(indexColumnId, SortMark.sorted);
+    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.runs));
     assert(areas.length == 1 && areas[0].y == 0 && whole == 0, "the header only");
-    assert(paint() == 1, "the Index shows it");
-    log.setSortMark(indexColumnId, SortMark.sorted);
-    assert(areas.length == 1, "the same mark: nothing");
+    const sorting = paint();
+    assert(sorting.marks == 1, "the Index sorted; the Time column being sorted by is not marked yet");
+    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.runs));
+    assert(areas.length == 1, "the same marks: nothing");
+    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.none, OrderUnavailable.alreadyByTime));
+    assert(paint().marks == 2, "by time already: both");
     log.wrapPayload(false); // the columns are made again
-    assert(paint() == 1, "the columns made anew show it too");
-    log.setSortMark(indexColumnId, SortMark.none);
-    assert(paint() == 0);
+    assert(paint().marks == 2, "the columns made anew show them too");
+    log.showOrder(OrderShown(ViewOrder.byTime));
+    const byTime = paint();
+    assert(byTime.marks == 1, "by time: the Time column alone");
+}
+
+@("LogTable: the order its document shows is heard by the table itself, as the session tells it")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import ptable.ports : Rect;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+
+    auto opened = openTestLog("log_tracy_log_table_order_heard.log", 3, outOfOrder);
+    scope (exit) opened.close();
+    auto log = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), defaultLogLook(), new FakeMeasurer);
+    scope (exit) log.dispose();
+    size_t header;
+    log.events.invalidateArea = (Rect r) { ++header; };
+    opened.session.startTimeSort(opened.id);
+    foreach (attempt; 0 .. 500)
+    {
+        opened.session.dispatchEvents();
+        opened.session.takeScriptCalls();
+        if (header)
+            break;
+        Thread.sleep(10.msecs);
+    }
+    assert(header, "the marks of the change asked, or of its end, painted");
 }
 
 @("LogTable: the wrap of the Payload turned off and on for a table that is there changes the height of its rows")
@@ -694,10 +746,7 @@ unittest
         }
     }
 
-    import ui.log_table.log_columns : indexColumnId;
-
-    log.setSortMark(indexColumnId, SortMark.sorted); // as the application has it: the mark is painted every frame
-    scrollAround(30); // warms up: the columns, the arenas, the maps, the scratch arrays
+    scrollAround(30); // the Index marked sorted, as the application has it: the mark is painted every frame; // warms up: the columns, the arenas, the maps, the scratch arrays
     const before = GC.stats().allocatedInCurrentThread;
     scrollAround(100);
     assert(GC.stats().allocatedInCurrentThread == before, "a frame allocated from the garbage collector");

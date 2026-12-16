@@ -389,6 +389,13 @@ struct TimeFacts
 {
     TimeRange range; //!< its least and its most time
     TimeOrder order;
+
+    //! The order the window tells (the File Info): in order if the document knows its records go by time
+    //! (`alreadyByTime`: OrderUnavailable.alreadyByTime, a sort may have found it the summary can't), else `order`
+    TimeOrder orderKnown(bool alreadyByTime) const pure nothrow @nogc
+    {
+        return alreadyByTime ? TimeOrder.inOrder : order;
+    }
 }
 
 //! @brief The time range of `records` (as timeRangeOf) and whether their times go in order, in
@@ -785,6 +792,14 @@ unittest
         "a record after the blocks goes back");
     assert(searchOf([1, 2, 3, 4, 5, 6, none, 2]).extent(min, max, inOrder, () {}) && !inOrder, "past a record of no time");
     assert(!searchOf([none, none, none]).extent(min, max, inOrder, () {}) && inOrder, "no time at all: in order");
+}
+
+@("TimeFacts.orderKnown: in order once the document knows its records go by time, whatever the summary tells")
+unittest
+{
+    assert(TimeFacts(TimeRange.init, TimeOrder.unknown).orderKnown(true) == TimeOrder.inOrder, "a sort found it");
+    assert(TimeFacts(TimeRange.init, TimeOrder.unknown).orderKnown(false) == TimeOrder.unknown);
+    assert(TimeFacts(TimeRange.init, TimeOrder.notInOrder).orderKnown(false) == TimeOrder.notInOrder);
 }
 
 @("timeOrderOf: exact while the summary covers the full blocks, the records after them read; a step back in the blocks is told at once")

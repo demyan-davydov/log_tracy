@@ -1,6 +1,6 @@
 //! The change of the order of its views a document asks of its index, from the UI thread (OrderRequest): asked,
 //! cancelled, waiting for the pass running, told to the index once none runs; how the last change ended, and a sort
-//! that found no time remembered until the log has more records (noTimeIn). The pass of the index that does it is
+//! that found no time, or the records in order, remembered until the log has more records (noTimeIn, inOrderIn). The pass of the index that does it is
 //! domain/index/time_sort_run. Also where a change asked is (OrderChangePhase, of OrderState) and the pass of the index
 //! running as the document sees it (PassNow: of the views, or of the order).
 module domain.order_request;
@@ -65,6 +65,7 @@ struct OrderRequest
     private ViewOrder _asked; // of a change (not none)
     private OrderChangeEnd _end;
     private size_t _timelessUpTo = size_t.max; // the records a sort found no time in (noTimeIn), size_t.max if none did
+    private size_t _inOrderUpTo = size_t.max; // the records a sort found in time order (inOrderIn), size_t.max if none did
 
     //! @brief The views are to show `order`; `shown` is what they show, `pass` the pass running
     OrderStep ask(ViewOrder order, ViewOrder shown, PassNow pass) pure nothrow @nogc
@@ -112,6 +113,8 @@ struct OrderRequest
         _end = end;
         if (end == OrderChangeEnd.noTimes)
             _timelessUpTo = records;
+        if (end == OrderChangeEnd.inOrder)
+            _inOrderUpTo = records;
         if (_state == State.told)
             _state = State.none; // the change that ran; one asked meanwhile is pending
     }
@@ -173,6 +176,13 @@ struct OrderRequest
     bool noTimeIn(size_t records) const pure nothrow @nogc
     {
         return _timelessUpTo != size_t.max && records <= _timelessUpTo;
+    }
+
+    //! A sort found the records of the log in time order, and it has no more than `records` now: they go by time
+    //! (OrderUnavailable.alreadyByTime) though the time summary may not tell it; one of more records may go back
+    bool inOrderIn(size_t records) const pure nothrow @nogc
+    {
+        return _inOrderUpTo != size_t.max && records <= _inOrderUpTo;
     }
 }
 
@@ -243,6 +253,19 @@ unittest
     request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
     request.passEnded(true, OrderChangeEnd.cancelled, 6);
     assert(request.noTimeIn(5), "another end tells nothing of the times");
+}
+
+@("OrderRequest: a sort that found the records in order is remembered until the log has more records")
+unittest
+{
+    OrderRequest request;
+    assert(!request.inOrderIn(0), "no sort yet");
+    request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    request.passEnded(true, OrderChangeEnd.inOrder, 5);
+    assert(request.inOrderIn(5) && !request.inOrderIn(6), "more records: one may go back");
+    request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    request.passEnded(true, OrderChangeEnd.cancelled, 6);
+    assert(request.inOrderIn(5), "another end tells nothing of the order");
 }
 
 @("OrderRequest: asking back for the order shown while the sort runs cancels it")

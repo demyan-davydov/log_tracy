@@ -11,6 +11,7 @@ import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
 import log_core.stream_address : byPort, isStreamAddress;
 import ui.stream_indicator : StreamMark;
+import ui.view_listeners : OrderShown;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
 import domain.document : StreamStatusChanged, StreamWaitChanged;
@@ -38,6 +39,10 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     bool fileInfoChanged; // its descriptions or format choice changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
     StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
+    // The order its views show may be another one since its tables were told (AppSession.takeScriptCalls): set from the
+    // start, so a document opened in a tab (a reopen too) tells its tables once
+    bool orderChanged = true;
+    OrderShown lastOrderShown; // what its tables were told last (ViewListener.orderChanged)
 
     this(DocumentStore documents, DocumentId docId)
     {

@@ -285,13 +285,21 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`Table.setHeaderNote`). The header is as high as the note's font needs from the start. The element keeps the note (`header-note`)
   for a table attached later. The panel of a document writes the numbers there (`view-counts.js` over `backend.viewCounts`, on
   every change of a view): the total, or what the filter shows of it and the percent; found (or anchored) of the main table's rows and the percent.
-- Sort marks on the titles (`LogTable.setSortMark(columnId, SortMark)`, `SortMark.none` for none): any number of columns, all drawn
+- Sort marks on the titles (`LogTable.showOrder(OrderShown)`): any number of columns, all drawn
   alike: a corner, a right triangle (`Canvas.fillPolygon`) in the top right corner of the part of the title seen, inside the header,
   so the title is no wider; nothing while a sort goes on (`SortMark.sorting`, user, 2026-12-17) (`--bg-table-header-sort`,
   `LogPalette.headerSortMark`). The marks are the `LogTable`'s, by the ids of the columns: the columns ask them (`TextColumn.sortMarkOf`,
   given through `LogColumnLook`), so columns made anew show them. They are drawn over the titles (`TableColumn.drawOverTitle`) over all
-  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). The table sets none itself: the behavior that builds it
-  (`ui/log_table_behavior`) gives the Index `sorted`, the order of the log, to the main table and the search's.
+  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). They show the order the views of the document show
+  (`ui/log_table/order_marks`, `orderMarksOf`): the order of the file marks the Index, by time the column a sort by time goes by
+  (`Document.timeSortColumnId`, the first Time column of the format), records that go by time already both
+  (`OrderUnavailable.alreadyByTime`, the one fact the menu's checks and the File Info read too); a change asked marks the column of
+  the order to come `sorting` from the moment it is asked, waiting too (nothing is drawn for it), while the rows keep theirs. Each `LogTable`, the main and the
+  search table alike, hears it itself (`ViewListener.orderChanged`, its own subscription) and starts from
+  `AppSession.lastOrderShown`; a tell replaces the whole set (no mark left on a column of another format). The session reads
+  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, a change asked or
+  cancelled, its end, `OrderReplaced`, `TimeSummaryChanged`, `OperationFinished`, `SourceLost`, `ContentGrown` only while the
+  records went by time) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
 
 ## Menu
 

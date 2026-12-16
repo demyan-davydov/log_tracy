@@ -418,6 +418,14 @@ interface Document
         return f is null ? null : f.columns;
     }
 
+    //! The id of the column a sort by time goes by (domain.time_column.timeSortColumnId); empty if it has none
+    final string timeSortColumnId()
+    {
+        import domain.time_column : timeSortColumnId;
+
+        return timeSortColumnId(columns);
+    }
+
     //! What the user and the settings know the format of the document by (its id keys the
     //! filter files and, by column_layout.layoutKey, the column layouts); empty without a format
     final FormatInfo formatInfo()
@@ -638,8 +646,10 @@ enum OrderUnavailable
                 //!< (OrderChangeEnd.noTimes) and the log has no more records since
     stream, //!< a stream: its records come and go
     lost, //!< its source is lost, or it failed
-    alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf): neither Sort by Time nor Show in File
-                   //!< Order is offered (the order of the file is shown)
+    alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf), or a sort found them in order
+                   //!< (OrderChangeEnd.inOrder) and the log has no more records since: neither Sort by Time nor Show in
+                   //!< File Order is offered (the order of the file is shown). The one fact of it: the menu, the sort
+                   //!< marks of the tables and the File Info read it
 }
 
 //! What a change of the order waits for (OrderChangePhase.waitsForPass)
@@ -658,7 +668,7 @@ struct OrderState
 {
     ViewOrder shown; //!< the order the views show
     ViewOrder asked; //!< the order asked for last: `shown` unless a change is under way (phase)
-    OrderChangePhase phase;
+    OrderChangePhase phase; //!< none exactly when `asked` is `shown` (OrderRequest.phase)
     OrderWait waitsFor; //!< what it waits for while phase is waitsForPass, else none
     double done = 0; //!< of the sort running (phase runs), 0 to 1; 0 while the change is back to the order of the
                      //!< file (no sort)
