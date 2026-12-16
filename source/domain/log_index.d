@@ -1447,6 +1447,37 @@ version (unittest)
         }
     }
 
+    //! GrowingSource that can be read into a buffer (ReadableSource, as a file is), and counts the reads
+    private final class ReadingSource : GrowingSource, ReadableSource
+    {
+        private shared size_t _reads;
+
+        this(size_t room)
+        {
+            super(room);
+        }
+
+        size_t reads() const nothrow @nogc
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_reads);
+        }
+
+        override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
+        {
+            import core.atomic : atomicOp;
+
+            const bytes = data;
+            if (offset >= bytes.length)
+                return 0;
+            const count = into.length < bytes.length - offset ? into.length : bytes.length - offset;
+            into[0 .. count] = bytes[offset .. offset + count];
+            atomicOp!"+="(_reads, 1);
+            return count;
+        }
+    }
+
     //! GrowingSource that keeps only some of its bytes: told to take no more, it is disconnected
     private final class RingGrowing : GrowingSource, RingSource
     {
@@ -1663,6 +1694,27 @@ unittest
     assert(index.behind);
     waitForOperation(index, () => index.runPass());
     assert(index.messageCount == 3 && index.complete);
+}
+
+@("LogIndex: a source that can be read into a buffer is split through the window, in every pass")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new ReadingSource(1024);
+    source.write("one\ntwo\nthree\n");
+    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.messageCount == 3);
+    const first = source.reads;
+    assert(first > 0, "the first pass reads by readAt, not through data()");
+
+    // A later pass starts with the window let go, at a place that is not the start of the file
+    source.write("four\nfive\n");
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 5);
+    assert(source.reads > first, "a later pass reads by readAt too");
 }
 
 @("LogIndex: a stream closed for good is not a lost file: what it gave is read, its cut line let out")

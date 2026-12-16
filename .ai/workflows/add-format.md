@@ -45,7 +45,9 @@ Background: `.ai/knowledge/formats.md`.
 ## Binary Format
 
 As above, deriving from `LogFormat` directly (`log_core/log_format`): split the bytes into
-records (`scanRecords`, resumable, leaving an incomplete last record for a later call) and
+records (`scanRecords`, resumable, leaving an incomplete last record for a later call, and over
+a window of the file: `from` near the start is the start of the file, nothing is seen further back than
+`ScanWindow.lead`, see `.ai/rules/d.md`; add a log of the format to the corpus of `domain/index/scan_window`) and
 decode one into a `LogMessage` without allocating. See `formats/dlt/` and `formats/can/`.
 With a Time column it is a `TimedFormat` too: `timeOf` reads the time of a record the scan
 found by its headers, the same rule as `decode` (one function for both, as

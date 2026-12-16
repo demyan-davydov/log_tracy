@@ -94,6 +94,8 @@ struct ScanWindow
             const needsMore = !reaches && bunch.found.count == 0 && bunch.found.next == from && !bunch.end;
             if (!needsMore)
                 return bunch;
+            if (store.lost)
+                return bunch; // what is read from now on is zeros: the pass ends by the lost source (LogIndex.scanOffsets)
             if (pastFrom(from) >= _limit)
             {
                 release(); // a record this long is none the window should hold: the mapping tells
@@ -192,6 +194,8 @@ version (unittest)
         bool complete = true;
         size_t calls, total, longest;
         size_t failFrom = size_t.max; // from there on a read gives nothing: the medium is gone
+        size_t lostFrom = size_t.max; // from there on a read gives zeros and the source is lost, as a file's is
+        bool lost;
 
         this(const(ubyte)[] bytes)
         {
@@ -201,7 +205,7 @@ version (unittest)
         override const(ubyte)[] data() const pure nothrow @nogc => bytes;
         override bool isStream() const pure nothrow @nogc => false;
         override State state() const nothrow @nogc
-            => State(bytes.length, complete ? Flow.ended : Flow.expectsMore, Link.online);
+            => State(bytes.length, complete ? Flow.ended : Flow.expectsMore, Link.online, lost);
         override void close() nothrow @nogc {}
 
         override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
@@ -209,6 +213,16 @@ version (unittest)
             if (offset >= bytes.length || offset >= failFrom)
                 return 0;
             size_t count = into.length < bytes.length - offset ? into.length : bytes.length - offset;
+            if (offset + count > lostFrom)
+            {
+                lost = true;
+                const good = lostFrom > offset ? lostFrom - offset : 0;
+                into[0 .. good] = bytes[offset .. offset + good];
+                into[good .. count] = 0;
+                ++calls;
+                total += count;
+                return count;
+            }
             if (failFrom - offset < count)
                 count = failFrom - offset;
             into[0 .. count] = bytes[offset .. offset + count];
@@ -481,4 +495,22 @@ unittest
     assert(source.total - before >= text.length - at, "the rest is read by the window, not served by the mapping: "
         ~ (source.total - before).to!string);
     assert(source.longest <= 4096, "in blocks");
+}
+
+@("ScanWindow: a source lost under the window stops its growth, it doesn't read the zeros up to the limit")
+unittest
+{
+    import std.conv : to;
+
+    // A capture block of nothing: no format finds an end of it, so the window would grow
+    auto good = generated(GenFormat.pcapng, 20, 1, (ref o) { o.payloadMax = 200; });
+    const data = good ~ new ubyte[](2_000_000);
+    auto source = new Reads(data);
+    source.complete = false;
+    source.lostFrom = good.length;
+    auto store = new RecordStore(source, detectFormat("x.pcapng", good));
+    auto window = ScanWindow(source, 4096, 1024, 1024 * 1024);
+    scanThrough(store, window, false);
+    assert(store.lost, "the source says it is lost");
+    assert(source.total < good.length + 4 * 4096, "no more zeros are read once it is lost: " ~ source.total.to!string);
 }
