@@ -1,6 +1,6 @@
 //! The column of the log table that shows text: a `TextCell` that knows the colors of the log (its palette, the ink of a selected row, the chips
-//! behind the matches of a search) and draws its title and the heads of its groups by them. The measuring, the lines and the hit tests are
-//! the text column's of `ptable_text`.
+//! behind the matches of a search) and draws its title, the sort mark over it (`SortMark`) and the heads of its groups by them. The measuring,
+//! the lines and the hit tests are the text column's of `ptable_text`.
 module ui.log_table.text_column;
 
 import ptable.column : CellInput, DrawState, GroupInput, HeaderState;
@@ -11,6 +11,7 @@ import ptable_text.measurer : TextMeasurer;
 import ptable_text.runs : lineMemo, xAt;
 import ptable_text.textcell : TextCell;
 import ui.log_table.log_look : LogFont, LogLook, defaultLogLook, pick;
+import ui.log_table.sort_mark : SortMark;
 
 import std.algorithm.comparison : max, min;
 import std.math : round;
@@ -30,10 +31,20 @@ version (unittest)
     }
 }
 
+// The circle of a sort mark: its radius, and how far above the bottom edge of the title its center stands
+private enum double sortMarkRadius = 3, sortMarkLift = 1;
+
+/// How far a sort mark reaches under the header, in whole dips: the circle with its outline (half of its 1 dip outside the radius); what
+/// the table paints again under the header when a mark changes (`Table.updateHeader`)
+enum double sortMarkReach = sortMarkRadius - sortMarkLift + 1;
+
 /// A column of text in the colors of a look: its cells are broken into lines by the advances of the glyphs, or the measurer of the host wraps them
 class TextColumn : TextCell
 {
     protected LogLook look; /// the colors its style names and the fonts it is set in
+    /// How the table is sorted by a column, by the id of the column, drawn over its title (`drawOverTitle`): whoever owns the marks answers,
+    /// so a column made anew shows them too; null: none
+    SortMark delegate(string columnId) sortMarkOf;
 
     /// `look` null: the default one; `measurer` null: a column of a test that measures nothing
     this(ColumnDef def, LogLook look = null, TextMeasurer measurer = null)
@@ -58,6 +69,27 @@ class TextColumn : TextCell
             canvas.fillRect(area, pick(palette, style.back, palette.header));
         const baseline = area.y + round((area.h - headerMetrics.lineHeight) / 2 + headerMetrics.ascent);
         canvas.drawText(headerFont, title, titleX(area), baseline, pick(palette, style.ink, palette.ink));
+    }
+
+    /// The sort mark (`sortMarkOf`) over the title: a circle in the middle of the bottom edge of the part of the title seen (`view`; its
+    /// center `sortMarkLift` above the edge), its lower part over the rows, no further than `sortMarkReach`; while the sort goes on an
+    /// ellipsis there instead, three squares above the edge
+    override void drawOverTitle(Canvas canvas, Rect area, Rect view)
+    {
+        enum double dot = 2, gap = 2;
+        const mark = sortMarkOf !is null ? sortMarkOf(def.id) : SortMark.none;
+        if (mark == SortMark.none)
+            return;
+        const color = look.palette.headerSortMark;
+        const x = round(view.x + view.w / 2);
+        if (mark == SortMark.sorting)
+        {
+            const left = x - (3 * dot + 2 * gap) / 2;
+            foreach (i; 0 .. 3)
+                canvas.fillRect(Rect(left + i * (dot + gap), area.bottom - 1 - dot, dot, dot), color);
+        }
+        else
+            canvas.fillCircle(x, area.bottom - sortMarkLift, sortMarkRadius, color, color);
     }
 
     /// The head of a group on the plate the painter drew: the color behind it if the style gives one, its text aligned by the style and centered
@@ -681,6 +713,67 @@ unittest
     column.drawHeader(canvas, area, none);
     assert(canvas.calls.length == 2 && canvas.calls[0] == format("fill %s", found) && canvas.calls[1][$ - format("%s", error).length .. $]
         == format("%s", error), "the back and the ink of the style");
+}
+
+@("TextColumn.drawOverTitle: the sort mark is a circle on the middle of the bottom edge of the title's part seen, reaching no further than sortMarkReach; an ellipsis while sorting; none unmarked")
+unittest
+{
+    static final class Marks : Canvas
+    {
+        Color mark;
+        Rect[] squares;
+        double[3][] circles; /// the center and the radius
+        bool foreign; /// something drawn not in the color of the marks
+        void fillRect(Rect area, Color color) { squares ~= area; foreign |= color != mark; }
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) { foreign = true; }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) { foreign = true; }
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line)
+        {
+            circles ~= [cx, cy, radius];
+            foreign |= fill != mark || line != mark;
+        }
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { foreign = true; }
+    }
+
+    auto look = defaultLogLook();
+    auto column = new TextColumn(ColumnDef("index", "Index"), look);
+    const area = Rect(40, 10, 90, 21);
+    const middle = area.x + area.w / 2;
+    Marks draw(SortMark mark, Rect view = area)
+    {
+        auto canvas = new Marks;
+        canvas.mark = look.palette.headerSortMark;
+        column.sortMarkOf = (string id) => id == "index" ? mark : SortMark.none;
+        column.drawOverTitle(canvas, area, view);
+        return canvas;
+    }
+
+    auto none = draw(SortMark.none);
+    assert(none.squares.length == 0 && none.circles.length == 0, "an unmarked title: nothing");
+
+    auto sorted = draw(SortMark.sorted);
+    assert(sorted.squares.length == 0 && sorted.circles.length == 1 && !sorted.foreign, "one circle in the color of the marks");
+    const c = sorted.circles[0];
+    assert(c[0] == middle && c[1] <= area.bottom && c[1] > area.bottom - c[2], "in the middle, on the bottom edge: part of it over the rows");
+    assert(c[1] + c[2] + 0.5 <= area.bottom + sortMarkReach, "no further under the header than it says");
+
+    auto sorting = draw(SortMark.sorting);
+    assert(sorting.circles.length == 0 && sorting.squares.length == 3 && !sorting.foreign, "an ellipsis of three squares");
+    foreach (square; sorting.squares)
+        assert(square.y > area.y + area.h / 2 && square.bottom <= area.bottom, "in the lower part of the title");
+    assert(sorting.squares[0].x + sorting.squares[2].right == 2 * middle, "in the middle");
+
+    const seen = Rect(100, area.y, 30, area.h); // the title scrolled sideways: its right part seen
+    assert(draw(SortMark.sorted, seen).circles[0][0] == seen.x + seen.w / 2, "in the middle of the part seen");
+
+    column.sortMarkOf = null;
+    auto nobody = new Marks;
+    column.drawOverTitle(nobody, area, area);
+    assert(nobody.squares.length == 0 && nobody.circles.length == 0, "no marks given: nothing");
 }
 
 @("TextColumn: the head of a group stands where the table placed it, by the group style of the column, in the ink of the groups, and measures what the table measured")

@@ -25,6 +25,7 @@ import ptable_text.columnstyle : ColumnStyle;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.columnstyle : Halign, Valign;
 import ui.app_session : AppSession;
+import ui.log_table.sort_mark : SortMark;
 import ui.log_table.text_column : TextColumn;
 import ui.log_table.marks;
 import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn;
@@ -44,7 +45,8 @@ import std.uni : toLower;
 immutable HeadedCellPartsExtractor timeParts = new immutable HeadedCellPartsExtractor(&firstSpace);
 
 /// What the look and the settings say of the columns of the log table: the room left and right of the Payload text (less than 0:
-/// the geometry's) and whether the Payload wraps
+/// the geometry's), whether the Payload wraps, and what the columns ask as they draw. The model compares it with what the columns were
+/// made with (`DocumentColumns.get`): any field changed makes them anew, a delegate counts as changed unless it is the same one
 struct LogColumnLook
 {
     double payloadPadLeft = -1, payloadPadRight = -1;
@@ -57,6 +59,7 @@ struct LogColumnLook
     double[string] minWidths; /// the least widths of the columns in dips by their keys (`ui.log_table.column_widths`); none: those of the code
     bool delegate(RuleId rule, out Color color) ruleColor; /// the color of a filter rule the anchor shows; null: none
     double rowPadTop = -1, rowPadBottom = -1; /// the room above and under the text of every cell; less than 0: the geometry's
+    SortMark delegate(string columnId) sortMarkOf; /// how the table is sorted by a column (`TextColumn.sortMarkOf`); null: by none
 }
 
 /// A row of a view of a document as the log table reads it: the record and its marks, found once when it is read (`DocumentRows.fetch`):
@@ -95,6 +98,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     // the room above and under the text, the same in every cell: the rows stand apart by it, not by stripes
     anchor.style.cell.padTop = index.style.cell.padTop = look.rowPadTop;
     anchor.style.cell.padBottom = index.style.cell.padBottom = look.rowPadBottom;
+    anchor.sortMarkOf = index.sortMarkOf = look.sortMarkOf;
     TableColumn[] made = [anchor, index];
     foreach (i, ref c; columns)
     {
@@ -107,6 +111,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         column.style.cell.halign = c.kind == ColumnKind.Level ? Halign.center : Halign.right;
         column.style.cell.font = c.kind == ColumnKind.Level ? LogFont.level : LogFont.aux;
         column.style.header.halign = Halign.center;
+        column.sortMarkOf = look.sortMarkOf;
         column.style.cell.keepInViewY = !def.flex; // the Payload makes the row tall, the others stay in the part of it seen
         column.style.cell.valign = Valign.middle;
         column.style.cell.padTop = look.rowPadTop;

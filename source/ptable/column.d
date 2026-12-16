@@ -170,6 +170,12 @@ class TableColumn
 
     void drawHeader(Canvas canvas, Rect area, in HeaderState state) {}
 
+    /// What the column draws over its title `area`, `view` the part of it seen (never empty: not asked of a title seen nowhere): over the
+    /// heads of the groups stuck over the header (a head covers the whole title of its column), the note and the rows, which it may reach
+    /// into past the bottom of the title (`Table.updateHeader` says how far); only the shadows of the pinned strips go over it. A mark no
+    /// head may hide. Nothing by default
+    void drawOverTitle(Canvas canvas, Rect area, Rect view) {}
+
     /// Where a note of the size `size` stands beside the title of this column: `area` is the cell of the title, `view` the part of it
     /// seen, `covered` where a head stuck over the title ends (0: none); false: no room for all of it. By default at the right of the part
     /// seen, in the middle of its height

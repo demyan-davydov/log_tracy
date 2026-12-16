@@ -27,7 +27,9 @@ import ui.log_table.log_table : LogTable, TableSource;
 import ui.log_table.log_tables : detachedOf;
 import sciter.element : attributeOf;
 import ui.log_table.marks : marksOf;
+import ui.log_table.log_columns : indexColumnId;
 import ui.log_table.log_look : LogLook;
+import ui.log_table.sort_mark : SortMark;
 import ui.sciter_table.frame_request : FrameRequest;
 import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOurEvent, isSelectAll, keyPickMode, pickMode, startsPickPress, tableKey, wheelPixels;
 
@@ -116,6 +118,7 @@ final class LogTableBehavior : SciterEventHandler
     {
         _host = new SciterHost(he, _look.text);
         _log = new LogTable(_source, _look, _host.measurer);
+        _log.setSortMark(indexColumnId, SortMark.sorted); // the rows stand in the order of the log
         _log.beforeMetrics = () { _host.setLook(_look.text); };
         _log.events.invalidate = &_host.repaint;
         _log.events.invalidateArea = &_host.repaintArea;

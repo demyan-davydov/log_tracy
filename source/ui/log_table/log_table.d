@@ -24,6 +24,8 @@ import ui.app_session : AppSession;
 import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentRuleColor, documentTableModel;
 import ui.log_table.log_look : LogLook;
 import ui.log_table.painter : LogPainter, LogScrollBarPainter;
+import ui.log_table.sort_mark : SortMark;
+import ui.log_table.text_column : sortMarkReach;
 
 /// What a log table shows: a view of a document and the column host the tables of the document share
 struct TableSource
@@ -68,6 +70,7 @@ final class LogTable
     private LogLook _look;
     private size_t _lookHandle;
     private LogColumnLook _columnLook; // what the columns are made with: the model reads it at every row
+    private SortMark[string] _sortMarks; // how the table is sorted, by the ids of the columns: kept here, the columns are made anew
 
     /// The model listens to the document and the table to the look from now on, until `dispose`
     this(TableSource source, LogLook look, TextMeasurer measurer)
@@ -77,6 +80,7 @@ final class LogTable
         _columnLook.look = look;
         _columnLook.measurer = measurer;
         _columnLook.anchorsFull = () => source.session.doc(source.docId).anchorsFull; // the document says whether there is room
+        _columnLook.sortMarkOf = (string id) => _sortMarks.get(id, SortMark.none); // the same delegate each time: no column made again for it
         _columnLook.wrapPayload = source.wrapPayload;
         _columnLook.dateOrder = source.dateOrder;
         readSpacing(_columnLook, look);
@@ -136,6 +140,19 @@ final class LogTable
             return;
         _columnLook.dateOrder = order;
         _table.restyle(LookChange.metrics); // the columns are made again, the dates written anew
+    }
+
+    /// Whether the table is sorted by the column `columnId` (`SortMark.none`: not by it), shown over its title: it only shows the mark, it
+    /// sorts nothing. A mark lasts while the table does, whatever columns the format gives
+    void setSortMark(string columnId, SortMark mark)
+    {
+        if (_sortMarks.get(columnId, SortMark.none) == mark)
+            return;
+        if (mark == SortMark.none)
+            _sortMarks.remove(columnId);
+        else
+            _sortMarks[columnId] = mark;
+        _table.updateHeader(sortMarkReach); // a mark reaches into the rows
     }
 
     /// The note at the right of the header (`Table.setHeaderNote`); empty: none
@@ -436,6 +453,59 @@ unittest
     assert(cut.table.rowHeight(0) < wrapped.table.rowHeight(0), "the Payload is cut, not wrapped");
 }
 
+@("LogTable.setSortMark: the title of the column shows the mark, also once the columns are made again; only the header is painted again")
+unittest
+{
+    import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_columns : indexColumnId;
+    import ui.log_table.log_look : defaultLogLook;
+
+    static final class SortMarks : Canvas
+    {
+        Color mark;
+        size_t marks;
+        void fillRect(Rect area, Color color) {}
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { marks += fill == mark; }
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+    }
+
+    auto look = defaultLogLook();
+    auto opened = openTestLog("log_tracy_log_table_sort_mark.log", 5);
+    scope (exit) opened.close();
+    auto log = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), look, new FakeMeasurer);
+    scope (exit) log.dispose();
+    log.table.resize(400, 300);
+    size_t paint()
+    {
+        auto canvas = new SortMarks;
+        canvas.mark = look.palette.headerSortMark;
+        log.table.paint(canvas);
+        return canvas.marks;
+    }
+
+    assert(paint() == 0, "no marks of its own: whoever makes the table sets them");
+    Rect[] areas;
+    size_t whole;
+    log.events.invalidateArea = (Rect r) { areas ~= r; };
+    log.events.invalidate = () { ++whole; };
+    log.setSortMark(indexColumnId, SortMark.sorted);
+    assert(areas.length == 1 && areas[0].y == 0 && whole == 0, "the header only, and the room under it the circle reaches");
+    assert(paint() == 1, "the Index shows it");
+    log.setSortMark(indexColumnId, SortMark.sorted);
+    assert(areas.length == 1, "the same mark: nothing");
+    log.wrapPayload(false); // the columns are made again
+    assert(paint() == 1, "the columns made anew show it too");
+    log.setSortMark(indexColumnId, SortMark.none);
+    assert(paint() == 0);
+}
+
 @("LogTable: the wrap of the Payload turned off and on for a table that is there changes the height of its rows")
 unittest
 {
@@ -529,6 +599,9 @@ unittest
         }
     }
 
+    import ui.log_table.log_columns : indexColumnId;
+
+    log.setSortMark(indexColumnId, SortMark.sorted); // as the application has it: the mark is painted every frame
     scrollAround(30); // warms up: the columns, the arenas, the maps, the scratch arrays
     const before = GC.stats().allocatedInCurrentThread;
     scrollAround(100);
