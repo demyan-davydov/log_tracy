@@ -365,6 +365,21 @@ page cache, the machine busy:
 | logcat 512 MB: offset index | 132.4 ms | 177.6 ms (with the summary) | +34.1 % |
 | logcat 512 MB: offset index and the time summary | 191.2 ms | 177.7 ms | -7.1 % |
 
+Measured again on master 70867262 (read-window: the offset stage reads the file in blocks, not through its mapping),
+the same way, the DLT median of 3, logcat of 5:
+
+| Step | master | this tree | Difference |
+|---|---|---|---|
+| DLT 1 GB: offset index | 263.6 ms | 308.6 ms (with the summary) | +17.1 % |
+| DLT 1 GB: offset index and the time summary | 300.2 ms | 308.7 ms | +2.8 % (noise) |
+| logcat 512 MB: offset index | 144.7 ms | 197.8 ms (with the summary) | +36.7 % |
+| logcat 512 MB: offset index and the time summary | 204.7 ms | 197.9 ms | -3.3 % (noise) |
+
+On read-window the gain of DLT is gone: the summary reads the times through the mapping of the file, which the load
+doesn't touch any more, so the pages of a part are in the page cache but not mapped yet, as for a pass of its own
+after the load (suspected, not profiled). The summary is ready about as soon as before, the end of the load is told
+later. The stand `bench --bench load-times` reads the mapping in its load and shows no such change.
+
 The load of a file is told before the summary of its last part, which follows in the same pass; the summaries of the
 parts before it come before the end of the load, so its end is told later (logcat: about 90 ms a GB on this
 machine). Taken as the price: no work is added (master summarized every file after its load too), the summary is
