@@ -86,5 +86,10 @@ logic needs in types.
   block inside `scope (exit)` / `scope (failure)`: lock there with a `nothrow` helper
   (`lock_nothrow`, `unlock_nothrow`), as `mcp/running_calls` does (`countOut`).
 - `scanRecords` must keep resuming and leaving an incomplete last record for a later call.
+- `scanRecords` may get a window of the file, not the whole data (`domain/index/scan_window`): a `from`
+  within the first bytes of its data (0, or below the size of a file header) is the start of the file, and
+  nothing before `from - ScanWindow.lead` is seen. Decide about a record by the bytes after it, as a file
+  that grows gives them (`final_` false): the end of a window is no end of the file. The corpus test of
+  `scan_window` cuts the logs of a format the same through windows of any size: add a log of a new format to it.
 - A pointer `in` gives into a map (built-in AA or `ptable/memory` `HashMap`) is not valid after anything adds to the map:
   it may grow and move its slots. Copy the value out first (`RowCache.entry`: a segfault on a long drag up, 2026-11-18).
