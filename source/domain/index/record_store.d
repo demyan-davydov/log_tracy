@@ -44,7 +44,7 @@ import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
 import domain.index.record_holds : RecordHolds;
 import domain.index.time_summary : TimeBlock, TimeBlocks, TimeSummary, TimeSummaryOptions;
 import domain.index.transfers : Transfers;
-import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, RingSource;
+import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, ReadableSource, RingSource;
 
 import log_core.column_lookup : firstTimeColumn;
 import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TimedFormat,
@@ -188,6 +188,12 @@ final class RecordStore
     const(ubyte)[] data() const pure nothrow @nogc
     {
         return _source.data;
+    }
+
+    //! The source, if its bytes may be read into a buffer (ReadableSource: a file), null if not
+    ReadableSource readableSource() nothrow @nogc
+    {
+        return cast(ReadableSource) _source;
     }
 
     //! Asks a source that learns of its bytes when asked (PolledSource) for those written
@@ -523,16 +529,34 @@ final class RecordStore
     //! @param final_ - the source ended (state().ended)
     Bunch findRecords(const(ubyte)[] data, bool final_) const nothrow @nogc
     {
+        return findRecords(data, 0, final_);
+    }
+
+    //! @brief The same over a window: `window` is the bytes of the source from `base` on, a part of
+    //! them (domain/index/scan_window). The offsets and `found.next` are those of the source, not of
+    //! the window. scannedBytes() is not before `base`
+    //! @param final_ - no more bytes will come after the window: it reaches the end of the source,
+    //! which has ended (for a window short of the end it is false whatever the source is). The window
+    //! starts ScanWindow.lead bytes before scannedBytes() at least, or at the start of the source
+    Bunch findRecords(const(ubyte)[] window, size_t base, bool final_) const nothrow @nogc
+    {
+        assert(_scannedBytes >= base, "the window starts after what is scanned");
         Bunch bunch;
-        bunch.found = _format.format.scanRecords(data, _scannedBytes, bunch.offsets[], final_);
-        bunch.end = final_ && bunch.found.next == data.length;
+        bunch.found = _format.format.scanRecords(window, _scannedBytes - base, bunch.offsets[], final_);
+        bunch.end = final_ && bunch.found.next == window.length;
         // Here, not in append(): the holder calls this without its lock
         if (_format.marked.get !is null)
             foreach (i, offset; bunch.records)
             {
-                bunch.marks[i] = _format.marked.marksOf(data, offset);
+                bunch.marks[i] = _format.marked.marksOf(window, offset);
                 bunch.anyMarks |= bunch.marks[i];
             }
+        if (base != 0)
+        {
+            foreach (ref offset; bunch.offsets[0 .. bunch.found.count])
+                offset += base;
+            bunch.found.next += base;
+        }
         return bunch;
     }
 

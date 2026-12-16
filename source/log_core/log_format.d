@@ -115,6 +115,13 @@ interface LogFormat
     //! call, once its rest has arrived.
     //! @returns the number of offsets written and where to continue;
     //! with final_ the data is done once next == data.length
+    //!
+    //! `data` may be a window of the file, not the whole of it (domain/index/scan_window). Then the offsets
+    //! and `next` are those of `data`, and a format keeps to two things. It takes a `from` near the start of
+    //! its data (0, or below the size of its file header) for the start of the file: a window starts
+    //! ScanWindow.lead bytes before `from` unless `from` is nearer the start, so it is true. And it
+    //! decides about a record by the bytes after it as a file that grows gives them (`final_` false): the
+    //! end of a window is no end of the file
     ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc;
 
     //! @returns the bytes of the record starting at `offset` (as found by

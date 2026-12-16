@@ -17,6 +17,7 @@ static import match_scan = domain.index.match_scan;
 import domain.index.match_stage : MatchStage;
 import domain.index.progress : PassProgress, ProgressReporter;
 import domain.index.record_store : Records, RecordsLease, RecordStore, StoreTrim;
+import domain.index.scan_window : ScanWindow;
 import domain.index.time_summary : TimeSummaryOptions;
 import domain.index.views : ViewIndexes;
 import domain.ring_trim : RingRoom;
@@ -78,6 +79,9 @@ struct LogIndex
     private alias ScopedMutex = typeof(scoped!Mutex());
 
     private RecordStore _store; // the bytes, the format and the offsets of the records: closed by the destructor
+    //! The bytes the offset index splits into records, read in blocks from a source that is read so (a file),
+    //! served from the mapping of the others. It keeps its buffer within a pass and lets it go at its end: of the worker
+    private ScanWindow _window;
     private ViewIndexes _views; // the rows of the main and the search view
     private MatchStage _view = MatchStage(false); // the filter of the main view
     private MatchStage _search = MatchStage(true); // the search: with no filter, it lists the anchors
@@ -124,6 +128,7 @@ struct LogIndex
     {
         _events = events;
         _store = new RecordStore(source, format, maxRecords, times);
+        _window = ScanWindow(_store.readableSource, ScanWindow.defaultBlock);
 
         _backgroundSlot = BackgroundSlot(null);
 
@@ -430,6 +435,8 @@ struct LogIndex
 
         const bool started = _backgroundSlot.runTask((BackgroundSlot.Ctx* ctx) {
             auto progress = ProgressReporter(events);
+            scope (exit)
+                _window.release(); // a pass that is cancelled or fails lets the buffer go too
             Operation stage = Operation.None; // the one the pass is at
             try
             {
@@ -953,7 +960,7 @@ struct LogIndex
                 return false;
             enforceSourceAvailable();
 
-            const bunch = _store.findRecords(bytes.data, bytes.final_);
+            const bunch = _window.findRecords(_store, bytes.data.length, bytes.final_);
             enforceSourceAvailable(); // zeros of a lost file are no record waiting for its end
             if (bunch.found.next == _store.scannedBytes && bunch.found.count == 0 && !bunch.end)
             {

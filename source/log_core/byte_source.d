@@ -132,6 +132,18 @@ interface PolledSource
     bool truncated() const nothrow @nogc;
 }
 
+//! @brief A source whose bytes can be read into a buffer of the reader's own, not only through data(): a
+//! file. A reader that goes through the whole of a big file takes its bytes so at the speed of the disk,
+//! where the pages of data() fault in one by one (the split into records, domain/index/scan_window)
+interface ReadableSource
+{
+    //! @brief Reads the bytes [offset, offset + into.length) of data() into `into`. A source with no state
+    //! to move: any thread, at any time
+    //! @return the bytes put: as many as `into` holds, fewer where data() ends. A medium that is gone
+    //! reads zeros and loses the source (ByteSource.State.unreadable), as a read of data() does
+    size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc;
+}
+
 //! The live bytes of `data` (ByteSource.data): from `head` (State.head), the only ones a reader
 //! may read; none if the head is past them (a holder that let the source go has no data)
 const(ubyte)[] liveBytes(return scope const(ubyte)[] data, size_t head) pure nothrow @nogc @safe
@@ -198,7 +210,7 @@ interface RingSource
 
 //! @brief A file mapped into memory, which grows as the file is written (PolledSource).
 //! It is not expected to grow and never ends: a record cut by its end waits for its rest
-final class FileSource : ByteSource, PolledSource
+final class FileSource : ByteSource, PolledSource, ReadableSource
 {
     override bool isStream() const pure nothrow @nogc => false;
 
@@ -242,6 +254,33 @@ final class FileSource : ByteSource, PolledSource
     {
         _file.close();
     }
+
+    override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
+    {
+        return _file.readAt(offset, into);
+    }
+}
+
+@("FileSource.readAt: the bytes of data() read into a buffer, past the tail nothing, a lost file zeros")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "byte_source_read_at.txt");
+    write(path, "one\ntwo\n");
+    scope (exit)
+        remove(path);
+
+    auto source = new FileSource(path);
+    scope (exit)
+        source.close();
+    auto readable = cast(ReadableSource) source;
+    assert(readable !is null, "a file is read by `readAt`");
+    ubyte[16] buffer;
+    assert(readable.readAt(0, buffer[]) == 8 && buffer[0 .. 8] == source.data);
+    assert(readable.readAt(4, buffer[0 .. 2]) == 2 && buffer[0 .. 2] == cast(const(ubyte)[]) "tw");
+    assert(readable.readAt(8, buffer[]) == 0);
 }
 
 @("FileSource.state: it is not expected to grow and never ends, its tail follows the file")

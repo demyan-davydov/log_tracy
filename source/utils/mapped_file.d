@@ -161,6 +161,81 @@ struct MappedFile
         return _ptr[0 .. atomicLoad!(MemoryOrder.acq)(_length)];
     }
 
+    //! @brief Reads the bytes of the file at `offset` into `into`, by a read of the file, not through the
+    //! mapping: a reader that goes through the file in big blocks (the split into records) takes its
+    //! bytes at the speed of the disk, where the mapping faults in page by page
+    //! @return the bytes put into `into`: as many as it holds, fewer where data() ends. A file whose
+    //! storage is gone reads zeros there and is lost, as a read of data() does. Without a descriptor
+    //! (`fixed`) and for the part of a file that grew in memory it copies from the mapping, page faults
+    //! and all. Any thread
+    size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
+    {
+        import core.stdc.string : memcpy;
+
+        const length = atomicLoad!(MemoryOrder.acq)(_length);
+        if (offset >= length || into.length == 0)
+            return 0;
+        const count = into.length < length - offset ? into.length : length - offset;
+        size_t done = 0;
+        version (Posix)
+        {
+            import core.stdc.errno : EINTR, errno;
+            import core.sys.posix.unistd : pread;
+
+            if (_fd != -1)
+            {
+                while (done < count)
+                {
+                    // Not more than a call takes (macOS fails past INT_MAX, which would read as a lost medium)
+                    const left = count - done;
+                    const want = left < maxReadCall ? left : maxReadCall;
+                    const got = pread(_fd, into.ptr + done, want, cast(long)(offset + done));
+                    if (got < 0 && errno == EINTR)
+                        continue;
+                    if (got <= 0)
+                        break; // the file is shorter than its mapping, or its medium is gone
+                    done += got;
+                }
+                if (done < count)
+                    into[done .. count] = 0, loseSlot(_slot);
+                return count;
+            }
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows : DWORD, OVERLAPPED, ReadFile;
+
+            // The bytes of the file's own view are read from the file; what a file that grows was read
+            // into is private memory, copied
+            const viewEnd = _reserved ? _viewLength : length;
+            if (offset < viewEnd)
+            {
+                const inView = count < viewEnd - offset ? count : viewEnd - offset;
+                while (done < inView)
+                {
+                    OVERLAPPED at;
+                    at.Offset = cast(DWORD)(offset + done);
+                    at.OffsetHigh = cast(DWORD)(cast(ulong)(offset + done) >> 32);
+                    const left = inView - done;
+                    const want = cast(DWORD)(left < maxReadCall ? left : maxReadCall);
+                    DWORD got;
+                    if (!ReadFile(_file, into.ptr + done, want, &got, &at) || got == 0)
+                        break;
+                    done += got;
+                }
+                if (done < inView)
+                {
+                    into[done .. count] = 0;
+                    _readFailed = true;
+                    return count;
+                }
+            }
+        }
+        // Through the mapping: no descriptor kept, or the bytes in private memory. A fault is the guard's
+        memcpy(into.ptr + done, _ptr + offset + done, count - done);
+        return count;
+    }
+
     //! @brief Takes the bytes written to the file since it was mapped or last grown:
     //! data() gets longer, the bytes of before at the same place. One thread at a time.
     Growth grow() nothrow @nogc
@@ -722,6 +797,16 @@ private void unregisterRange(size_t i) nothrow @nogc
     atomicStore!(MemoryOrder.rel)(g_slots[i].state, cast(int) SlotState.free);
 }
 
+//! The bytes one read of a file asks for at most (readAt)
+private enum size_t maxReadCall = 1 << 30;
+
+//! The file of slot `i` is lost: a read of it failed (not a fault, which the handler marks itself)
+private void loseSlot(size_t i) nothrow @nogc
+{
+    if (i != noSlot)
+        cas(&g_slots[i].state, cast(int) SlotState.active, cast(int) SlotState.lost);
+}
+
 private bool isLostSlot(size_t i) nothrow @nogc
 {
     const state = atomicLoad!(MemoryOrder.acq)(g_slots[i].state);
@@ -1141,6 +1226,84 @@ version (Posix)
         file.close(); // unmapping a lost file is fine
         assert(!file.lost);
     }
+}
+
+@("MappedFile.readAt: the bytes of the file at any offset, as data() has them, fewer past its end")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    auto content = new ubyte[](300_000);
+    foreach (i, ref b; content)
+        b = cast(ubyte)(i * 7 + i / 251);
+    const path = buildPath(tempDir(), "mapped_file_read_at.bin");
+    write(path, content);
+    scope (exit)
+        remove(path);
+
+    auto file = MappedFile(path);
+    auto buffer = new ubyte[](70_000);
+    assert(file.readAt(0, buffer) == buffer.length && buffer == content[0 .. 70_000]);
+    assert(file.readAt(123_457, buffer) == buffer.length && buffer == content[123_457 .. 123_457 + 70_000]);
+    assert(file.readAt(content.length - 100, buffer) == 100 && buffer[0 .. 100] == content[$ - 100 .. $],
+        "fewer where the file ends");
+    assert(file.readAt(content.length, buffer) == 0 && file.readAt(content.length + 5, buffer) == 0);
+    assert(file.readAt(5, buffer[0 .. 0]) == 0, "nothing asked");
+    assert(!file.lost);
+}
+
+@("MappedFile.readAt: a file that grew reads its new bytes, and a mapping with no descriptor reads as well")
+unittest
+{
+    import std.file : append, remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "mapped_file_read_at_grow.bin");
+    write(path, "one\n");
+    scope (exit)
+        remove(path);
+
+    auto file = MappedFile(path);
+    ubyte[8] buffer;
+    assert(file.readAt(0, buffer[]) == 4 && buffer[0 .. 4] == cast(const(ubyte)[]) "one\n");
+    append(path, "two\n");
+    assert(file.readAt(4, buffer[]) == 0, "what isn't taken by grow() isn't there yet");
+    assert(file.grow() == Growth.grew);
+    assert(file.readAt(2, buffer[]) == 6 && buffer[0 .. 6] == cast(const(ubyte)[]) "e\ntwo\n");
+
+    auto fixed = MappedFile.fixed(path); // no descriptor kept: it reads through the mapping
+    assert(fixed.readAt(4, buffer[]) == 4 && buffer[0 .. 4] == cast(const(ubyte)[]) "two\n");
+}
+
+version (Posix)
+@("MappedFile.readAt: a file whose storage is gone reads zeros there and is lost")
+unittest
+{
+    import core.sys.posix.unistd : truncate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.string : toStringz;
+
+    const path = buildPath(tempDir(), "mapped_file_read_at_lost.bin");
+    auto content = new ubyte[](1024 * 1024);
+    content[] = 0xAB;
+    write(path, content);
+    scope (exit)
+        remove(path);
+
+    auto file = MappedFile(path);
+    auto buffer = new ubyte[](4096);
+    assert(file.readAt(0, buffer) == 4096 && buffer[0] == 0xAB && !file.lost);
+    assert(truncate(path.toStringz, 100_000) == 0);
+    assert(file.readAt(50_000, buffer) == 4096 && buffer[0] == 0xAB && !file.lost, "what is there still reads");
+    assert(file.readAt(98_000, buffer) == 4096, "as many bytes as asked, the missing ones zeros");
+    assert(buffer[0 .. 2000] == content[98_000 .. 100_000], "what the file still has is read");
+    foreach (b; buffer[2000 .. $])
+        assert(b == 0, "the lost bytes read as zeros");
+    assert(file.lost, "the file is marked lost");
+    assert(file.readAt(500_000, buffer) == 4096 && buffer[0] == 0 && buffer[4095] == 0);
+    assert(file.readAt(0, buffer) == 4096 && buffer[0] == 0xAB, "what the file keeps stays readable");
 }
 
 @("MappedFile.of: the room asked for, or the usual one when that much can't be had")
