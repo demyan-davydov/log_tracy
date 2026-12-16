@@ -32,7 +32,7 @@ struct DocumentEvent(E)
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded, OrderReplaced, OrderChangeEnded);
+    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, OrderReplaced, OrderChangeEnded);
 
 private class NullDocumentView : DocumentView
 {
@@ -169,10 +169,6 @@ private class NullDocument : Document
     override ulong byteSize() nothrow @nogc
     {
         return 0;
-    }
-
-    override void wantTimeSummary()
-    {
     }
 
     override void startTimeSort()

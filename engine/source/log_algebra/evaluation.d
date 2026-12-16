@@ -27,9 +27,9 @@ struct OpenedLog
 
 //! @brief Opens the log `log` for an evaluation. Called on the thread of the evaluation (from
 //! Evaluation.of, inside an operation): it takes the lease and the generation on the thread
-//! of the store itself, with the time summary of the log asked for (as
-//! mcp/logs.InvestigationLogs.lease: without it a read by time reads every record), and waits
-//! for them. It judges no generation (the evaluation does) and
+//! of the store itself (as mcp/logs.InvestigationLogs.lease), with what of the time summary of the
+//! log is built (the passes of a file build it as they load it; without it a read by time reads every
+//! record), and waits for them. It judges no generation (the evaluation does) and
 //! throws only a CoreException: logClosed for a log no longer there, cancelled for a caller
 //! stopping or a store that didn't answer in time
 alias LogOpener = OpenedLog delegate(DocumentId log);
@@ -43,8 +43,7 @@ struct DescribedLog
     LogClock clock; //!< as the caller keeps it, as of OpenedLog
 }
 
-//! @brief Describes the log `log` for an evaluation, as LogOpener opens it, with the time summary
-//! asked for too, and throws as it does
+//! @brief Describes the log `log` for an evaluation, as LogOpener opens it, and throws as it does
 alias LogDescriber = DescribedLog delegate(DocumentId log);
 
 //! @brief The logs of one evaluation, each leased once between releases. Used by one thread; its scans run in

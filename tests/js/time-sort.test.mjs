@@ -50,8 +50,6 @@ test("the strip of a change says that it waits, or what it does; its bar only wi
     const waits = waitsFor => orderStrip(state({ asked: "byTime", phase: "waitsForViews", waitsFor }));
     for (const waitsFor of ["filter", "search", "otherPass"])
         assert.deepEqual(waits(waitsFor), { text: "Sorting by time: waiting", share: null, waiting: true }, waitsFor);
-    assert.deepEqual(waits("timeSummary"), { text: "Sorting by time: waiting for the time summary", share: null, waiting: true },
-        "said what it waits for: no strip of its own tells it");
     assert.deepEqual(orderStrip(state({ asked: "byTime", phase: "runs", done: 0.42 })),
         { text: "Sorting by time... 42%", share: 0.42, waiting: false });
     assert.deepEqual(orderStrip(state({ shown: "byTime", asked: "file", phase: "runs" })),

@@ -1454,8 +1454,8 @@ final class AppSession
     /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeFactsOf),
     /// and `inOrder` after them while the summary tells it: whether the times of the log never go back
     /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
-    /// behind it). Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as
-    /// the log grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log
+    /// behind it). The passes of a file build its time summary as they load it; onFileInfoChanged tells each one
+    /// that changed it (TimeSummaryChanged). While the log
     /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
     /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
@@ -1466,7 +1466,6 @@ final class AppSession
         if (!sourcePathOf(docId).length)
             return "null";
         auto document = _documents.doc(docId);
-        document.wantTimeSummary();
         TimeFacts facts;
         {
             auto lease = document.leaseRecords();
@@ -2195,8 +2194,8 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
-        // Its time range (timeRangeJson) may be wider or known now
-        events.subscribe((const DocumentEvent!TimeSummaryPassEnded e) {
+        // Its time range (timeRangeJson) may be wider or known now, or known by the records alone (a summary of no use)
+        events.subscribe((const DocumentEvent!TimeSummaryChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
@@ -2662,8 +2661,6 @@ version (unittest)
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
-        size_t timesWanted; // wantTimeSummary was called
-        void wantTimeSummary() { ++timesWanted; }
         string[] orderCalls; // the calls of the order, by name
         TimeSortState sortState; // what timeSortState tells
         void startTimeSort() { orderCalls ~= "startTimeSort"; }
@@ -4445,12 +4442,12 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
-    f.docOf(testPath("/logs/a.log")).bus.publish(TimeSummaryPassEnded());
+    f.docOf(testPath("/logs/a.log")).bus.publish(TimeSummaryChanged());
     f.session.dispatchEvents();
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
 }
 
-@("AppSession.timeRangeJson: null while not known or not open; the time summary is asked for")
+@("AppSession.timeRangeJson: null while not known or not open")
 unittest
 {
     import std.datetime.timezone : UTC;
@@ -4459,7 +4456,6 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     assert(f.session.timeRangeJson(id, DateOrder.ymd, UTC()) == "null", "no records leased");
-    assert(f.docOf(testPath("/logs/a.log")).timesWanted == 1);
     assert(f.session.timeRangeJson(DocumentId.init, DateOrder.ymd, UTC()) == "null");
 }
 

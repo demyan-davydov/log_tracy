@@ -1,7 +1,7 @@
 //! The times of records folded in parallel (utils/parallel_scan), without decoding them
 //! (Records.timeOf): foldTimes, and on it foldTimeBlocks, the blocks of the time summary of a
 //! log (domain/index/time_summary) delivered in order, the stage of the index that builds
-//! the summary on request (domain/log_index), and the reads by time of the record sets. It
+//! the summary as the records load (LogIndex.runPass), and the reads by time of the record sets. It
 //! reads the records through Records only, from the threads of the pool, so the caller keeps
 //! them open until it returns.
 module domain.index.time_scan;

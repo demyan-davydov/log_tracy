@@ -28,7 +28,7 @@ struct TimeSearch
         _records = records;
         _column = column;
         const blocks = blocksOf(records, column);
-        // A summary far behind the records (built later, by a pass of its own) leaves them to a sample
+        // A summary far behind the records (a pass builds it as it loads them) leaves them to a sample
         if (blocks.exists && records.length - blocks.length * blocks.blockLength <= summaryTail)
             _blocks = blocks;
     }
@@ -361,10 +361,10 @@ struct TimeRange
 
 //! @brief The time range of `records` in their first Time column, as far as their time summary
 //! knows it: by the summary and the records after its blocks (TimeSearch.extent) while they are
-//! no more than summaryTail; by its blocks alone while it is behind (a pass catches up, once asked:
-//! Document.wantTimeSummary) or with `blocksOnly`: a lost source (nothing read of it any more is
-//! trusted), a log still loading (its summary comes after the load: the records would be read again
-//! at every step of it)
+//! no more than summaryTail; by its blocks alone while it is behind (the pass of the records catches up:
+//! LogIndex.runPass) or with `blocksOnly`: a lost source (nothing read of it any more is
+//! trusted), a log still loading (its last part is summarized after the load is told: the records would be read
+//! again at every step of it)
 //! @returns false if it is not known: no Time column, no summary (a stream, one that failed to
 //!   grow), no time in what it covers
 bool timeRangeOf(Records records, bool blocksOnly, out TimeRange range)
@@ -451,8 +451,8 @@ unittest
 }
 
 //! @brief Whether the times of `records` never decrease, exactly: the order of the menu of a tab
-//! (TimeSortUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (asked
-//! after the load of a file, LogDocument.wantSummaryOfLoad, or by Document.wantTimeSummary) and the records after its
+//! (TimeSortUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (built by the
+//! passes of a file as they load it, LogIndex.runPass) and the records after its
 //! blocks, read one by one (Records.timeOf) while they are no more than `tailRead`: a log being written is told
 //! while its summary is a little behind
 //! @param tailRead - the records after the blocks it reads at most (a trial value, as summaryTail)
@@ -513,7 +513,7 @@ struct TimeRun
 }
 
 //! The most records after the blocks of a summary a search reads by their time alone: past
-//! them it takes a sample and decodes (the summary lags behind: a pass builds it later).
+//! them it takes a sample and decodes (the summary lags behind: the pass of the records builds it as it goes).
 //! A trial value
 enum size_t summaryTail = 65_536;
 

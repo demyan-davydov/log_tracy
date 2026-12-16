@@ -35,7 +35,8 @@ enum OrderChangePhase : ubyte
 {
     none, //!< none asked: the views show the order asked for last (a pass of a change cancelled may still run: it
           //!< ends with OrderChangeEnded(cancelled))
-    waitsForViews, //!< it waits for the filter or the search running to end
+    waitsForViews, //!< it waits for the pass running to end: the filter, the search, the file read further, the time
+                   //!< summary (OrderWait)
     runs, //!< its pass runs
 }
 
@@ -43,8 +44,7 @@ enum OrderChangePhase : ubyte
 enum PassNow : ubyte
 {
     none, //!< cleared when its PassFinished is dispatched (the slot is idle by then)
-    views, //!< of the load and the views: the operations of the user
-    times, //!< of the time summary only (LogIndex.buildsTimesOnly): what the source got goes first
+    views, //!< of the load, the views and the time summary: the operations of the user, or none (a summary alone)
     sort, //!< of the order of the views only (LogIndex.buildsOrderOnly): what is asked meanwhile waits for it
 }
 
@@ -55,7 +55,6 @@ struct OrderStep
     {
         nothing,
         tell, //!< tell the index the order `order` (LogIndex.wantOrder), then start a pass if it is behind
-        cancelTimes, //!< cancel the pass of the time summary: the change (to the order of the file) is told once it ends
         cancelSort, //!< cancel the pass of the order running (LogIndex.cancelOrder): its end tells what is shown
     }
 
@@ -73,8 +72,7 @@ struct OrderStep
 //! | pending | the same                                  | none, or pending to shown | (tellPending)   | pending to shown |
 //! | told    | the same; back to shown in a sort: cancel | none (tell shown, or cancelSort) | of the order: none | pending to shown |
 //!
-//! A pass of the time summary is cancelled for a change to the order of the file (cancelTimes), a sort waits for its end
-//! (LogIndex: the summary goes first); asking back for the order shown
+//! A sort waits for the time summary as for any pass (LogIndex: the summary goes first); asking back for the order shown
 //! while the pass of the order runs cancels it (cancelSort), as cancel does.
 struct OrderRequest
 {
@@ -100,11 +98,8 @@ struct OrderRequest
         _asked = order;
         if (pass != PassNow.none)
         {
-            // The sort waits for the time summary (it may tell the records go by time already), the order of the
-            // file needs none of it
             _state = State.pending;
-            const cancelTimes = pass == PassNow.times && order == ViewOrder.file;
-            return OrderStep(cancelTimes ? OrderStep.Kind.cancelTimes : OrderStep.Kind.nothing);
+            return OrderStep.init;
         }
         _state = State.told;
         return OrderStep(OrderStep.Kind.tell, order);
@@ -390,7 +385,7 @@ unittest
     assert(request.lastEnd == OrderChangeEnd.shown);
 }
 
-@("OrderRequest: asked while a pass runs it waits for its end; the sort waits for the time summary, the order of the file cancels it")
+@("OrderRequest: asked while a pass runs it waits for its end, either order")
 unittest
 {
     OrderRequest request;
@@ -401,11 +396,9 @@ unittest
     assert(step.kind == OrderStep.Kind.tell && step.order == ViewOrder.byTime);
     assert(request.tellPending(ViewOrder.file).kind == OrderStep.Kind.nothing, "told once");
 
-    OrderRequest times;
-    assert(times.ask(ViewOrder.byTime, ViewOrder.file, PassNow.times).kind == OrderStep.Kind.nothing, "the sort waits");
-    assert(times.phase(ViewOrder.file, PassNow.times) == OrderChangePhase.waitsForViews);
     OrderRequest back;
-    assert(back.ask(ViewOrder.file, ViewOrder.byTime, PassNow.times).kind == OrderStep.Kind.cancelTimes);
+    assert(back.ask(ViewOrder.file, ViewOrder.byTime, PassNow.views).kind == OrderStep.Kind.nothing);
+    assert(back.phase(ViewOrder.byTime, PassNow.views) == OrderChangePhase.waitsForViews);
 }
 
 @("OrderRequest: cancel drops a change waiting, cancels the pass of the order running, or tells the order shown")

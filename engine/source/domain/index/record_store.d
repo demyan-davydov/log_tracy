@@ -6,8 +6,8 @@
 //! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers), and
 //! what a record is to its transfer is asked with its row (Records.transferOf); the
 //! times of the records in the first Time column (TimedFormat) are summarized by blocks
-//! (domain/index/time_summary), the blocks given by the holder (a stage of its own, on
-//! request: domain/index/time_scan), read below the length of a Records as its records are.
+//! (domain/index/time_summary), the blocks given by the holder (the last stage of its
+//! passes, LogIndex.runPass, over domain/index/time_scan), read below the length of a Records as its records are.
 //! A stream has no summary: its head goes (trim), and the blocks count from the first record.
 //! Times with no date or no year are read with their day or year (domain/index/counted_periods), counted as the records are
 //! appended.
@@ -95,6 +95,7 @@ private struct FormatFacets
     Rebindable!(const TransferringFormat) transferring; // its records may send files
     Rebindable!(const MarkedFormat) marked; // it is either: what each record may be
     Rebindable!(const TimedFormat) timed; // it has a Time column: the times of the summary
+    TimeKind timeKind; // of the first Time column, of a timed one: found once, Records.timeOf is asked of every record
     CountedTimes counted; // the times of the column have no date or no year, counted: of no kind if not
 
     this(const LogFormat format) nothrow
@@ -103,8 +104,12 @@ private struct FormatFacets
         parted = cast(const PartedFormat) format;
         transferring = cast(const TransferringFormat) format;
         marked = cast(const MarkedFormat) format;
-        if (format !is null && firstTimeColumn(format.columns) >= 0)
+        const column = format is null ? -1 : firstTimeColumn(format.columns);
+        if (column >= 0)
+        {
             timed = cast(const TimedFormat) format;
+            timeKind = format.columns[column].timeKind;
+        }
         // The records of a PartedFormat are not one for one what is found (Bunch): none has such times
         if (timed.get !is null && parted.get is null)
             counted = CountedTimes(format);
@@ -168,6 +173,7 @@ final class RecordStore
         _scannedBytes = _liveFrom;
         _holds = new RecordHolds;
         _leases = new RecordHolds;
+        // A summary of a file of a timed format only (timesUsable): a stream's head goes
         if (_format.timed.get !is null && !source.isStream)
             _times = TimeSummary(firstTimeColumn(format.columns), times);
     }
@@ -643,6 +649,13 @@ final class RecordStore
         return true;
     }
 
+    //! @returns true if it keeps a time summary of its records that still grows: of a timed format, not of a
+    //!   stream, never failed (Records.timeBlocks.exists then)
+    bool timesUsable() const pure nothrow @nogc
+    {
+        return _times.usable;
+    }
+
     // The records before it have their times for good: a block of the summary once built isn't built again
     private size_t timesDecided() const pure nothrow @nogc
     {
@@ -651,8 +664,7 @@ final class RecordStore
     }
 
     //! @returns true if the time summary of the records is usable and doesn't cover their
-    //!   full blocks (but those whose times may still change, CountedPeriods.decided): the holder appends them (appendTimeBlock), when asked for the summary.
-    //!   Not while a record is being appended
+    //!   full blocks (but those whose times may still change, CountedPeriods.decided): the holder appends them (appendTimeBlock). Not while a record is being appended
     bool timesBehind() const pure nothrow @nogc
     {
         return _times.behind(timesDecided);
@@ -904,11 +916,10 @@ struct Records
         assert(record >= _first && record < _length);
         if (_format.timed is null)
             return false;
-        const column = firstTimeColumn(_format.format.columns); // a stream has no summary
         const item = _store._offsets[record];
         TimeKind kind;
         if (!_format.timed.timeOf(dataOf(record, item.joined), item.offset, ns, kind)
-            || kind != _format.format.columns[column].timeKind || !timeSet(ns, kind))
+            || kind != _format.timeKind || !timeSet(ns, kind))
             return false;
         if (!_periods.none)
             ns += addedTo(record);
@@ -2509,10 +2520,10 @@ unittest
 {
     import formats.can.candump : CandumpFormat;
 
-    auto unasked = new RecordStore(new TestSource(canLines([5, 3])), new CandumpFormat(), TimeSummaryOptions(2));
-    scanRest(unasked);
-    assert(unasked.records.timeBlocks.exists && unasked.records.timeBlocks.length == 0 && unasked.timesBehind,
-        "the load builds no block: a stage of the holder does, on request");
+    auto unbuilt = new RecordStore(new TestSource(canLines([5, 3])), new CandumpFormat(), TimeSummaryOptions(2));
+    scanRest(unbuilt);
+    assert(unbuilt.records.timeBlocks.exists && unbuilt.records.timeBlocks.length == 0 && unbuilt.timesBehind
+        && unbuilt.timesUsable, "the load builds no block: a stage of the holder does");
 
     auto store = canStore(new TestSource(canLines([5, 3, noTime, 7, 8])));
     const records = store.records;
@@ -2549,6 +2560,10 @@ unittest
     const short_ = canStore(new TestSource(canLines([1]))).records.timeBlocks;
     assert(short_.exists && short_.length == 0);
     assert(!Records.init.timeBlocks.exists);
+    import domain.index.test_store : trimmedCanStore;
+
+    auto stream = trimmedCanStore([1, 2, 3], 1);
+    assert(!stream.timesUsable && !stream.records.timeBlocks.exists, "none of a stream, though asked");
 }
 
 @("Records.timeBlocks: a reader reads the blocks below its length while the log grows")
@@ -2603,6 +2618,56 @@ unittest
     assert(!records.timeBlocks.exists);
     long ns;
     assert(records.timeOf(3, ns) && ns == 4 * second, "the time of a record is still told");
+}
+
+@("Records.timeOf: the time decode gives each record, of the column's kind, joined messages of DLT too")
+unittest
+{
+    import domain.index.test_store : storeOf;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : argument, BuildV1, BuildV2, bytesOf, sampleV2Message, storageV2;
+    import formats.logcat : LogcatFormat;
+    import std.typecons : tuple;
+
+    ubyte[] part(string text, ubyte counter, uint seconds)
+    {
+        BuildV1 r;
+        r.counter = counter;
+        r.storageSeconds = seconds;
+        r.numberOfArguments = 1;
+        r.payload = argument(0x200, bytesOf(cast(ushort)(text.length + 1)) ~ cast(const(ubyte)[]) text ~ cast(ubyte) 0);
+        return r.bytes();
+    }
+
+    BuildV2 utc;
+    utc.seconds = 1_800_000_000;
+    BuildV1 unstored; // a storage time of 0: unset
+    unstored.storageSeconds = 0;
+    const dlt = cast(string)(part("1/2: he", 1, 1000) ~ part("plain", 2, 1500) ~ part("2/2: llo", 3, 2000)
+        ~ storageV2("STOR", 1_700_000_000, 5_000) ~ utc.bytes() ~ storageV2("STOR", 1_700_000_001, 0)
+        ~ sampleV2Message ~ unstored.bytes());
+    const logcat = "11-03 14:22:01.123  1234  1250 I Tag: no year\n2026-11-03 14:22:02.000  1234  1250 I Tag: a year\n"
+        ~ "11-03 14:22:01.123  1234  1250 X Tag: no level\nplain\n11-03 14:22:03.5  1  2 D T: again\n";
+    foreach (kase; [tuple(dlt, cast(LogFormat) new DltFormat()),
+            tuple(logcat, cast(LogFormat) new LogcatFormat(LogcatFormat.Variant.Threadtime))])
+    {
+        auto store = storeOf(new TestSource(kase[0]), kase[1]);
+        const records = store.records;
+        assert(records.length >= 4);
+        const columnKind = kase[1].columns[firstTimeColumn(kase[1].columns)].timeKind;
+        size_t timed;
+        foreach (r; 0 .. records.length)
+        {
+            LogMessage!wchar msg;
+            assert(records.decode(r, msg));
+            long ns;
+            const has = records.timeOf(r, ns);
+            const decoded = msg.timeKind == columnKind && timeSet(msg.timeNs, msg.timeKind);
+            assert(has == decoded && (!has || ns == msg.timeNs));
+            timed += has;
+        }
+        assert(timed >= 2 && timed < records.length, "times of the column and records of none");
+    }
 }
 
 @("RecordStore: a time of another kind than the column's is none in the summary")

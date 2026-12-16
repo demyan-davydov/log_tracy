@@ -342,9 +342,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   (only its own cancel or the closing stops it); a filter and a search are told waiting (`OperationWaits`): their
   strip says "Filtering: waiting" / "Searching: waiting" with no bar (`nobar`: Cancel stays at the right), under the
   sort's, which goes above a strip that waits (`waiting`); the sort's says "Sorting by time: waiting" while it waits
-  ("Showing in file order: waiting" for the way back to the order of the file),
-  "Sorting by time: waiting for the time summary" while it waits for the summary (`waitsFor` "timeSummary": no strip
-  of its own tells it); a text too long for a `nobar` strip is cut with an ellipsis (`tab-content.css`);
+  ("Showing in file order: waiting" for the way back to the order of the file), whatever it waits for (the pass of
+  the load building the time summary of its last part too); a text too long for a `nobar` strip is cut with an ellipsis (`tab-content.css`);
   the strips are drawn over the status view of the table (`.view-progress` `z-index`); a Cancel of a filter that
   waits leaves the table as it was, the filter sets put back whole to it (`DocumentFilters.restoreShown`: boxes, rules,
   sets; their names and files as they are now), nothing filtered anew (sets changed back so drop it too), a search

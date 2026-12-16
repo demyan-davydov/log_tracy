@@ -345,3 +345,28 @@ against a commit of the branch. The details: `docs/experiments/2026-12-15-time-s
 | shuffled | 6 279 ms | 8.94 M | 102 MB | 245 MB | 1.2 ns | 151 ns |
 
 The index of a filter of every 10th record goes to ranks in 9–88 ms and back in 9–18 ms.
+
+
+### The summary in the load (2026-12-16)
+
+The summary is the last stage of each round of the pass of the views (`LogIndex.runPass`): the load goes in parts of
+`followRecords` while it follows, and the summary of a part reads its records while their pages are in the cache; it
+has no pass of its own any more. The times come from short readers behind `TimedFormat.timeOf` (`dltTimeOf` reads a
+storage header of version 1 in place; logcat threadtime reads the time of the usual line by its fixed places), and
+`Records.timeOf` finds the time column once (`FormatFacets.timeKind`). Measured by the stand of
+`docs/experiments/2026-12-16-time-in-load.md` and by `bench --bench index --against master` (master 9ce6dfc: the load,
+then `wantTimes` and the pass of the summary; this tree: the load with the summary), the median of 3, M1 Pro, a hot
+page cache, the machine busy:
+
+| Step | master | this tree | Difference |
+|---|---|---|---|
+| DLT 1 GB: offset index | 249.9 ms | 261 ms (with the summary) | +4.4 % |
+| DLT 1 GB: offset index and the time summary | 269.2 ms | 261 ms | -3.0 % (noise) |
+| logcat 512 MB: offset index | 132.4 ms | 177.6 ms (with the summary) | +34.1 % |
+| logcat 512 MB: offset index and the time summary | 191.2 ms | 177.7 ms | -7.1 % |
+
+The load of a file is told before the summary of its last part, which follows in the same pass; the summaries of the
+parts before it come before the end of the load, so its end is told later (logcat: about 90 ms a GB on this
+machine). Taken as the price: no work is added (master summarized every file after its load too), the summary is
+ready sooner. A file read cold (one
+that doesn't fit the page cache) was not measured: there the summary in the load saves a second read of the file.

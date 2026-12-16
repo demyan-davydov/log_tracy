@@ -28,8 +28,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `architecture.md`, Fatal Errors). A pass brings the
   indexes up to date, each over the range it doesn't cover yet: the offset index over the new
   bytes of the source, the filter index over the new records, the search index over the new
-  rows of the main view; the stages take turns until none has anything left, a part at a time
-  (`followRecords`) while another follows. A rebuild is the same pass from zero
+  rows of the main view, then the time summary over the full blocks of records the round added (the last
+  stage); the stages take turns until none has anything left, a part at a time (`followRecords`) while another
+  follows or the summary follows the load (`partOf`). A rebuild is the same pass from zero
   (`setViewFilter`, `setSearchFilter` clear and reset). A cancelled pass leaves what it did:
   a request that comes while one runs stops it and the next pass goes on, so a filter and a
   search asked for while the file loads run with the load. With the source lost no pass comes
@@ -382,8 +383,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     with the number and offset of the record. A format with a Time column (a `TimedFormat`)
     may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
     first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
-    readers' the leases') and built by its holder on request (below: the time summary stage);
-    the load reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
+    readers' the leases') and built by its holder as it loads the records (below: the time summary stage),
+    of a file only. The load itself reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
     days or years of its records as they are appended (`counted_periods.CountedPeriods` by the rules of `clock_days.ClockDays` and
     `calendar_years.CalendarYears`, over a `period_list.PeriodList`; one writer, in order), by the times the scan itself gives
     (`ScanTimedFormat.scanTimes`) or those read where the bytes of the date change (`DatedFormat.dateKeysOf`: syslog, logcat; `times_to_count.CountedTimes` chooses, off the lock),
@@ -476,35 +477,34 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (a time unset, `log_message.timeSet`: a moment of 0, as a DLT record without a storage time, is no
     time there, in `TimeColumn.timeOf` and in the values of a record, `column_values.writeColumnValues`:
     "-" in a cell, no value in the answers of MCP and the keys of the engine),
-    delivered in order, a block of a lost file never). Only once asked for
-    (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    every file, not a stream, asks it once its load reached the end (`LogDocument.wantSummaryOfLoad`: one more
-    read of the times of the whole file, in the background; each document its own, no queue of them yet,
-    `docs/backlog.md`), for the order of its times (`time_search.timeOrderOf`, the menu of the order below);
-    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`; the File Info page
-    asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`, and whether its times go in order, both by `time_search.timeFactsOf` in one read of the records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is)), and only in a
-    pass started with nothing else behind, or for a sort that waits for it (`LogIndex.timesPassNext`, decided by `runPass`:
-    `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
-    document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
-    user: no progress, no operation told; its end, however it ended, is told by
-    `TimeSummaryPassEnded` (the File Info page shows the range anew); a summary that can't grow ends it,
-    only a lost file fails the pass. A poll of the source due goes first: such a pass doesn't start until the source
-    was polled, and one running is stopped by it while the source isn't ended (a file never
-    is, written or not: only a poll tells whether it got bytes, so each due poll stops the
-    pass), the next pass of the summary going on from its blocks, unless a sort waits for the
-    summary (it would wait without end). The summary grows with the
-    log a pass of its own after each load of new bytes, by whole blocks; a reader reads the
-    records after them by their time alone (`domain/time_search.summaryTail`, past it a
-    sample and decoding).
+    delivered in order, a block of a lost file never). The store keeps a summary of a file of a timed format
+    (`RecordStore.timesUsable`; never of a stream, its records come and go), and the passes build it as they load: the stage is the last of each
+    round of a pass of the views, after the ends of the load and the filter were told, and builds every full block the
+    round added; the load goes in parts while it follows (`LogIndex.summaryFollowsLoad`, `partOf`), so the summary reads
+    the records of a part while their pages are still in the cache, not the file once more after the load. It sets no
+    `worked`: it builds all it has to. A pass with only the summary behind (after a cancel) runs that stage alone, no
+    operation. No progress and no operation of its own; a pass that grew it, or after which it is of no use, says so
+    (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
+    summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
+    (`time_search.timeOrderOf`, the menu of the order below), by the MCP tool run_script with its lease
+    (`InvestigationLogs.lease`), and by the File Info page, the time range of the log, `AppSession.timeRangeJson` over
+    `time_search.timeRangeOf`, and whether its times go in order, both by `time_search.timeFactsOf` in one read of the
+    records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks
+    alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is). The
+    times come from `Records.timeOf` over `TimedFormat.timeOf`: short readers of the time alone (`dltTimeOf` reads a
+    storage header of version 1 in place; logcat threadtime its head, `readThreadtimeHead`), held to the time `decode`
+    gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
+    reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
+    decoding).
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
     asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` → `LogIndex.wantOrder`
     between passes), in a pass of its
-    own like the time summary (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
-    (`viewsBehind`); a sort after the time summary while it waits for it (`LogIndex.orderWaitsForTimes`: the summary
-    asked for, behind the records loaded when the sort was asked, none of its blocks going back so far; the sort
-    takes the blocks known in order), else before it. A sort asked while the pass of the summary runs waits for its
-    end (`OrderWait.timeSummary`); a change back to the order of the file stops it (`OrderStep.Kind.cancelTimes`).
+    own (`buildsOrderOnly`, `PassKind.sort`), after the views have nothing left
+    (`viewsBehind`), and after the time summary while it waits for it (`LogIndex.orderWaitsForTimes`: the summary
+    behind the records loaded when the sort was asked, after a cancel, none of its blocks going back so far; the sort
+    takes the blocks known in order). A sort asked while a pass runs, the one of the load building the summary of its
+    last part too, waits for its end (`OrderWait.otherPass`).
     It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
     `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes

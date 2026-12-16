@@ -362,12 +362,6 @@ interface Document
     //! on the thread of the document's store; empty for a document without records
     RecordsLease leaseRecords();
 
-    //! @brief The time summary of the records is asked for (Records.timeBlocks): the document
-    //! builds it from now on, after what its views need (a pass of its own), and as the log
-    //! grows. A reader of the records by their time asks it once; the views don't need it. Taken
-    //! on the thread of the document's store
-    void wantTimeSummary();
-
     //! @brief The views are to show the records by time: a pass of its own sorts them and translates the
     //! views, once the filter and the search running have ended (asked meanwhile, it waits for them). A filter
     //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
@@ -589,9 +583,9 @@ struct DescriptionsChanged
     enum isOverridable = true;
 }
 
-//! A pass building the time summary of the records (Document.wantTimeSummary) ended, however it
-//! ended: the summary may cover more records than before (Records.timeBlocks)
-struct TimeSummaryPassEnded
+//! Once a pass, at its end however it ended, if the time summary of the records changed: its blocks grew
+//! (Records.timeBlocks), or it stopped being of use. A file's passes build it as they load its records
+struct TimeSummaryChanged
 {
     enum isOverridable = true;
 }
@@ -632,8 +626,8 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor
-    timeSummary, //!< the time summary of the records loaded when it was asked (a sort only): it may tell they go by time
+    otherPass, //!< another pass: of the file read further, of an anchor. A sort waits for the time summary of the
+               //!< records loaded when it was asked too: it may tell they go by time already
 }
 
 //! @brief The order the views of a document show its records in, and the change of it asked for

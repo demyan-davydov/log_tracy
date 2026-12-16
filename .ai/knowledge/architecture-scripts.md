@@ -110,7 +110,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `logClosed`, an answer by the blocks alone stands);
   `LogSources`: the logs of an evaluation by document), `evaluation` (`Evaluation`, the
   `LogSources` of one evaluation: each log leased once, when first asked for, by the caller's
-  `LogOpener` (a lease taken with the time summary asked for, its generation and the clock the
+  `LogOpener` (a lease with what of the time summary is built, its generation and the clock the
   caller keeps for the log, `OpenedLog`; it throws only a `CoreException`), held to `close()`
   by the owner
   of the evaluation: one snapshot per log for every operation until `release`, which lets every log go

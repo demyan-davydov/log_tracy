@@ -1,6 +1,6 @@
 //! The time summary of a log: the times of its records by blocks of records in a row (the
 //! least and the most, the first and the last, how many have one, whether they never go
-//! back), the blocks built by a stage of the index on request (domain/index/time_scan), for
+//! back), the blocks built by a stage of the index as the records load (LogIndex.runPass, domain/index/time_scan), for
 //! the time search to skip whole blocks (domain/time_search) and the least and the most time of
 //! a record set to take them from the summary (BlockSpan: the whole blocks among some records).
 module domain.index.time_summary;

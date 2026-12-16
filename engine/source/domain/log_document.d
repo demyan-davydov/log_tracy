@@ -120,8 +120,6 @@ class LogDocument : Document
     private MonoTime[Operation.max + 1] _started;
     private alias PassKind = PassNow; // what pass of the index runs
     private PassKind _pass;
-    // The time summary was asked for while a pass ran: the index is told once it ends
-    private bool _timesWanted;
     // The change of the order asked for (startTimeSort, showFileOrder, cancelTimeSort). Its pass running is
     // PassKind.sort
     private OrderRequest _order;
@@ -658,15 +656,7 @@ class LogDocument : Document
         if (now - _polledAt < pollInterval)
             return;
         if (passRunning)
-        {
-            // The time summary is no operation of the user: what a source not ended got goes
-            // first. A file is never ended, written or not, and only a poll tells if it got
-            // bytes: each due poll stops the pass, the next one goes on from its blocks. Not when a sort
-            // waits for the summary, it would wait without end (it waits for the records loaded when it was asked)
-            if (_pass == PassKind.times && !_index.sourceEnded && !sortWaitsForSummary)
-                _index.cancelCurrentOperation();
             return;
-        }
         _polledAt = now;
         _index.poll();
         if (_index.sourceTruncated)
@@ -794,24 +784,6 @@ class LogDocument : Document
         return _index.byteSize;
     }
 
-    override void wantTimeSummary()
-    {
-        if (_failed || sourceLost)
-            return;
-        askTimes();
-        startPassIfBehind();
-    }
-
-    //! The index is told the summary is asked for (LogIndex.wantTimes) once no pass runs: at the end of the one
-    //! running, which goes on (the summary comes after it anyway), or now
-    private void askTimes()
-    {
-        if (passRunning)
-            _timesWanted = true;
-        else
-            _index.wantTimes();
-    }
-
     override void startTimeSort()
     {
         askOrder(ViewOrder.byTime);
@@ -857,9 +829,6 @@ class LogDocument : Document
         case OrderStep.Kind.tell:
             _index.wantOrder(step.order);
             break;
-        case OrderStep.Kind.cancelTimes:
-            _index.cancelCurrentOperation(); // no operation of the user: it waits, as for a poll
-            break;
         case OrderStep.Kind.cancelSort:
             _index.cancelOrder(); // its end tells what is shown
             break;
@@ -875,22 +844,11 @@ class LogDocument : Document
         state.phase = _order.phase(state.shown, _pass);
         if (state.phase == OrderChangePhase.waitsForViews)
             state.waitsFor = _filtering ? OrderWait.filter : _searching ? OrderWait.search
-                : sortWaitsForSummary ? OrderWait.timeSummary : OrderWait.otherPass;
+                : OrderWait.otherPass;
         if (state.phase == OrderChangePhase.runs)
             state.done = _index.orderDone;
         state.lastEnd = _order.lastEnd;
         return state;
-    }
-
-    //! @brief The sort asked waits for the time summary (OrderWait.timeSummary): the pass of the summary runs (it ends
-    //! at the records it took when it started), or comes next (LogIndex.orderWaitsForTimes, which runPass goes by). What
-    //! the state tells, and why a poll lets that pass go on
-    private bool sortWaitsForSummary()
-    {
-        const shown = _index.shownOrder;
-        if (shown != ViewOrder.file || _order.asked(shown) != ViewOrder.byTime)
-            return false;
-        return passRunning ? _pass == PassKind.times : _index.orderWaitsForTimes;
     }
 
     //! @brief Why no change of the order is offered (TimeSortState.unavailable), none if one is: the records can't be
@@ -1177,11 +1135,9 @@ class LogDocument : Document
             return;
         if (_reopenWanted || detectPending || _offerRounds)
             return; // not split by the format its name tells, while its bytes may tell another
-        if (pollDue && _index.timesPassNext)
-            return; // the poll first: dispatchEvents starts it after
         if (!_index.runPass())
             return;
-        _pass = _index.buildsOrderOnly ? PassKind.sort : _index.buildsTimesOnly ? PassKind.times : PassKind.views;
+        _pass = _index.buildsOrderOnly ? PassKind.sort : PassKind.views;
         _progress.reset(); // its first progress is told
     }
 
@@ -1213,21 +1169,8 @@ class LogDocument : Document
         if (!running(operation))
             return;
         running(operation) = false;
-        const loaded = operation == Operation.BuildOffsetIndex && result == OperationFinished.Result.Completed;
-        if (loaded && !_loadCompleted)
-            wantSummaryOfLoad();
-        _loadCompleted |= loaded;
+        _loadCompleted |= operation == Operation.BuildOffsetIndex && result == OperationFinished.Result.Completed;
         _events.publish(OperationFinished(operation, result, error, MonoTime.currTime - _started[operation]));
-    }
-
-    //! @brief The load of a file reached its end: its time summary is asked for (as wantTimeSummary), so that the
-    //! order of its times is known (timeSortState, TimeSortUnavailable.alreadyByTime). Not of a stream (its records
-    //! come and go). Told while the pass runs (passProgress) or by its end (passFinished): the pass after it builds it
-    private void wantSummaryOfLoad()
-    {
-        if (_index.isStream || _failed || sourceLost)
-            return;
-        askTimes();
     }
 
     //! A search that didn't complete leaves no results: nothing is found, and
@@ -1271,15 +1214,12 @@ class LogDocument : Document
     {
         alias Result = OperationFinished.Result;
 
-        const timesPass = _pass == PassKind.times;
         const sortPass = _pass == PassKind.sort;
         _pass = PassKind.none;
         _trimCancelAsked = false;
-        if (_timesWanted)
-        {
-            _timesWanted = false;
-            _index.wantTimes();
-        }
+        // First, however it ended: the blocks it built before a stop are kept
+        if (e.timesChanged)
+            _events.publish(TimeSummaryChanged());
         if (sortPass)
             return orderPassFinished(e);
         // First: HeadTrimmed goes before the ends of the operations this pass ends with
@@ -1338,13 +1278,8 @@ class LogDocument : Document
 
         applyPending();
         tellOrderPending();
-        // However it ended: the blocks it built before a stop are kept
-        if (timesPass)
-            _events.publish(TimeSummaryPassEnded());
-        // A pass stopped for a request, or to drop the search, goes on. One of the time
-        // summary waits for the source to be polled first (dispatchEvents): a poll due stopped it
-        if (!timesPass)
-            startPassIfBehind();
+        // A pass stopped for a request, or to drop the search, goes on
+        startPassIfBehind();
     }
 
     //! @brief Gives the document up: it is marked failed (state.error is `error`, so
@@ -4198,7 +4133,7 @@ unittest
         log ~= e.operation.to!string ~ " " ~ e.result.to!string;
     });
     dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc); // the time summary after the load: built
+    waitIdle(doc); // the pass of the load ended: its time summary built
 
     auto first = new GateFilter(1000); // the first search is held in the first part of the file
     scope (exit)
@@ -4351,7 +4286,7 @@ unittest
     OperationFinished[] finished;
     doc.events.subscribe((const OperationFinished e) { finished ~= e; });
     dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc); // the time summary after the load: built
+    waitIdle(doc); // the pass of the load ended: its time summary built
     finished = null;
 
     doc.applySearchFilter(new ConstFilter(true));
@@ -4505,7 +4440,7 @@ unittest
 
 version (unittest)
 {
-    /// Opens a test document and waits until it is loaded, and its time summary after the load built: a request then
+    /// Opens a test document and waits until it is loaded, and the pass of the load, its time summary built, ended: a request then
     /// starts at once
     private LogDocument openLoaded(string name, size_t messageCount, out string path)
     {
@@ -6658,77 +6593,7 @@ unittest
     assert(doc._failed && ring.stopped, "nobody trims it any more");
 }
 
-version (unittest)
-{
-    import log_core.log_format : ColumnInfo, FormatInfo;
-    import log_core.text.text_format : TextFormat;
-
-    // Candump lines whose times wait while it is shut: a pass of the time summary is held meanwhile. It lets through
-    // after 10 seconds: a test that never opens it fails instead of hanging
-    private final class GateTimes : TextFormat
-    {
-        import core.atomic : atomicLoad, atomicStore;
-        import formats.can.candump : CandumpFormat;
-
-        private CandumpFormat _candump;
-        private shared bool _shut;
-        private shared bool _reached;
-
-        this()
-        {
-            super(false);
-            _candump = new CandumpFormat;
-        }
-
-        void shut()
-        {
-            atomicStore(_shut, true);
-        }
-
-        void open()
-        {
-            atomicStore(_shut, false);
-        }
-
-        /// A thread was held by it
-        bool reached() const
-        {
-            return atomicLoad(_reached);
-        }
-
-        override FormatInfo info() const pure nothrow @nogc
-        {
-            return _candump.info;
-        }
-
-        override const(ColumnInfo)[] columns() const pure nothrow @nogc
-        {
-            return _candump.columns;
-        }
-
-        protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
-        {
-            msg.beginRecord();
-            return decodeAsPlainText(msg, text);
-        }
-
-        protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
-        {
-            import core.thread : Thread;
-            import core.time : MonoTime, msecs, seconds;
-
-            const until = MonoTime.currTime + 10.seconds;
-            while (atomicLoad(_shut) && MonoTime.currTime < until)
-            {
-                atomicStore(*cast(shared bool*)&_reached, true);
-                Thread.sleep(1.msecs);
-            }
-            return _candump.timeOf(cast(const(ubyte)[]) line, 0, ns, kind);
-        }
-    }
-}
-
-@("LogDocument: the time summary of a file is built by a pass of its own after the load, no operation told, and as the log grows")
+@("LogDocument: the time summary of a file is built by the pass of its load, told by TimeSummaryChanged, and as the log grows; none of a stream")
 unittest
 {
     import formats.can.candump : CandumpFormat;
@@ -6736,34 +6601,41 @@ unittest
     size_t timeBlocks(LogDocument doc) => doc.leaseRecords.records.timeBlocks.length;
 
     auto source = new MemorySource(1 << 20);
-    source.stream = false; // a file being written: a stream has no time summary
+    source.stream = false; // a file being written
     source.write(canLines(1, 2 * perBlock + 5));
     auto doc = new LogDocument(source, new CandumpFormat());
     auto views = new Views(doc);
     Document.Operation[] started;
-    size_t passesEnded;
+    size_t grown;
+    bool loadEnded;
     doc.events.subscribe((const OperationStarted e) { started ~= e.operation; });
-    doc.events.subscribe((const TimeSummaryPassEnded e) { ++passesEnded; });
+    doc.events.subscribe((const OperationFinished e) { loadEnded |= e.operation == Document.Operation.BuildOffsetIndex; });
+    doc.events.subscribe((const TimeSummaryChanged e) { assert(loadEnded, "after the end of the load"); ++grown; });
     dispatchUntil(doc, () => views.mainReady);
-    const ofLoad = started.length;
     waitIdle(doc);
-    assert(timeBlocks(doc) == 2, "asked by the load: not by the File Info");
-    assert(started.length == ofLoad, "no operation of the user");
-    assert(passesEnded == 1, "the end of its pass told");
-    assert(views.mainReady);
-    doc.wantTimeSummary();
-    waitIdle(doc);
-    assert(passesEnded == 1, "asked again: built already");
+    assert(timeBlocks(doc) == 2 && grown == 1, "by the pass of the load, told once");
+    assert(started == [Document.Operation.BuildOffsetIndex], "no operation but the load");
 
     source.write(canLines(10_000, perBlock));
     dispatchUntil(doc, () => timeBlocks(doc) == 3);
-    assert(timeBlocks(doc) == 3 && doc.messageCount == 3 * perBlock + 5);
+    waitIdle(doc); // its end told
+    assert(doc.messageCount == 3 * perBlock + 5 && grown == 2);
+
+    auto stream = new MemorySource(1 << 20); // a stream by default
+    stream.write(canLines(1, perBlock + 5));
+    auto ofStream = new LogDocument(stream, new CandumpFormat());
+    size_t streamGrown;
+    ofStream.events.subscribe((const TimeSummaryChanged e) { ++streamGrown; });
+    dispatchUntil(ofStream, () => ofStream.messageCount == perBlock + 5);
+    waitIdle(ofStream);
+    assert(!ofStream.leaseRecords.records.timeBlocks.exists && streamGrown == 0);
 }
 
 version (unittest)
 {
     //! The records of a block of the time summary
     private enum size_t perBlock = imported!"domain.index.time_summary".TimeSummaryOptions.init.blockLength;
+    import domain.index.test_store : GatedTimes;
 
     //! `count` lines of candump from the second `from` on, one a second: a Time column
     private string canLines(size_t from, size_t count)
@@ -6806,94 +6678,6 @@ version (unittest)
         dispatchUntil(doc, () => views.mainReady);
         waitIdle(doc);
         return doc;
-    }
-
-    //! @brief Candump whose times, once armed, hold the thread reading them till it is opened: the sort of a pass
-    //! of the order is held so, and a cancel or a loss comes while it runs. Not the thread that armed it (the
-    //! document's: timeSortState reads the times after the time summary, timeOrderOf)
-    import log_core.log_format : FormatInfo, ScanResult, TimedFormat;
-
-    private final class GatedTimes : LogFormat, TimedFormat
-    {
-        import formats.can.candump : CandumpFormat;
-        import log_core.log_message : TimeKind;
-
-        private CandumpFormat _candump;
-        private shared bool _armed, _scanArmed, _reached, _open;
-        private static bool armedHere; // thread-local, for every GatedTimes: a thread that armed one is never held
-
-        this()
-        {
-            _candump = new CandumpFormat();
-        }
-
-        void arm()
-        {
-            import core.atomic : atomicStore;
-
-            armedHere = true;
-            atomicStore(_armed, true);
-        }
-
-        //! The records read from the file hold the thread too (a pass of the views over what the file got)
-        void armScan()
-        {
-            import core.atomic : atomicStore;
-
-            atomicStore(_scanArmed, true);
-        }
-
-        void open()
-        {
-            import core.atomic : atomicStore;
-
-            atomicStore(_open, true);
-        }
-
-        bool reached() const
-        {
-            import core.atomic : atomicLoad;
-
-            return atomicLoad(_reached);
-        }
-
-        override FormatInfo info() const pure nothrow @nogc => _candump.info;
-        override const(ColumnInfo)[] columns() const pure nothrow @nogc => _candump.columns;
-        override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
-        {
-            import core.atomic : atomicLoad;
-
-            if (atomicLoad(_scanArmed))
-                hold();
-            return _candump.scanRecords(data, from, offsets, final_);
-        }
-        override const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc
-            => _candump.recordAt(data, offset);
-        override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
-            => _candump.decode(msg, record);
-
-        override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
-        {
-            import core.atomic : atomicLoad, atomicStore;
-            import core.thread : Thread;
-            import core.time : msecs;
-
-            if (atomicLoad(_armed) && !armedHere)
-                hold();
-            return _candump.timeOf(data, offset, ns, kind);
-        }
-
-        // The thread here waits till the gate is opened
-        private void hold() const nothrow @nogc
-        {
-            import core.atomic : atomicLoad, atomicStore;
-            import core.thread : Thread;
-            import core.time : msecs;
-
-            atomicStore(cast(shared) _reached, true);
-            while (!atomicLoad(_open))
-                Thread.sleep(1.msecs);
-        }
     }
 
     //! The records a view shows, by its rows
@@ -7394,7 +7178,7 @@ unittest
     assert(stream.timeSortState.phase == OrderChangePhase.none);
 }
 
-@("LogDocument.startTimeSort: a log in order already, told by its time summary after the load: not offered; asked still, it ends inOrder at once, the rows as they are")
+@("LogDocument.startTimeSort: a log in order already, told by its time summary of the load: not offered; asked still, it ends inOrder at once, the rows as they are")
 unittest
 {
     auto doc = canDocument([1, 2, 3]);
@@ -7414,7 +7198,7 @@ unittest
     assert(told == ["inOrder"] && doc.timeSortState.shown == ViewOrder.file, "shown already: nothing to tell");
 }
 
-@("LogDocument: the time summary of a file is built after its load, its order told; out of order, the sort is offered")
+@("LogDocument: the time summary of a file is built with its load, its order told; out of order, the sort is offered")
 unittest
 {
     auto inOrder = canDocument([1, 2, 3, 3, 5]);
@@ -7504,7 +7288,7 @@ unittest
     assert(doc.timeSortState.shown == ViewOrder.file && doc.timeSortState.lastEnd == OrderChangeEnd.none);
 }
 
-@("LogDocument.startTimeSort: asked while the time summary is built after the load, it waits for it, told so; of records in order it ends inOrder, the views in the order of the file")
+@("LogDocument.startTimeSort: asked while the pass of the load still builds the time summary, it waits for it; of records in order it ends inOrder, the views in the order of the file")
 unittest
 {
     auto format = new GatedTimes();
@@ -7514,7 +7298,7 @@ unittest
     doc.startTimeSort();
     const state = doc.timeSortState;
     assert(state.asked == ViewOrder.byTime && state.phase == OrderChangePhase.waitsForViews);
-    assert(state.waitsFor == OrderWait.timeSummary && state.unavailable == TimeSortUnavailable.none);
+    assert(state.waitsFor == OrderWait.otherPass && state.unavailable == TimeSortUnavailable.none);
     format.open();
     waitIdle(doc);
     assert(doc.timeSortState.shown == ViewOrder.file && doc.timeSortState.lastEnd == OrderChangeEnd.inOrder);
@@ -7522,7 +7306,7 @@ unittest
     assert(doc.timeSortState.unavailable == TimeSortUnavailable.alreadyByTime);
 }
 
-@("LogDocument.cancelTimeSort: a sort that waits for the time summary is dropped, the summary goes on, no order is built")
+@("LogDocument.cancelTimeSort: a sort that waits for the time summary of the load is dropped, the summary goes on, no order is built")
 unittest
 {
     auto format = new GatedTimes();
@@ -7540,121 +7324,24 @@ unittest
     assert(doc.leaseRecords.records.timeBlocks.length == 20);
 }
 
-@("LogDocument: a poll due while a sort waits for the time summary lets the pass of the summary go on")
-unittest
-{
-    import core.time : seconds;
-
-    auto format = new GatedTimes();
-    auto doc = summaryHeld(format, 20);
-    scope (exit)
-        format.open();
-    size_t passes;
-    doc.events.subscribe((const TimeSummaryPassEnded e) { ++passes; });
-    testNow = MonoTime.currTime;
-    doc._clock = &testClock;
-    doc.startTimeSort();
-    testNow += 10.seconds; // a poll is due: a file still written (not ended)
-    doc.dispatchEvents();
-    format.open();
-    waitIdle(doc);
-    assert(passes == 1, "one pass of the summary, not cut short");
-    assert(doc.timeSortState.lastEnd == OrderChangeEnd.inOrder);
-}
-
 version (unittest)
 {
-    //! A file of `blocks` blocks of the time summary, in time order, of `format`, loaded: the pass of its summary after
-    //! the load is held by the times of `format`, armed (GatedTimes). More than summaryTail records (16 blocks), or
-    //! their order is read past the summary at once (timeOrderOf)
+    //! A file of `blocks` blocks of the time summary, in time order, of `format`, loaded: the pass of the load, its end
+    //! told, is held at the summary by the times of `format`, armed (GatedTimes). More than summaryTail records (16
+    //! blocks), or their order is read past the summary at once (timeOrderOf); less than a part of the load
+    //! (LogIndex.followRecords), so that the load ends before the summary
     private LogDocument summaryHeld(GatedTimes format, size_t blocks)
     {
         assert(blocks * 4096 > 65_536, "the summary far enough behind");
         auto source = new MemorySource(1 << 23);
         source.stream = false;
         source.write(canLines(1, blocks * 4096));
-        format.arm(); // the load reads no time: the pass of the summary is held
+        format.arm(); // the load reads no time: its summary is held
         auto doc = new LogDocument(source, format);
         auto views = new Views(doc);
-        dispatchUntil(doc, () => views.mainReady && format.reached);
-        assert(doc.passRunning && doc._pass == PassNow.times);
+        dispatchUntil(doc, () => views.mainReady && format.reached && doc.state.loaded);
+        assert(doc.passRunning && doc._pass == PassNow.views);
         return doc;
     }
 }
 
-@("LogDocument.wantTimeSummary: asked while a pass runs, the index is told once it ends")
-unittest
-{
-    import formats.can.candump : CandumpFormat;
-
-    auto source = new MemorySource(1 << 20);
-    source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, 2 * perBlock + 5));
-    auto doc = new LogDocument(source, new CandumpFormat());
-    assert(doc.passRunning, "the load runs: its end is told by a dispatch");
-    doc.wantTimeSummary();
-    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
-    assert(doc.leaseRecords.records.timeBlocks.length == 2);
-}
-
-@("LogDocument.wantTimeSummary: a pass of the time summary waits for a poll due, which goes first")
-unittest
-{
-    import core.time : seconds;
-    import formats.can.candump : CandumpFormat;
-
-    auto source = new MemorySource(1 << 20);
-    source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, 2 * perBlock + 5));
-    auto doc = new LogDocument(source, new CandumpFormat());
-    auto views = new Views(doc);
-    dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc);
-    testNow = MonoTime.currTime;
-    doc._clock = &testClock;
-    testNow += 10.seconds; // a poll is due
-    doc.wantTimeSummary();
-    assert(!doc.passRunning, "the poll first");
-    doc.dispatchEvents(); // polls, then starts the pass of the summary
-    assert(doc._polledAt == testNow);
-    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == 2);
-    assert(doc.leaseRecords.records.timeBlocks.length == 2);
-}
-
-@("LogDocument.wantTimeSummary: a poll due while the pass of the summary runs over a source still written: the new bytes come, the summary is whole after")
-unittest
-{
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
-
-    enum blocks = 3;
-    auto source = new MemorySource(1 << 20);
-    source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, blocks * perBlock));
-    auto times = new GateTimes;
-    scope (exit)
-        times.open();
-    auto doc = new LogDocument(source, times);
-    auto views = new Views(doc);
-    dispatchUntil(doc, () => views.mainReady);
-    waitIdle(doc);
-    testNow = MonoTime.currTime;
-    doc._clock = &testClock;
-    size_t[] built; // the blocks of the summary at the end of each pass
-    doc.events.subscribe((const PassFinished e) { built ~= doc.leaseRecords.records.timeBlocks.length; });
-    times.shut(); // the pass can't end before it is opened
-    doc.wantTimeSummary();
-    foreach (i; 0 .. 5000)
-        if (!times.reached)
-            Thread.sleep(1.msecs);
-    assert(times.reached && doc.passRunning, "the pass of the summary runs");
-    source.write(canLines(1_000_000, perBlock));
-    testNow += 10.seconds; // a poll is due: the pass gives way to the new bytes
-    doc.dispatchEvents();
-    times.open();
-    dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == blocks + 1);
-    waitIdle(doc);
-    assert(built.length > 0 && built[0] < blocks, "the poll waited for the pass to end");
-    assert(doc.messageCount == (blocks + 1) * perBlock);
-    assert(doc.leaseRecords.records.timeBlocks.length == blocks + 1, "the blocks of the old bytes and of the new");
-}

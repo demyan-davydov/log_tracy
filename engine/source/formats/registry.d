@@ -1198,7 +1198,17 @@ version (unittest)
         all ~= TimedSample(logcatFormatInfo.id, LogcatFormat.Variant.Threadtime,
             text("11-03 14:22:01.123  1234  1250 I Tag: no year\n--------- beginning of main\n12-03 14:22:01.123  1234  1250 I Tag: a month\n"
                 ~ "12-04 14:22:01.123  1234  1250 I Tag: a day\n"
-                ~ "2026-11-03 14:22:01.123  1234  1250 W Tag: a year\n"));
+                ~ "2026-11-03 14:22:01.123  1234  1250 W Tag: a year\n"
+                // Lines of a time whose rest decode doesn't take: plain text, of no time
+                ~ "11-03 14:22:01.123  12a4  1250 I Tag: a pid not a number\n"
+                ~ "11-03 14:22:01.123  1234  1250 X Tag: no level\n"
+                ~ "11-03 14:22:01.123  1234  1250 I no tag ends\n"
+                ~ "11-03 14:22:01.123\n13-03 14:22:01.123  1234  1250 I Tag: no month\n"
+                ~ "02-30 14:22:01.123  1234  1250 I Tag: no day\n11-03 24:22:01.123  1234  1250 I Tag: no hour\n"
+                // Times of other widths than the usual one
+                ~ "11-03 14:22:01.1234567  1234  1250 I Tag: a long fraction\n"
+                ~ "11-03 14:22:01  1234  1250 I Tag: no fraction\n11-03  14:22:01.5 1 2 D T:x\n"
+                ~ "11-03 14:22:01.123 1234 1250 I Tag:\n"));
         all ~= TimedSample(logcatFormatInfo.id, LogcatFormat.Variant.ThreadtimeYear,
             text("2026-11-03 14:22:01.123  1234  1250 I Tag: a year\n--------- beginning of main\n"
                 ~ "11-03 14:22:01.123  1234  1250 W Tag: no year\n"));
