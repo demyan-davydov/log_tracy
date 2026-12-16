@@ -34,6 +34,11 @@ test("the menu of a tab while the order changes or waits: both items off, the st
         ["Showing in file order...", "Showing in file order..."]);
 });
 
+test("the way back to the order of the file that waits says so, not sorting", () => {
+    assert.deepEqual(orderStrip(state({ shown: "byTime", asked: "file", phase: "waitsForViews", waitsFor: "filter" })),
+        { text: "Showing in file order: waiting", share: null, waiting: true });
+});
+
 test("a change under way while its phase isn't none; none for no log", () => {
     assert.equal(orderChanging(state()), false);
     assert.equal(orderChanging(state({ asked: "byTime", phase: "waitsForViews", waitsFor: "filter" })), true);

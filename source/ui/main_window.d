@@ -390,7 +390,8 @@ class MainWindow : SciterWindow
             _session.cancelMainView(docParam());
             return true;
         case "cancelSearchView":
-            _session.cancelSearchView(docParam());
+            // cancelSearchView(docId) -> the chips of the search kept (JSON) if one that waited for the sort was dropped, "" if not
+            answer(_session.cancelSearchView(docParam()));
             return true;
 
         // ── Search ──────────────────────────────────────────────────────────

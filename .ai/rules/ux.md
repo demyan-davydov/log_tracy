@@ -125,7 +125,8 @@ modules stay: without them an agent makes its own.
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
     has exactly the width of the drop marker). An overlay covers what it replaces
-    completely: no pixel may peek out. Controls are centred where they sit.
+    completely: no pixel may peek out (the strips of progress under a table are not covered:
+    they stay over its status view, rule 21a). Controls are centred where they sit.
 13. **Smooth, rounded shapes.** Rounded corners (the radii: `docs/ui-guidelines.md`), subtle hover backgrounds,
     thin low-contrast separators hidden next to the active/hovered item.
 14. **Popups continue their owner.** A tooltip over an element looks like its continuation: a
@@ -176,7 +177,12 @@ modules stay: without them an agent makes its own.
     (`.view-progress`), no row covered; before the first row is found too, the table empty:
     the progress of a filter or a search is always under the table, never over it (a file
     whose anchors or matches come at once and one where they don't look the same). After
-    a cancel or a failure: the status view. A sort by time, which shows nothing until it
+    a cancel or a failure: the status view. A cancel of a filter or a search that only waited
+    (for the sort by time) leaves no status: the view as it was, the search before kept with
+    its query in the bar, the filter panel put back to what the table shows (its boxes, rules
+    and sets; the names and the files of the sets as they are now) (the user's, 2026-12-16).
+    The strips under a table stay seen over its status view: a sort under "Filter cancelled"
+    keeps its Cancel. A sort by time, which shows nothing until it
     ends, shows its progress and Cancel in a strip under the table too when it takes long,
     the window live meanwhile (the user's, 2026-12-16: a modal window froze the rest); its
     commands are in the menu of the tab. Several strips under a table: in the order they

@@ -12,7 +12,8 @@
 import * as backend from "backend.js";
 import { LogTableView, RowOf } from "log-table-view.js";
 import { noTable, tableStep, jumpStep, showsRowsOf } from "pane-state.js";
-import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus, stackStrip } from "status-view.js";
+import { lostTitle, mainViewStatus, progressMarks, searchViewStatus, showProgress, showStatus, stackStrip }
+    from "status-view.js";
 
 // True if `element` is `root` or inside it (and still in the document)
 function isInside(element, root) {
@@ -133,8 +134,8 @@ export class ViewTable {
     showRunning(vm, next) {
         const strip = this.progress;
         const focused = !vm && isInside(document.$(":focus"), strip);
-        if (vm) showProgress(strip, vm, this.statusTexts); // marked waiting or not before it is placed
-        stackStrip(strip, vm !== null);
+        if (vm) showProgress(strip, vm, this.statusTexts);
+        stackStrip(strip, vm !== null, vm ? progressMarks(vm) : undefined);
         if (focused) next.state.focus = true;
         return vm;
     }
@@ -252,15 +253,21 @@ export class MainViewTable extends ViewTable {
 // The search view: the records the search found. Before any search it is
 // ready and empty.
 export class SearchViewTable extends ViewTable {
+    // @param elements - as of ViewTable, and dropped(kept): a search that waited for the sort was dropped by Cancel,
+    //   `kept` the chips of the search the view shows (backend.cancelSearchView)
     constructor(docId, elements) {
         super(docId, elements, searchViewStatus, true);
+        this.dropped = elements.dropped ?? (() => {});
     }
 
     currentView() {
         return this.view ?? { status: "ready", canCancel: false, dataVersion: null };
     }
 
+    // A search that waited for the sort, dropped: the results are those of the search kept (dropped: its query back in
+    // the bar)
     cancel() {
-        backend.cancelSearchView(this.docId);
+        const kept = backend.cancelSearchView(this.docId);
+        if (kept) this.dropped(kept);
     }
 }

@@ -1249,19 +1249,34 @@ final class AppSession
             case Document.CancelOutcome.none:
                 break;
             case Document.CancelOutcome.dropped:
-                filterCommand(docId, (DocumentFilters filters) { filters.restoreBoxes(); return TrText.init; });
+                filterCommand(docId, (DocumentFilters filters) { filters.restoreShown(); return TrText.init; });
                 break;
             case Document.CancelOutcome.stopped:
-                filterCommand(docId, (DocumentFilters filters) => filters.restoreApplied());
+                filterCommand(docId, (DocumentFilters filters) => filters.restoreShownAndFilter());
                 break;
             }
         }
     }
 
-    void cancelSearchView(DocumentId docId)
+    /// Cancel pressed in the search view of the document: its machine decides what it means.
+    /// Returns: a search that waited for the sort dropped, the query of the search kept, whose results the view shows:
+    /// its chips with their colors as the script sends them (`[]` for none), for the bar to take back; "" if nothing
+    /// was dropped (a search stopped keeps the query it ran by)
+    string cancelSearchView(DocumentId docId)
     {
-        if (auto ui = _documentUis.get(docId, null))
-            ui.pressSearchCancel();
+        import log_core.search_filter : SearchFilter;
+        import ui.search_chips : chipsToJson;
+
+        auto ui = _documentUis.get(docId, null);
+        if (ui is null || ui.pressSearchCancel() != Document.CancelOutcome.dropped)
+            return "";
+        const kept = _documents.doc(docId).searchFilter;
+        auto search = cast(const(SearchFilter)) kept;
+        auto chips = chipsToJson(search is null ? null : search.chips);
+        const colors = ui.searchColors.of(kept);
+        foreach (i, ref chip; chips.array)
+            chip["color"] = i < colors.length ? colors[i] : cast(uint) i; // a chip not told takes its place
+        return chips.toString();
     }
 
     // ── Search ───────────────────────────────────────────────────────────────
@@ -2295,7 +2310,7 @@ final class AppSession
         // The main view is complete as it is: the boxes are what it shows, a later filter cancelled
         // goes back to them
         if (!rebuilt)
-            filters.markApplied();
+            filters.markShown();
     }
 
     /// A document of the log at `path` another holder holds without a tab, which a tab may be
@@ -2552,7 +2567,13 @@ version (unittest)
         const(LogFormat) format() { return shown is null ? plainText : shown; }
         LogFilter!wchar[] viewFilters; // the filters of the main view asked, in order
         void applyViewFilter(LogFilter!wchar filter) { viewFilters ~= filter; }
-        void applySearchFilter(LogFilter!wchar filter) { searches ~= filter; current = filter; }
+        bool searchWaits; // a search asked waits for the sort: the one before stays the document's till it starts
+        void applySearchFilter(LogFilter!wchar filter)
+        {
+            searches ~= filter;
+            if (!searchWaits)
+                current = filter;
+        }
         LogFilter!wchar[] filteredAnew; // what filterAnew was asked, in order: the search goes with it
         bool rebuildsAnew; // what filterAnew answers: the main view is built anew
         bool filterAnew(LogFilter!wchar filter, const(size_t)[] anchors)
@@ -2562,7 +2583,7 @@ version (unittest)
             current = null;
             return rebuildsAnew;
         }
-        // As LogDocument's: the search asked last, none once it is cancelled
+        // As LogDocument's: the search asked last (unless it waits), none once it is stopped
         const(LogFilter!wchar) searchFilter() { return current; }
         ViewCounts counts; // what viewCounts() tells
         ViewCounts viewCounts() { return counts; }
@@ -2583,7 +2604,13 @@ version (unittest)
         size_t imports; // importAnchors was called
         void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; ++imports; }
         CancelOutcome cancelled = CancelOutcome.stopped; // what requestCancel tells
-        CancelOutcome requestCancel(Operation operation) { current = null; return cancelled; }
+        // As LogDocument's: a search stopped is none, one dropped while it waited leaves the one before
+        CancelOutcome requestCancel(Operation operation)
+        {
+            if (cancelled != CancelOutcome.dropped)
+                current = null;
+            return cancelled;
+        }
         bool queued; // a filter waits for the sort: dropQueuedFilter drops it
         size_t drops; // filters dropQueuedFilter dropped
         bool dropQueuedFilter()
@@ -3883,7 +3910,7 @@ unittest
     auto settings = AppSettings.init;
     auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
     file.anchors = [3, 5];
-    auto made = new DocumentFilters(new PlainTextFormat(), (filter, same) {});
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {}, () => false);
     assert(made.newSet().empty && made.addRule(0,
         `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
     file.filters = made.saved;
@@ -3922,7 +3949,7 @@ unittest
     const opened = f.session.openFile(testPath("/logs/a.log")).docId;
     auto filters = f.session.filters(opened);
     assert(filters.enableSet(0, false).empty);
-    filters.restoreApplied(); // as a cancel of a later filter does
+    filters.restoreShownAndFilter(); // as a cancel of a later filter does
     assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
 }
 
@@ -5099,6 +5126,40 @@ unittest
     f.session.cancelMainView(id);
     assert(doc.viewFilters.length == asked + 2, "the view left incomplete is filtered anew");
     assert(f.session.filters(id).sets[0].enabled);
+}
+
+@("AppSession: a cancel of a search that waited for the sort gives the query of the search kept, its colors too; of one that ran, none")
+unittest
+{
+    import domain.document : OperationWaits;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto shown = doc.current;
+    // Two asked while the sort runs: the second takes the place of the first, which never showed
+    doc.searchWaits = true;
+    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "c", "isRegex": false, "matchCase": false}]`) == "");
+    assert(doc.current is shown);
+    doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    const kept = parseJSON(f.session.cancelSearchView(id));
+    assert(kept.array.length == 1 && kept[0]["text"].str == "a" && kept[0]["matchCase"].boolean, kept.toString);
+    assert(kept[0]["color"].integer == 3, "the color its matches are shown in");
+
+    doc.bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
+    doc.bus.publish(OperationStarted(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    assert(f.session.cancelSearchView(id) == "", "a search stopped keeps the query it ran by");
 }
 
 @("AppSession: boxes back to those of the view while a filter waits for the sort drop it, nothing filtered")

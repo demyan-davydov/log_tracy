@@ -30,6 +30,10 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.removeSearch(3, query), true),
         { call: ["removeSearch", 3, JSON.stringify(query)], value: true });
     assert.equal(callOf(() => backend.removeSearch(3, query), false).value, false);
+    const kept = [{ text: "a", isRegex: false, matchCase: true, color: 3 }];
+    assert.deepEqual(callOf(() => backend.cancelSearchView(3), JSON.stringify(kept)),
+        { call: ["cancelSearchView", 3], value: kept });
+    assert.equal(callOf(() => backend.cancelSearchView(3), "").value, null, "nothing dropped");
 });
 
 test("the names of the variables of the least widths come parsed, none when the backend gives none", () => {

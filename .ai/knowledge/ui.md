@@ -341,11 +341,15 @@ of the past), else who called last or why it was closed. The page hears the pres
   `stackStrip`, rule 21a). The window stays live: a filter, a search or a format asked meanwhile waits for the sort
   (only its own cancel or the closing stops it); a filter and a search are told waiting (`OperationWaits`): their
   strip says "Filtering: waiting" / "Searching: waiting" with no bar (`nobar`: Cancel stays at the right), under the
-  sort's, which goes above a strip that waits (`waiting`); the sort's says "Sorting by time: waiting" while it waits,
+  sort's, which goes above a strip that waits (`waiting`); the sort's says "Sorting by time: waiting" while it waits
+  ("Showing in file order: waiting" for the way back to the order of the file),
   "Sorting by time: waiting for the time summary" while it waits for the summary (`waitsFor` "timeSummary": no strip
   of its own tells it); a text too long for a `nobar` strip is cut with an ellipsis (`tab-content.css`);
-  a Cancel of a filter that waits leaves the table as it was, the boxes put back, nothing filtered anew (boxes changed
-  back so drop it too), a search asked with it still waits; the items of the order are off while a change runs or
+  the strips are drawn over the status view of the table (`.view-progress` `z-index`); a Cancel of a filter that
+  waits leaves the table as it was, the filter sets put back whole to it (`DocumentFilters.restoreShown`: boxes, rules,
+  sets; their names and files as they are now), nothing filtered anew (sets changed back so drop it too), a search
+  asked with it still waits; a Cancel of a search that waits keeps the search before, its results and its query in
+  the bar in its colors (`cancelSearchView` gives its chips, `pane-commands.js` `keptSearch`), no status; the items of the order are off while a change runs or
   waits, the strip's text as their tooltip, and both off for records that go by time already (`unavailable`
   "alreadyByTime": the time summary tells it, "Show in File Order" bold, the text of the `inOrder` notice as their
   tooltip; a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits

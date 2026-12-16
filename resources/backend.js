@@ -203,7 +203,13 @@ export const columns = docId => parsed(xcall("getColumns", docId), []);
 export const setAnchor = (docId, messageIndex, value) =>
     parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
-export const cancelSearchView = docId => xcall("cancelSearchView", docId);
+// Cancel of the search view. A search that waited for the sort dropped: the chips of the search kept, whose results
+// the view shows, each with its color ([] for none), for the bar to take back; null if nothing was dropped
+// (source/ui/app_session.d cancelSearchView)
+export const cancelSearchView = docId => {
+    const kept = xcall("cancelSearchView", docId);
+    return kept ? JSON.parse(kept) : null;
+};
 
 // ── Search ───────────────────────────────────────────────────────────────────
 

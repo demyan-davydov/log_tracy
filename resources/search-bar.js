@@ -4,7 +4,7 @@
 
 import { SearchEditor } from "search-editor.js";
 import * as backend from "backend.js";
-import { noSearch, rerunSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
+import { keptSearch, noSearch, rerunSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
 
 export class SearchBar {
     // @param root - the element of the bar (.search-bar of the search page), its events bound here
@@ -14,7 +14,9 @@ export class SearchBar {
         this.root = root;
         this.docId = docId;
         this.setActive = setActive;
-        this.search = noSearch; // the search the results were found by (pane-commands.js)
+        // The search committed last (pane-commands.js): the results were found by it, or will be once it runs (one that
+        // waits for the sort; a Cancel of it puts back the one kept, restoreKept)
+        this.search = noSearch;
         this.editor = new SearchEditor(root.$(".chip-search"), {
             checkRegex: (pattern, matchCase) => backend.checkRegex(pattern, matchCase),
             onEdited: () => this.updatePending(),
@@ -54,6 +56,15 @@ export class SearchBar {
         message.style.display = run.message ? "" : "none";
         this.updatePending();
         this.setActive(searchActive(this.search));
+    }
+
+    // The search committed last was dropped while it waited for the sort (Cancel): the results are those of the search
+    // the document kept, whose chips (`kept`, as backend.cancelSearchView gives them) the editor shows again in their
+    // colors (the view as the bar says, the user's rule)
+    restoreKept(kept) {
+        const { search, chips } = keptSearch(kept);
+        this.editor.setChips(chips);
+        this.show({ search, message: "" });
     }
 
     // The document was reopened (Retry): it has no search yet

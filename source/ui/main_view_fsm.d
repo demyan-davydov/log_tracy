@@ -406,6 +406,8 @@ struct FilterQueued
             c.error = e.error;
             return To!FilterFailed;
         }
+        if (e.result == OperationFinished.Result.Completed)
+            return To!Ready; // done with no Started: not told so by LogDocument (Started first), the view complete
         // Cancelled: it never began, the view is as it was (ready: the rows of the filter before, no status; the user's,
         // 2026-12-16)
         final switch (c.queuedOver)
@@ -849,6 +851,11 @@ unittest
     f.process(OperationWaits(filterOperation));
     f.finish(filterOperation, Result.Cancelled);
     assert(f.sink.last == MainViewModel(FilterFailedView(plainText("no pass"))));
+
+    // Done with no Started (no Document tells it so now): the view is complete, whatever it came over
+    f.process(OperationWaits(filterOperation));
+    f.finish(filterOperation, Result.Completed);
+    assert(f.sink.last.match!((ReadyView v) => true, _ => false));
 }
 
 @("MainViewFsm: a failed filter waits for the next one")

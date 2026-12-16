@@ -82,16 +82,20 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `LogDocument.tellQueued`): the machines show it waiting (`FilterQueued`, `SearchQueued`:
   `FilteringView`/`SearchingView.waiting`, the rows there were kept), its Cancel drops it at
   once (`cancelQueued`: Finished(Cancelled); the main view goes back to what it was,
-  `MainViewContext.queuedOver`), no pass coming ends it failed (`endRunning`). A format asked
-  meanwhile waits for the sort untold. A filter dropped so is dropped alone: a search asked with
-  it still runs after the sort, over the view as it was.
+  `MainViewContext.queuedOver`, `SearchViewContext.queuedOver`), no pass coming ends it failed
+  (`endRunning`). A format asked meanwhile waits for the sort untold. A filter dropped so is
+  dropped alone: a search asked with it still runs after the sort, over the view as it was. A
+  search dropped leaves the one before it, its results and its query (`cancelSearchView` answers
+  the chips of the search kept with their colors, the bar shows them: `keptSearch`,
+  `SearchBar.restoreKept`).
 - `Document.requestCancel` tells what it did (`CancelOutcome`: none, stopped, dropped): the
-  session puts the boxes of the filters back to the view's (`DocumentFilters.restoreBoxes`) and
-  filters anew only a view a stopped filter left incomplete (`restoreApplied`). Boxes changed
-  back to the filter the complete view shows while another waits (`DocumentFilters.showsApplied`:
-  the sets whole, `saved()`, as `markApplied` took them) drop that one (`dropQueuedFilter`, not
-  over a view left incomplete) instead of asking it; `DocumentUi.builtNow` takes no waiting view
-  for one built.
+  session puts the filter sets back whole to the view's (`DocumentFilters.restoreShown`: boxes,
+  rules edited, sets added or removed: the panel says what the table shows) and filters anew
+  only a view a stopped filter left incomplete (`restoreShownAndFilter`). Sets changed back to the
+  filter the complete view shows while another waits (`DocumentFilters.asShown`: boxes and
+  rules as `markShown` copied them, names aside) are told so (its `dropWaiting` delegate:
+  `dropQueuedFilter`, not over a view left incomplete) instead of filtering; `DocumentUi.builtNow`
+  takes no waiting view for one built.
 - The operations the views see (`OperationStarted / Progress / Finished` of the load, the
   filter, the search) overlap. They are the document's: `LogIndex` reports only its own
   facts, `PassProgress` (its positions: bytes split, records the filter covers, rows the

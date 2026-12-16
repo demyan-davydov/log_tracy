@@ -45,9 +45,10 @@ export function orderChanging(state) {
 export function orderStrip(state) {
     if (!orderChanging(state)) return null;
     // One text whatever it waits for (the strip of the filter or the search it waits for is next to it), but the time
-    // summary: no strip tells it
+    // summary: no strip tells it. The way back to the order of the file says so: it isn't a sort
     if (state.phase === "waitsForViews") {
-        const text = state.waitsFor === "timeSummary" ? tr("Sorting by time: waiting for the time summary")
+        const text = state.asked === "file" ? tr("Showing in file order: waiting")
+            : state.waitsFor === "timeSummary" ? tr("Sorting by time: waiting for the time summary")
             : tr("Sorting by time: waiting");
         return { text, share: null, waiting: true };
     }

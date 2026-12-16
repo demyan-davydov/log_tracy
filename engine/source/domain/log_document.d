@@ -1491,10 +1491,10 @@ class LogDocument : Document
         }
     }
 
-    //! The filter or the search `operation` that waits for the sort (told, tellQueued) is cancelled: dropped alone and
-    //! told cancelled at once, the views as they were (a search asked with the filter runs after the sort, over the view
-    //! it has); the search is not the one before either (none is repeated after the sort). False if `operation` waits
-    //! for nothing
+    //! Drops the filter or the search `operation` that waits for the sort (told, tellQueued) alone and tells it
+    //! cancelled at once (Document.requestCancel): the views as they were. A search dropped leaves the one before it;
+    //! a filter dropped leaves a search asked with it, which runs after the sort over the view the filter left.
+    //! False if `operation` waits for nothing
     private bool cancelQueued(Operation operation)
     {
         if (operation == Operation.BuildFilterIndex)
@@ -1507,8 +1507,7 @@ class LogDocument : Document
         }
         if (!_pendingSearch.told)
             return false;
-        _pendingSearch = PendingRequest.init;
-        _searchFilter = null; // replaced by the one cancelled
+        _pendingSearch = PendingRequest.init; // the search before stays: its results, repeated by a filter asked
         _events.publish(OperationFinished(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
         return true;
     }
@@ -7251,7 +7250,34 @@ unittest
     assert(!doc.requestCancel(Document.Operation.BuildFilterIndex), "nothing waits any more");
 }
 
-@("LogDocument.requestCancel: a search cancelled while it waits for the sort is not the one before it, repeated")
+@("LogDocument.requestCancel: a search cancelled while it waits for the sort leaves the one before it, its results kept")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    auto format = new GatedTimes();
+    auto doc = canDocument([5, 3, 1, 4, 2, 6], format);
+    scope (exit)
+        format.open();
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A3")]));
+    waitIdle(doc);
+    const before = recordsOf(doc.searchView);
+    assert(before.length > 0);
+    string[] told;
+    doc.events.subscribe((const OperationStarted e) { told ~= "started " ~ e.operation.to!string; });
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("A5")]));
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex) == Document.CancelOutcome.dropped);
+    format.open();
+    waitIdle(doc);
+    assert(told.length == 0, "nothing runs after the sort: " ~ told.to!string);
+    assert(recordsOf(doc.searchView) == before, "the results of the search before");
+}
+
+@("LogDocument.requestCancel: a search cancelled while it waits, a filter asked with it: the search before is repeated over the filter")
 unittest
 {
     import log_core.search_filter : SearchChip, SearchFilter;
@@ -7273,8 +7299,8 @@ unittest
     assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
     format.open();
     waitIdle(doc);
-    assert(told == ["started BuildFilterIndex"], told.to!string);
-    assert(recordsOf(doc.searchView).length == 0, "no result of the search before");
+    assert(told == ["started BuildFilterIndex", "started BuildSearchIndex"], told.to!string);
+    assert(recordsOf(doc.searchView) == [1], "A3 over the filtered view, by time");
 }
 
 @("LogDocument.showFileOrder: asked while the sort runs, the sort is given up, the order of the file stays")

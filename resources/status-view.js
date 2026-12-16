@@ -6,7 +6,7 @@
 // search) shows its progress and Cancel in the strip under it (.view-progress),
 // the table showing what it found so far: never over it (pane-state.js tableStep).
 // The strips of a table go in the order they began, the one that runs on top
-// (stackStrip); one that waits for the sort by time has no bar (markStrip).
+// (stackStrip); one that waits for the sort by time has no bar.
 
 import { tr } from "./i18n/i18n.js";
 
@@ -75,9 +75,11 @@ export const searchViewStatus = {
 
 // Shows a strip of progress under a table (an element of .view-progress), or hides it. The strips of a table are
 // siblings in one box under it, in the order they began (rule 21a of .ai/rules/ux.md): one shown goes under those
-// shown before it, but above one that waits (its attribute `waiting`: it waits for the one that runs, shown first
-// when this one's strip comes after a delay)
-export function stackStrip(strip, shown) {
+// shown before it, but above one that waits (`waiting`: it waits for the one that runs, shown first when this one's
+// strip comes after a delay). One shown is marked first: waiting or not, with a bar or not (no share known: its text
+// takes the room, its Cancel at the right as in the other strips); the marks of one hidden are none
+export function stackStrip(strip, shown, { waiting = false, bar = true } = {}) {
+    if (shown) markStrip(strip, waiting, bar);
     if (shown && strip.style.display === "none") {
         const parent = strip.parentElement;
         let waiting = null;
@@ -90,9 +92,7 @@ export function stackStrip(strip, shown) {
     strip.style.display = shown ? "" : "none";
 }
 
-// Marks a strip as waiting (stackStrip) and without a bar (no share known: its text takes the room, its Cancel at
-// the right as in the other strips)
-export function markStrip(strip, waiting, bar) {
+function markStrip(strip, waiting, bar) {
     if (waiting) strip.setAttribute("waiting", "");
     else strip.removeAttribute("waiting");
     if (bar) strip.removeAttribute("nobar");
@@ -102,13 +102,18 @@ export function markStrip(strip, waiting, bar) {
 
 // Fills the progress of a table (an element of .view-progress, under a table
 // that shows what an operation found so far) with the view `vm` as `status`
-// (mainViewStatus, searchViewStatus) tells it: its text and progress (none while it
-// waits for the sort by time, vm.waiting); its Cancel is always there. A status with no text shows its name.
+// (mainViewStatus, searchViewStatus) tells it: its text and progress; its Cancel is always there. A status with no
+// text shows its name
 export function showProgress(strip, vm, status) {
     const text = status.progress[vm.status];
     strip.$(".view-progress-text").innerText = text ? text(vm) : vm.status;
-    markStrip(strip, !!vm.waiting, !vm.waiting); // waits for the sort: no share yet
     strip.$("progress").value = percent(vm.progress ?? 0);
+}
+
+// How stackStrip marks the strip of the view `vm` of a filter or a search: one that waits for the sort by time
+// (vm.waiting) waits, with no bar
+export function progressMarks(vm) {
+    return { waiting: !!vm.waiting, bar: !vm.waiting };
 }
 
 // Fills a status view (an element of .status-view) with the view `vm` as

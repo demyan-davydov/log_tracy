@@ -25,7 +25,7 @@ import { FilterPanel } from "filter-panel.js";
 import { AttachmentPanel } from "attachment-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
-import { markStrip, stackStrip } from "status-view.js";
+import { stackStrip } from "status-view.js";
 import { activeTabOf, collapseStep, tabClickCollapses } from "panel-sizes.js";
 
 // True if `element` is `root` or inside it (and still in the document)
@@ -251,7 +251,8 @@ export class DocumentPane {
             progress: $(".main-progress"), lost: $(".source-lost"), isStream: () => this.stream !== null,
             cancelled: () => this.filterPanel.showResult("") });
         this.search = new SearchViewTable(docId, { table: $(".log-table-slot.search-view"), status: $(".search-status"),
-            progress: $(".search-progress"), isStream: () => this.stream !== null });
+            progress: $(".search-progress"), isStream: () => this.stream !== null,
+            dropped: kept => this.searchBar.restoreKept(kept) });
         this.follower = new SelectionFollower(table => this.followSelection(table));
         this.hearRowsChosen();
 
@@ -277,10 +278,9 @@ export class DocumentPane {
         const focused = !strip && isInside(document.$(":focus"), element);
         if (strip) {
             element.$(".view-progress-text").innerText = strip.text;
-            markStrip(element, strip.waiting, strip.share !== null); // before it is placed
             if (strip.share !== null) element.$("progress").value = Math.round(strip.share * 100);
         }
-        stackStrip(element, strip !== null);
+        stackStrip(element, strip !== null, strip ? { waiting: strip.waiting, bar: strip.share !== null } : undefined);
         if (focused) this.defaultFocus().state.focus = true;
     }
 

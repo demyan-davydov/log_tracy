@@ -46,6 +46,10 @@ function stripsIn(...names) {
     for (const name of names) {
         const strip = { name, parentElement: parent, style: { display: "none" }, attrs: new Set() };
         strip.hasAttribute = a => strip.attrs.has(a);
+        strip.setAttribute = a => strip.attrs.add(a);
+        strip.removeAttribute = a => strip.attrs.delete(a);
+        const bar = { style: { display: "" } };
+        strip.$ = selector => selector === "progress" ? bar : null;
         parent.children.push(strip);
     }
     return [parent, ...parent.children];
@@ -58,8 +62,8 @@ test("a strip shown goes under those shown before it, above one that waits; the 
     assert.deepEqual(parent.children.map(s => s.name), ["sort", "filter"], "the filter began later: under");
     stackStrip(sort, false);
     stackStrip(filter, false);
-    filter.attrs.add("waiting");
-    stackStrip(filter, true); // asked while the sort runs, shown before the strip of the sort (its delay)
+    stackStrip(filter, true, { waiting: true, bar: false }); // asked while the sort runs, shown before the strip of the sort (its delay)
+    assert.ok(filter.attrs.has("waiting") && filter.attrs.has("nobar") && filter.$("progress").style.display === "none");
     stackStrip(sort, true);
     assert.deepEqual(parent.children.map(s => s.name), ["sort", "filter"], "the one that runs above the one waiting for it");
     assert.equal(sort.style.display, "");

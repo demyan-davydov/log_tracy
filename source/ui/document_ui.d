@@ -26,7 +26,9 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     private MainViewFsm _mainView;
     private SearchViewFsm _searchView;
     private DocumentFilters _filters;
-    private Document.CancelOutcome _filterCancel; // of the cancel the machine asked (cancelOperation), for pressMainCancel
+    // Of the cancel the machine asked (cancelOperation, cancelSearch), for pressMainCancel / pressSearchCancel: the
+    // machine asks it synchronously inside process, the outcome comes back so
+    private Document.CancelOutcome _filterCancel, _searchCancel;
 
     MainViewModel mainViewShown; // the latest view shown by the machine
     bool mainViewChanged; // shown since it was last sent to JS
@@ -87,11 +89,9 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         if (_filters is null)
         {
             auto doc = _documents.doc(_docId);
-            // Boxes back to the filter the view shows while another waits for the sort: that one is dropped
-            _filters = new DocumentFilters(doc.format, (filter, asApplied) {
-                if (!(asApplied && doc.dropQueuedFilter()))
-                    doc.applyViewFilter(filter);
-            });
+            // Sets back to the filter the view shows while another waits for the sort: that one is dropped
+            _filters = new DocumentFilters(doc.format, (filter) { doc.applyViewFilter(filter); },
+                    () => doc.dropQueuedFilter());
         }
         return _filters;
     }
@@ -110,7 +110,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     }
 
     /// Returns: what the cancel did, as the document tells it (none if the view had nothing to cancel): the
-    /// boxes go back to the view's, and only a view a stopped filter left incomplete is filtered anew
+    /// filter sets go back to the view's, and only a view a stopped filter left incomplete is filtered anew
     Document.CancelOutcome pressMainCancel()
     {
         _filterCancel = Document.CancelOutcome.none;
@@ -118,9 +118,12 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         return _filterCancel;
     }
 
-    void pressSearchCancel()
+    /// Returns: what the cancel did, as the document tells it (none if the view had nothing to cancel)
+    Document.CancelOutcome pressSearchCancel()
     {
+        _searchCancel = Document.CancelOutcome.none;
         _searchView.process(SearchCancelPressed());
+        return _searchCancel;
     }
 
     //! Whether `now` shows complete the content that `before` showed being built (a load, a
@@ -145,7 +148,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         mainViewShown = vm;
         mainViewChanged = true;
         if (built && _filters !is null)
-            _filters.markApplied();
+            _filters.markShown();
     }
 
     void show(in SearchViewModel vm)
@@ -164,7 +167,8 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
 
     bool cancelSearch()
     {
-        return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex) != Document.CancelOutcome.none;
+        _searchCancel = _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
+        return _searchCancel != Document.CancelOutcome.none;
     }
 }
 

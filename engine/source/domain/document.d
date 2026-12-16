@@ -455,8 +455,8 @@ interface Document
     //! BuildSearchIndex — the running search alone, a filter running with it
     //! goes on. Loading the file is not cancelled.
     //! A cancelled operation reports OperationFinished(Cancelled); one that waits for the sort
-    //! by time (OperationWaits) is dropped alone (a search asked with a filter still runs after
-    //! the sort, the view is as it was) and reports it at once.
+    //! by time (OperationWaits) is dropped alone and reports it at once: the views as they were,
+    //! the search before kept (a search asked with a dropped filter still runs after the sort).
     //! @return what was cancelled: the caller asks the view anew only for one stopped
     CancelOutcome requestCancel(Operation operation);
 
@@ -470,7 +470,7 @@ interface Document
 
     //! Drops the filter that waits for the sort by time (OperationWaits), told
     //! OperationFinished(Cancelled) at once, when the main view it would rebuild is complete: the
-    //! boxes went back to the filter the view shows. A search that waits stays.
+    //! filter sets went back to the filter the view shows. A search that waits stays.
     //! @return false if none waits or the view must be built anew anyway (a cancel or a failure
     //! left it incomplete): the caller asks the filter then
     bool dropQueuedFilter();

@@ -121,6 +121,17 @@ struct SearchViewContext
     uint reorderedVersion; // the version whose content is that of the one before, reordered; 0 if none (MainViewContext.reorderedVersion)
     bool filterRuns; // the main view is built by a filter, not only by the load
     TrText error; // of the failed search, set before the transition to SearchFailed
+    // The view a search that waits for the sort (SearchQueued) came over: its cancel goes back to it, as it was
+    SearchQueuedOver queuedOver;
+}
+
+/// The view a search that waits for the sort came over (SearchViewContext.queuedOver)
+enum SearchQueuedOver
+{
+    results, /// the results of the search before (ShowingResults)
+    waitingForView, /// the wait for the main view a filter left incomplete
+    cancelled, /// a search cancelled
+    failed, /// a search failed, its error in the context
 }
 
 // The results complete, as the context has them now
@@ -234,7 +245,10 @@ struct WaitingForView
     /// A search asked while the sort runs over the view left (it may be sorted so): it waits as from the results
     Transition on(in OperationWaits e, ref SearchViewContext c)
     {
-        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.queuedOver = SearchQueuedOver.waitingForView;
+        return To!SearchQueued;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -271,7 +285,10 @@ struct ShowingResults
 
     Transition on(in OperationWaits e, ref SearchViewContext c)
     {
-        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.queuedOver = SearchQueuedOver.results;
+        return To!SearchQueued;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -287,7 +304,8 @@ private SearchingView queuedView(in SearchViewContext c)
 }
 
 /// A search asked while the sort by time runs waits for its end (OperationWaits): the results there were stay, the sort
-/// may show them in another order meanwhile; its Started fills the view anew, its Cancel is that of a search that runs
+/// may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a search
+/// that runs, but leaves the view as it was (queuedOver): the results of the search before, no status
 struct SearchQueued
 {
     void onEnter(ref SearchViewContext c)
@@ -316,7 +334,21 @@ struct SearchQueued
             c.error = e.error;
             return To!SearchFailed;
         }
-        return e.result == OperationFinished.Result.Cancelled ? To!SearchCancelled : To!ShowingResults;
+        if (e.result == OperationFinished.Result.Completed)
+            return To!ShowingResults; // done with no Started: not told so by LogDocument (Started first), complete
+        // Cancelled: it never began, the view is as it was (the results of the search before, no status: the user's,
+        // 2026-12-16)
+        final switch (c.queuedOver)
+        {
+        case SearchQueuedOver.results:
+            return To!ShowingResults;
+        case SearchQueuedOver.waitingForView:
+            return To!WaitingForView;
+        case SearchQueuedOver.cancelled:
+            return To!SearchCancelled;
+        case SearchQueuedOver.failed:
+            return To!SearchFailed; // its error is still in the context
+        }
     }
 
     void on(in SearchCancelPressed e, ref SearchViewContext c)
@@ -387,7 +419,10 @@ struct SearchCancelled
 
     Transition on(in OperationWaits e, ref SearchViewContext c)
     {
-        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.queuedOver = SearchQueuedOver.cancelled;
+        return To!SearchQueued;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -410,7 +445,10 @@ struct SearchFailed
 
     Transition on(in OperationWaits e, ref SearchViewContext c)
     {
-        return e.operation == searchOperation ? To!SearchQueued : NoTransition;
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.queuedOver = SearchQueuedOver.failed;
+        return To!SearchQueued;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -667,11 +705,12 @@ unittest
     import domain.document : OperationWaits;
 
     auto f = Fixture.ready();
+    const results = f.sink.last;
     f.process(OperationWaits(searchOperation));
     f.process(SearchCancelPressed());
     assert(f.commands.cancelCalls == 1);
     f.finish(searchOperation, Result.Cancelled);
-    assert(f.sink.last == vm(SearchCancelledView()));
+    assert(f.sink.last == results, "it never began: the results of the search before, no status (the user's)");
     f.process(OperationWaits(searchOperation));
     f.finish(searchOperation, Result.Failed, "no pass");
     assert(f.sink.last == vm(SearchFailedView(plainText("no pass"))));
@@ -685,6 +724,20 @@ unittest
     assert(left.sink.last == vm(SearchWaitingView()));
     left.process(OperationWaits(searchOperation));
     assert(left.sink.last.match!((SearchingView s) => s.waiting, _ => false));
+    left.finish(searchOperation, Result.Cancelled);
+    assert(left.sink.last == vm(SearchWaitingView()), "back to the wait for the main view");
+
+    auto cancelled = Fixture.searching();
+    cancelled.finish(searchOperation, Result.Cancelled);
+    cancelled.process(OperationWaits(searchOperation));
+    cancelled.finish(searchOperation, Result.Cancelled);
+    assert(cancelled.sink.last == vm(SearchCancelledView()), "the view a cancel left, as it was");
+
+    auto failed = Fixture.searching();
+    failed.finish(searchOperation, Result.Failed, "read error");
+    failed.process(OperationWaits(searchOperation));
+    failed.finish(searchOperation, Result.Cancelled);
+    assert(failed.sink.last == vm(SearchFailedView(plainText("read error"))));
 }
 
 @("SearchViewFsm: a failed search waits for the next one")
