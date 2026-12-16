@@ -986,6 +986,30 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   an empty file or a stream are told the pass is put off (`detectPending`): a filter or search
   asked meanwhile waits for it, or ends at once on a cancel, a loss or a `ReopenWanted`. Don't add an operation that builds
   an index whole, apart from a pass.
+- The offset index of a source that is read into a buffer (`ReadableSource`: a file,
+  `FileSource` over `MappedFile.readAt`) is built through a `ScanWindow` (`domain/index/scan_window`),
+  not through the mapping: a file bigger than the memory left to it comes through `data()` a page
+  fault at a time, about a tenth of the speed of its disk, and in blocks it keeps up with the disk
+  (`docs/experiments/2026-12-16-dlt-read-window.md`). The window is a buffer the worker of the index
+  owns (`LogIndex._window`): `findRecords(store, source, tail, final_)` reads the next block when
+  fewer than `ahead` bytes are left past the scan, carries the unfinished record to the start of the
+  buffer (nothing is read twice) and calls `RecordStore.findRecords(window, base, final_)`, which gives
+  the offsets of the source. Three things it keeps to: the bytes of the window end at the tail of the
+  source (`final_` goes to the format only when the window reaches it: a record cut by the end of the
+  window waits as one cut by the end of a growing file does, so a format must decide by the bytes after
+  a record as a source that grows gives them); it never starts at the place of the scan but `lead`
+  bytes before it (a format takes a `from` near the start of its data, 0 or the size of a header of the
+  file, for the start of the file: `LogFormat.scanRecords`); a record longer than the window makes it
+  grow, up to `ScanWindow.defaultLimit` past the place of the scan: beyond it (a format that waits at
+  a length it can't believe, a block of a capture of hundreds of megabytes) the window lets its buffer
+  go and that bunch is split from the mapping, as it was before the window, so the memory never holds
+  a file. `LogIndex` gives the window the source once (`RecordStore.readableSource`, null for a stream
+  or an archive: `ScanWindow` then serves from `data()` as before) and lets its buffer go at the end of
+  a pass. A format that decides by bytes that the window moves out (more than `lead` before the place
+  of the scan, bytes of a file rewritten in place) would break it: a log only grows. The other
+  stages (filter, search, the rows, the time summary) read through the mapping, the pages the scan
+  just read being in the cache of the system. A read that fails (its medium is gone) gives zeros and
+  loses the file, as a fault of the mapping does (`enforceSourceAvailable` ends the pass).
 - An anchor is taken while a pass runs too, as a request: `LogDocument.setAnchor` changes
   `_anchors` at once (the rows show the mark), queues the message (`_pendingAnchors`), stops
   the pass and gives the change to the index when it ends (`applyPendingAnchors`); the views
