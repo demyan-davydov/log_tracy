@@ -238,11 +238,18 @@ final class Table
     /// room of a column and a change of it measures it alone and paints the header again: no row is read, nothing is laid out
     void setHeaderNote(const(wchar)[] note)
     {
-        if (!_store.setHeaderNote(note))
-            return;
+        if (_store.setHeaderNote(note))
+            updateHeader();
+    }
+
+    /// The titles look another way (a mark a column draws on its title), their sizes the same: only the header is painted again and
+    /// `below` dips of the rows under it (what a column draws over its title may reach there, `TableColumn.drawOverTitle`), nothing is
+    /// measured or read (before the table is laid out, all of it). Called after the columns changed what they draw
+    void updateHeader(double below = 0)
+    {
         const header = _store.space.regions.header;
         if (header.h > 0)
-            invalidateArea(header);
+            invalidateArea(Rect(header.x, header.y, header.w, header.h + below));
         else
             invalidate(); // not laid out yet
     }
@@ -4537,6 +4544,31 @@ unittest
     table.targetRect(PointerTarget.header(1), after);
     assert(after == before);
     assert(painter.notes.length == 1 && painter.notes[0].right == after.right && painter.notes[0].w == 40);
+}
+
+@("Table: updateHeader paints only the header again and the room under it asked: no row is read, nothing is measured; all of it before the table is laid out")
+unittest
+{
+    auto table = new Table(new NumbersModel(10), new ColumnHost, portsOf(new Noted));
+    Rect[] areas;
+    size_t whole;
+    table.events.invalidateArea = (Rect r) { areas ~= r; };
+    table.events.invalidate = () { ++whole; };
+    table.updateHeader();
+    assert(areas.length == 0 && whole == 1, "not laid out yet: all of it");
+
+    table.resize(400, 200);
+    table.paint(new RecordingCanvas);
+    Rect title;
+    table.targetRect(PointerTarget.header(1), title);
+    const fetches = table.stats.fetches;
+    areas = null;
+    whole = 0;
+    table.updateHeader();
+    assert(areas == [Rect(0, 0, 400, title.h)] && whole == 0, "the header only");
+    table.updateHeader(3);
+    assert(areas[$ - 1] == Rect(0, 0, 400, title.h + 3), "and the room under it a mark reaches");
+    assert(table.stats.fetches == fetches, "no row read");
 }
 
 @("Table: a header note that does not fit beside the title of the last column is not painted at all")

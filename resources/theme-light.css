@@ -73,6 +73,7 @@
     --group-line-color: var(--border-color);
     --text-group-plate: var(--text-main);
     --text-table-header-note: var(--text-label);
+    --bg-table-header-sort: #d9b185; /* the circle of a sort mark on a title: darker than the header (a trial) */
     --bg-row: #ffffff; /* every row: no stripes */
     /* The rows the search found, in both tables: a pale warm sand, close to white */
     --bg-row-found: #fff7e3;

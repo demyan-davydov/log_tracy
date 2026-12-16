@@ -47,6 +47,10 @@ test("the layer over the row under the mouse comes from the theme, with its tran
     assert.equal(look.hover, "rgba(0, 0, 0, 0.05)");
 });
 
+test("the color of a sort mark on a title comes from a variable of its own", () => {
+    assert.equal(paletteVariables.headerSortMark, "bg-table-header-sort");
+});
+
 test("the colors of a group of rows come from variables of their own", () => {
     assert.equal(paletteVariables.groupBand, "bg-group");
     assert.equal(paletteVariables.groupPlate, "bg-group-plate");

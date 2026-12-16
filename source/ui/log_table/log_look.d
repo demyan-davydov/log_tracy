@@ -87,6 +87,7 @@ struct LogPalette
     Color row = Color(255, 255, 255), selected = Color(0xc4, 0xdd, 0xfa); // every row one color: no stripes (ux.md 27)
     Color found = Color(0xff, 0xf7, 0xe3), header = Color(0xff, 0xe4, 0xc4);
     Color headerNote = Color(0x66, 0x66, 0x66); // the note at the right of the header (--text-table-header-note)
+    Color headerSortMark = Color(0xd9, 0xb1, 0x85); // the circle of a sort mark on a title (--bg-table-header-sort)
     Color border = Color(0xd0, 0xd0, 0xd0), textSelected = Color(0x7f, 0xdc, 0x94);
     Color hover = Color(0, 0, 0, 13); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x3b, 0x82, 0xd6); // the frame of the row the keys move from (--border-row-current)

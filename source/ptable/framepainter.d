@@ -1,7 +1,8 @@
 //! Draws one frame of the table: the background and the padding, the rows on the screen (each by the painter, with
 //! the text selected and the pinned columns over the scrolling ones), the header over them, the margins of the groups
 //! with the heads that changed in the cells of their columns (over the header only in those cells: a margin going up
-//! covers their titles, the heads of the rows on top stay there), and the footer. It
+//! covers their titles, the heads of the rows on top stay there), what the columns draw over their titles (over the heads and the rows
+//! under the header), the shadows of the pinned strips and the footer. It
 //! draws what the table gives it (the slots, the places of the columns, what is picked) and changes nothing but the
 //! rows the cache keeps (a row is read when it is first painted, the row above the screen for its head). See
 //! docs/stories/painted-table.md.
@@ -12,8 +13,8 @@ import ptable.column : DrawState, HeaderState;
 import ptable.edgemargins : MarginsInView;
 import ptable.layout : Pin, Placement, Placements;
 import ptable.model : ItemKind;
-import ptable.painter : EmptyZone, GroupContext, Painter, RowContext;
-import ptable.ports : Canvas, Color, LineStyle, Rect;
+import ptable.painter : CellContext, EmptyZone, GroupContext, Painter, RowContext;
+import ptable.ports : Canvas, Color, LineStyle, Rect, Span;
 import ptable.regions : Panes, cellIn, columnLineOf, panesOf, seenOf;
 import ptable.rowcache : Entry;
 import ptable.rowlayout : RowSlot;
@@ -93,6 +94,7 @@ final class FramePainter
         paintGroups(canvas, slots, p, panes, picked.tableHasFocus);
         if (_store.headerNote.shown)
             paintHeaderNote(canvas, slots, p, panes); // over a head stuck over the title of its column too, past it
+        paintOverTitles(canvas, p, panes); // under the shadows of the pinned strips, as the titles are
         paintPinnedShadows(canvas, p, panes);
         if (regions.footer.h > 0)
             _painter.paintFooter(canvas, regions.footer);
@@ -212,24 +214,48 @@ final class FramePainter
     {
         const header = _space.regions.header;
         _painter.paintHeader(canvas, header);
+        eachTitle(canvas, p, panes, header.down, (ref CellContext ctx, ref const Placement c) {
+            ctx.column.drawHeader(canvas, ctx.area, HeaderState(ctx.hover, ctx.pressed));
+            _painter.paintCell(canvas, ctx, tableHasFocus);
+            if (c.lineAfter > 0 || c.lineBefore > 0)
+                _painter.paintColumnLine(canvas, columnLineOf(c, header), ctx.column, true);
+        });
+    }
+
+    // What the columns draw over their titles, over the heads and the note, the rows under the header too (down to their bottom), with
+    // the part of each title seen in its strip; only the shadows of the pinned strips go over it
+    private void paintOverTitles(Canvas canvas, ref const Placements p, ref const Panes panes)
+    {
+        const header = _space.regions.header;
+        const down = Span(header.y, _space.regions.rows.bottom);
+        eachTitle(canvas, p, panes, down, (ref CellContext ctx, ref const Placement c) {
+            const strip = panes[c.area];
+            const view = seenOf(ctx.area, Rect(strip.x, header.y, strip.w, header.h));
+            if (view.w > 0)
+                ctx.column.drawOverTitle(canvas, ctx.area, view);
+        });
+    }
+
+    // The titles stand as the cells do: the middle ones in the middle (scrolled out of it they are not drawn over the margins nor under a
+    // pinned strip), the pinned ones over them on their strips, with the edge of the strip; `draw` is given each in the clip of its strip
+    // across and `down` down
+    private void eachTitle(Canvas canvas, ref const Placements p, ref const Panes panes, Span down,
+        scope void delegate(ref CellContext ctx, ref const Placement c) draw)
+    {
+        const header = _space.regions.header;
         RowContext row;
         row.area = header;
-        // the titles stand as the cells do: the middle ones in the middle (scrolled out of it they are not drawn over the margins nor
-        // under a pinned strip), the pinned ones over them on their strips, with the edge of the strip
         foreach (area; [Pin.none, Pin.left, Pin.right])
         {
             const strip = panes[area];
             if (strip.w <= 0)
                 continue;
-            canvas.pushClip(Rect(strip.x, header.y, strip.w, header.h));
-            foreach (c; p.columns)
+            canvas.pushClip(Rect(strip.x, down.start, strip.w, down.length));
+            foreach (ref c; p.columns)
                 if (c.area == area)
                 {
                     auto ctx = _rows.headerCellAt(row, c);
-                    ctx.column.drawHeader(canvas, ctx.area, HeaderState(ctx.hover, ctx.pressed));
-                    _painter.paintCell(canvas, ctx, tableHasFocus);
-                    if (c.lineAfter > 0 || c.lineBefore > 0)
-                        _painter.paintColumnLine(canvas, columnLineOf(c, header), ctx.column, true);
+                    draw(ctx, c);
                 }
             canvas.popClip();
         }
@@ -877,6 +903,39 @@ unittest
 
     f.paint(3, -30);
     assert(f.painter.seen == ["band 38", "d2 38", "sticky d1 -21"], "at the top it stays over the title");
+}
+
+@("FramePainter: what a column draws over its title comes after the head stuck over it, given the title's cell, clipped to the rows' bottom")
+unittest
+{
+    import ptable.layout : ColumnDef;
+    import ptable.testing : BoxColumn, DatedModel;
+
+    static final class OverTitle : BoxColumn
+    {
+        Groups painter;
+        this(ColumnDef def) { super(def); }
+        override void drawOverTitle(Canvas canvas, Rect area, Rect view)
+        {
+            painter.seen ~= "over " ~ def.id;
+            painter.places ~= area;
+            painter.places ~= view;
+            painter.clips ~= (cast(Clips) canvas).stack[$ - 1];
+        }
+    }
+
+    auto model = new DatedModel(100, 3);
+    auto time = new OverTitle(model.columns[0].def);
+    time.parts = model.columns[0].parts;
+    model.columns[0] = time;
+    auto f = groupFrameOf(model);
+    time.painter = f.painter;
+    const header = f.store.space.regions.header, rows = f.store.space.regions.rows, placed = f.p.columns[0];
+    f.paint(0, 0);
+    assert(f.painter.seen == ["band 48", "d1 48", "sticky d0 -21", "over time"], "over the head of the rows on top, after it");
+    assert(f.painter.places[$ - 2] == Rect(placed.x, header.y, placed.width, header.h), "in the cell of the title");
+    assert(f.painter.places[$ - 1] == f.painter.places[$ - 2], "seen whole");
+    assert(f.painter.clips[$ - 1] == Rect(rows.x, header.y, rows.w, rows.bottom - header.y), "the rows under the header too");
 }
 
 @("FramePainter: rows grouped by two columns: a margin has the heads of the columns that changed, the header the head of each over its title")
