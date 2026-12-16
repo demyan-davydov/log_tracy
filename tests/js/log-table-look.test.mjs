@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { collectLook, paletteVariables, spacingVariables } from "../../resources/log-table-look.js";
+import { collectLook, lookSource, paletteVariables, spacingVariables } from "../../resources/log-table-look.js";
 import { matchColorCount } from "../../resources/match-colors.js";
 
 test("the variables that have a value are collected by the names of the palette, with the scale of the text", () => {
@@ -117,4 +117,20 @@ test("the colors of the search chips come as an array by their place, a missing 
     assert.equal(look.match.length, matchColorCount);
     assert.deepEqual(look.match.slice(0, 3), ["#ffb2b2", "", "#ffeb8c"]);
     assert.equal(collectLook(() => undefined).match, undefined, "no chip color at all: no array");
+});
+
+test("the look is read from the main table of the document shown: a table under display: none keeps the old theme", () => {
+    const views = [
+        { docId: 1, search: false }, { docId: 1, search: true },
+        { docId: 2, search: true }, { docId: 2, search: false },
+    ];
+    assert.deepEqual(lookSource(views, 2), { view: views[3], shown: true }, "the last tab shown: its main table, not the first one");
+    assert.deepEqual(lookSource(views, 1), { view: views[0], shown: true });
+    assert.deepEqual(lookSource(views, null), { view: views[0], shown: false }, "no document shown: the first table, told as hidden");
+    assert.deepEqual(lookSource(views, 3), { view: views[0], shown: false }, "the document shown has no table yet");
+    assert.deepEqual(lookSource([], 1), { view: null, shown: false });
+    const fresh = { docId: 4, search: false };
+    assert.deepEqual(lookSource([...views, fresh], null, fresh), { view: fresh, shown: false },
+        "no document shown: the table just made, styled in the theme of now, not a hidden one that may keep the old");
+    assert.deepEqual(lookSource([...views, fresh], 2, fresh), { view: views[3], shown: true }, "a document shown: its main table still");
 });

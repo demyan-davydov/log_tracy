@@ -1,6 +1,6 @@
 import { $ } from "@sciter";
 import { dateOrderSetting } from "date-order.js";
-import { logTableLookChanged } from "log-table-view.js";
+import { logTableLookChanged, logTableShownDocument } from "log-table-view.js";
 import { plusShown, failureNote } from "new-tab.js";
 import { lastStream } from "stream-form.js";
 import {
@@ -734,6 +734,7 @@ function refreshTabs() {
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;
+            logTableShownDocument(null);
         }
         pane.destroy();
         panes.delete(docId);
@@ -800,6 +801,7 @@ function showDocument() {
     $("#document-panes").style.display = pane ? "" : "none";
     if (pane !== shownPane) {
         shownPane = pane;
+        logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
         if (pendingJump && pane?.docId !== pendingJump.docId) pendingJump = null; // the user went elsewhere
         mcpPage.placeIn(pane ? pane.mcpSlot() : $("#mcp-park")); // before show(): it may open the page
         if (pane) mcpPage.update(); // where the findings lead depends on the tabs

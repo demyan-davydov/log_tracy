@@ -3,7 +3,7 @@
 //! number the script talks to it by, and `hears`, what its handlers hear of the mouse: D reads them when the behavior attaches), carries what Sciter does not give it (the gestures of the trackpad, the menus, the clipboard,
 //! the notices, the tips of the titles) and tells it the look of the application. A view of a panel (view-table.js) holds one `LogTableView`.
 import { columns, setAnchor, logTableCall, logTableSetLook, logTableMinWidthNames } from "backend.js";
-import { collectLook } from "log-table-look.js";
+import { collectLook, lookSource } from "log-table-look.js";
 import { lockAxis, panAxis } from "log-table-gesture.js";
 import { anchorClickPlan, isAnchorClick, rowMoved } from "anchor-click.js";
 import { anchorRefusalText } from "pane-commands.js";
@@ -29,19 +29,34 @@ const fontPercent = () => globalThis.logTableFontSize ?? 100;
 // The names of the CSS variables of the least widths of the columns, asked of D once
 let minWidthNames = null;
 
+// The document whose panel is shown (script.js tells it: `logTableShownDocument`), null for none: its main table gives the look
+let shownDocId = null;
+// Whether the look was last read from a table that may be hidden (no document shown): read again once one is
+let lookMayBeOld = false;
+
 // Tells D the colors of the theme and the scale and the fonts of the text, which are the application's: every table has them (the CSS variables are
-// read from a table of the log, hidden or not: `style.variable("bg-row")`, no `--`, gives every color as `#rrggbb`, a `morph()` or a named
-// one too; what does not read stays as it is in D). Called when the first table starts and by script.js when the theme or the font
-// size or the font of the Payload changes. Both come from script.js (`logTableFontSize`, `logTableMonospacePayload`).
-export function logTableLookChanged() {
-    const view = views.values().next().value;
+// read from the main table of the document shown, `lookSource`: a table under `display: none` keeps the old theme; `style.variable("bg-row")`,
+// no `--`, gives every color as `#rrggbb`, a `morph()` or a named one too; what does not read stays as it is in D). Called when a table starts,
+// when another document is shown after a read from a hidden table, and by script.js when the theme or the font size or the font of the
+// Payload changes. Both come from script.js (`logTableFontSize`, `logTableMonospacePayload`).
+// @param made - a table just made, read when no document is shown (a hidden table may keep the old theme); undefined: none
+export function logTableLookChanged(made = undefined) {
+    const { view, shown } = lookSource(views.values(), shownDocId, made);
     if (!view) return;
+    lookMayBeOld = !shown;
     const style = view.element.style;
     minWidthNames ??= logTableMinWidthNames(); // the variables of the least widths of the columns, which D names by its formats
     logTableSetLook(JSON.stringify(collectLook(name => style.variable(name), globalThis.logTableFontSize ?? 100,
         minWidthNames, globalThis.logTableMonospacePayload === true)));
 }
 globalThis.logTableLookChanged = logTableLookChanged;
+
+// The panel of `docId` is shown now (null: none is): the look is read from its main table from here on, and again now if
+// the last read was from a table that may be hidden (the theme changed while no document was shown)
+export function logTableShownDocument(docId) {
+    shownDocId = docId;
+    if (lookMayBeOld && docId !== null) setTimeout(() => logTableLookChanged(), 0); // once the panel shown is styled
+}
 
 // Which row LogTableView.rowOf answers for a message the table doesn't show: the values of `RowOf` of ui/table_script.d
 export const RowOf = Object.freeze({
@@ -66,7 +81,7 @@ export class LogTableView {
         slot.append(this.element); // the behavior of CSS attaches here
         this.bindInput();
         this.tip = this.makeTip();
-        logTableLookChanged();
+        logTableLookChanged(this);
     }
 
     // The table is gone with its panel

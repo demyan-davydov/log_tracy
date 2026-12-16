@@ -1,7 +1,7 @@
 //! The look of the log table as the script collects it for D (`logTableSetLook(json)`): the colors of the
 //! theme's CSS variables by the names of the fields of the palette (source/ui/log_table/log_look.d, LogPalette), the
 //! lengths of the variables of `.log-table` in dips by the names of the fields of the spacing (LogSpacing) and the
-//! scale and font of the text. Pure: the value of a variable comes from the `read` function the caller gives, so this is
+//! scale and font of the text, and which table they are read from (`lookSource`). Pure: the value of a variable comes from the `read` function the caller gives, so this is
 //! tested without Sciter (tests/js/log-table-look.test.mjs). D parses the colors (source/ui/log_table/look_json.d); a
 //! name the theme has no variable for, or whose value is empty, is left out and D keeps the color it has.
 
@@ -133,4 +133,20 @@ export function collectLook(read, percent = 100, minWidthNames = [], monospacePa
     if (percent > 0) look.scale = percent / 100;
     look.monospacePayload = monospacePayload === true;
     return look;
+}
+
+// The log table whose CSS variables give the look: the main table of the document shown, which is never under
+// `display: none` (a status view covers it). Sciter does not restyle an element under `display: none` when the theme
+// attribute of the root changes: a table of a hidden panel, and the search table of a page not shown, answer the old
+// theme until shown. With no document shown, or none of its tables yet, `fallback` (a table just made: styled in the theme
+// of now) or else the first table: `shown` false says its variables may be old, so that the look is read again once a
+// panel is shown.
+// @param views - the tables, in the order they were made: each `{ docId, search }`
+// @param shownDocId - the document whose panel is shown, null for none
+// @param fallback - the table to read when no document's main table is shown, undefined for the first one
+// @returns { view, shown } - view null when there is no table
+export function lookSource(views, shownDocId, fallback = undefined) {
+    const list = [...views];
+    const main = shownDocId === null ? undefined : list.find(view => !view.search && view.docId === shownDocId);
+    return main ? { view: main, shown: true } : { view: fallback ?? list[0] ?? null, shown: false };
 }

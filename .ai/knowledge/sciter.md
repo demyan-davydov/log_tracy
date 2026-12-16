@@ -310,6 +310,10 @@ was removed with the move to 6.0.5.7.
   element's font, 3mm → 11.3); a bare number answers a number. The log table takes every size in dips, so the script
   passes `Number()` of a length as it is (resources/log-table-look.js). A variable defined by `var()` of one declared
   further down in the same rule answers the resolved value.
+- An element under `display: none` is not restyled when an attribute of `:root` changes (`theme`, 6.0.5.8,
+  2026-12-17, measured through the debug channel): `style.variable` of a table in a hidden panel still answers the
+  old theme (`#FFFFFF` for `bg-row` in dark) until it is shown. Read what depends on the theme from a shown element:
+  the look of the log tables comes from the main table of the document shown (`lookSource`, resources/log-table-look.js).
 - While the window is resized by its edge (macOS, 6.0.5.5, 2026-11-18), `sizechange` comes once the resize ends: an
   element a script places by it lags behind. An element anchored by CSS to the edges of a positioned container
   (`position: absolute; left: 0; top: 0; right: 0; bottom: 0`) follows at once (resources/log-table.js).
