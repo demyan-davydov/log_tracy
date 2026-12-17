@@ -176,7 +176,12 @@
     color: var(--text-label);
     opacity: var(--chip-toggle-off-opacity);
     cursor: default;
-    border-radius: 2dip;
+    border-radius: 4dip; /* two neighbours read apart: with 2dip they ran together (user, 2026-12-17) */
+}
+
+/* the second switch (Aa) a dip from the first, so two switches on read as two (user, 2026-12-17) */
+.chip-editor .chip-case {
+    margin-left: 1dip;
 }
 
 .chip-editor .chip.regex > .chip-regex,
