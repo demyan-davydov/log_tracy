@@ -1,37 +1,37 @@
 :root[theme="dark"],
 .theme-sample[theme="dark"] {
     /* Main Layout */
-    --bg-main: #1c1e22;
-    --text-main: #e2e5ea;
+    --bg-main: #1e1e1e;
+    --text-main: #e5e5e5;
     /* The caret between the chips of the search field (search-editor.css) */
-    --caret-color: #e2e5ea;
+    --caret-color: #e5e5e5;
     /* The surface around the content: toolbars, footers, strips, the splitter */
-    --bg-header: #232529;
+    --bg-header: #252525;
     /* The lines inside a surface: between the columns of a table, the parts of a page */
-    --border-color: #34373d;
+    --border-color: #373737;
     /* The edge between two surfaces or of what lies over another: a tab on its strip, a notice, a badge */
-    --border-strong: #454951;
+    --border-strong: #494949;
     /* The splitter between the main table and the bottom panel (style.css): the beam, its edges, its grip;
        the grip under the mouse, the whole of a thin splitter */
     --splitter-bg: var(--bg-header);
-    --splitter-edge: #454951;
-    --splitter-grip: #959ca7;
+    --splitter-edge: #494949;
+    --splitter-grip: #9b9b9b;
     --splitter-bg-hover: #376cca;
 
     /* Toolbar & Tabs */
     /* The strip of the top tabs (the inactive ones have no ground of their own), the active tab (the header
        of its table, the start screen) */
-    --bg-tab-inactive: #18191c;
-    --bg-tab-active: #2b2e33;
-    --bg-tab-hover: #33363c;
+    --bg-tab-inactive: #191919;
+    --bg-tab-active: #2e2e2e;
+    --bg-tab-hover: #363636;
     /* The strip of the tabs of the bottom panel */
-    --bg-bottom-tabs: #2b2e33;
-    --tab-text: #b4bac3;
-    --tab-separator: #454951;
-    --tab-close: #959ca7;
-    --tab-close-hover: #3c4047;
+    --bg-bottom-tabs: #2e2e2e;
+    --tab-text: #b9b9b9;
+    --tab-separator: #494949;
+    --tab-close: #9b9b9b;
+    --tab-close-hover: #404040;
     /* the bar of the loading progress on a tab: the track, the loaded part */
-    --tab-progress-bg: #34373d;
+    --tab-progress-bg: #373737;
     --tab-progress-done: #376cca;
     /* The mark of a stream's tab: connected, being connected, ended, failed */
     --stream-online: #5bbf83;
@@ -45,46 +45,46 @@
     --file-failed: #f07178;
 
     /* The list of sections of Settings; the labels of values */
-    --bg-sidebar: #232529;
-    --text-label: #b4bac3;
+    --bg-sidebar: #252525;
+    --text-label: #b9b9b9;
     /* The text a step quieter than a label: hints, times, paths, counts, shortcuts */
-    --text-hint: #959ca7;
+    --text-hint: #9b9b9b;
 
     /* Inputs */
-    --bg-input: #1c1e22;
-    --border-input: #5b616b;
+    --bg-input: #1e1e1e;
+    --border-input: #616161;
     --border-focus: #6b9cf0;
     /* the text of a link (.text-link): lighter than the accent, to read on the dark grounds */
     --text-link: #7eaaf3;
     /* the edge of a dropdown list, so it stands apart from the window under it */
-    --border-popup: #454951;
+    --border-popup: #494949;
     /* the edge of the menus (main-menu.css), faint */
-    --menu-border: #454951;
+    --menu-border: #494949;
     /* the chosen option of an open <select> list (the hovered one has the accent) */
     --option-current: #22324d;
     /* the switches of a search chip (.*, Aa): off, on */
     --chip-toggle-off-opacity: 0.54;
-    --chip-toggle-on: #e2e5ea; /* the plate of a switch of a chip that is on */
-    --chip-toggle-on-text: #1c1e22;
+    --chip-toggle-on: #e5e5e5; /* the plate of a switch of a chip that is on */
+    --chip-toggle-on-text: #1e1e1e;
 
     /* Buttons */
-    --btn-default-bg: #1c1e22;
-    --btn-default-hover: #33363c;
+    --btn-default-bg: #1e1e1e;
+    --btn-default-hover: #363636;
     --btn-primary-bg: #376cca;
     --btn-primary-text: #ffffff;
     --btn-primary-border: #376cca;
 
     /* Log table: the rows, the header, every second row */
-    --bg-table: #1c1e22;
-    --bg-table-header: #2b2e33; /* brighter than the rows, to stand apart from them */
+    --bg-table: #1e1e1e;
+    --bg-table-header: #2e2e2e; /* brighter than the rows, to stand apart from them */
     /* a group of rows in the log table (a day): its margin, its lines, the plate of its head */
     --bg-group: var(--bg-row);
-    --bg-group-plate: #2b2e33;
-    --group-line-color: #454951;
-    --text-group-plate: #b4bac3;
-    --text-table-header-note: #9ba2ad;
-    --bg-table-header-sort: #b4bac3; /* the circle of a sort mark on a title */
-    --bg-row: #1c1e22; /* every row: no stripes */
+    --bg-group-plate: #2e2e2e;
+    --group-line-color: #494949;
+    --text-group-plate: #b9b9b9;
+    --text-table-header-note: #a1a1a1;
+    --bg-table-header-sort: #b9b9b9; /* the circle of a sort mark on a title */
+    --bg-row: #1e1e1e; /* every row: no stripes */
     /* The rows the search found, in both tables: a teal, not warm as in the light theme (a dark sand read as
        muddy; user, 2026-12-17) */
     --bg-row-found: #21403c;
@@ -99,32 +99,32 @@
     /* The pale grounds of a plate of state (a call of the MCP journal): done, failed */
     --success-tint: #1f3328;
     --danger-tint: #3d2224;
-    --row-selected-inactive: #2c3038; /* while the table has not the focus */
-    --text-row-selected: #e2e5ea;
+    --row-selected-inactive: #303030; /* while the table has not the focus */
+    --text-row-selected: #e5e5e5;
     /* The text of the auxiliary cells of a log table: the Index, times, ids */
-    --aux-text: #b4bac3;
+    --aux-text: #b9b9b9;
     --border-row-current: #6b9cf0;
     --border-row-current-inactive: #5d6878; /* while the table has not the focus */
     /* The anchor mark of a log table: its disc, the faint one on hover, the one
        of an anchor that can't be set (the limit) */
-    --bg-anchor: #b4bac3;
-    --anchor-border-color: #b4bac3;
-    --anchor-ink: #1c1e22; /* the glyph on its disc */
-    --anchor-faint: #6b717b;
+    --bg-anchor: #b9b9b9;
+    --anchor-border-color: #b9b9b9;
+    --anchor-ink: #1e1e1e; /* the glyph on its disc */
+    --anchor-faint: #717171;
     --anchor-refused: #f07178;
 
     /* Details Panel */
-    --bg-details: #232529; /* a card (the groups of the rule editor) seen on --bg-main */
+    --bg-details: #252525; /* a card (the groups of the rule editor) seen on --bg-main */
     /* A grey plate in a page: the head of a filter set, the type of a file */
-    --bg-plate: #2b2e33;
+    --bg-plate: #2e2e2e;
     /* A notice (table.css, popup.notice) */
-    --bg-notice: #464b54;
-    --text-notice: #f1f3f5;
+    --bg-notice: #4b4b4b;
+    --text-notice: #f3f3f3;
     --bg-search-pending: #4d3c14;
     --bg-input-search-pending: #4d3c14;
     /* the color of the shadows: darker than in the light theme, to be seen on the dark grounds */
     --shadow-color: rgba(0, 0, 0, 0.45);
-    --slider-knob: #c9ced6; /* the knob of a slider (slider.js): white glared */
+    --slider-knob: #cecece; /* the knob of a slider (slider.js): white glared */
     --search-state-synced: #5bbf83;
     --search-state-pending: #e0a440;
 
@@ -148,14 +148,14 @@
     --chip-border: rgba(255, 255, 255, 0.22);
     --chip-edge-space: rgba(255, 255, 255, 0.2);
     --chip-selected: #2f5ca6;
-    --chip-selected-inactive: #2c3038;
+    --chip-selected-inactive: #303030;
 
     /* The tokens of code (the journal of MCP calls) */
     --code-keyword: #cf8e6d;
     --code-literal: #cf8ac4;
     --code-string: #6aab73;
     --code-number: #2aacb8;
-    --code-comment: #959ca7;
+    --code-comment: #9b9b9b;
 
     /* Log Levels */
     --log-fatal-bg: #cc2f37;

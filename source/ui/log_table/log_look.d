@@ -55,7 +55,7 @@ immutable(FontSpec)[] logFonts = [
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
 immutable FontSpec monospacePayloadFont = FontSpec(monospaceFamily, 10, false, true);
 
-enum Color textInk = Color(0x1d, 0x21, 0x27);
+enum Color textInk = Color(0x21, 0x21, 0x21);
 
 /// The text of the log table for the Sciter layer: its fonts and ink
 TextLook logTextLook()
@@ -72,14 +72,14 @@ LogLook defaultLogLook()
 /// The colors, by default those of the light theme (resources/theme-light.css): the script gives the theme's
 struct LogPalette
 {
-    Color ink = Color(0x1d, 0x21, 0x27), selectedInk = Color(0x1d, 0x21, 0x27); // the text, and the text of a selected row
-    Color auxInk = Color(0x4a, 0x51, 0x5c); // the muted text of the auxiliary cells: the Index, times, ids (--aux-text)
+    Color ink = Color(0x21, 0x21, 0x21), selectedInk = Color(0x21, 0x21, 0x21); // the text, and the text of a selected row
+    Color auxInk = Color(0x50, 0x50, 0x50); // the muted text of the auxiliary cells: the Index, times, ids (--aux-text)
     Color row = Color(255, 255, 255), selected = Color(0xdb, 0xe6, 0xf8); // every row one color: no stripes (ux.md 27)
-    Color selectedInactive = Color(0xe6, 0xe9, 0xee); // a selected row while the table has not the focus (--row-selected-inactive)
-    Color found = Color(0xfc, 0xf4, 0xe1), header = Color(0xec, 0xee, 0xf1);
-    Color headerNote = Color(0x5b, 0x62, 0x6d); // the note at the right of the header (--text-table-header-note)
-    Color headerSortMark = Color(0x4a, 0x51, 0x5c); // the circle of a sort mark on a title (--bg-table-header-sort)
-    Color border = Color(0xdc, 0xdf, 0xe4), textSelected = Color(0x98, 0xbc, 0xf5);
+    Color selectedInactive = Color(0xe9, 0xe9, 0xe9); // a selected row while the table has not the focus (--row-selected-inactive)
+    Color found = Color(0xfc, 0xf4, 0xe1), header = Color(0xee, 0xee, 0xee);
+    Color headerNote = Color(0x61, 0x61, 0x61); // the note at the right of the header (--text-table-header-note)
+    Color headerSortMark = Color(0x50, 0x50, 0x50); // the circle of a sort mark on a title (--bg-table-header-sort)
+    Color border = Color(0xdf, 0xdf, 0xdf), textSelected = Color(0x98, 0xbc, 0xf5);
     Color hover = Color(20, 30, 45, 11); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x21, 0x60, 0xc4); // the frame of the row the keys move from (--border-row-current)
     Color currentRowInactive = Color(0x97, 0xa3, 0xb4); // the same while the table has not the focus (--border-row-current-inactive)
@@ -87,11 +87,11 @@ struct LogPalette
     Color warn = Color(0x9a, 0x52, 0x00), info = Color(0x1b, 0x6a, 0x42), debug_ = Color(0x55, 0x5c, 0x67);
     Color verbose = Color(0x5d, 0x64, 0x70);
     // a group of rows (a day): the ground of its margin, its lines, the plate of its head and the plate's ink
-    Color groupBand = Color(255, 255, 255), groupLine = Color(0xc3, 0xc8, 0xcf);
-    Color groupPlate = Color(0xe6, 0xe9, 0xed), groupInk = Color(0x4a, 0x51, 0x5c);
+    Color groupBand = Color(255, 255, 255), groupLine = Color(0xc7, 0xc7, 0xc7);
+    Color groupPlate = Color(0xe9, 0xe9, 0xe9), groupInk = Color(0x50, 0x50, 0x50);
     // the disc of an anchor and its outline (--bg-anchor, --anchor-border-color), the glyph on it (--anchor-ink)
-    Color anchorFill = Color(0x4a, 0x51, 0x5c), anchorLine = Color(0x4a, 0x51, 0x5c), anchorInk = Color(255, 255, 255);
-    Color anchorFaint = Color(0x9a, 0xa0, 0xa9); // the anchor shown over a cell with none (--anchor-faint), no disc
+    Color anchorFill = Color(0x50, 0x50, 0x50), anchorLine = Color(0x50, 0x50, 0x50), anchorInk = Color(255, 255, 255);
+    Color anchorFaint = Color(0x9f, 0x9f, 0x9f); // the anchor shown over a cell with none (--anchor-faint), no disc
     Color anchorRefused = Color(0xc4, 0x26, 0x2e); // the sign shown over a cell with none when no anchor can be set (--anchor-refused)
     /// The colors of the search chips, by the color of a chip (--match-color-N, `matchColorCount` of them, a chip's color repeats them).
     /// Not in `LogColor`: a style never names one, the data of a fragment does (its `extra`)
