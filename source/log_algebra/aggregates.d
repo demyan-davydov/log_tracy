@@ -9,7 +9,7 @@
 //! record-sets.md, section 15). Memory: distinct by its groups (a key, its cells); groupBy, topMessages and
 //! extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by group
 //! (4 more), topMessages the records and the cells of its n groups alone, and for their places 8 bytes a record
-//! of them and the values kept of each place (docs/experiments/2026-12-11-count-tools-vs-programs.md).
+//! of them and of each group a shape for each count of places its texts have (their template and the values kept) (docs/experiments/2026-12-11-count-tools-vs-programs.md).
 module log_algebra.aggregates;
 
 import log_algebra.caveats : Caveated, caveatsBy;

@@ -28,7 +28,8 @@ import std.parallelism : TaskPool;
 //!   block in order. A record that can't be decoded is skipped
 //! @param cancelled - called from many threads at once; once true, it stays true
 //! @param merge - `merge(done, acc)` on the calling thread: the accumulator of the
-//!   positions before `done` not merged yet, the block's own; false stops the fold. It may
+//!   positions before `done` not merged yet, the block's own: it may take what the accumulator
+//!   holds (leaving it what a destructor may free); false stops the fold. It may
 //!   throw: the fold stops and the exception comes out of foldRecords. An accumulator
 //!   not merged is dropped (utils/parallel_scan.parallelFold): one holding memory of its
 //!   own frees it in its destructor

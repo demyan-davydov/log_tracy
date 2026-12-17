@@ -49,7 +49,8 @@ struct PlaceSummary
             more = true;
             return;
         }
-        values ~= Value(value[0 .. value.length < shownUnits ? value.length : shownUnits].idup, 1, hash);
+        roomForAll();
+        values ~= Value(value[0 .. keptLength(value)].idup, 1, hash);
     }
 
     //! @brief Adds what `later` met, of the texts after those of this one
@@ -85,6 +86,7 @@ struct PlaceSummary
                 more = true;
                 return;
             }
+            roomForAll();
             values ~= value;
         }
     }
@@ -111,14 +113,29 @@ struct PlaceSummary
         return text ~ "}";
     }
 
-    // add of the first value of an empty summary, its Value made by the caller (`kept`, an array of its own or the
-    // last of one, which add may grow)
-    private void first(scope const(wchar)[] value, Value[] kept) pure nothrow @safe
+    //! @returns the units of `value` it keeps: those of its start, at most shownUnits
+    static size_t keptLength(scope const(wchar)[] value) pure nothrow @nogc @safe
     {
-        assert(met == 0 && kept.length == 1);
+        return value.length < shownUnits ? value.length : shownUnits;
+    }
+
+    // add of the first value of an empty summary, with no allocation of its own: `keptText` is `value` cut at
+    // keptLength, in a buffer of the caller; `slot` the one Value it is kept in, a slice of an array of the caller
+    // (any slice: a later value moves them all to an array of their own, roomForAll)
+    private void first(scope const(wchar)[] value, wstring keptText, Value[] slot) pure nothrow @safe
+    {
+        assert(met == 0 && slot.length == 1 && keptText.length == keptLength(value));
         ++met;
         addNumber(value);
-        values = kept;
+        slot[0] = Value(keptText, 1, hashOf(value));
+        values = slot;
+    }
+
+    // Before a second value: room for all `kept` at once, one allocation instead of one at each growth
+    private void roomForAll() pure nothrow @safe
+    {
+        if (values.length == 1)
+            values.reserve(kept);
     }
 
     // A value read as a number for the least and the most, while every value is one
@@ -158,7 +175,8 @@ struct PlaceSummary
 //! with another count of places than the first (another template of the same key: a `#` of its own
 //! text) is left out (`otherShape`); places past `maxPlaces` are not summed up, the last piece
 //! holds them as `#`. Each count of places is summed up apart, so that blocks merge as the texts one
-//! by one: there are no more of them than the `#` of the template and one. A text of the first's count
+//! by one: texts of one template have 0 to K places, K the `#` of the template, so at most K + 1
+//! shapes, each a template and its first values. A text of the first's count
 //! with a `#` of its own at another place still adds its values by their order (`a # b 5`, `a 7 b #`:
 //! `a # b {5|7}`)
 struct MessagePlaces
@@ -215,7 +233,9 @@ struct MessagePlaces
         return texts;
     }
 
-    //! @brief Sums up the places of `text` (its template by utils/text_template)
+    //! @brief Sums up the places of `text` (its template by utils/text_template). The texts of one MessagePlaces are
+    //!   of one template (of one key): each count of places, 0 to the `#` of the template, keeps a shape (its
+    //!   template and first values); texts of many templates would keep a shape for each count
     void add(scope const(wchar)[] text) pure nothrow @safe
     {
         import utils.text_template : templateUnits;
@@ -235,7 +255,7 @@ struct MessagePlaces
                     place.add(text[slices[k][0] .. slices[k][1]]);
                 return;
             }
-        _shapes ~= shapeOf(text);
+        _shapes ~= shapeOf(text, count, slices);
     }
 
     //! @brief Adds what `later` summed up, of the texts after those of this one
@@ -313,51 +333,62 @@ struct MessagePlaces
         return bytes;
     }
 
-    // The shape of a text met first: its template cut at its places, and its values
-    private static Shape shapeOf(scope const(wchar)[] text) pure nothrow @trusted
+    // The shape of a text met first, of `count` places (its values the first `slices`): its template cut at its
+    // places, and its values
+    private static Shape shapeOf(scope const(wchar)[] text, size_t count, ref const size_t[2][maxPlaces] slices)
+        pure nothrow @safe
     {
         import utils.text_template : templateUnits;
 
         // A few allocations a shape, not a few a place (blocks make many shapes, from every thread): one buffer for
-        // the template (never longer than the text) and the first value of each place, its pieces and values slices
-        size_t length, count;
-        size_t[maxPlaces] cuts = void; // where the `#` of each place summed up is in the template
-        size_t[2][maxPlaces] slices = void;
-        size_t valueUnits;
-        templateUnits!((wchar) { ++length; }, (size_t start, size_t end) {
-            if (count < maxPlaces)
-            {
-                cuts[count] = length;
-                slices[count] = [start, end];
-                valueUnits += end - start < PlaceSummary.shownUnits ? end - start : PlaceSummary.shownUnits;
-            }
-            ++count; // past maxPlaces, its `#` stays in the last piece
-        })(text);
-        auto units = new wchar[length + valueUnits];
-        size_t at;
-        templateUnits!((wchar unit) { units[at++] = unit; })(text);
+        // the template (never longer than the text) and the first value of each place kept, pieces and values its
+        // slices; a piece held holds the values too
         const summed = count < maxPlaces ? count : maxPlaces;
+        size_t valueUnits;
+        foreach (k; 0 .. summed)
+            valueUnits += PlaceSummary.keptLength(text[slices[k][0] .. slices[k][1]]);
+        auto units = new wchar[text.length + valueUnits];
+        size_t length, cut;
+        size_t[maxPlaces] cuts = void; // where the `#` of each place summed up is in the template
+        templateUnits!((wchar unit) { units[length++] = unit; }, (size_t start, size_t end) {
+            if (cut < maxPlaces)
+                cuts[cut] = length;
+            ++cut; // past maxPlaces, its `#` stays in the last piece
+        })(text);
+        size_t at = text.length;
+        foreach (k; 0 .. summed)
+        {
+            const value = text[slices[k][0] .. slices[k][1]];
+            const kept = PlaceSummary.keptLength(value);
+            units[at .. at + kept] = value[0 .. kept];
+            at += kept;
+        }
+        const all = frozen(units);
         Shape shape;
         shape.pieces = new wstring[summed + 1];
         shape.places = new PlaceSummary[summed];
         auto firsts = new PlaceSummary.Value[summed];
-        const all = cast(immutable(wchar)[]) units; // filled below, then never written: no other reference to it
         size_t from = 0;
+        at = text.length;
         foreach (k; 0 .. summed)
         {
             shape.pieces[k] = all[from .. cuts[k]];
             from = cuts[k] + 1; // past its `#`
             const value = text[slices[k][0] .. slices[k][1]];
-            const kept = value.length < PlaceSummary.shownUnits ? value.length : PlaceSummary.shownUnits;
-            units[at .. at + kept] = value[0 .. kept];
-            firsts[k] = PlaceSummary.Value(all[at .. at + kept], 1, PlaceSummary.hashOf(value));
+            const kept = PlaceSummary.keptLength(value);
+            shape.places[k].first(value, all[at .. at + kept], firsts[k .. k + 1]);
             at += kept;
-            shape.places[k].first(value, firsts[k .. k + 1]);
         }
         shape.pieces[summed] = all[from .. length];
         shape.placeCount = count;
         shape.texts = 1;
         return shape;
+    }
+
+    // `units` as immutable: written all, never again, no other reference to them
+    private static wstring frozen(wchar[] units) pure nothrow @nogc @trusted
+    {
+        return cast(wstring) units;
     }
 }
 

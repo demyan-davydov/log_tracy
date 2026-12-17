@@ -63,24 +63,35 @@ private struct BlockPlaces
 {
     uint[] sets; // in the order the block met them
     MessagePlaces[] places; // of each of `sets`
-    private size_t[uint] _at; // of a set, its place in `sets`
-    private size_t _last; // the place of the set met last: the records of one set often come in a row
+    private uint[] _slots; // a table by open addressing: of a set, 1 + its place in `sets`; 0 empty
+    private uint _shift; // 32 less the bits of the table's length
 
-    // The places of the set `set`, made when it is first met
-    ref MessagePlaces of(uint set)
+    // The places of the set `set`, made when it is first met; `setCount`: the sets there are, to size the table
+    // once (a block meets at most scanBlockLength of them)
+    ref MessagePlaces of(uint set, size_t setCount)
     {
-        if (_last < sets.length && sets[_last] == set)
-            return places[_last];
-        if (auto at = set in _at)
-            _last = *at;
-        else
+        if (_slots.length == 0)
         {
-            _last = sets.length;
-            _at[set] = _last;
-            sets ~= set;
-            places ~= MessagePlaces.init;
+            const most = setCount < scanBlockLength ? setCount : scanBlockLength;
+            uint bits = 1;
+            while ((size_t(1) << bits) < 2 * most)
+                ++bits;
+            _slots = new uint[size_t(1) << bits];
+            _shift = 32 - bits;
         }
-        return places[_last];
+        const mask = _slots.length - 1;
+        for (size_t slot = (set * 0x9E3779B1u) >> _shift;; slot = (slot + 1) & mask)
+        {
+            if (_slots[slot] == 0)
+            {
+                sets ~= set;
+                places ~= MessagePlaces.init;
+                _slots[slot] = cast(uint) sets.length;
+                return places[$ - 1];
+            }
+            if (sets[_slots[slot] - 1] == set)
+                return places[_slots[slot] - 1];
+        }
     }
 }
 
@@ -592,21 +603,26 @@ final class LeasedLog : LogSource
         inOrderOfNumbers(numbers, recordAt, setAt, sampledBy(records, where));
         auto all = new MessagePlaces[sets.length];
         size_t placesBytes; // of `all`
+        auto bytesOf = new size_t[sets.length]; // of each of `all`, as placesBytes counts it
         if (!foldRecordsAt!BlockPlaces(records, 0, recordAt.length, (size_t p) => cast(size_t) recordAt[p],
                 (ref BlockPlaces acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
-                    acc.of(setAt[position]).add(messageText(msg));
+                    acc.of(setAt[position], sets.length).add(messageText(msg));
                 }, stopOf,
                 (size_t done, ref BlockPlaces acc) {
                     foreach (k, set; acc.sets)
                     {
-                        placesBytes -= all[set].memoryBytes;
                         if (all[set].empty)
-                            all[set] = acc.places[k]; // taken, not copied: the block is done with it
+                        {
+                            all[set] = acc.places[k]; // taken, not copied: a merged block is used no more
+                            acc.places[k] = MessagePlaces.init; // the block holds them no more
+                        }
                         else
                             all[set].add(acc.places[k]);
-                        placesBytes += all[set].memoryBytes;
+                        const bytes = all[set].memoryBytes;
+                        placesBytes += bytes - bytesOf[set];
+                        bytesOf[set] = bytes;
                     }
-                    return grown(where, 0, roomBytes(recordAt) + roomBytes(setAt) + placesBytes);
+                    return grown(where, 0, roomBytes(recordAt) + roomBytes(setAt) + roomBytes(bytesOf) + placesBytes);
                 }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return all;

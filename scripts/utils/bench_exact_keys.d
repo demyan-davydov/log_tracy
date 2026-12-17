@@ -139,7 +139,8 @@ void main(string[] args)
             import std.sumtype : match;
 
             const top = kase == "top-messages" ? topMessages(new OneLog(log), Caveated!ComputedRecords(all), 10).value
-                : topMessages(new OneLog(log), Caveated!ComputedRecords(all), size_t.max, null, true).value;
+                : topMessages(new OneLog(log), Caveated!ComputedRecords(all), size_t.max, /* per */ null,
+                    /* least */ true).value;
             import utils.hash64 : hashOf;
 
             const count = top.fieldIndex("count"), filled = top.fieldIndex("filled"),

@@ -254,6 +254,7 @@ unittest
 unittest
 {
     assert(templateText("someVeryLongKey12AB=5"w) == "someVeryLongKey#AB=#"w);
+    // guards, true before the rule too: a = then no word ends a run, a run after key= is one
     assert(templateText("key M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU=&x=1"w) == "key #&x=#"w, "= then no word");
     assert(templateText("tok=aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ= end"w) == "tok=# end"w);
 }
