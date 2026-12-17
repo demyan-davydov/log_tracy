@@ -361,6 +361,9 @@ unittest
     assert(fileTypeOf(bytes("\xEF\xBB\xBFwith a BOM\n"), "a.txt").kind == FileKind.text);
     assert(fileTypeOf(bytes("\xFF\xFEt\x00e\x00x\x00t\x00"), "a.log").kind == FileKind.text, "UTF-16 by its BOM");
     assert(fileTypeOf(bytes("text cut in the middle of \xD0"), "a.txt").kind == FileKind.text, "a character cut by the packet");
+    assert(fileTypeOf(bytes("text cut in the middle of \xE5\xA5"), "a.dat").kind == FileKind.text, "two bytes of three");
+    assert(fileTypeOf(bytes("a byte that starts nothing at the end \x80"), "a.dat").kind == FileKind.binary,
+        "not UTF-8, nor a character cut (utils/utf.utf8CutTail)");
 }
 
 @("fileTypeOf: the signature wins over the name; no signature: the name; neither: binary")
