@@ -1256,7 +1256,7 @@ unittest
 @("MappedFile.readAt: a file that grew reads its new bytes, and a mapping with no descriptor reads as well")
 unittest
 {
-    import std.file : append, remove, tempDir, write;
+    import std.file : remove, tempDir, write;
     import std.path : buildPath;
 
     const path = buildPath(tempDir(), "mapped_file_read_at_grow.bin");
