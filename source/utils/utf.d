@@ -32,9 +32,25 @@ struct Transcoded
     size_t read; //! the units of the text read: fewer than its length if the rest did not fit
 }
 
+//! The order of the two bytes of a UTF-16 unit
+enum ByteOrder : ubyte
+{
+    little,
+    big,
+}
+
+//! @returns the UTF-16 unit of `order` at byte `at` of `bytes` (2 bytes there at least)
+wchar utf16UnitAt(ByteOrder order)(scope const(ubyte)[] bytes, size_t at) pure nothrow @nogc @safe
+{
+    static if (order == ByteOrder.big)
+        return cast(wchar)(bytes[at] << 8 | bytes[at + 1]);
+    else
+        return cast(wchar)(bytes[at + 1] << 8 | bytes[at]);
+}
+
 //! The UTF-16 of bytes in one byte order, as units: an odd last byte is a unit of its own,
 //! read as U+FFFD
-struct Utf16Bytes(bool bigEndian)
+struct Utf16Bytes(ByteOrder order)
 {
     const(ubyte)[] bytes;
 
@@ -48,12 +64,7 @@ struct Utf16Bytes(bool bigEndian)
     wchar opIndex(size_t i) const pure nothrow @nogc @safe
     {
         const at = 2 * i;
-        if (at + 1 >= bytes.length)
-            return 0xFFFD; // the odd last byte
-        static if (bigEndian)
-            return cast(wchar)(bytes[at] << 8 | bytes[at + 1]);
-        else
-            return cast(wchar)(bytes[at + 1] << 8 | bytes[at]);
+        return at + 1 < bytes.length ? utf16UnitAt!order(bytes, at) : 0xFFFD; // 0xFFFD: the odd last byte
     }
 }
 
@@ -468,14 +479,14 @@ unittest
 {
     char[32] buffer;
     const ubyte[] le = [0x41, 0x00, 0x4F, 0x04, 0x3D, 0xD8, 0x00, 0xDE]; // A я 😀
-    assert(buffer[0 .. writeUtf8(Utf16Bytes!false(le), buffer[]).written] == "Aя\U0001F600");
+    assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(le), buffer[]).written] == "Aя\U0001F600");
     const ubyte[] be = [0x00, 0x41, 0x04, 0x4F, 0xD8, 0x3D, 0xDE, 0x00];
-    assert(buffer[0 .. writeUtf8(Utf16Bytes!true(be), buffer[]).written] == "Aя\U0001F600");
+    assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.big)(be), buffer[]).written] == "Aя\U0001F600");
     const ubyte[] odd = [0x41, 0x00, 0x42];
-    assert(writeUtf8(Utf16Bytes!false(odd), buffer[]) == Transcoded(4, 2));
+    assert(writeUtf8(Utf16Bytes!(ByteOrder.little)(odd), buffer[]) == Transcoded(4, 2));
     assert(buffer[0 .. 4] == "A�");
     const ubyte[] highThenOdd = [0x3D, 0xD8, 0x42]; // a high surrogate, then an odd byte
-    assert(buffer[0 .. writeUtf8(Utf16Bytes!false(highThenOdd), buffer[]).written] == "��");
+    assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(highThenOdd), buffer[]).written] == "��");
 }
 
 @("utf16Of: well-formed UTF-8 of every length at the edges of each, as std.utf reads it")

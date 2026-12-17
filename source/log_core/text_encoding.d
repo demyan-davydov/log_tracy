@@ -3,7 +3,7 @@
 //! converted to UTF-8 (by utils/utf).
 module log_core.text_encoding;
 
-import utils.utf : Utf16Bytes, writeUtf8;
+import utils.utf : ByteOrder, Utf16Bytes, utf16UnitAt, writeUtf8;
 
 //! The encoding of a text log. Saved in the settings by encodingName().
 enum TextEncoding : ubyte
@@ -94,18 +94,15 @@ size_t bomLength(const(ubyte)[] data, TextEncoding encoding) pure nothrow @nogc 
 //! @returns the length of the UTF-8 written
 size_t transcodeUtf16(const(ubyte)[] utf16, TextEncoding encoding, char[] buffer) pure nothrow @nogc @safe
 {
-    return encoding == TextEncoding.utf16be ? writeUtf8(Utf16Bytes!true(utf16), buffer).written
-        : writeUtf8(Utf16Bytes!false(utf16), buffer).written;
+    return encoding == TextEncoding.utf16be ? writeUtf8(Utf16Bytes!(ByteOrder.big)(utf16), buffer).written
+        : writeUtf8(Utf16Bytes!(ByteOrder.little)(utf16), buffer).written;
 }
 
 //! @returns the UTF-16 code unit of `encoding` at byte `i` of `data`
 wchar unitAt(TextEncoding encoding)(const(ubyte)[] data, size_t i) pure nothrow @nogc @safe
     if (encoding != TextEncoding.utf8)
 {
-    static if (encoding == TextEncoding.utf16be)
-        return cast(wchar)(data[i] << 8 | data[i + 1]);
-    else
-        return cast(wchar)(data[i + 1] << 8 | data[i]);
+    return utf16UnitAt!(encoding == TextEncoding.utf16be ? ByteOrder.big : ByteOrder.little)(data, i);
 }
 
 //! @brief `head` in UTF-8, without its byte order mark: what the detectors of

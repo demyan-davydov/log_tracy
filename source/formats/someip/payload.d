@@ -15,6 +15,7 @@ module formats.someip.payload;
 
 import formats.someip.services;
 import utils.short_line : ShortLine;
+import utils.utf : ByteOrder, Utf16Bytes, writeUtf8;
 
 //! How deep values are read inside each other (structures, arrays)
 enum size_t maxSomeipDepth = 32;
@@ -509,7 +510,8 @@ struct Decoder(Builder)
         return true;
     }
 
-    // UTF-16 of `big` order unless its byte order mark tells, up to its first zero, as UTF-8
+    // UTF-16 of `big` order unless its byte order mark tells, up to its first zero, as UTF-8 (utils/utf:
+    // a lone surrogate and an odd last byte U+FFFD)
     void appendUtf16(const(ubyte)[] bytes, bool big) nothrow @nogc
     {
         if (bytes.length >= 2 && (bytes[0] == 0xFE && bytes[1] == 0xFF || bytes[0] == 0xFF && bytes[1] == 0xFE))
@@ -517,35 +519,29 @@ struct Decoder(Builder)
             big = bytes[0] == 0xFE;
             bytes = bytes[2 .. $];
         }
-        char[256] chunk;
-        size_t length;
         for (size_t at; at + 1 < bytes.length; at += 2)
-        {
-            uint unit = big ? bytes[at] << 8 | bytes[at + 1] : bytes[at + 1] << 8 | bytes[at];
-            if (unit == 0)
+            if (bytes[at] == 0 && bytes[at + 1] == 0)
+            {
+                bytes = bytes[0 .. at];
                 break;
-            dchar c = unit;
-            if (unit >= 0xD800 && unit < 0xDC00 && at + 3 < bytes.length)
-            {
-                const low = big ? bytes[at + 2] << 8 | bytes[at + 3] : bytes[at + 3] << 8 | bytes[at + 2];
-                if (low >= 0xDC00 && low < 0xE000)
-                {
-                    c = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                    at += 2;
-                }
-                else
-                    c = 0xFFFD;
             }
-            else if (unit >= 0xD800 && unit < 0xE000)
-                c = 0xFFFD;
-            if (length + 4 > chunk.length)
-            {
-                builder.appendUtf8(chunk[0 .. length], false);
-                length = 0;
-            }
-            length += encodeUtf8(c, chunk[length .. $]);
+        if (big)
+            appendUtf16Of!(ByteOrder.big)(bytes);
+        else
+            appendUtf16Of!(ByteOrder.little)(bytes);
+    }
+
+    private void appendUtf16Of(ByteOrder order)(const(ubyte)[] bytes) nothrow @nogc
+    {
+        import std.algorithm.comparison : min;
+
+        char[256] chunk;
+        while (bytes.length != 0)
+        {
+            const written = writeUtf8(Utf16Bytes!order(bytes), chunk[]); // 4 bytes at least: never stuck
+            builder.appendUtf8(chunk[0 .. written.written], false);
+            bytes = bytes[min(2 * written.read, bytes.length) .. $];
         }
-        builder.appendUtf8(chunk[0 .. length], false);
     }
 
     // The bytes a length field of `size` bytes before them tells, taken from `data`
@@ -664,34 +660,6 @@ void putFloat(ref ShortLine line, ulong raw, size_t size) nothrow @nogc @trusted
         line.put("?");
 }
 
-// `c` as UTF-8 into `to` (4 bytes at least): the count of bytes
-size_t encodeUtf8(dchar c, char[] to) pure nothrow @nogc @safe
-{
-    if (c < 0x80)
-    {
-        to[0] = cast(char) c;
-        return 1;
-    }
-    if (c < 0x800)
-    {
-        to[0] = cast(char)(0xC0 | c >> 6);
-        to[1] = cast(char)(0x80 | c & 0x3F);
-        return 2;
-    }
-    if (c < 0x10000)
-    {
-        to[0] = cast(char)(0xE0 | c >> 12);
-        to[1] = cast(char)(0x80 | c >> 6 & 0x3F);
-        to[2] = cast(char)(0x80 | c & 0x3F);
-        return 3;
-    }
-    to[0] = cast(char)(0xF0 | c >> 18);
-    to[1] = cast(char)(0x80 | c >> 12 & 0x3F);
-    to[2] = cast(char)(0x80 | c >> 6 & 0x3F);
-    to[3] = cast(char)(0x80 | c & 0x3F);
-    return 4;
-}
-
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 version (unittest)
@@ -806,6 +774,17 @@ unittest
         ~ bytes(6, 0xFE, 0xFF, 0xD8, 0x3D, 0xDE, 0x00);
     assert(decoded(inputs, types, payload, codings)
         == `{fixed: "ab", utf8: "Я", be: "h", le: "i", pair: "😀"}`);
+}
+
+@("appendSomeipValues: a UTF-16 string by the rule of utils/utf: a lone surrogate and an odd last byte U+FFFD")
+unittest
+{
+    const types = commonType("/T/Utf16", "STRINGUTF16DYNAMIC", "/C/Utf16");
+    const codings = stringCoding("/C/Utf16", "UTF-16", "LEADING-LENGTH-INFO-TYPE", "EXPLICIT", "ZERO");
+    const inputs = input("lone", "/T/Utf16", 0, utilization(lengthField: 8))
+        ~ input("odd", "/T/Utf16", 1, utilization(lengthField: 8));
+    const payload = bytes(6, 0xFE, 0xFF, 0xD8, 0x3D, 0, 'x') ~ bytes(3, 0, 'y', 'z');
+    assert(decoded(inputs, types, payload, codings) == "{lone: \"\uFFFDx\", odd: \"y\uFFFD\"}");
 }
 
 @("appendSomeipValues: a union by its type field, of a type of no member, a structure of a length field")
