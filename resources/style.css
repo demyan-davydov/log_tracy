@@ -51,6 +51,11 @@ header {
     background: var(--bg-input-search-pending);
 }
 
+/* its border too, unless the focus's edge is there */
+.search-toolbar.pending .search-field:not(.focused) {
+    border-color: var(--border-input-search-pending);
+}
+
 .main-content {
     size: *;
     position: relative;
@@ -984,12 +989,22 @@ frameset > splitter:active {
     margin-top: 0;
 }
 
-/* A path cut in the middle, whole on hover */
+/* The head of an investigation's detail: its goal, times and logs on a plate as a call's (.mcp-call-plate), its text
+   selectable (user, 2026-12-17) */
+.mcp-detail-head {
+    flow: vertical;
+    border-spacing: 4dip;
+    padding: 8dip 10dip;
+    border: 1dip solid var(--border-color);
+    border-radius: 8dip;
+    background: var(--bg-plate);
+    behavior: selectable;
+    cursor: text;
+}
+
+/* A log of the head: the name of its file, its path in its title */
 .mcp-log {
-    width: *;
     white-space: nowrap;
-    overflow-x: hidden;
-    text-overflow: path-ellipsis;
 }
 
 /* A finding: its number, and in a column beside it its records (each number a link), the name of its log, the

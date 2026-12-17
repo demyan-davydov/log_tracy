@@ -121,14 +121,17 @@
     /* A notice (table.css, popup.notice) */
     --bg-notice: #2f2f2f;
     --text-notice: #f3f3f3;
-    --bg-search-pending: #ffe6ad;
-    --bg-input-search-pending: #ffe6ad;
+    /* The search query typed differs from the one shown: a tint of the accent, not yellow (yellow
+       reads as half an error; user, 2026-12-17) */
+    --bg-search-pending: #d6e4fb;
+    --bg-input-search-pending: #e8f0fe;
+    --border-input-search-pending: #6f9be6;
     /* the color of the shadows: the small one (0 1dip 2dip) and the middle one (0 2dip 6dip) */
     --shadow-color: rgba(0, 0, 0, 0.16);
     --slider-knob: #ffffff; /* the knob of a slider (slider.js) */
     /* the state mark in the search field: results match the query, the query isn't searched yet */
     --search-state-synced: #1b7040;
-    --search-state-pending: #8f5400;
+    --search-state-pending: #2160c4;
 
     /* The match colors: one per search chip and the matches it finds, see match-colors.css */
     --match-color-0: #f8b69c;

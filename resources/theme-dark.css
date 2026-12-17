@@ -120,13 +120,16 @@
     /* A notice (table.css, popup.notice) */
     --bg-notice: #4b4b4b;
     --text-notice: #f3f3f3;
-    --bg-search-pending: #4d3c14;
-    --bg-input-search-pending: #4d3c14;
+    /* The search query typed differs from the one shown: a tint of the accent, not a muddy yellow
+       (user, 2026-12-17) */
+    --bg-search-pending: #233657;
+    --bg-input-search-pending: #1f2e48;
+    --border-input-search-pending: #5582cc;
     /* the color of the shadows: darker than in the light theme, to be seen on the dark grounds */
     --shadow-color: rgba(0, 0, 0, 0.45);
     --slider-knob: #cecece; /* the knob of a slider (slider.js): white glared */
     --search-state-synced: #5bbf83;
-    --search-state-pending: #e0a440;
+    --search-state-pending: #6b9cf0;
 
     /* The match colors: one per search chip and the matches it finds, see match-colors.css */
     --match-color-0: #653522;

@@ -208,6 +208,13 @@ export function findingCopy(f) {
     return `${tr("Finding {id}", { id: f.id })} · ${trn("Record", "Records", left.count)} ${ranges} · ${f.path}\n${f.comment}`;
 }
 
+// The name of a log as the head of an investigation shows it: the file of its path, the whole text of one that is
+// no path ("attachment 4 of log 3")
+export function logName(path) {
+    const parts = path.split(/[\\/]/);
+    return parts[parts.length - 1] || path;
+}
+
 // The logs its investigation holds (backend logs: { investigations })
 export function logsOf(logs, item) {
     return item.kind === "investigation" ? logs.filter(l => (l.investigations ?? []).includes(item.name)) : [];

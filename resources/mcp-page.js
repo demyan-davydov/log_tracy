@@ -27,7 +27,7 @@ import { copyText, isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
-    investigationLine, findingOwner, findingNumber, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
+    investigationLine, findingOwner, findingNumber, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector, logName,
     PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
 const noInvestigations = { investigations: [], closed: [], clients: [] };
@@ -314,14 +314,19 @@ export class McpPage {
             <div class="mcp-calls">{this.renderJournal(callsOf(journal, item), now)}</div>];
         if (item.kind === "outside") return calls;
         const logs = logsOf(this.data.logs, item);
-        // A log's path in its title, not the overflow tooltip: path-ellipsis cuts only a path with "/" (not one of
-        // Windows, nor "attachment 4 of log 3"), and the tooltip of a text not cut so isn't sure
+        // The head, a plate of selectable text: the goal, the times, the logs by the names of their files, each its
+        // path in its title (user, 2026-12-17)
+        const names = [];
+        logs.forEach((log, i) => {
+            if (i) names.push(", "); // text, not a span: Sciter drops the space at the end of a span
+            names.push(<span class="mcp-log" title={log.path}>{logName(log.path)}</span>);
+        });
         return [
-            <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>,
-            <div class="mcp-detail-line">{investigationLine(item)}</div>,
-            <div class="mcp-label">{tr("Logs")}</div>,
-            ...(logs.length ? logs.map(log => <div class="mcp-log" title={log.path}>{log.path}</div>)
-                : [<div class="mcp-none">{tr("No logs open")}</div>]),
+            <div class="mcp-detail-head">
+                <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>
+                <div class="mcp-detail-line">{investigationLine(item)}</div>
+                <div class="mcp-detail-line">{logs.length ? [tr("Logs:") + " ", ...names] : tr("Logs: none")}</div>
+            </div>,
             <div class="mcp-label">{tr("Findings")}</div>,
             ...this.renderFindings(findingsOf(findings, item), { owners: false }),
             ...calls,
@@ -337,11 +342,11 @@ export class McpPage {
             const { parts, more } = recordLinks(left.records);
             const links = [];
             parts.forEach((part, i) => {
-                if (i) links.push(<span>{", "}</span>);
+                if (i) links.push(", "); // text, not a span: Sciter drops the space at the end of a span
                 const text = part.last === part.first ? String(part.first) : `${part.first}–${part.last}`;
                 links.push(<span class="mcp-record" record={String(part.first)} last={String(part.last)}>{text}</span>);
             });
-            if (more) links.push(<span>{" " + trn("and {n} more range", "and {n} more ranges", more)}</span>);
+            if (more) links.push(" " + trn("and {n} more range", "and {n} more ranges", more));
             return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
                 tabindex="0" finding={String(f.id)}>
                 <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>

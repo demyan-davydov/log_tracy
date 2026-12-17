@@ -76,7 +76,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     investigations between them scroll (user, 2026-12-14). The item selected has the one look of an
     item selected in a list of a page, as a section of Settings and a file of File Info: a pale accent
     ground (`--bg-item-selected`), its text and icons in their own colors. It is not named
-    again on the right: an investigation's detail begins with its goal. "Close Investigation"
+    again on the right: an investigation's detail begins with its head on a plate, as a call's,
+    its text selectable: the goal, the line of its times, then "Logs:" and the names of the files
+    of its logs in the font of the times, each its path in its title; no section of logs (user,
+    2026-12-17). "Close Investigation"
     is a cross at the right of an open investigation's row in the list (under the mouse and on
     the item selected), not a button of the detail; a closed one has a bin there, "Remove from
     the list" (user, 2026-12-14: a cross closes, a bin removes). The summary of the server is short ("Server running · half of the cores ·
@@ -283,7 +286,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Ignore case) doesn't change the results; only Enter or the Search button commits it. While
     the controls differ from the committed query, the panel shows it (tinted toolbar
     `--bg-search-pending` and a stronger tint of the field itself
-    `--bg-input-search-pending`, the Search button becomes primary, and the field shows the
+    `--bg-input-search-pending` with its border `--border-input-search-pending`, tints of the
+    accent: the query and the results are out of step, not an error, and yellow read as half an
+    error (user, 2026-12-17); the Search button becomes primary, and the field shows the
     Enter symbol instead of the faint check of a matching query: icons of `.chip-editor`'s
     `foreground-image`, filled shapes, as Sciter draws no strokes there; the right padding of
     the field keeps the chips from going under them). The draft (with its error) and
