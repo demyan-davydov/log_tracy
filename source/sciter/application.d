@@ -84,8 +84,8 @@ private struct SciterApplication
         return cast(bool) sciterExec(SCITER_APP_CMD.SCITER_APP_LOOP_ITERATION, 0, 0);
     }
 
-    bool runHeartbit() nothrow @nogc
+    bool runHeartbeat() nothrow @nogc
     {
-        return cast(bool) sciterExec(SCITER_APP_CMD.SCITER_APP_LOOP_HEARTBIT, 0, 0);
+        return cast(bool) sciterExec(SCITER_APP_CMD.SCITER_APP_LOOP_HEARTBEAT, 0, 0);
     }
 }
