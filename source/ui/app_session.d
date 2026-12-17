@@ -1473,20 +1473,23 @@ final class AppSession
         }
     }
 
-    /// A table of the document's views holds a press, or lets it go (Document.holdMerges, releaseMerges): the tables
-    /// drawn by D tell it as they capture the mouse (ui/log_table PressHold). Also while the window closes, so that
-    /// the holds and the lets go pair
-    void tableHolds(DocumentId docId)
+    /// A table of the document's views holds a press (Document.holdMerges): the tables drawn by D tell it as they
+    /// capture the mouse (ui/log_table PressHold). Also while the window closes, so that the holds and the lets go pair.
+    /// Returns: the document held, for tableLetsGo (the null document if none is open: it holds nothing)
+    Document tableHolds(DocumentId docId)
     {
-        if (auto document = _documents.doc(docId))
+        auto document = _documents.doc(docId);
+        if (document !is null)
             document.holdMerges();
+        return document;
     }
 
-    /// ditto
-    void tableLetsGo(DocumentId docId)
+    /// The press of tableHolds is let go (Document.releaseMerges): of the document it held (`held`, null: none), even if
+    /// another took its place in the tab meanwhile (opened anew: AppSession.reopenWanted), which held nothing
+    void tableLetsGo(Document held)
     {
-        if (auto document = _documents.doc(docId))
-            document.releaseMerges();
+        if (held !is null)
+            held.releaseMerges();
     }
 
     /// The order of the document's views and the change of it under way (ui.order_json.stateJson), null if
@@ -4792,11 +4795,26 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
-    f.session.tableHolds(id);
-    f.session.tableLetsGo(id);
+    auto held = f.session.tableHolds(id);
+    assert(held is doc);
+    f.session.tableLetsGo(held);
     assert(doc.orderCalls == ["hold", "letGo"]);
-    f.session.tableHolds(DocumentId.init); // none open: nothing
-    f.session.tableLetsGo(DocumentId.init);
+    f.session.tableLetsGo(f.session.tableHolds(DocumentId.init)); // none open: the null document, which holds nothing
+    f.session.tableLetsGo(null);
+}
+
+@("AppSession.tableLetsGo: a press held over a reopen lets go of the document it held, not of the one in its place")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto before = f.docOf(testPath("/logs/a.dlt"));
+    auto held = f.session.tableHolds(id);
+    auto after = new FakeDocument();
+    f.store.replace(id, after); // opened anew in its tab (AppSession.reopenWanted) while the mouse is held
+    f.session.tableLetsGo(held);
+    assert(before.orderCalls == ["hold", "letGo"], "the hold and its let go pair");
+    assert(after.orderCalls.length == 0, "the new one held nothing: it lets go of nothing");
 }
 
 @("AppSession: once the window closes the order of a document is asked of it no more")

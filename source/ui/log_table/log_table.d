@@ -5,6 +5,7 @@
 module ui.log_table.log_table;
 
 import utils.date_order : DateOrder;
+import domain.document : Document;
 import domain.document_id : DocumentId;
 import ptable.columnar : ColumnarModel;
 import ptable.columnhost : ColumnHost;
@@ -59,25 +60,32 @@ private enum double logRevealMargin = 24;
 private enum double logScrollBarWidth = 13;
 
 /// A press of a table holds the merges of its document's views once however often the mouse is captured meanwhile,
-/// till it is let go or the table goes (`end`): a hold kept would stop the merges for good (Document.holdMerges)
-struct PressHold
+/// till it is let go or the table goes (`end`): a hold kept would stop the merges for good (Document.holdMerges). What
+/// `hold` held (`Held`: the document) is what `release` lets go, even if another took its place meanwhile (a document
+/// opened anew in its tab), so that the holds and the lets go of each pair
+struct PressHold(Held)
 {
-    private bool _held;
+    private bool _pressed;
+    private Held _held;
 
-    /// The mouse captured (`on`) or let go: `hold` once a press began, `release` once it ended
-    void capture(bool on, scope void delegate() hold, scope void delegate() release)
+    /// The mouse captured (`on`) or let go: `hold` once a press began, `release` of what it held once it ended
+    void capture(bool on, scope Held delegate() hold, scope void delegate(Held held) release)
     {
-        if (on == _held)
+        if (on == _pressed)
             return;
-        _held = on;
+        _pressed = on;
         if (on)
-            hold();
+            _held = hold();
         else
-            release();
+        {
+            auto held = _held;
+            _held = Held.init;
+            release(held);
+        }
     }
 
     /// The table goes: a press held is let go
-    void end(scope void delegate() release)
+    void end(scope void delegate(Held held) release)
     {
         capture(false, null, release);
     }
@@ -99,7 +107,7 @@ final class LogTable
     private SortMark[string] _sortMarks; // how the table is sorted, by the ids of the columns: kept here, the columns are made anew
     private size_t _orderHandle; // the table hears the order its document shows (showOrder) while it is there
     private TableSource _source;
-    private PressHold _press;
+    private PressHold!Document _press; // the document a press holds the merges of
 
     /// The model listens to the document and the table to the look from now on, until `dispose`
     this(TableSource source, LogLook look, TextMeasurer measurer)
@@ -295,7 +303,7 @@ final class LogTable
     void captured(bool on)
     {
         _press.capture(on, () => _source.session.tableHolds(_source.docId),
-            () => _source.session.tableLetsGo(_source.docId));
+            (Document held) => _source.session.tableLetsGo(held));
     }
 
     /// The table and the model let go of the document and the column host. Silently: the tables of a host go together, and
@@ -306,29 +314,31 @@ final class LogTable
         _source.session.unsubscribeViews(_orderHandle);
         _table.detachSilently(); // first: nothing after it may fit the widths of the host
         _table.cancelPress(); // a drag that was on goes with the table
-        _press.end(() => _source.session.tableLetsGo(_source.docId));
+        _press.end((Document held) => _source.session.tableLetsGo(held));
         _table.dispose();
         _model.dispose(); // the model stops hearing its source
     }
 }
 
-@("PressHold: one hold a press however often the mouse is captured, let go once, and by the end of the table")
+@("PressHold: one hold a press however often the mouse is captured, let go once, of what it held, and by the end of the table")
 unittest
 {
     string[] told;
-    PressHold press;
-    auto hold = () { told ~= "hold"; };
-    auto release = () { told ~= "letGo"; };
+    PressHold!string press;
+    string holder = "a"; // what a hold holds now: a document opened anew takes the place of another
+    auto hold = () { told ~= "hold " ~ holder; return holder; };
+    auto release = (string held) { told ~= "letGo " ~ held; };
     press.capture(true, hold, release);
     press.capture(true, hold, release);
     press.capture(false, hold, release);
     press.capture(false, hold, release);
-    assert(told == ["hold", "letGo"], "captured twice in one press (the bar and the table): once");
+    assert(told == ["hold a", "letGo a"], "captured twice in one press (the bar and the table): once");
     press.end(release);
-    assert(told == ["hold", "letGo"], "none held: nothing to let go");
+    assert(told == ["hold a", "letGo a"], "none held: nothing to let go");
     press.capture(true, hold, release);
+    holder = "b";
     press.end(release);
-    assert(told == ["hold", "letGo", "hold", "letGo"], "held as the table goes: let go");
+    assert(told == ["hold a", "letGo a", "hold a", "letGo a"], "held as the table goes: what it held let go");
 }
 
 @("applyLookChange: the host drops what it measured before the table reads its metrics, and only for a change of the fonts")
