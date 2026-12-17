@@ -23,12 +23,18 @@
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trc, trn } from "i18n/i18n.js";
-import { copyText, isMac, markTokens } from "platform.js";
+import { markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
-    investigationLine, findingOwner, findingNumber, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector, logName,
+    investigationLine, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector, logName,
     PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
+
+// The link of a range a press `evt` is on, with where it was: { link, x, y }; null if on none
+function recordPressAt(evt) {
+    const link = evt.target?.closest?.(".mcp-record");
+    return link ? { link, x: evt.clientX, y: evt.clientY } : null;
+}
 
 const noInvestigations = { investigations: [], closed: [], clients: [] };
 
@@ -50,7 +56,6 @@ export class McpPage {
         this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0 };
         this.detail = { findings: [], journal: [] }; // of the server, asked while the page is shown
         this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
-        this.copiedId = null; // the finding copied a moment ago: a check mark on its button (copyFinding)
         this.copiedTimer = 0;
         this.items = []; // of the list on the left (listItems) in the order of its areas (listAreas), as rendered last
         this.selected = null; // the key of the item selected
@@ -143,7 +148,7 @@ export class McpPage {
     }
 
     renderNew() {
-        const content = [this.data, this.detail.findings, this.journalRevision, this.selected, [...this.dismissed], this.copiedId];
+        const content = [this.data, this.detail.findings, this.journalRevision, this.selected, [...this.dismissed]];
         if (this.renders.needed(JSON.stringify(content))) this.render();
     }
 
@@ -266,7 +271,6 @@ export class McpPage {
     focusedPart() {
         const element = this.root.$(":focus");
         return element && focusSelector((element.getAttribute("class") ?? "").split(" "), {
-            finding: element.getAttribute("finding"),
             item: element.closest(".mcp-item")?.getAttribute("item"),
         });
     }
@@ -333,10 +337,13 @@ export class McpPage {
         ];
     }
 
+    // The findings as a numbered list of selectable text, each by its own number (findingNumber: they skip, so no <ol>):
+    // its records, the ranges links (recordPress), the name of its log at the right, its comment under them. Nothing
+    // else is pressed: no copy button, no click or focus of a finding (user, 2026-12-17)
     // @param owners - each finding says whose it is (findingOwner): all of them are shown
     renderFindings(findings, { owners }) {
         if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
-        return findings.map(f => {
+        return [<div class="mcp-findings">{findings.map(f => {
             const reason = findingReason(f.jump);
             const left = recordsLeft(f.records, f.firstRecord);
             const { parts, more } = recordLinks(left.records);
@@ -347,21 +354,19 @@ export class McpPage {
                 links.push(<span class="mcp-record" record={String(part.first)} last={String(part.last)}>{text}</span>);
             });
             if (more) links.push(" " + trn("and {n} more range", "and {n} more ranges", more));
-            return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"}
-                tabindex="0" finding={String(f.id)}>
+            return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"} finding={String(f.id)}>
                 <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>
                 <div class="mcp-finding-body">
                     <div class="mcp-finding-head">
                         <span class="mcp-records"><span class="mcp-records-icon" title={trn("Record", "Records", left.count)} />{links}</span>
                         <span class="mcp-finding-file" title={f.path}>{f.name}</span>
-                        <span class={f.id === this.copiedId ? "mcp-copy-finding copied" : "mcp-copy-finding"} title={tr("Copy")} />
                     </div>
                     <div class="mcp-finding-comment">{f.comment}</div>
                     {owners ? <div class="mcp-finding-owner">{findingOwner(f)}</div> : []}
                     {reason ? <div class="mcp-finding-reason">{reason}</div> : []}
                 </div>
             </div>;
-        });
+        })}</div>];
     }
 
     // The calls `journal` at `now`, of one investigation or of none: under the name in the head of the item, so no
@@ -404,8 +409,7 @@ export class McpPage {
         </div>];
     }
 
-    // Goes to the records `range` ({ first, last }) of the finding of `element`, selected (null: its first range left), or
-    // says why it can't
+    // Goes to the records `range` ({ first, last }) of the finding of `element`, selected, or says why it can't
     goTo(element, range) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);
@@ -419,7 +423,19 @@ export class McpPage {
         this.root.on("sizechange", () => this.shownChanged()); // laid out once put into a panel
         // Sinking: parts of the item selected are selectable, and a selectable element keeps the press and the release
         // from its parents (.ai/knowledge/sciter.md); a render in the middle of a drag would lose the text it selects
-        this.root.on("^mousedown", () => this.renders.press());
+        this.root.on("^mousedown", evt => {
+            this.renders.press();
+            this.recordPress = recordPressAt(evt);
+        });
+        // A range of a finding: the list is selectable and keeps the click from it, so the link is pressed and released
+        // in the sinking phase, where a selectable element lets them by; a drag from it selects text, no jump
+        this.root.on("^mouseup", evt => {
+            const press = this.recordPress;
+            this.recordPress = null;
+            const link = evt.target?.closest?.(".mcp-record");
+            if (!press || link !== press.link || Math.hypot(evt.clientX - press.x, evt.clientY - press.y) > 3) return;
+            this.goTo(link.closest(".mcp-finding"), { first: parseInt(link.getAttribute("record")), last: parseInt(link.getAttribute("last")) });
+        });
         // Released outside the window: no mouseup came here
         this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) this.released(); });
         on("click", ".mcp-configure", () => this.host.openSettings());
@@ -440,28 +456,6 @@ export class McpPage {
             const item = this.items.find(i => i.key === button.closest(".mcp-item").getAttribute("item"));
             if (item && canClose(item)) backend.closeMcpInvestigation(item.name); // onMcpChanged tells once closed
         });
-        // The press focused the finding (its frame): the focus goes back to the list
-        on("click", ".mcp-copy-finding", (evt, button) => {
-            this.copyFinding(button.closest(".mcp-finding"), button);
-            const list = this.root.$(".mcp-items");
-            if (list) list.state.focus = true;
-            return true; // not a jump to its records
-        });
-        on("click", ".mcp-finding", (evt, finding) => {
-            if (evt.target.closest(".mcp-copy-finding")) return;
-            const link = evt.target.closest(".mcp-record");
-            this.goTo(finding, link ? { first: parseInt(link.getAttribute("record")), last: parseInt(link.getAttribute("last")) } : null);
-        });
-        on("keydown", ".mcp-finding", (evt, finding) => {
-            const command = isMac() ? evt.metaKey : evt.ctrlKey;
-            if (command && !evt.altKey && !evt.shiftKey && evt.code === "KeyC") {
-                this.copyFinding(finding, finding.$(".mcp-copy-finding"));
-                return true;
-            }
-            if (evt.code !== "Enter" && evt.code !== "NumpadEnter") return;
-            this.goTo(finding, null);
-            return true;
-        });
         on("keydown", ".mcp-items", evt => {
             const step = evt.code === "ArrowDown" ? 1 : evt.code === "ArrowUp" ? -1 : 0;
             if (!step) return;
@@ -472,23 +466,6 @@ export class McpPage {
             this.root.$(`.mcp-item[item="${next.key}"]`)?.scrollIntoView(); // the list follows the arrows
             return true;
         });
-    }
-
-    // Copies the finding of `element` (its copy button, Cmd+C or Ctrl+C on it): a check mark in place of the icon of
-    // `button` for a moment, no notice; a failure is said at it. The mark is of the page's state, not a class of the
-    // button: a render in that moment would take a class off
-    copyFinding(element, button) {
-        const id = parseInt(element.getAttribute("finding"));
-        const finding = this.detail.findings.find(f => f.id === id);
-        if (!finding) return;
-        if (!copyText(findingCopy(finding))) return showNotice(button, tr("Can't copy to the clipboard"));
-        this.copiedId = id;
-        this.renderNew();
-        clearTimeout(this.copiedTimer);
-        this.copiedTimer = setTimeout(() => {
-            this.copiedId = null;
-            this.renderNew();
-        }, 1500);
     }
 
     select(key) {

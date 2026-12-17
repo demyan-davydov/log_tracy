@@ -951,8 +951,8 @@ frameset > splitter:active {
     overflow-y: auto;
 }
 
-/* The calls are selected and copied, several at once; a finding by its copy button (.mcp-copy-finding). Not the
-   whole item: a selectable element keeps the clicks of the findings in it */
+/* The calls are selected and copied, several at once, as the findings (.mcp-findings) and the head. Not the whole
+   item: each part is selectable on its own */
 .mcp-calls {
     flow: vertical;
     border-spacing: 6dip; /* between the cards of the calls */
@@ -1007,23 +1007,21 @@ frameset > splitter:active {
     white-space: nowrap;
 }
 
+/* The findings: a numbered list of selectable text, copied as it is; only the links of their ranges are pressed,
+   in the sinking phase (mcp-page.js: a selectable element keeps the click) */
+.mcp-findings {
+    flow: vertical;
+    border-spacing: 6dip;
+    behavior: selectable;
+    cursor: text;
+}
+
 /* A finding: its number, and in a column beside it its records (each number a link), the name of its log, the
    comment wrapped, so every line under the records starts where their icon does; one that leads nowhere is grey
    with why */
 .mcp-finding {
     flow: horizontal;
     border-spacing: 0.3em;
-    padding: 3dip 5dip;
-    border-radius: 4dip;
-    cursor: pointer;
-}
-
-.mcp-finding:hover {
-    background: var(--bg-tab-hover);
-}
-
-.mcp-finding:focus {
-    box-shadow: inset 0 0 0 1dip var(--border-focus);
 }
 
 .mcp-finding-body {
@@ -1045,6 +1043,7 @@ frameset > splitter:active {
 
 .mcp-record {
     color: var(--text-link); /* a link (rule 61 of .ai/rules/ux.md) */
+    cursor: pointer;
     white-space: nowrap; /* a range "100–119" is one link: not broken after its dash */
 }
 
@@ -1087,44 +1086,6 @@ frameset > splitter:active {
     white-space: pre-wrap;
 }
 
-/* Copies the finding (findingCopy): an icon button at the end of its head, as the attachments' (.btn-copy-attachment),
-   shown under the mouse and with the focus of the finding, hidden, not removed, else: the head keeps its width */
-.mcp-copy-finding {
-    height: *; /* the height of the line, which the text sets: the button has none of its own */
-    width: 13.5pt;
-    min-width: 13.5pt;
-    border-radius: 3pt;
-    foreground-image: url(icons/copy.svg);
-    foreground-repeat: no-repeat;
-    foreground-position: 50% 50%;
-    foreground-size: auto 80%;
-    stroke: var(--text-label);
-    visibility: hidden;
-    cursor: default; /* copies an unavailable finding too: not its not-allowed */
-}
-
-.mcp-finding:hover .mcp-copy-finding,
-.mcp-finding:focus .mcp-copy-finding {
-    visibility: visible;
-}
-
-.mcp-copy-finding:hover {
-    background: var(--tab-close-hover);
-}
-
-/* Just copied: a check mark for a moment, seen though the mouse left the finding */
-.mcp-copy-finding.copied {
-    foreground-image: url(icons/check.svg);
-    foreground-size: auto 60%;
-    fill: var(--file-complete);
-    stroke: none;
-    visibility: visible;
-}
-
-.mcp-finding.unavailable {
-    cursor: not-allowed;
-}
-
 .mcp-finding.unavailable .mcp-finding-number,
 .mcp-finding.unavailable .mcp-finding-head,
 .mcp-finding.unavailable .mcp-finding-comment {
@@ -1134,6 +1095,7 @@ frameset > splitter:active {
 .mcp-finding.unavailable .mcp-record {
     color: inherit;
     text-decoration: none;
+    cursor: not-allowed;
 }
 
 /* Whose a finding is, among all of them: its investigation, the client, when */

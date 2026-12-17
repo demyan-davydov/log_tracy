@@ -90,8 +90,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 71. **A range of a finding is one link that selects it.** On the MCP Server page each range of
     records of a finding is one link ("100–119"); a click selects the whole range in the main
     table, its first row current and brought into view; the anchor is its last row, so Shift+Down
-    lets only the first row go (user, 2026-12-14). A click on the finding itself does the
-    same with its first range left. Rows of the range hidden by the filters are not selected;
+    lets only the first row go (user, 2026-12-14). Nothing else of a finding is pressed: the
+    findings are a numbered list of selectable text, each by its own number (they skip), its
+    records and the name of its log at their right, its comment under them; copied as text
+    selected, with no copy button, no hover, no focus or click of a finding (user, 2026-12-17). Rows of the range hidden by the filters are not selected;
     the first one hidden: the selection begins at the first one shown, with the notice that it
     is hidden; a range hidden whole: the nearest row, as Go to Message (user, 2026-12-14).
 

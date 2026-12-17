@@ -198,16 +198,6 @@ export function findingNumber(f) {
     return `${f.id}.`;
 }
 
-// The text of the finding `f` copied (its copy button): "Finding 5" (not the card's findingNumber "5."), its records
-// left (recordsLeft), each range whole, the path of its log, then its comment, as the card shows them
-export function findingCopy(f) {
-    const left = recordsLeft(f.records, f.firstRecord);
-    const ranges = left.records.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join(", ");
-    // "Finding 5", not the "5." of the card: the AI is to know the number for a finding's, and a chat of Markdown would
-    // number lines "5.", "7." anew as a list
-    return `${tr("Finding {id}", { id: f.id })} · ${trn("Record", "Records", left.count)} ${ranges} · ${f.path}\n${f.comment}`;
-}
-
 // The name of a log as the head of an investigation shows it: the file of its path, the whole text of one that is
 // no path ("attachment 4 of log 3")
 export function logName(path) {
@@ -347,10 +337,9 @@ export function jumpNotice(step, record) {
 // ── The page made anew ─────────────────────────────────────────────────────
 
 // The selector that finds what had the focus once the page is made anew, null
-// if it is none of its parts: `classes` of the element focused, the number of
-// its `finding`, the key of the `item` of the list it is in
-export function focusSelector(classes, { finding, item }) {
-    if (classes.includes("mcp-finding")) return `.mcp-finding[finding="${finding}"]`;
+// if it is none of its parts: `classes` of the element focused, the key of the
+// `item` of the list it is in
+export function focusSelector(classes, { item }) {
     for (const button of ["mcp-dismiss", "mcp-close-investigation"])
         if (classes.includes(button)) return `.mcp-item[item="${item}"] .${button}`;
     const known = ["mcp-items", "mcp-configure", "mcp-connect"]
