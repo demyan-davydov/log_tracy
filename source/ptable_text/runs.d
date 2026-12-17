@@ -7,6 +7,7 @@
 //! last mark before what it looks for.
 module ptable_text.runs;
 
+import ptable_text.utf16 : isLow;
 import ptable.cellmemo : CellMemo, MemoRef, PlaceMark;
 import ptable_text.safetext : safeGlyph;
 import ptable_text.wordpick : caretAt;
@@ -87,11 +88,6 @@ size_t graphemeCut(const(wchar)[] text, size_t start, size_t at) pure nothrow @s
 private bool isGap(wchar c) pure nothrow @nogc @safe
 {
     return c == ' ' || c == '\t';
-}
-
-private bool isLow(wchar c) pure nothrow @nogc @safe
-{
-    return c >= 0xDC00 && c < 0xE000;
 }
 
 // Whether a grapheme surely ends between the units `before` and `after`: neither may join one (a surrogate: an emoji, a flag, a tone; a

@@ -1,8 +1,9 @@
 //! Wrapping a text into lines by the widths its runs are drawn with (ptable_text/runs), and the widths a text column asks of its measurer.
 //! Pure: no Sciter; the width of a piece of text and the advance of a glyph come in as delegates. The lines are the business of a text column (the table keeps none).
-//! Its glyphs are read by a copy of the rule of utils/utf (nextGlyph: a lone surrogate U+FFFD): ptable_text imports only ptable and std.
+//! Its glyphs are read by ptable_text/utf16 (a lone surrogate U+FFFD, the rule of utils/utf).
 module ptable_text.wrap;
 
+import ptable_text.utf16 : isHigh, isLow, nextChar, unitsOf;
 import ptable.ports : FontId;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.runs : PieceWidth, graphemeCut, lineWidth, runEnd, shownGlyph;
@@ -68,7 +69,7 @@ private void wrapLine(ref LineSpan[] lines, const(wchar)[] text, size_t start, s
         while (reach < end && !isGap(text[reach]))
         {
             size_t next = reach;
-            const step = advance(nextGlyph(text, next));
+            const step = advance(nextChar(text, next));
             if (x + estimate + step > width)
                 break;
             estimate += step;
@@ -95,14 +96,14 @@ private void wrapLine(ref LineSpan[] lines, const(wchar)[] text, size_t start, s
         // part is not measured by the host: it is a new text on each line (a layout each), and drawn it is no wider than its glyphs (read off
         // runs of them, rounded up) and the rounding of each of its runs
         size_t first = i;
-        nextGlyph(text, first);
+        nextChar(text, first);
         size_t cut = reach > first ? reach : first;
         double sum = estimate; // the glyphs of text[i .. reach], x is 0 at the start of a line
         while (cut > first && sum + runsIn(text[i .. cut]) > width)
         {
             size_t back = cut - (cut - 2 >= i && isLow(text[cut - 1]) && isHigh(text[cut - 2]) ? 2 : 1);
             size_t past = back;
-            sum -= advance(nextGlyph(text, past));
+            sum -= advance(nextChar(text, past));
             cut = back;
         }
         cut = graphemeCut(text, i, cut); // back to the end of a grapheme: only further in if the first one alone is wider than the line
@@ -117,16 +118,6 @@ private void wrapLine(ref LineSpan[] lines, const(wchar)[] text, size_t start, s
         x = 0;
     }
     lines ~= LineSpan(start, end);
-}
-
-// The code point at `at` of `text`, `at` moved past it: a surrogate pair is one, a lone surrogate is U+FFFD of one unit (std.utf's
-// replacement takes the unit after it too)
-private dchar nextGlyph(const(wchar)[] text, ref size_t at) pure nothrow @nogc @safe
-{
-    const c = text[at++];
-    if (isHigh(c) && at < text.length && isLow(text[at]))
-        return 0x10000 + ((c - 0xD800) << 10) + (text[at++] - 0xDC00);
-    return isHigh(c) || isLow(c) ? 0xFFFD : c;
 }
 
 // How many runs a line of `part` is drawn in (ptable_text/runs)
@@ -149,16 +140,6 @@ private bool isGap(wchar c) pure nothrow @nogc @safe
     return c == ' ' || c == '\t';
 }
 
-private bool isHigh(wchar c) pure nothrow @nogc @safe
-{
-    return c >= 0xD800 && c < 0xDC00;
-}
-
-private bool isLow(wchar c) pure nothrow @nogc @safe
-{
-    return c >= 0xDC00 && c < 0xE000;
-}
-
 /// How many copies of a glyph its width is read off: a host may round the width of a text up to a whole dip (Sciter does), and the rounding
 /// of one glyph, summed over a line, would wrap it early
 enum size_t glyphRun = 32;
@@ -169,15 +150,7 @@ double glyphWidth(TextMeasurer measurer, FontId font, dchar glyph) nothrow
 {
     glyph = shownGlyph(glyph); // a tab as a space
     wchar[2] units;
-    size_t length = 0;
-    if (glyph < 0x10000)
-        units[length++] = cast(wchar) glyph;
-    else
-    {
-        const v = glyph - 0x10000;
-        units[length++] = cast(wchar)(0xD800 + (v >> 10));
-        units[length++] = cast(wchar)(0xDC00 + (v & 0x3FF));
-    }
+    const length = unitsOf(glyph, units);
     wchar[2 * glyphRun] run;
     foreach (i; 0 .. glyphRun)
         run[i * length .. (i + 1) * length] = units[0 .. length];
