@@ -1,4 +1,4 @@
-//! Measures the sort of a log by time (domain/index/time_sort, docs/handover-time-sort.md): the order of its
+//! Measures the sort of a log by time (domain/index/time_sort): the order of its
 //! records built over the time summary and the times read from the file, its runs and spans, the peak of the
 //! memory taken while it is built (sampled at each check of the cancel), then what reads it: the rank of a
 //! row to its record in a row (the rows of a table), a record to its rank, and the index of a filter of
