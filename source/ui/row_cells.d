@@ -44,31 +44,12 @@ private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width
     buffer.put(digits[at .. $]);
 }
 
-/// Appends text of UTF-8 as UTF-16
+/// Appends text of UTF-8 as UTF-16 (utils/utf: a byte that starts no character is U+FFFD)
 void putUtf8(ref Buffer!wchar buffer, const(char)[] text) nothrow
 {
-    import std.utf : decode;
+    import utils.utf : putUtf16;
 
-    size_t at = 0;
-    while (at < text.length)
-    {
-        dchar c;
-        try
-            c = decode(text, at);
-        catch (Exception)
-        {
-            c = 0xFFFD;
-            at++;
-        }
-        if (c < 0x10000)
-            buffer.put(cast(wchar) c);
-        else
-        {
-            const v = c - 0x10000;
-            buffer.put(cast(wchar)(0xD800 + (v >> 10)));
-            buffer.put(cast(wchar)(0xDC00 + (v & 0x3FF)));
-        }
-    }
+    putUtf16!((piece) { buffer.put(piece); })(text);
 }
 
 // The date in the order `order`, "/" between its parts

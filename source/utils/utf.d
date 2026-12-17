@@ -248,6 +248,19 @@ wstring utf16Of(scope const(char)[] utf8) pure nothrow @safe
     return (() @trusted => cast(wstring) utf16)(); // no other reference to it
 }
 
+//! @brief Gives `utf8` in UTF-16, as writeUtf16 writes it, to `put` (a function of `const(wchar)[]`) a
+//! piece at a time: no memory taken, whatever its length
+void putUtf16(alias put)(scope const(char)[] utf8)
+{
+    wchar[128] units = void;
+    while (utf8.length != 0)
+    {
+        const written = writeUtf16(utf8, units[]); // 2 units at least: never stuck
+        put(units[0 .. written.written]);
+        utf8 = utf8[written.read .. $];
+    }
+}
+
 // ─── UTF-8 ──────────────────────────────────────────────────────────────────
 
 //! @returns true if `text` is UTF-8: every character whole and of no more bytes than it
@@ -490,6 +503,19 @@ unittest
         assert(writeUtf16(text[], buffer[]) == Transcoded(23, 24));
         assert(buffer[at] == 'я' && buffer[0 .. at] == ("aaaaaaaaaaaaaaaaaaaa"w)[0 .. at]);
         assert(writeUtf16(text[], buffer[0 .. at]) == Transcoded(at, at), "no room beyond the ASCII");
+    }
+}
+
+@("putUtf16: a text of any length in pieces, as utf16Of writes it, a pair never split")
+unittest
+{
+    import std.array : replicate;
+
+    foreach (text; ["", "ok", "a\U0001F600".replicate(50), "я\xC3\x41 ".replicate(40)])
+    {
+        wchar[] all;
+        putUtf16!((piece) { all ~= piece; })(text);
+        assert(all == utf16Of(text), text);
     }
 }
 
