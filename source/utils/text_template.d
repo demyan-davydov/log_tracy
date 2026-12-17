@@ -1,11 +1,18 @@
-//! The template of a text: its variable values (numbers, hex) replaced by `#`, so that
-//! `Retry 3 of 5 for id=48716` and `Retry 4 of 5 for id=1` are one message,
-//! `Retry # of # for id=#`. A word (ASCII letters and digits, `_`, any code unit past
-//! ASCII) of hex digits only with a digit among them, `0x` before them or not, is `#`; in
-//! another word each run of digits is `#` (`id48716` is `id#`, `eth0` is `eth#`); a word
-//! without digits stays (`deadbeef`, `added`). Read by code units, never decoded. Given
-//! unit by unit as it is read (templateUnits: the key of a group writes it, no text built per
-//! record), written out only for what is shown (templateText).
+//! The template of a text: its variable values (numbers, hex, base64) replaced by `#`, so
+//! that `Retry 3 of 5 for id=48716` and `Retry 4 of 5 for id=1` are one message,
+//! `Retry # of # for id=#`. A word is ASCII letters and digits, `_` and any code unit past
+//! ASCII. A word of hex digits is `#` when a digit is among them, when `0x` is before them,
+//! when it has 8 letters or more (`deadbeef`, `FFFFFFFF`) or when it has 6 letters after a `#`
+//! (a colour, `#ABCDEF`); in another word each run of digits is `#` (`id48716` is `id#`,
+//! `eth0` is `eth#`); a word without digits stays (`added`, `decade`). A run of base64 (20
+//! units or more of letters, digits, `+`, `/`, `_`, `-`, `=` at its end, of mixed kinds) is one
+//! `#`, unless a word of a name shows in it (5 small letters or 6 capitals in a row, as in
+//! `getStatPr5ST3Attribute`) and no `=` at its end or `+` says otherwise. A run starts at a
+//! word and goes on through `/`, `+`, `-`, so it may hold several words; the words of a run
+//! that is not base64 are read as words, none starts a run of its own (`Library/aHR0cHM6...`
+//! keeps its tail: a text is read once, never again from each word). Read by code units,
+//! never decoded. Given unit by unit as it is read (templateUnits: the key of a group writes it,
+//! no text built per record), written out only for what is shown (templateText).
 module utils.text_template;
 
 //! @returns the template of `text`
@@ -22,6 +29,7 @@ wstring templateText(scope const(wchar)[] text) pure nothrow @safe
 void templateUnits(alias sink)(scope const(wchar)[] text)
 {
     size_t i = 0;
+    size_t notBase64Until = 0; // a run up to there was not base64: a word inside it starts none
     while (i < text.length)
     {
         if (!isWordUnit(text[i]))
@@ -29,18 +37,29 @@ void templateUnits(alias sink)(scope const(wchar)[] text)
             sink(text[i++]);
             continue;
         }
+        if (i >= notBase64Until)
+        {
+            const run = runOf(text[i .. $]);
+            if (run.mayBeBase64 && isBase64(text[i .. i + run.length], run.plus))
+            {
+                sink('#');
+                i += run.length;
+                continue;
+            }
+            notBase64Until = i + run.length;
+        }
         size_t end = i;
         while (end < text.length && isWordUnit(text[end]))
             ++end;
-        templateOfWord!sink(text[i .. end]);
+        templateOfWord!sink(text[i .. end], i > 0 && text[i - 1] == '#');
         i = end;
     }
 }
 
-// The template of one word
-private void templateOfWord(alias sink)(scope const(wchar)[] word)
+// The template of one word; `afterHash`: a `#` is before it
+private void templateOfWord(alias sink)(scope const(wchar)[] word, bool afterHash)
 {
-    if (isHexValue(word))
+    if (isHexValue(word, afterHash))
         return sink('#');
     bool inDigits = false;
     foreach (unit; word)
@@ -57,10 +76,12 @@ private void templateOfWord(alias sink)(scope const(wchar)[] word)
     }
 }
 
-// true for a word that is a hex value: hex digits only, a digit among them, `0x` or not
-private bool isHexValue(scope const(wchar)[] word) pure nothrow @nogc @safe
+// true for a word that is a hex value: hex digits only, with a digit among them, `0x` before them, 8 of them or more,
+// or 6 after a `#` (`afterHash`)
+private bool isHexValue(scope const(wchar)[] word, bool afterHash) pure nothrow @nogc @safe
 {
-    if (word.length > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X'))
+    const prefixed = word.length > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X');
+    if (prefixed)
         word = word[2 .. $];
     bool digit = false;
     foreach (unit; word)
@@ -70,7 +91,67 @@ private bool isHexValue(scope const(wchar)[] word) pure nothrow @nogc @safe
         else if (!((unit >= 'a' && unit <= 'f') || (unit >= 'A' && unit <= 'F')))
             return false;
     }
-    return digit;
+    return digit || prefixed || word.length >= 8 || (afterHash && word.length == 6);
+}
+
+// The rule of a run of base64 (isBase64)
+private enum
+{
+    minRun = 20, // units of a run at least
+    minDigits = 2, // digits in it at least
+    changesIn5 = 2, // changes of the kind of a unit (digit, small, capital) at least, of 5 units
+    nameSmalls = 5, // small letters in a row: a word of a name
+    nameCapitals = 6, // capitals in a row: a word of a name
+}
+
+// A run of base64 units at the start of a text: letters, digits, `+`, `/`, `_`, `-`, then `=`
+private struct Run
+{
+    size_t length;
+    bool mayBeBase64; // long enough: isBase64 has the rest to say
+    bool plus; // a `+` in it
+}
+
+private Run runOf(scope const(wchar)[] text) pure nothrow @nogc @safe
+{
+    size_t end = 0;
+    bool plus;
+    while (end < text.length && isRunUnit(text[end]))
+        plus |= text[end++] == '+';
+    while (end < text.length && text[end] == '=')
+        ++end;
+    return Run(end, end >= minRun, plus);
+}
+
+// true for a run that is base64: minRun units or more; small letters, capitals and minDigits digits at least; the kind
+// of a unit changing at changesIn5 of 5 of them at least; a `=` at its end, a `+` (`plus`), or no word of a name in it
+// (nameSmalls small letters or nameCapitals capitals in a row)
+private bool isBase64(scope const(wchar)[] run, bool plus) pure nothrow @nogc @safe
+{
+    if (run.length < minRun)
+        return false;
+    const nameDecides = run[$ - 1] != '=' && !plus; // a word of a name says no at once
+    enum Kind { other, digit, small, capital }
+    size_t smalls, capitals, digits, changes, counted, smallRow, capitalRow;
+    Kind last = Kind.other;
+    foreach (unit; run)
+    {
+        const kind = isDigit(unit) ? Kind.digit : unit >= 'a' && unit <= 'z' ? Kind.small
+            : unit >= 'A' && unit <= 'Z' ? Kind.capital : Kind.other;
+        smallRow = kind == Kind.small ? smallRow + 1 : 0;
+        capitalRow = kind == Kind.capital ? capitalRow + 1 : 0;
+        if (nameDecides && (smallRow >= nameSmalls || capitalRow >= nameCapitals))
+            return false;
+        if (kind == Kind.other)
+            continue;
+        smalls += kind == Kind.small;
+        capitals += kind == Kind.capital;
+        digits += kind == Kind.digit;
+        changes += last != Kind.other && kind != last;
+        last = kind;
+        ++counted;
+    }
+    return smalls && capitals && digits >= minDigits && changes * 5 >= counted * changesIn5;
 }
 
 private bool isDigit(wchar unit) pure nothrow @nogc @safe
@@ -80,22 +161,88 @@ private bool isDigit(wchar unit) pure nothrow @nogc @safe
 
 private bool isWordUnit(wchar unit) pure nothrow @nogc @safe
 {
-    return isDigit(unit) || (unit >= 'a' && unit <= 'z') || (unit >= 'A' && unit <= 'Z') || unit == '_'
-        || unit >= 0x80;
+    return unit >= 0x80 || (asciiClass[unit] & wordClass) != 0;
 }
 
-@("templateText: numbers and hex values are #, words without digits stay")
+private bool isRunUnit(wchar unit) pure nothrow @nogc @safe
+{
+    return unit < 0x80 && (asciiClass[unit] & runClass) != 0;
+}
+
+// What an ASCII unit is: of a word (letters, digits, `_`), of a run of base64 (those and `+`, `/`, `-`)
+private enum ubyte wordClass = 1, runClass = 2;
+
+private immutable ubyte[0x80] asciiClass = () {
+    ubyte[0x80] table;
+    foreach (unit; 0 .. 0x80)
+    {
+        const alnum = (unit >= '0' && unit <= '9') || (unit >= 'a' && unit <= 'z') || (unit >= 'A' && unit <= 'Z');
+        if (alnum || unit == '_')
+            table[unit] = wordClass | runClass;
+        else if (unit == '+' || unit == '/' || unit == '-')
+            table[unit] = runClass;
+    }
+    return table;
+}();
+
+@("templateText: numbers and hex values are #, other words of letters only stay")
 unittest
 {
     assert(templateText("Retry 3 of 5 for id=48716"w) == "Retry # of # for id=#"w);
     assert(templateText("Retry 4 of 5 for id=1"w) == "Retry # of # for id=#"w);
-    assert(templateText("addr 0x1F3a, crc a3f9, magic deadbeef"w) == "addr #, crc #, magic deadbeef"w);
+    assert(templateText("addr 0x1F3a, crc a3f9, magic deadbeef"w) == "addr #, crc #, magic #"w);
     assert(templateText("eth0 up, id48716, v2_build3"w) == "eth# up, id#, v#_build#"w);
     assert(templateText("took 3.14 s, delta -5"w) == "took #.# s, delta -#"w);
     assert(templateText("uuid 123e4567-e89b-12d3"w) == "uuid #-#-#"w);
     assert(templateText("added face"w) == "added face"w);
     assert(templateText("0x"w) == "#x"w);
     assert(templateText(""w) == ""w);
+}
+
+@("templateText: hex of letters only is # from 8 letters, shorter words stay")
+unittest
+{
+    assert(templateText("fill FFFFFFFF, magic cafebabe, mask FAFFFFFFFFFE"w) == "fill #, magic #, mask #"w);
+    assert(templateText("decade, acceded, faded, Dead Beef"w) == "decade, acceded, faded, Dead Beef"w);
+    assert(templateText("deadbeefs"w) == "deadbeefs"w);
+}
+
+@("templateText: a word after 0x is # whatever its hex digits")
+unittest
+{
+    assert(templateText("mask 0xFF, 0Xdeadbeef, 0xa, 0x1F"w) == "mask #, #, #, #"w);
+    assert(templateText("0x, 0xZZ, 0xFFg"w) == "#x, #xZZ, #xFFg"w);
+}
+
+@("templateText: 6 hex letters after # are # (a colour), fewer or more stay")
+unittest
+{
+    assert(templateText("color #ABCDEF, #FF00AA, #faced, #accedes"w) == "color ##, ##, #faced, #accedes"w);
+    assert(templateText("ABCDEF #-ABCDEF"w) == "ABCDEF #-ABCDEF"w);
+}
+
+@("templateText: a run of base64 is #, names of code stay")
+unittest
+{
+    assert(templateText("jwt eyJhbGciOiJIUzI1NiJ9.x"w) == "jwt #.x"w);
+    assert(templateText("key M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU= end"w) == "key # end"w);
+    assert(templateText("place ChIJQUy4DmtRqEcRnq_hGer9Ak8"w) == "place #"w);
+    assert(templateText("url=aHR0cHM6Ly9xdWlja2FwcHBrZy5ibG9i"w) == "url=#"w);
+    // names: a word of 5 small letters or of 6 capitals, too short, no capital, few changes of kind
+    assert(templateText("getStWhlAnglStatPr5ST3Attribute"w) == "getStWhlAnglStatPr#ST#Attribute"w);
+    assert(templateText("CIRaw2PosUTCGNSSPr6ST3"w) == "CIRaw#PosUTCGNSSPr#ST#"w);
+    assert(templateText("aB3dE5fG7h"w) == "aB#dE#fG#h"w);
+    assert(templateText("123e4567-e89b-12d3-a456-426614174000"w) == "#-#-#-#-#"w);
+    assert(templateText("/System/Library/Frameworks2/X11/Data3"w) == "/System/Library/Frameworks#/X#/Data#"w);
+    assert(templateText("com_apple_MobileAsset/9ebe8df2b81b6d9d8d8453e6"w) == "com_apple_MobileAsset/#"w);
+}
+
+@("templateText: a word inside a run that is not base64 is read as a word, starts no run")
+unittest
+{
+    // the run starts at Library, a word of a name: its tail, base64 alone, keeps its words
+    assert(templateText("Library/aHR0cHM6Ly9xdWlja2FwcHBrZy5ibG9i"w) == "Library/aHR#cHM#Ly#xdWlja#FwcHBrZy#ibG#i"w);
+    assert(templateText("at aHR0cHM6Ly9xdWlja2FwcHBrZy5ibG9i"w) == "at #"w);
 }
 
 @("templateText: code units past ASCII are part of a word, surrogates left whole")

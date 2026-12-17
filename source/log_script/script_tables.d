@@ -46,7 +46,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
     import log_algebra.aggregates : topMessages;
 
     return guarded(context, "topMessages", (ref ScriptRun run) {
-        enum op = "topMessages", usage = `set.topMessages(10): the 10 most frequent messages, numbers left out `
+        enum op = "topMessages", usage = `set.topMessages(10): the 10 most frequent messages, numbers, hex and base64 left out `
             ~ `(retry # of #); {least: true}: the least frequent; {per: "app"} or {per: ["ecu", "app"]}: counted apart `
             ~ `for each app, 10 rows in all`;
         if (args.length < 1 || args.length > 2)

@@ -219,9 +219,9 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "regular expression and its group, a number or a name: groupBy(re(\"user=(\\\\w+)\"), 1), "
         ~ "{column: \"payload\"} to look in a column, not the text of the record\n"
         ~ "  set.distinct(key)          the same without records\n"
-        ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers left out (template "
-        ~ "\"retry # of #\"): template, count, records; {least: true}: the least frequent (a rare message is often "
-        ~ "the one); {per: \"app\"} or {per: [\"ecu\", \"app\"]}: a message counted apart for each app, a column "
+        ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers, hex and base64 left out "
+        ~ "(template \"retry # of #\"): template, count, records; {least: true}: the least frequent (a rare "
+        ~ "message is often the one); {per: \"app\"} or {per: [\"ecu\", \"app\"]}: a message counted apart for each app, a column "
         ~ "of the row each; n rows in all, not n for each app\n"
         ~ format!"  set.extract(re, group, {column}) a row a record the group is found in: record, value; a set of %s "(
             tableRows)
