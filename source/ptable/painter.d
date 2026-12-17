@@ -204,6 +204,7 @@ version (unittest)
     final class RecordingCanvas : Canvas
     {
         string[] calls;
+        Color[] textColors; /// the colors of the texts, in order
 
         void fillRect(Rect area, Color color) { calls ~= "fill"; }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
@@ -211,6 +212,7 @@ version (unittest)
             import std.conv : to;
 
             calls ~= "text:" ~ text.to!string;
+            textColors ~= color;
         }
 
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color)

@@ -22,7 +22,7 @@
 // changed.
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
-import { tr, trn } from "i18n/i18n.js";
+import { tr, trc, trn } from "i18n/i18n.js";
 import { copyText, isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
@@ -31,6 +31,14 @@ import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitin
     PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
 const noInvestigations = { investigations: [], closed: [], clients: [] };
+
+// The word of a call's plate of state (callText's stateMark): the word, an icon and a color say it together
+const stateWords = {
+    running: () => trc("call", "Running"),
+    done: () => trc("call", "Done"),
+    failed: () => trc("call", "Failed"),
+    cancelled: () => trc("call", "Cancelled"),
+};
 
 export class McpPage {
     // @param host - what the page asks of the window:
@@ -264,7 +272,7 @@ export class McpPage {
     }
 
     // The list on the left and the item selected on the right. The findings pinned at the top of the list and the
-    // calls outside investigations at its bottom, each with its icon at the right of its title; only the investigations between them scroll
+    // calls outside investigations at its bottom, each with its icon at the left of its title; only the investigations between them scroll
     renderWork() {
         const now = Date.now();
         const waiting = waitingTasks(this.detail.journal);
@@ -275,8 +283,8 @@ export class McpPage {
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
                 <div class="mcp-item-texts">
                     <div class="mcp-item-title">
-                        <span class="mcp-item-name">{itemTitle(item)}</span>
                         {item.kind === "investigation" ? [] : <span class="mcp-item-icon" kind={item.kind} />}
+                        <span class="mcp-item-name">{itemTitle(item)}</span>
                     </div>
                     {line ? <div class="mcp-item-line">{line}</div> : []}
                 </div>
@@ -363,26 +371,30 @@ export class McpPage {
     }
 
     // @param mark - of a call of an investigation (journalGroups): "closing", "afterClose", "" or none
-    // @returns the plate of the call: its row, and under it the code it ran if any (as the model wrote it, up to maxCode
+    // @returns the plate of the call: its row, under it a failed call's error on a line of its own (wrapped, whole), and
+    //   the code it ran if any (as the model wrote it, up to maxCode
     //   of call_journal.d, 16 KB: past that cut with "…"). The row and the code with their keys as `anchor` too
     //   (journalRows)
     renderCall(call, now, mark = "") {
         const text = callText(call, now);
+        const word = stateWords[text.stateMark]?.() ?? "";
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
         const failed = text.stateMark === "failed";
-        const row = (classes[mark] ?? "mcp-call") + (failed ? " failed" : "");
+        const row = classes[mark] ?? "mcp-call";
         const key = callKey(call);
         const line = <div key={"call " + key} anchor={"call " + key} class={row}>
             <span class="mcp-call-time">{text.time}</span>
             <span class="mcp-call-tool">{call.tool}</span>
-            <span class="mcp-call-mark" mark={text.stateMark} />
+            <span class="mcp-call-badge" mark={text.stateMark}><span class="mcp-call-mark" />{word}</span>
             <span class="mcp-call-args">{call.arguments}</span>
-            <span class={failed ? "mcp-call-state failed" : "mcp-call-state"}>{text.state}</span>
+            {text.state && !failed ? <span class="mcp-call-state">{text.state}</span> : []}
             {text.task ? <span class="mcp-call-task">{text.task}</span> : []}
         </div>;
         const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
+        const error = mark === "afterClose" ? "mcp-call-error after-close" : "mcp-call-error";
         return [<div key={"plate " + key} class="mcp-call-plate">
             {line}
+            {failed && text.state ? <div key={"error " + key} anchor={"error " + key} class={error}>{text.state}</div> : []}
             {call.code ? <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div> : []}
         </div>];
     }

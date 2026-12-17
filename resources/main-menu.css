@@ -14,7 +14,7 @@
     z-index: 20; /* over a dragged tab too (.tab.dragging) */
     margin-top: 2dip;
     padding: 0 4dip;
-    background: var(--bg-header);
+    background: var(--bg-tab-inactive);
 }
 
 @media ui-platform == "windows" or ui-platform == "linux" {
@@ -128,7 +128,7 @@ menu li span.format-note {
     margin-left: *;
     /* spring to attach it to the right; apart from the longest item's text */
     padding-left: 24dip;
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 /* The list of the formats ("Open as"): the format the log is open in is bold (the menus have no
@@ -170,7 +170,7 @@ menu li:current {
 }
 
 menu li:current span.accesskey {
-    color: var(--text-label) !important; /* Sciter's: the accent */
+    color: var(--text-hint) !important; /* Sciter's: the accent */
 }
 
 /* A separator */

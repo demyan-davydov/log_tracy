@@ -126,8 +126,9 @@
   rows is the Sciter-free `resources/rule-form.js`, tested by `tests/js`. The rows are shown
   grouped by how they are edited (`rowColumns`), the conditions of a rule keep the order of the
   columns (`editableColumns`).
-- A rule keeps its color when switched off (`FilterRule.colorEnabled`): whoever colors reads
-  `FilterRule.rowColor`, not `color`. A rule is copied by `FilterRule.dup`.
+- A rule may hold a color switched off (`FilterRule.colorEnabled`), from an older filter file: the
+  rule editor no longer makes one (no color keeps nothing, `colorFields` of `rule-form.js`) and
+  opens it as no color; whoever colors reads `FilterRule.rowColor`, not `color`. A rule is copied by `FilterRule.dup`.
 - A row carries the id of the first colored rule it matches (`LogMarks.rule`); the log table
   asks the document for its color (`AppSession.ruleColor`) and shows it as rule 27 of
   `.ai/rules/ux.md` says (`ui/log_table/log_columns`, `ui/log_table/painter`).

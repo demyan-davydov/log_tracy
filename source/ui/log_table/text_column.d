@@ -115,18 +115,21 @@ class TextColumn : TextCell
             canvas.fillRect(state.area, pick(look.palette, back, look.palette.row));
     }
 
-    /// The ink of the text of a cell: the selected row's, else the style's, else the theme's
-    protected final Color inkOf(bool selected) const
+    /// The ink of the text of a cell: the theme's where its text is selected (ux.md 29), else the style's (a selected row keeps it: the
+    /// muted ink of an auxiliary cell stays muted), else the selected row's or the theme's
+    protected final Color inkOf(ref const DrawState state) const
     {
         const palette = look.palette;
-        return selected ? palette.selectedInk : pick(palette, style.cell.ink, palette.ink);
+        if (state.hasSelection)
+            return palette.ink;
+        return pick(palette, style.cell.ink, state.row.selected ? palette.selectedInk : palette.ink);
     }
 
     /// The cell: the color behind it its style gives, then its text
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
-        drawText(canvas, cell, state, inkOf(state.row.selected));
+        drawText(canvas, cell, state, inkOf(state));
     }
 
     /// The text of the cell in `ink` (a paragraph in the theme's ink)
@@ -242,6 +245,15 @@ unittest
     import ptable.painter : CellContext;
     import ptable.ports : Color, FontId, Rect;
 
+    // the colors by their roles, not their values: the theme may change them
+    static string roleOf(Color color)
+    {
+        import std.conv : to;
+        import ui.log_table.log_look : LogPalette;
+
+        return color == LogPalette.init.error ? "error" : color == LogPalette.init.ink ? "ink" : color.r.to!string;
+    }
+
     final class Noted : Canvas
     {
         string[] calls;
@@ -252,7 +264,7 @@ unittest
             import std.conv : to;
             import std.format : format;
 
-            calls ~= format("%s@%s,%s:%s", text.to!string, x, baseline, color.r);
+            calls ~= format("%s@%s,%s:%s", text.to!string, x, baseline, roleOf(color));
         }
 
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color)
@@ -260,7 +272,7 @@ unittest
             import std.conv : to;
             import std.format : format;
 
-            calls ~= format("paragraph %s@%s,%s w%s:%s", text.to!string, x, top, width, color.r);
+            calls ~= format("paragraph %s@%s,%s w%s:%s", text.to!string, x, top, width, roleOf(color));
         }
 
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
@@ -290,22 +302,22 @@ unittest
     state.clip = state.area;
     auto canvas = new Noted;
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255", "ef@65,13:255", " @85,13:255"],
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error", "ef@65,13:error", " @85,13:error"],
         "it fits: one line, a word and a gap after another at the widths of those before");
     canvas.calls = null;
     state.area = Rect(0, 0, 68, 60); // 68 - 5 - 3 = 60: six glyphs of 10 in a line
     state.clip = state.area;
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255", "ef@5,27:255", " @25,27:255"],
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error", "ef@5,27:error", " @25,27:error"],
         "the second line starts again at the left");
     canvas.calls = null;
     state.clip = Rect(0, 0, 100, 10); // only the first line is on the screen: the second starts at 16
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255"]);
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error"]);
     canvas.calls = null;
     state.clip = Rect(40, 0, 20, 60); // only the second word of each line is seen
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["cd@35,13:255", " @55,13:255"], "a run out of the part seen is not drawn");
+    assert(canvas.calls == ["cd@35,13:error", " @55,13:error"], "a run out of the part seen is not drawn");
     canvas.calls = null;
     auto host = new Paragraphs;
     column = new TextColumn(def, null, host); // the host wraps: the column asks it when it lays a cell out
@@ -316,7 +328,7 @@ unittest
     Arena arena;
     column.layout(input, 68, arena);
     column.draw(canvas, input, state);
-    assert(canvas.calls.length == 1 && canvas.calls[0][0 .. 9] == "paragraph" && canvas.calls[0][$ - 3 .. $] == ":51", "a paragraph is the host's");
+    assert(canvas.calls.length == 1 && canvas.calls[0][0 .. 9] == "paragraph" && canvas.calls[0][$ - 4 .. $] == ":ink", "a paragraph is the host's");
 }
 
 @("TextColumn.drawBack: a rectangle in the chip's color behind each part of each line a fragment takes, none for a paragraph")

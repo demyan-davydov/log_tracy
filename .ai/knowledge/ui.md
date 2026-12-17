@@ -331,7 +331,7 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`, `mcp-settings.js` (its
   MCP section); the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable
-  slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
+  flat slider (a thin track, a white knob), with marks under it, a faint circle at the value it opened with (`initial`); its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
 - The MCP Server page of the bottom panel: `mcp-page.js` (one for the window, put into the

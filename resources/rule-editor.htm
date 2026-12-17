@@ -26,25 +26,27 @@
         .row input[type=text] { width: *; }
         .row select.check { width: 100dip; }
 
-        /* The values of an enum column as push buttons, one pressed (.selected): a
-           row of them. Not <button>s: a button takes the focus after a press */
-        .enum-buttons { flow: horizontal; border-spacing: 4dip; }
-        .enum-option {
-            padding: 4dip 10dip;
-            line-height: 1.3em; /* the line of the controls (style.css): as high as a field */
-            border: 1dip solid var(--border-input);
-            border-radius: 4dip;
-            background: var(--btn-default-bg);
-            color: var(--text-main);
-            cursor: pointer;
+        /* The values of an enum column as a segmented control (style.css), one pressed (.selected), as the kind of the
+           rule. Not <button>s: a button takes the focus after a press */
+        .enum-buttons { width: max-content; }
+
+        /* The sign of the kind of a rule on its segment, as on the Filters page (+ include, − exclude, ⚡ marker) */
+        .kind-sign {
+            width: 13dip;
+            /* as high as the inside of its button, the sign in its middle: the middle of the frame. A box of
+               the line (1.3em) sat at the top of the inside, which is taller (Sciter's button: 1.4em),
+               the sign above the middle (measured) */
+            height: *;
+            foreground-repeat: no-repeat;
+            foreground-position: 50% 50%;
+            foreground-size: 13dip;
+            fill: var(--text-main);
+            stroke: none;
         }
-        .enum-option:hover { background: var(--btn-default-hover); }
-        .enum-option:focus { border-color: var(--border-focus); outline: none; }
-        .enum-option.selected {
-            background: var(--btn-primary-bg);
-            border-color: var(--btn-primary-border);
-            color: var(--btn-primary-text);
-        }
+        .kind-sign.include { foreground-image: url(icons/include.svg); }
+        .kind-sign.exclude { foreground-image: url(icons/exclude.svg); }
+        .kind-sign.marker { foreground-image: url(icons/bolt.svg); }
+        .segmented > :checked > .kind-sign { fill: var(--btn-primary-text); }
         label { flow: horizontal; vertical-align: middle; border-spacing: 4dip; white-space: nowrap; }
 
 
@@ -53,16 +55,31 @@
         /* The values in a group in the column of those of the conditions: its padding off the labels */
         .group .row > .label { width: 138dip; }
         .group-title { font-weight: 600; color: var(--text-label); }
-        .row > .value.radios { border-spacing: 24dip; }
         .separator { height: 1dip; background: var(--border-color); margin: 4dip 0; }
         .section-title { font-weight: 600; color: var(--text-label); }
 
         .palette { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-left: 146dip; } /* under the values of its group (.group .row > .label) */
         .swatch {
             width: 20dip; height: 20dip; border-radius: 4dip; cursor: pointer;
-            border: 1dip solid var(--border-color);
+            border: 1dip solid var(--border-input);
         }
         .swatch:hover { border-color: var(--text-main); }
+        /* The color of the rule, or none: a ring around its swatch */
+        .swatch.selected { box-shadow: 0 0 0 2dip var(--border-focus); }
+        /* No color: a checkerboard, as the circle of a rule without one on the Filters page */
+        .swatch.none {
+            background-color: var(--bg-main);
+            background-image: url(checker.png);
+            background-repeat: repeat;
+            background-size: 10dip 10dip; /* cells of 5dip: the 2dip of a rule's circle are too fine for a swatch */
+        }
+        /* The field of a color while the rule has none: faded, "No color" beside it; a color picked there gives it one */
+        /* The wrapper of the color input, faded while the rule has no color (the input itself doesn't fade). A block of
+           horizontal flow, as high as the input: in a line of text the input sat on its baseline with room under it, and
+           the text beside it ("No color") stood above the middle */
+        #color-field { flow: horizontal; }
+        #color-field.off { opacity: 0.35; }
+        #color-none { color: var(--text-hint); }
 
         #conditions { flow: vertical; border-spacing: 10dip; }
         .condition { flow: vertical; border-spacing: 3dip; }
@@ -78,7 +95,7 @@
         /* Blocked while a condition is wrong */
         #btn-ok:disabled { opacity: 0.4; cursor: default; }
         /* A condition on a column the log doesn't have: not applied, not a mistake */
-        .kept-error.missing { color: var(--text-label); }
+        .kept-error.missing { color: var(--text-hint); }
         .kept { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
         .kept > .text { width: *; font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
         .kept-remove { width: 16dip; height: 16dip; border-radius: 8dip; cursor: pointer; color: var(--tab-close); }
@@ -113,7 +130,19 @@
         const rule = params.rule || { name: tr("New Rule"), kind: "include", enabled: true, conditions: [] };
         let kept = [];
         const color = colorControls(rule);
-        let colorChosen = color.chosen;
+        let colorOn = color.on; // the rule has a color: the swatch of none isn't chosen
+        let swatchColor = color.picked.toLowerCase(); // the color as a swatch names it: the field's text may differ
+
+        // The swatch of the color of the rule ringed (of none, or of its color, none of a color of its own); the field
+        // faded with "No color" beside it while the rule has none
+        function showColor() {
+            for (const swatch of $$(".palette .swatch")) {
+                const value = swatch.getAttribute("color") ?? null; // Sciter: undefined for an attribute it hasn't
+                swatch.classList.toggle("selected", colorOn ? value === swatchColor : value === null);
+            }
+            $("#color-field").classList.toggle("off", !colorOn);
+            $("#color-none").style.display = colorOn ? "none" : "";
+        }
 
         const checkTitles = { equals: trc("check", "is"), contains: trc("check", "contains"), regex: trc("check", "regex") };
 
@@ -135,14 +164,14 @@
                         // digits, hex digits and the x of 0x in a hex column
                         const filter = column.kind === "Hex" ? "0~9a~fA~FxX" : "0~9";
                         return [<input type="text" role="from" filter={filter} />, <span>{trc("range", "to")}</span>,
-                            <input type="text" role="to" filter={filter} />];
+                            <input type="text" role="to" filter={filter} hint={tr("optional")} />];
                     }
                     case "Level":
                         return [<div class="level-range"></div>]; // a RangeSlider: addLevelSliders()
                     case "Enum":
-                        return [<div class="enum-buttons" role="value">
+                        return [<div class="enum-buttons segmented" role="value">
                             {(column.labels || []).map((l, i) =>
-                                <span class={i === 0 ? "enum-option selected" : "enum-option"} value={l} tabindex="0">{l}</span>)}
+                                <span class={i === 0 ? "enum-option segment selected" : "enum-option segment"} value={l} tabindex="0">{l}</span>)}
                         </div>];
                 }
             })();
@@ -274,12 +303,12 @@
         }
 
         function read() {
-            const type = [...$$("input[name=kind]")].find(radio => radio.state.checked);
+            const type = [...$$("button[name=kind]")].find(radio => radio.state.checked);
             return {
                 name: $("#name").value || "",
                 kind: type ? type.getAttribute("value") : "include",
                 enabled: rule.enabled !== false, // switched on and off in the list of rules
-                ...colorFields(!!$("#has-color").value, $("#color").value.toString("RGB"), colorChosen),
+                ...colorFields(colorOn, $("#color").value.toString("RGB")),
                 conditions: conditionsFromRows(readRows(), columns, kept)
             };
         }
@@ -294,10 +323,10 @@
             addLevelSliders();
 
             $("#name").value = rule.name || "";
-            const radio = $(`input[name=kind][value="${rule.kind || "include"}"]`);
+            const radio = $(`button[name=kind][value="${rule.kind || "include"}"]`);
             if (radio) radio.state.checked = true;
-            $("#has-color").value = color.on;
             $("#color").value = color.picked;
+            showColor();
             const shown = rowsFromRule(rule, columns);
             kept = shown.kept;
             writeRows(shown.rows);
@@ -332,14 +361,21 @@
             kept.splice(parseInt(button.getAttribute("index")), 1);
             showKept();
         });
-        document.on("click", ".palette .swatch[color]", (evt, swatch) => {
-            $("#color").value = swatch.getAttribute("color");
-            $("#has-color").value = true;
-            colorChosen = true;
+        document.on("click", ".palette .swatch", (evt, swatch) => {
+            const value = swatch.getAttribute("color") ?? null; // undefined, not null, on the swatch of none
+            colorOn = value !== null;
+            if (colorOn) {
+                swatchAt = Date.now();
+                $("#color").value = value;
+                swatchColor = value;
+            }
+            showColor();
         });
+        let swatchAt = 0; // when a swatch set the field: a change of the field then is the swatch's, not a pick
         document.on("change", "#color", () => {
-            $("#has-color").value = true;
-            colorChosen = true;
+            colorOn = true;
+            if (Date.now() - swatchAt > 300) swatchColor = ""; // picked in the field: a color of its own, no swatch ringed
+            showColor();
         });
 
         function accept() {
@@ -361,32 +397,35 @@
         <div class="group">
             <div class="row">
                 <div class="label group-title" data-tr="Type"></div>
-                <div class="value radios">
-                    <label><input type="radio" name="kind" value="include" /> <span data-tr="Include (positive)"></span></label>
-                    <label><input type="radio" name="kind" value="exclude" /> <span data-tr="Exclude (negative)"></span></label>
-                    <label><input type="radio" name="kind" value="marker" /> <span data-tr="Marker"></span></label>
+                <div class="value">
+                    <div class="segmented">
+                        <button name="kind" value="include"><span class="kind-sign include"></span><span data-tr="Include (positive)"></span></button>
+                        <button name="kind" value="exclude"><span class="kind-sign exclude"></span><span data-tr="Exclude (negative)"></span></button>
+                        <button name="kind" value="marker"><span class="kind-sign marker"></span><span data-tr="Marker"></span></button>
+                    </div>
                 </div>
             </div>
         </div>
 
         <div class="group">
             <div class="row">
-                <div class="label group-title"><label><input type="checkbox" id="has-color" /> <span data-tr="Color"></span></label></div>
+                <div class="label group-title" data-tr="Color"></div>
                 <!-- The color input of Sciter: a swatch, the value and a picker -->
-                <div class="value"><input type="color" id="color" /></div>
+                <div class="value"><div id="color-field"><input type="color" id="color" /></div><span id="color-none" data-tr="No color"></span></div>
             </div>
             <div class="palette">
-                <span class="swatch" color="#ff0000" style="background:#ff0000"></span>
-                <span class="swatch" color="#ffff00" style="background:#ffff00"></span>
-                <span class="swatch" color="#00ff00" style="background:#00ff00"></span>
-                <span class="swatch" color="#00ffff" style="background:#00ffff"></span>
-                <span class="swatch" color="#0000ff" style="background:#0000ff"></span>
-                <span class="swatch" color="#ff00ff" style="background:#ff00ff"></span>
-                <span class="swatch" color="#ff9999" style="background:#ff9999"></span>
-                <span class="swatch" color="#ffffcc" style="background:#ffffcc"></span>
-                <span class="swatch" color="#99ff99" style="background:#99ff99"></span>
-                <span class="swatch" color="#9999ff" style="background:#9999ff"></span>
-                <span class="swatch" color="#ff99ff" style="background:#ff99ff"></span>
+                <!-- No color, then the ten colors of rules, seen on the light and the dark rows alike -->
+                <span class="swatch none" data-tr-title="No color"></span>
+                <span class="swatch" color="#f2283a" style="background:#f2283a"></span>
+                <span class="swatch" color="#d56405" style="background:#d56405"></span>
+                <span class="swatch" color="#ac8211" style="background:#ac8211"></span>
+                <span class="swatch" color="#549f0d" style="background:#549f0d"></span>
+                <span class="swatch" color="#189e8c" style="background:#189e8c"></span>
+                <span class="swatch" color="#0396c6" style="background:#0396c6"></span>
+                <span class="swatch" color="#4e7ffd" style="background:#4e7ffd"></span>
+                <span class="swatch" color="#a259fe" style="background:#a259fe"></span>
+                <span class="swatch" color="#e22ab7" style="background:#e22ab7"></span>
+                <span class="swatch" color="#868b93" style="background:#868b93"></span>
             </div>
         </div>
 

@@ -49,16 +49,16 @@ export function rowColumns(columns) {
     return editableColumns(columns).sort((a, b) => rowGroups[a.kind] - rowGroups[b.kind]);
 }
 
-// The Color box and field of the editor for a rule: `on` the box, `picked` the color of the
-// field, `chosen` whether the rule has a color, switched on or off
+// The color controls of the editor for a rule: `on` whether it has a color (else the swatch of
+// no color is chosen), `picked` the color of the field. A color switched off (colorEnabled false,
+// of an older filter file) is no color
 export function colorControls(rule) {
-    const chosen = !!rule.color;
-    return { on: chosen && rule.colorEnabled !== false, picked: rule.color || "#000000", chosen };
+    return { on: !!rule.color && rule.colorEnabled !== false, picked: rule.color || "#000000" };
 }
 
-// The fields of the rule by those controls: a color switched off is kept, one never chosen isn't
-export function colorFields(on, picked, chosen) {
-    return { color: on || chosen ? picked : "", colorEnabled: on };
+// The fields of the rule by those controls: no color keeps nothing of one chosen before
+export function colorFields(on, picked) {
+    return on ? { color: picked, colorEnabled: true } : { color: "", colorEnabled: false };
 }
 
 function emptyRow(column) {

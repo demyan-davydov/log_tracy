@@ -71,9 +71,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 70. **The MCP list sets its own items apart.** In the list of the MCP Server page the findings
     are pinned at the top and the calls outside investigations at the bottom, each parted from
-    the investigations by a line and marked by an icon at the right of its title (a gem, a
-    bolt: monochrome, of the theme), the left edge of the list kept even; only the
-    investigations between them scroll (user, 2026-12-14). The item selected is not named
+    the investigations by a line and marked by an icon at the left of its title (a gem, a
+    bolt: monochrome, of the theme; user, 2026-12-17, as the mockup); only the
+    investigations between them scroll (user, 2026-12-14). The item selected has the one look of an
+    item selected in a list of a page, as a section of Settings and a file of File Info: a pale accent
+    ground (`--bg-item-selected`), its text and icons in their own colors. It is not named
     again on the right: an investigation's detail begins with its goal. "Close Investigation"
     is a cross at the right of an open investigation's row in the list (under the mouse and on
     the item selected), not a button of the detail; a closed one has a bin there, "Remove from
@@ -116,7 +118,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     that can be typed in too) of every window are set in the font of the text, not the engine's,
     and are as high as each other: one line height, the same padding and border above and below,
     no height in dip of their own, so the height follows the font on every platform and at every
-    font size (the search field and the push buttons of the rule editor too). A button is flat,
+    font size (the search field, the segmented controls, the command of MCP and its Copy button,
+    the number of threads too: 29 at the font of the window, measured 2026-12-17). A button is flat,
     in the colors of the theme, not the engine's gradient. The style is shared (`style.css`:
     `button`, `input[type=text]`, `select`); a page sets only a width and the mark of a wrong
     value. A button with a look of its own (a round icon, a link, a switch) sets it itself.
@@ -206,22 +209,25 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     can be ~4 times wider) is cut and ends in `…` at the right side of its cell; selecting,
     copying and searching still take the whole record.
     The values of the auxiliary columns matter less than the Payload: they are in a smaller font
-    (8pt) than the titles of the header (10pt) on purpose. Every title of the header is
+    (8pt) than the titles of the header (10pt) on purpose, and in a muted ink (`--aux-text`), on a
+    selected row too; the Payload is in the main ink, the levels in their own colors. Every title of the header is
     centered and every value is at the right of its cell, except the Payload: its title and its
     text are at the left. The value of every cell stands in the middle of its row's height (a row
     scrolled half out of sight: rule 45).
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
-    painted whole, and no cell of it is filled. Its anchor cell has a circle of the color, a little
-    wider than the anchor's own, under it. From the middle of the circle a tail, a quarter of an
-    ellipse, goes down to the right bottom corner of the cell and turns into a line of the color
-    under the row, right of the anchor cell and not quite at the row's bottom. A selected row has
-    them too; the row keeps its own background (the row's, the selection).
+    painted whole, and no cell of it is filled. Its anchor cell has a bar of the color at its left
+    edge: 3 dips wide at the default font size, wider with the font (2 dips at least), as high as
+    the row but a dip free at its bottom, inside the frame of the current row. A selected row has
+    it too; the row keeps its own background (the row's, the selection). An anchor is a glyph
+    in `--anchor-ink` on a disc in `--bg-anchor` (dark in the light theme, light in the dark one),
+    over the bar.
     The rows are not striped: every row has one background, the found ones theirs. With the colors
     of the rules and of the search the stripes only made the table motley; the rows stand apart
     only by the room above and under the text of every cell (`--row-pad-top`, `--row-pad-bottom`:
     a dip more under than above): no line between two rows and no room for one.
     A row the search found, in both tables, has a background a bit darker than a row
-    (lighter in the dark theme), slightly warm (more so in the dark theme); the text keeps its
+    (lighter in the dark theme), slightly warm: the only warm ground of the table, its header and
+    the surroundings are a neutral grey; the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
     The row under the mouse is marked, in the table the mouse is over, a selected or a found one
@@ -248,7 +254,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the row context menu offers "Copy" while text is selected (with its key: Cmd+C), "Copy
     Cell" and "Copy Row" (a
     right click on a row not picked picks it, on one picked keeps the rows; the text stays).
-    Selected text is painted over the match colors (`--bg-text-selected`).
+    Selected text is painted over the match colors (`--bg-text-selected`), and a cell whose text is
+    selected is all in the main ink (a level, an auxiliary value): their own colors are pale on the
+    selection; a Fatal keeps the white of its badge. The selected rows of a table without the keyboard focus are grey
+    (`--row-selected-inactive`).
 30. **A table follows its end only when the user asks.** A badge "A" stands under the vertical scroll
     bar (in the corner where the bars meet when both are there); while all the rows are in view there
     is no bar, only the A at the bottom right, so following can be turned on before the rows need the
@@ -321,12 +330,17 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Save, no unsaved prompts); a set can be exported to a `.dlf`. "New
     Filter" creates an empty set without asking for a file and opens the editor of its first
     rule. The DLT rule editor offers exactly the conditions a `.dlf` can hold. The levels of a
-    rule are a range slider drawn like the font size slider: verbose at the left, fatal at the
-    right, two knobs that may meet (one level) but not pass each other; the level of the left
-    knob is written above the track, of the right one under it, so they never cover each other.
+    rule are a range slider drawn like the font size slider (flat, user, 2026-12-17): verbose at
+    the left, fatal at the right, two knobs that may meet (one level) but not pass each other;
+    the level of the left knob is written above the track, of the right one under it, so they
+    never cover each other.
     Rows edited alike are together: the payload first, then the other texts (ECU, App, Ctx),
     the numbers (Cnt, sId, Msg), and last the type and the level (user, 2026-12-14).
-    Switching the color of a rule off keeps the color (user, 2026-12-14).
+    The color of a rule is one of a row of swatches: first "No color" (a checkerboard, as on the
+    Filters page), then the ten colors of rules (seen on the light and the dark rows alike), and
+    the field for any other; the one chosen is ringed. No color keeps nothing of a color chosen
+    before (user, 2026-12-17: in place of a Color box that kept it, of 2026-12-14). The second
+    field of a range of numbers says "optional" in grey while empty (user, 2026-12-17).
 
 ## Recent Files
 
@@ -361,9 +375,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     Save/Cancel for all. The theme is the system's (the one of a new installation), light or
     dark; the system's is followed as soon as the system changes (on macOS, with Sciter 6.0.5.7,
     only at the next start: `.ai/knowledge/sciter.md`), and its sample is one table, half light
-    and half dark. The font size is a slider drawn like a switch, by steps of 5% from
-    80% to 200%: a tick under every step, longer every 10%, a label every 20% (100% stronger;
-    the size the dialog opened with in italics, its tick accented); no snapping to the marks.
+    and half dark. The font size is a flat slider (a thin track, the accent left of a white knob), by steps
+    of 5% from 80% to 200%: a tick under every step, longer every 10%, a label every 20% (100%
+    stronger); the size the dialog opened with is a faint circle at its place on the track, no
+    text saying it (user, 2026-12-17); no snapping to the marks.
     The column strip keeps the normal font: grown with the font size it got too big. The
     strip may grow wider than the dialog and scroll.
 40. **Table columns are arranged per format.** For each format (by its id, all variants
@@ -379,7 +394,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 42. **Tabs below the pages.** The panel under the main table is a set of pages with a tab strip
     at its bottom (IDE-like; the active tab merges with its page above). No title header inside
-    a page when its tab already names it. The strip under the tabs stays grey (`--bg-header`).
+    a page when its tab already names it. The strip under the tabs stays grey (`--bg-bottom-tabs`).
     Every page and its active tab have one color, that of the results table of Search
     (`--bg-table`): no color of its own per page (a colored page each was tried and dropped as
     gaudy). Inactive tabs stay on the grey of the strip.
@@ -416,14 +431,13 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     over such a capture, which counts its records from 0), the format (on the
     plate of the type of a file sent in the log, a light edge drawn inside, adding no height to the line; with
     "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
-    log or a packet capture the FIBEX last: the path of the FIBEX with "file" or "folder" after it (or that there is
-    none; the remembered one muted while it is read or if it can't be), a note under
-    the line (reading, or why it can't be read: the one before stays), and the links "file..." and
-    "folder..." after "Load" (the system dialogs pick files or folders, not both) and the cross
-    that unloads (links of rule 53). No name
+    log or a packet capture the FIBEX last: a menu button "FIBEX" (Load file..., Load folder...: the
+    system dialogs pick files or folders, not both; Unload), then on a grey plate the path of the
+    FIBEX with "file" or "folder" after it (or "None"; the remembered one muted while it is read or if
+    it can't be), a note under the line (reading, or why it can't be read: the one before stays). No name
     (the tab shows it). Every value that carries information is selectable. The list of the files and
-    the file selected look as the sections and a section of Settings: the list on their ground with
-    a line on its right edge, the file on the ground of the window. A file of the list: its
+    the file selected look as the sections and a section of Settings, but both on the ground of the
+    window, as every page of the panel: the list has a line on its right edge. A file of the list: its
     full name as the log gave it (cut in its middle: the end tells files apart), under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
     complete, incomplete, failed; the state and how much came in its tooltip), its size and its type
     on a plate (the plate of the format of the log; no "·" between them), and
@@ -437,7 +451,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
     leftmost holds New Filter and Load Filter, plain buttons one under the other; it stays in
     place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
-    column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ◆),
+    column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ⚡),
     name). The circle is outlined whatever its color (a white one is seen on the light theme);
     a rule without a color has a checkerboard in it. A rule row is not filled with the color
     and has no border. The buttons of a set and of a rule (edit, then remove)
@@ -446,15 +460,15 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     scrolling down: rules that don't fit the height go on in the next column to the right,
     and the columns follow the height of the panel both ways; the row of them scrolls
     sideways, its scroll bar over the rows. The head of a set stands over its columns, on a
-    grey plate (the grey of the tab strip) that tells it from the rules: the
+    grey plate (`--bg-plate`) that tells it from the rules: the
     rules start on one line in every column, the columns that go on with a set too (they
     have no head of their own). The rows of a column are as wide as its widest one, a name
     whole, never cut (rule 11); a line from the heads to the bottom between two sets. A double-click on a set's name edits it in place (Enter
     or a click elsewhere applies, Escape cancels; an empty name or one of spaces is not
     applied, without a message), and a new set opens its name so, selected, once its first
-    rule is added. A rule not applied has its name in red, and a red line under it
-    says why ("Not applied: error", no name: it is in the row above; user, 2026-12-15), on one
-    line as wide as the row, cut, whole in its tooltip. The message of a command is a line under the
+    rule is added. A rule not applied has its name in red and a red triangle after it; why
+    ("Not applied: error") is in the tooltip of its row, so it takes no width (user, 2026-12-17:
+    in place of the line under the rule of 2026-12-15). The message of a command is a line under the
     columns. A set switched off fades. Only the switch toggles a set or a rule, not a click on the name:
     the double-click there edits (user, 2026-12-15). A switch toggled keeps the focus and the scroll.
 45. **Cells of a tall row stay in view.** When the Payload makes a row taller than the text of
@@ -547,10 +561,15 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     in the middle of work) stays on the page.
 65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
-    row, not a drop-down list: every choice is seen at once and takes one click. A choice that
+    row, not a drop-down list: every choice is seen at once and takes one click; the choices 16 dip
+    apart, so a circle doesn't read as part of the label before it. A choice that
     switches what is shown below it (the command of a client) is a row of toggle buttons
-    joined into one group, the checked one in the primary color. A drop-down stays for long
-    or growing lists (languages, formats, font sizes).
+    joined into one group, the checked one in the primary color. Every such choice is one segmented
+    control in that look (`.segmented`, style.css): the clients of MCP, the order of the date, the
+    kind of a rule, the values of an enum column of the rule editor (Type) (user, 2026-12-17: the
+    mockup's segment raised on a grey ground read worse than the primary color).
+    A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
+    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats, font sizes).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
@@ -568,14 +587,17 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the line at 160); the time, the tool and how the call ended stay on its first line. The
     code a call ran (the script of run_script) is shown under its row, with the lines and
     indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…". Each
-    call with its code is on a plate of its own (a light grey ground, rounded corners, a
-    ground of its own in the dark theme), so the calls are told apart (user, 2026-12-14). A
-    failed call's error follows its arguments, not the edge of the row: one line, as wide as
-    it fits, cut otherwise, on hover all the journal keeps of it (its first line, up to 200
-    characters) (user, 2026-12-12). Right after its tool every call shows how it stands as a
-    small icon: running (a triangle, the color of a stream online), done (a check, the color of a thing done), failed (a
-    cross, the color of errors), cancelled (a grey square); the text of its state stays
-    (user, 2026-12-14).
+    call with its code is on a card of its own, so the calls are told apart (user, 2026-12-14):
+    an edge, rounded corners, its row on a light grey ground, the code under it on the ground
+    of the page past a line (user, 2026-12-17, as the mockup). A
+    failed call's error is under its row, on lines of its own, wrapped, whole: the journal keeps
+    it with its lines (up to 4 KB, `maxError`), never cut, in the monospace font: the caret under
+    the column it points at is set by spaces (user, 2026-12-17) (user, 2026-12-17, as the mockup, in
+    place of one line after the arguments of 2026-12-12). Right after its tool every call shows how it stands as a
+    small plate of a word, an icon and a color on a pale ground of it: Running (a triangle, the
+    accent), Done (a check, green), Failed (a cross, red), Cancelled (a grey square); what the
+    plate doesn't say: how long a done call took stays after the arguments, a failed one's error
+    is a line under the row (below) (user, 2026-12-17, as the mockup, in place of the icon alone of 2026-12-14).
 69. **Choices go from the most convenient to the least.** Among options side by side (the AI
     clients of the MCP Server page), the one that works at once comes first and the one that
     asks most of the user comes last: the Universal block, pasted in a file by hand, after the

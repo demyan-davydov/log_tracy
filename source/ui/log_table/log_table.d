@@ -5,9 +5,7 @@ module ui.log_table.log_table;
 
 import utils.date_order : DateOrder;
 import domain.document_id : DocumentId;
-import log_core.rule_filter : RuleId;
 import ptable.columnar : ColumnarModel;
-import ptable.ports : Color;
 import ptable.columnhost : ColumnHost;
 import ptable.regions : SideMargins;
 import ptable.lookchange : LookChange;
@@ -21,7 +19,7 @@ import ptable_text.measurer : TextMeasurer;
 import ui.table_script : RowOf;
 import std.meta : AliasSeq;
 import ui.app_session : AppSession;
-import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentRuleColor, documentTableModel;
+import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, documentTableModel;
 import ui.log_table.log_look : LogLook;
 import ui.log_table.painter : LogPainter, LogScrollBarPainter;
 import ui.log_table.sort_mark : SortMark;
@@ -85,8 +83,7 @@ final class LogTable
         _columnLook.dateOrder = source.dateOrder;
         readSpacing(_columnLook, look);
         AliasSeq!(_model, _rows) = documentTableModel(source.session, source.docId, source.search, () => _columnLook)[];
-        auto ports = TablePorts(new LogPainter(look, measurer,
-            (RuleId rule, out Color color) => documentRuleColor(source.session, source.docId, rule, color)));
+        auto ports = TablePorts(new LogPainter(look, measurer));
         ports.copyFormat = logCopyFormat;
         host.setMargins(sidesOf(look)); // the same for the tables of a document: each gives the look's, the host keeps one
         _table = new Table(_model, host, ports);

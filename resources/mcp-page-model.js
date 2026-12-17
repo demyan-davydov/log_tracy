@@ -243,18 +243,18 @@ export function recordLinks(records, max = 8) {
     return { parts, more: records.length - parts.length };
 }
 
-// A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs: the error of a
-// failed one), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
-// fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the icon after
-// its tool, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
+// A call of the journal at `now`: { time (HH:MM:SS of its start), state (what its plate of state doesn't say: how long a
+// done one took, the error of a failed one; "" for one running or cancelled), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
+// fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the plate
+// after its tool, a word with an icon, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
 // else "done") }. `took` in ms. The time a result waits is told once: no timer
 export function callText(call, now = Date.now()) {
     const at = new Date(call.started);
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
     const task = taskText(call, now);
     switch (call.state) {
-        case "running": return { time, state: tr("running…"), task, stateMark: "running" };
-        case "cancelled": return { time, state: tr("cancelled"), task, stateMark: "cancelled" };
+        case "running": return { time, state: "", task, stateMark: "running" };
+        case "cancelled": return { time, state: "", task, stateMark: "cancelled" };
         case "failed": return { time, state: call.error ?? "", task, stateMark: "failed" };
     }
     const state = call.took < 1000 ? tr("{ms} ms", { ms: call.took })

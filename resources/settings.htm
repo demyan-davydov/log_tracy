@@ -41,7 +41,7 @@
             color: var(--text-main);
         }
         .section-tab:hover { background: var(--bg-tab-hover); }
-        .section-tab.active { background: var(--btn-primary-bg); color: var(--btn-primary-text); }
+        .section-tab.active { background: var(--bg-item-selected); }
 
         main { size: *; overflow-y: auto; padding: 16dip 20dip; }
         .section { flow: vertical; border-spacing: 12dip; }
@@ -53,8 +53,7 @@
         /* A checkbox setting: the box and its text on one line, the text not bold */
         .setting-group label.check { flow: horizontal; vertical-align: middle; border-spacing: 6dip; font-weight: normal; }
         /* The orders of the date: radio buttons side by side, as the kinds of a rule */
-        #date-order { flow: horizontal-wrap; border-spacing: 8dip 18dip; }
-        #date-order > label { white-space: nowrap; font-weight: normal; }
+        #date-order { width: max-content; } /* a segmented control (style.css) */
 
         /* The word of the monospace font set in it: the font of the Payload when the setting is on (ui/log_table/log_look.d, monospaceFamily) */
         .monospace-word { font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; }
@@ -149,8 +148,6 @@
         #table-font-size .slider-mark.ten > .slider-tick { height: 5dip; }
         #table-font-size .slider-mark.major > .slider-tick { height: 7dip; }
         #table-font-size .slider-mark.normal { color: var(--text-main); font-weight: 600; }
-        #table-font-size .slider-mark.initial { font-style: italic; }
-        #table-font-size .slider-mark.initial > .slider-tick { background: var(--btn-primary-bg); width: 2dip; }
 
         #columns-footer { flow: horizontal; vertical-align: middle; }
         #btn-reset-columns { margin-left: *; }
@@ -217,35 +214,49 @@
         /* MCP: a command on one line with its button; what can't be done is said in the error
            color */
         .mcp-line { flow: horizontal; vertical-align: middle; border-spacing: 6dip; }
-        /* the command and its button one height: 28dip each */
+        /* the command and its button one height, that of a control: the button's, from its line; the
+           command is stretched to the row. Its text is a span of its own in the middle: the text of
+           the box alone stays at its top (Sciter, measured) */
         .mcp-code {
             width: *;
+            height: *;
             box-sizing: border-box;
-            height: 28dip;
+            flow: horizontal;
+            vertical-align: middle;
             padding: 0 6dip;
-            line-height: 26dip;
             border: 1dip solid var(--border-color);
             border-radius: 4dip;
             background: var(--bg-input);
             font-family: monospace;
             font-size: 0.9em;
+        }
+        .mcp-code > span {
+            width: *;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: path-ellipsis; /* cut in the middle, as the paths of the recent files */
         }
-        /* the number of threads: its place kept while hidden, no taller than the row of radio
-           buttons, so the rows below don't move */
-        .setting-group select#mcp-thread-count { width: 5em; height: 22dip; padding-top: 0; padding-bottom: 0; }
+        /* the number of threads: its place kept while hidden, so the rows below don't move; as high as
+           a control */
+        /* Its frame spills into the gaps around its row (5dip: its padding and border), so the row is as
+           high as the rows of text below it and the rows keep one step */
+        .setting-group select#mcp-thread-count { width: 5em; margin: -5dip 0; }
+        /* the choices of a row of radio buttons 16dip apart (6 of the row and 10), so a circle doesn't
+           read as part of the label before it */
+        #mcp-limits .mcp-line > label + label { margin-left: 10dip; }
+        /* a choice on one line: a wrapped one made its row two lines high, the rows apart unevenly */
+        #mcp-limits .mcp-line > label { white-space: nowrap; }
         #mcp-restart:not(.shown) { display: none; }
         /* The switch of the server right under the title, On or Off after it; what's wrong
            under them in the error color */
         .mcp-switch-line { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-bottom: 4dip; }
-        #mcp-enabled-text { cursor: pointer; }
+        #mcp-enabled-text { cursor: pointer; vertical-align: middle; } /* in the middle of the switch */
         /* Copy of a command: an icon of two sheets (Sciter's vector icon), what it does in its
            tooltip */
         #btn-mcp-copy {
-            box-sizing: border-box;
-            width: 30dip; height: 28dip; padding: 0; margin: 0;
+            /* as high as a control: its line, padding and border, no height in dip. Not border-box: with
+               the height Sciter gives a button (1.4em) it was the line alone, 19 */
+            width: 28dip; padding: 4dip 0; margin: 0;
             foreground-image: icon(0 0 16 16;M5.5 5.5h8v9h-8z M3 11.5h-0.5v-9h8v0.5);
             foreground-repeat: no-repeat;
             foreground-position: 50% 50%;
@@ -264,26 +275,8 @@
         .mcp-line > * { vertical-align: middle; } /* each in the middle of its row, the list too */
         /* a radio button and its text centered in the row, as the label of the row: one line */
         .mcp-line > label { flow: horizontal; vertical-align: middle; border-spacing: 4dip; margin: 0; font-weight: normal; }
-        /* The clients: toggle buttons side by side, the command of the one checked below */
-        #mcp-clients { flow: horizontal; margin-bottom: 6dip; }
-        /* a radio button drawn as a button */
-        button.mcp-client {
-            margin: 0; padding: 4dip 12dip;
-            border: 1dip solid var(--border-color); border-radius: 0;
-            background: var(--btn-default-bg); color: var(--text-main);
-            behavior: radio; /* not type="radio": Sciter would draw its circle over the caption */
-            font-weight: normal;
-            cursor: pointer;
-        }
-        button.mcp-client:hover { background: var(--btn-default-hover); }
-        button.mcp-client:first-child { border-radius: 4dip 0 0 4dip; }
-        button.mcp-client:last-child { border-radius: 0 4dip 4dip 0; }
-        button.mcp-client + button.mcp-client { margin-left: -1dip; }
-        button.mcp-client:checked {
-            background: var(--btn-primary-bg); color: var(--btn-primary-text);
-            border-color: var(--btn-primary-border);
-        }
-        button.mcp-client:focus { outline: 2dip solid var(--border-focus) -1dip; }
+        /* The clients: a segmented control (style.css), the command of the one checked below */
+        #mcp-clients { margin-bottom: 6dip; }
 
         /* Cancel and Save on the right, as in dialogs of the system */
         footer > button#btn-cancel { margin-left: *; }
@@ -422,6 +415,7 @@
             fontSize = new Slider($("#table-font-size"), {
                 ...fontSizeRange,
                 value: startFontSize(params.tableFontSize),
+                initial: startFontSize(params.tableFontSize),
                 marks: fontSizeMarks(params.tableFontSize),
                 format: value => `${value}%`,
             });
@@ -430,14 +424,13 @@
         // The order of the date: the buttons of the markup, each by its pattern, the system's saying what it is
         function renderDateOrders() {
             for (const { value, pattern } of dateOrderChoices(params.systemDateOrder)) {
-                const radio = $(`input[name=date-order][value=${value}]`);
-                radio.parentElement.$("span").textContent = value === "system" ? tr("System: {order}", { order: pattern }) : pattern;
+                $(`button[name=date-order][value=${value}]`).textContent = value === "system" ? tr("System: {order}", { order: pattern }) : pattern;
             }
-            $(`input[name=date-order][value=${dateOrderSetting(params.dateOrder)}]`).state.checked = true;
+            $(`button[name=date-order][value=${dateOrderSetting(params.dateOrder)}]`).state.checked = true;
         }
 
         function selectedDateOrder() {
-            const radio = [...$$("input[name=date-order]")].find(r => r.state.checked);
+            const radio = [...$$("button[name=date-order]")].find(r => r.state.checked);
             return dateOrderSetting(radio?.getAttribute("value"));
         }
 
@@ -598,7 +591,7 @@
             for (const button of $$("button.mcp-client"))
                 button.state.checked = button.getAttribute("value") === mcpClient;
             // a block shown on one line; Copy takes it as it is, on its lines
-            $("#mcp-command").textContent = (mcpCommands[mcpClient] ?? "").replace(/\s*\n\s*/g, " ");
+            $("#mcp-command > span").textContent = (mcpCommands[mcpClient] ?? "").replace(/\s*\n\s*/g, " ");
             $("#mcp-opencode-hint").style.display = mcpClient === "opencode" ? "" : "none";
             $("#mcp-json-hint").style.display = mcpClient === "json" ? "" : "none";
         }
@@ -774,11 +767,11 @@
                 </div>
                 <div class="setting-group">
                     <label data-tr="Date order"></label>
-                    <div id="date-order">
-                        <label><input type="radio" name="date-order" value="system" /> <span></span></label>
-                        <label><input type="radio" name="date-order" value="ymd" /> <span></span></label>
-                        <label><input type="radio" name="date-order" value="dmy" /> <span></span></label>
-                        <label><input type="radio" name="date-order" value="mdy" /> <span></span></label>
+                    <div id="date-order" class="segmented">
+                        <button name="date-order" value="system"></button>
+                        <button name="date-order" value="ymd"></button>
+                        <button name="date-order" value="dmy"></button>
+                        <button name="date-order" value="mdy"></button>
                     </div>
                 </div>
                 <div id="columns-content" style="flow: vertical; border-spacing: 12dip;">
@@ -824,7 +817,7 @@
                 <div class="hint" data-tr="AI clients such as Claude Code read your logs through the MCP server of the window, whatever model they run (DeepSeek, Qwen...)."></div>
                 <div class="setting-group">
                     <label data-tr="Connect a Client"></label>
-                    <div id="mcp-clients">
+                    <div id="mcp-clients" class="segmented">
                         <button name="mcp-client" class="mcp-client" value="stdio">Claude Code</button>
                         <button name="mcp-client" class="mcp-client" value="codex">Codex</button>
                         <button name="mcp-client" class="mcp-client" value="gemini">Gemini CLI</button>
@@ -833,7 +826,7 @@
                         <button name="mcp-client" class="mcp-client" value="json" data-tr="Universal"></button>
                     </div>
                     <div class="mcp-line">
-                        <span class="mcp-code" id="mcp-command"></span>
+                        <span class="mcp-code" id="mcp-command"><span></span></span>
                         <button id="btn-mcp-copy" data-tr-title="Copy"></button>
                     </div>
                     <div class="hint" id="mcp-opencode-hint" data-tr="Paste it in the global opencode.json of OpenCode (~/.config/opencode/ on macOS and Linux). If the file has mcp.servers already, add only the log-tracy entry to it."></div>

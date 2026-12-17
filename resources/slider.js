@@ -1,16 +1,17 @@
-//! Sliders drawn like a switch (Sciter's own hslider can't be styled so): a
-// rounded track with white knobs, filled with the accent as a switch that is
-// on, marks under it. A Slider has one knob, the fill left of it and the value
-// on its right; a RangeSlider has two, the fill between them, the value of the
+//! Sliders (Sciter's own hslider can't be styled so): a thin track with white
+// knobs, filled with the accent, marks under it. A Slider has one knob, the
+// fill left of it and the value on its right, and may show a faint circle where
+// the value was when it opened (`initial`); a RangeSlider has two, the fill between them, the value of the
 // left knob above the track and of the right one under it, so they never
 // cover each other. The values come from slider-value.js; this is the DOM
 // side: building the parts, the mouse and the keys. Their look is `.slider`
 // in style.css.
 //
-// new Slider(element, { min, max, step, value, marks, format, onChange })
+// new Slider(element, { min, max, step, value, initial, marks, format, onChange })
 // new RangeSlider(element, { min, max, step, value: [low, high], marks, format, onChange })
 // marks are [{ value, label, className }], format(value) is the text of a
-// value, onChange(value) is called when the user moves it (not by `value =`).
+// value, onChange(value) is called when the user moves it (not by `value =`),
+// initial is the value the faint circle stands at (none if undefined).
 import { valueAt, fractionOf, keyedValue, nearestKnob, movedRange } from "slider-value.js";
 
 function part(className, parent, tag = "div") {
@@ -70,7 +71,7 @@ function trackPress(body, rail, range, focus, onPress, onMove) {
 }
 
 export class Slider {
-    constructor(element, { min, max, step, value = min, marks = [], format = String, onChange = () => {} }) {
+    constructor(element, { min, max, step, value = min, initial, marks = [], format = String, onChange = () => {} }) {
         this.range = { min, max, step };
         this.format = format;
         this.onChange = onChange;
@@ -79,6 +80,12 @@ export class Slider {
         const { body, rail, fill, knobs } = build(element, this.range, marks, 1, false);
         this.fill = fill;
         this.knob = knobs[0];
+        if (initial !== undefined) {
+            // under the knob (before it), seen once the knob leaves it
+            const ghost = part("slider-ghost");
+            rail.insertBefore(ghost, this.knob);
+            ghost.style.left = percent(fractionOf(initial, this.range));
+        }
         this.text = part("slider-value", element, "span");
         this.value = value;
 

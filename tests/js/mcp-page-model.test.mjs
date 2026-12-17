@@ -204,8 +204,8 @@ test("a call of the journal: when it started, how it ended", () => {
     const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
     assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", task: "", stateMark: "done" });
     assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
-    assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
-    assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
+    assert.equal(callText({ started, took: 0, state: "running" }).state, "");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "");
     assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
         { time: "09:05:07", state: "no log with id 7", task: "", stateMark: "failed" });
 });

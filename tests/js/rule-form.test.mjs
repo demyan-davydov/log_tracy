@@ -172,14 +172,13 @@ test("the names of the places of the slider: verbose at the left, fatal at the r
     assert.equal(levelAt(5), "fatal");
 });
 
-test("the color of a rule: switched off it is kept, unless it was never chosen", () => {
-    assert.deepEqual(colorFields(true, "#000000", false), { color: "#000000", colorEnabled: true });
-    assert.deepEqual(colorFields(false, "#ff0000", true), { color: "#ff0000", colorEnabled: false });
-    assert.deepEqual(colorFields(false, "#000000", false), { color: "", colorEnabled: false });
+test("the color of a rule: none is no color, nothing kept of one chosen before", () => {
+    assert.deepEqual(colorFields(true, "#000000"), { color: "#000000", colorEnabled: true });
+    assert.deepEqual(colorFields(false, "#ff0000"), { color: "", colorEnabled: false });
 });
 
-test("the Color box and field of a rule: a color switched off is in the field, the box unchecked", () => {
-    assert.deepEqual(colorControls({}), { on: false, picked: "#000000", chosen: false });
-    assert.deepEqual(colorControls({ color: "#ff0000" }), { on: true, picked: "#ff0000", chosen: true });
-    assert.deepEqual(colorControls({ color: "#ff0000", colorEnabled: false }), { on: false, picked: "#ff0000", chosen: true });
+test("the color controls of a rule: a color switched off in an older file is no color", () => {
+    assert.deepEqual(colorControls({}), { on: false, picked: "#000000" });
+    assert.deepEqual(colorControls({ color: "#ff0000" }), { on: true, picked: "#ff0000" });
+    assert.deepEqual(colorControls({ color: "#ff0000", colorEnabled: false }), { on: false, picked: "#ff0000" });
 });
