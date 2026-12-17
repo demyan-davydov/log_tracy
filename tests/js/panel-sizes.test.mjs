@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { panelSizesOf, splittersOf, rowsOf, collapseStep, activeTabOf, defaultRows, savedSizesOf } from "../../resources/panel-sizes.js";
+import { panelSizesOf, splittersOf, rowsOf, collapseStep, activeTabOf, defaultRows, savedSizesOf, tabClickCollapses } from "../../resources/panel-sizes.js";
 
 test("the size of the panel is read from the splitter of a panel", () => {
     assert.deepEqual(panelSizesOf({ rows: "1*,177dip" }), { searchPanelHeight: "177dip", bottomPanelCollapsed: false });
@@ -98,4 +98,10 @@ test("an expanded panel that can't be measured keeps the height of the splitters
 test("no panel shown: the sizes as the splitters left them", () => {
     assert.deepEqual(savedSizesOf({ rows: "1*,0dip", collapsed: true, searchPanelHeight: "200dip" }, null, null),
         { searchPanelHeight: "200dip", bottomPanelCollapsed: true });
+});
+
+test("a click on the active tab collapses the panel; any other click shows the tab's page", () => {
+    assert.equal(tabClickCollapses({ collapsed: false, bottomPage: "filters" }, "filters"), true);
+    assert.equal(tabClickCollapses({ collapsed: false, bottomPage: "filters" }, "search"), false, "another page");
+    assert.equal(tabClickCollapses({ collapsed: true, bottomPage: "filters" }, "filters"), false, "expands");
 });

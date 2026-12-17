@@ -25,7 +25,7 @@ import { FilterPanel } from "filter-panel.js";
 import { AttachmentPanel } from "attachment-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
-import { activeTabOf, collapseStep } from "panel-sizes.js";
+import { activeTabOf, collapseStep, tabClickCollapses } from "panel-sizes.js";
 
 // True if `element` is `root` or inside it (and still in the document)
 function isInside(element, root) {
@@ -469,6 +469,12 @@ export class DocumentPane {
         this.attachments.update();
     }
 
+    // A click on the tab of the page `name`: the active one collapses the panel, as its button does
+    clickBottomTab(name) {
+        if (tabClickCollapses(this, name)) this.setBottomPanelCollapsed(true);
+        else this.showBottomPage(name);
+    }
+
     // Collapses the bottom panel to the strip of its tabs (true) or expands it
     // to the height it had (false). The focus leaves the pages it hides
     setBottomPanelCollapsed(collapsed) {
@@ -767,7 +773,7 @@ export class DocumentPane {
         const root = this.root;
         const on = (event, selector, handler) => root.on(event, selector, handler);
 
-        on("click", ".bottom-tab", (evt, tab) => this.showBottomPage(tab.getAttribute("data-page")));
+        on("click", ".bottom-tab", (evt, tab) => this.clickBottomTab(tab.getAttribute("data-page")));
         on("click", ".btn-bottom-panel", () => this.toggleBottomPanel());
 
         // What has the keys in the panel, read when they come: by the time

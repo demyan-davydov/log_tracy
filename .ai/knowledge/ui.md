@@ -170,8 +170,8 @@ behaviour: `.ai/knowledge/sciter.md`.
   starts with it.
 - The bottom panel collapses to the strip of its tabs and expands to the height it had
   (`DocumentPane.setBottomPanelCollapsed`: the button left of its tabs, View → Hide/Show Bottom
-  Panel, a click on a tab or Find expands it). What a collapse or an expansion does is decided by
-  `collapseStep` and `activeTabOf` of `panel-sizes.js` (tested): the rows of the frameset, the height
+  Panel, a click on the active tab collapses it; a click on a tab or Find expands it). What a collapse or an expansion does is decided by
+  `collapseStep`, `activeTabOf` and `tabClickCollapses` of `panel-sizes.js` (tested): the rows of the frameset, the height
   remembered, the order (the pages are shown before the row gets its height back: a tall panel
   without them puts the strip at its top), no tab active while collapsed. Collapsed, the panel has
   the class `collapsed`: its row is 0, the CSS keeps the strip's height and hides the splitter; the

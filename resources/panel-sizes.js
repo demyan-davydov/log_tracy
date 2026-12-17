@@ -59,6 +59,12 @@ export function activeTabOf(state) {
     return state.collapsed ? null : state.bottomPage;
 }
 
+// True if a click on the tab of `page` collapses the bottom panel in `state` { collapsed, bottomPage }: the
+// tab is the active one. Any other click shows its page, expanding a collapsed panel
+export function tabClickCollapses(state, page) {
+    return activeTabOf(state) === page;
+}
+
 // The sizes to save on exit (panelSizesOf): of the panel shown `shown` ({ collapsed, expandedHeight }, null:
 // none), its height `measured` ("230dip"; null: it can't be, the window minimized), or as the splitters of
 // the panel shown last left them (`splitters`). A collapsed panel needs no measure

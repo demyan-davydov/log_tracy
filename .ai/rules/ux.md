@@ -412,7 +412,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     A round button left of the tabs (before "Search") collapses the panel to its strip of tabs and
     expands it to the height it had; its icon shows the state (the band of a panel filled or empty),
     its tooltip names the action with its key. View → Hide/Show Bottom Panel (Cmd+J / Ctrl+J) does the
-    same, its label by the state. Collapsed, no tab is active and the splitter is gone; a click on a
+    same, its label by the state. A click on the active tab
+    collapses the panel too (user, 2026-12-17). Collapsed, no tab is active and the splitter is gone; a click on a
     tab or Find expands the panel with that page. The state and the height are kept for every
     document and over a restart.
     The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
