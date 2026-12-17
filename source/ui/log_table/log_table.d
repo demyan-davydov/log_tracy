@@ -756,7 +756,7 @@ unittest
         }
     }
 
-    scrollAround(30); // the Index marked sorted, as the application has it: the mark is painted every frame; // warms up: the columns, the arenas, the maps, the scratch arrays
+    scrollAround(30); // warms up the columns, the arenas, the maps, the scratch arrays; the Index is marked sorted from the start, as in the app
     const before = GC.stats().allocatedInCurrentThread;
     scrollAround(100);
     assert(GC.stats().allocatedInCurrentThread == before, "a frame allocated from the garbage collector");

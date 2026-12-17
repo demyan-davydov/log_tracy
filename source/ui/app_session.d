@@ -414,7 +414,7 @@ final class AppSession
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
     /// through the script), the order its views show after them (once for a document opened in its tab, then as it may change:
     /// a change asked or cancelled, its end, the records reordered, the load or a pass done, the source lost, the log grown while
-    /// its records went by time), the head of its log gone at the dispatch of the trim (before the views of the round), and a
+    /// its records went by time or had none), the head of its log gone at the dispatch of the trim (before the views of the round), and a
     /// change of the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
@@ -2205,11 +2205,15 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
-            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime); else growth
-            // makes no other order (what it changes else is told at the end of its pass)
+            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime), records with
+            // no time may have one now (noTimeRead); else growth makes no other order (what it changes else is told at the
+            // end of its pass)
             if (auto ui = _documentUis.get(e.docId, null))
-                if (ui.lastOrderShown.unavailable == OrderUnavailable.alreadyByTime)
+            {
+                const unavailable = ui.lastOrderShown.unavailable;
+                if (unavailable == OrderUnavailable.alreadyByTime || unavailable == OrderUnavailable.noTimeRead)
                     ui.orderChanged = true;
+            }
         });
         // The records shown in another order (a sort by time, or records merged into it): both views are new content
         events.subscribe((const DocumentEvent!OrderReplaced e) {
@@ -4967,7 +4971,7 @@ unittest
     heardAfter(() { doc.bus.publish(TimeSummaryChanged()); }, "the summary may tell the records go by time");
 }
 
-@("AppSession: a log that grows tells the tables its order only while its records went by time")
+@("AppSession: a log that grows tells the tables its order only while its records went by time or had no time")
 unittest
 {
     auto f = Fixture.make();
@@ -4992,6 +4996,17 @@ unittest
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
     assert(ears.heard.canFind("order file none"), "by time: a record that goes back is told");
+
+    doc.sortState.unavailable = OrderUnavailable.noTimeRead;
+    doc.bus.publish(TimeSummaryChanged());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    ears.heard = null;
+    doc.sortState.unavailable = OrderUnavailable.alreadyByTime; // records with a time came, in order
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.told, "no time: records with one are told, before a block of the summary fills");
 }
 
 @("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")

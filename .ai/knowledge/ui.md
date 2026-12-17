@@ -300,7 +300,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   `AppSession.lastOrderShown`; a tell replaces the whole set (no mark left on a column of another format). The session reads
   `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, a change asked or
   cancelled, its end, `OrderReplaced`, `TimeSummaryChanged`, `OperationFinished`, `SourceLost`, `ContentGrown` only while the
-  records went by time) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
+  records went by time or had no time: `alreadyByTime`, `noTimeRead`) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
 
 ## Menu
 

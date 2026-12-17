@@ -454,7 +454,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (`mergeIntoTail`: the old tail from `firstMovedRank` and the batch, the filter and the search of the batch
     scanned by `LogIndex.batchMatches`). Whatever costs is worked out off the lock, and only put in under it: the
     order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
-    quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew) and
+    quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew; left of one span, the identity, its block freed with
+    the plan off the lock) and
     the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.appendOrderTail`
     and `replaceOrderTail`. `IndexGrown.tailMerged` → `OrderReplaced(tailMerged)` with the first row replaced of each
     view, whose tables reorder keeping their scroll, and what is picked if it is all above that row

@@ -12,7 +12,7 @@ import utils.radix_sort : radixSort;
 //! order after records were added to it. Changes nothing: what it costs is done
 //! here, off the holder's lock, while nobody writes the order (readers may read it). The ranks before `rank`
 //! keep their records, the spans kept and their places by first record stay; a span that continues the one
-//! before joins it, an order left of one span is the identity. Costs the spans of the tail, those added and
+//! before joins it, an order left of one span is the identity (no memory taken: its block goes with the plan). Costs the spans of the tail, those added and
 //! the spans by first record from the least record of the tail on (those of the ranks before it too, when
 //! the tail holds an early record). A block too small for the spans is made anew, a quarter larger at least (a
 //! trial value), the head copied into it here.
@@ -85,6 +85,14 @@ bool planTail(ref const RecordOrder order, size_t rank, const(RecordSpan)[] span
     }
     plan._from0 = w0;
     plan._suffix = suffix;
+    if (most <= 1)
+    {
+        // Of one span, or none: the identity. Nothing to write; its block goes with the plan (applyTail)
+        assert(most == 0 || (kept ? headFrom[0] : spans[0].from) == 0, "the spans hold every record");
+        plan._collapses = true;
+        plan._spans = most;
+        return true;
+    }
 
     // Where the tail is written: a new block if this one has no room, else buffers put in by applyTail
     uint* tailFrom, tailEnd, tailBy; // at w0, w0 and suffix
@@ -173,14 +181,23 @@ private uint endOfSpan(size_t s, size_t w0, const(uint)* headEnd, const(uint)* t
 }
 
 //! @brief Puts into `order` the tail `plan` was worked out for (planTail), the order not changed since: copies it in
-//! place, or takes the block it made. Takes no memory; the block it leaves is given back with the plan, off
-//! the holder's lock. A writer (see above)
+//! place, takes the block it made, or, left of one span, becomes the identity. Takes no memory, frees none; the block
+//! it leaves is given back with the plan, off the holder's lock. A writer (see above)
 void applyTail(ref RecordOrder order, ref OrderTailPlan plan) nothrow @nogc
 {
     import core.stdc.string : memcpy;
 
     assert(plan._spansBefore == order._spans && plan._lengthBefore == order._length, "planned for the order as it is");
-    if (!plan._lengthOnly)
+    if (plan._collapses)
+    {
+        // The identity: the block of the order goes with the plan, which took none
+        assert(plan._block is null && plan._buffer is null, "a plan of the identity holds nothing");
+        plan._block = order._from;
+        plan._capacity = order._capacity;
+        order._from = order._rankEnd = order._byFirst = null;
+        order._spans = order._capacity = 0;
+    }
+    else if (!plan._lengthOnly)
     {
         const k = plan._spans, w0 = plan._from0, suffix = plan._suffix;
         if (plan._block !is null)
@@ -206,12 +223,7 @@ void applyTail(ref RecordOrder order, ref OrderTailPlan plan) nothrow @nogc
         order._spans = k;
     }
     order._length = plan._records;
-    if (!order.isIdentity && order._spans <= 1)
-    {
-        assert(order._spans == 0 || order._from[0] == 0, "the spans hold every record");
-        order.release();
-        order._length = plan._records;
-    }
+    assert(order.isIdentity || order._spans > 1, "an order of one span is the identity (planTail: _collapses)");
     debug if (order._spans <= order.checkedSpans)
         order.checkSpans();
 }
@@ -224,6 +236,7 @@ struct OrderTailPlan
     private size_t _records; // of the order once put in
     private size_t _spansBefore, _lengthBefore; // of the order it was worked out for
     private bool _lengthOnly; // an identity that goes on: the length alone
+    private bool _collapses; // the order is left of one span, or none: the identity, its block given to the plan
     private size_t _spans; // of the order once put in
     private size_t _from0; // the first span written
     private size_t _suffix; // the first place by first record written
@@ -417,4 +430,22 @@ unittest
     assert(plan._block is null, "joined to the last span: room enough");
     order.applyTail(plan);
     assert(order.reservedBytes == bytes && recordsByRank(order) == [2, 3, 0, 1, 4, 5, 6]);
+}
+
+@("planTail, applyTail: a tail that leaves the order of one span takes no memory, its block goes with the plan, off the lock")
+unittest
+{
+    import utils.big_memory : withAllocationsFailing;
+
+    RecordOrder order;
+    assert(order.build([RecordSpan(2, 4), RecordSpan(0, 2), RecordSpan(4, 5)]));
+    const block = order._from;
+    const bytes = order.reservedBytes;
+    OrderTailPlan plan;
+    withAllocationsFailing({ assert(order.planTail(0, [RecordSpan(0, 7)], plan), "planned with no memory"); });
+    checkOrder(order, [2, 3, 0, 1, 4], "unchanged till put in");
+    withAllocationsFailing({ order.applyTail(plan); });
+    checkOrder(order, [0, 1, 2, 3, 4, 5, 6], "the identity");
+    assert(order.reservedBytes == 0, "the order holds no block");
+    assert(plan._block is block && 3 * plan._capacity * uint.sizeof == bytes, "its block let go with the plan");
 }
