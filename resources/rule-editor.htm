@@ -58,12 +58,18 @@
         .separator { height: 1dip; background: var(--border-color); margin: 4dip 0; }
         .section-title { font-weight: 600; color: var(--text-label); }
 
+        /* The kinds: with a long translation the segments shrink to the row, each text cut by an ellipsis, whole in
+           Sciter's tooltip of a text cut (rule 10 of ux.md: no overflow) */
+        .value > .segmented { max-width: 100%; }
+        .value > .segmented > button { width: *; max-width: max-content; min-width: 4em; }
+        .value > .segmented > button > span:last-child { overflow-x: hidden; text-overflow: ellipsis; }
         .palette { flow: horizontal; vertical-align: middle; border-spacing: 8dip; margin-left: 146dip; } /* under the values of its group (.group .row > .label) */
         .swatch {
             width: 20dip; height: 20dip; border-radius: 4dip; cursor: pointer;
             border: 1dip solid var(--border-input);
         }
         .swatch:hover { border-color: var(--text-main); }
+        .swatch:focus { outline: 1dip solid var(--border-focus); outline-offset: 3dip; } /* chosen by Space or Enter */
         /* The color of the rule, or none: a ring around its swatch */
         .swatch.selected { box-shadow: 0 0 0 2dip var(--border-focus); }
         /* No color: a checkerboard, as the circle of a rule without one on the Filters page */
@@ -361,20 +367,27 @@
             kept.splice(parseInt(button.getAttribute("index")), 1);
             showKept();
         });
-        document.on("click", ".palette .swatch", (evt, swatch) => {
+        // A swatch, chosen by a click, Space or Enter: its color in the field, or none
+        function chooseSwatch(swatch) {
             const value = swatch.getAttribute("color") ?? null; // undefined, not null, on the swatch of none
             colorOn = value !== null;
             if (colorOn) {
-                swatchAt = Date.now();
-                $("#color").value = value;
                 swatchColor = value;
+                $("#color").value = value;
             }
             showColor();
+        }
+        document.on("click", ".palette .swatch", (evt, swatch) => chooseSwatch(swatch));
+        document.on("keydown", ".palette .swatch", (evt, swatch) => {
+            if (evt.code !== "Space" && evt.code !== "Enter") return false;
+            chooseSwatch(swatch);
+            return true;
         });
-        let swatchAt = 0; // when a swatch set the field: a change of the field then is the swatch's, not a pick
+        // The field changed: by a swatch (its color, ringed as it is) or picked there (a color of its own, no swatch
+        // ringed, unless it is a swatch's color)
         document.on("change", "#color", () => {
             colorOn = true;
-            if (Date.now() - swatchAt > 300) swatchColor = ""; // picked in the field: a color of its own, no swatch ringed
+            if ($("#color").value.toString("RGB").toLowerCase() !== swatchColor) swatchColor = "";
             showColor();
         });
 
@@ -415,17 +428,17 @@
             </div>
             <div class="palette">
                 <!-- No color, then the ten colors of rules, seen on the light and the dark rows alike -->
-                <span class="swatch none" data-tr-title="No color"></span>
-                <span class="swatch" color="#f2283a" style="background:#f2283a"></span>
-                <span class="swatch" color="#d56405" style="background:#d56405"></span>
-                <span class="swatch" color="#ac8211" style="background:#ac8211"></span>
-                <span class="swatch" color="#549f0d" style="background:#549f0d"></span>
-                <span class="swatch" color="#189e8c" style="background:#189e8c"></span>
-                <span class="swatch" color="#0396c6" style="background:#0396c6"></span>
-                <span class="swatch" color="#4e7ffd" style="background:#4e7ffd"></span>
-                <span class="swatch" color="#a259fe" style="background:#a259fe"></span>
-                <span class="swatch" color="#e22ab7" style="background:#e22ab7"></span>
-                <span class="swatch" color="#868b93" style="background:#868b93"></span>
+                <span class="swatch none" tabindex="0" data-tr-title="No color"></span>
+                <span class="swatch" tabindex="0" color="#f2283a" style="background:#f2283a"></span>
+                <span class="swatch" tabindex="0" color="#d56405" style="background:#d56405"></span>
+                <span class="swatch" tabindex="0" color="#ac8211" style="background:#ac8211"></span>
+                <span class="swatch" tabindex="0" color="#549f0d" style="background:#549f0d"></span>
+                <span class="swatch" tabindex="0" color="#189e8c" style="background:#189e8c"></span>
+                <span class="swatch" tabindex="0" color="#0396c6" style="background:#0396c6"></span>
+                <span class="swatch" tabindex="0" color="#4e7ffd" style="background:#4e7ffd"></span>
+                <span class="swatch" tabindex="0" color="#a259fe" style="background:#a259fe"></span>
+                <span class="swatch" tabindex="0" color="#e22ab7" style="background:#e22ab7"></span>
+                <span class="swatch" tabindex="0" color="#868b93" style="background:#868b93"></span>
             </div>
         </div>
 

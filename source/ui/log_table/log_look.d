@@ -57,6 +57,10 @@ immutable FontSpec monospacePayloadFont = FontSpec(monospaceFamily, 10, false, t
 
 enum Color textInk = Color(0x21, 0x21, 0x21);
 
+/// The width of the frame of the row the keys move from (LogPainter.paintRowOver), in device pixels: what sits in that row inside its
+/// frame (the bar of a filter rule, AnchorColumn) keeps clear of it
+enum double currentRowFrame = 1;
+
 /// The text of the log table for the Sciter layer: its fonts and ink
 TextLook logTextLook()
 {

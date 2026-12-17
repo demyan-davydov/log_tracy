@@ -40,7 +40,8 @@ mentioned, not applied.
   color goes to both themes.
 - New and edited CSS sizes are in `pt` first, then `dip`; `px` only where device pixels are
   meant. Lines and borders are in `dip`, not `1px`. Existing `px` values are not rewritten
-  unasked.
+  unasked. Paddings, gaps and radii taken from the scales of `docs/ui-guidelines.md` stay in
+  `dip`, as the scales are (user, 2026-12-17).
 - A column's look (width) is in `resources/table.css` by `col-<column id>` /
   `col-<format id>-<column id>`, not in the format.
 - Prefer CSS to JS for animation.

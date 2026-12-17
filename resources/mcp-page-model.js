@@ -198,11 +198,10 @@ export function findingNumber(f) {
     return `${f.id}.`;
 }
 
-// The name of a log as the head of an investigation shows it: the file of its path, the whole text of one that is
-// no path ("attachment 4 of log 3")
-export function logName(path) {
-    const parts = path.split(/[\\/]/);
-    return parts[parts.length - 1] || path;
+// Whether a press and its release were a click on a link: { link, x, y } each, the link the mouse was on (null: none)
+// and where; the same link, moved by `slop` dip at most (a hand shakes), else it selected text. A press off any link: null
+export function linkClicked(press, release, slop = 3) {
+    return !!press && !!release.link && release.link === press.link && Math.hypot(release.x - press.x, release.y - press.y) <= slop;
 }
 
 // The logs its investigation holds (backend logs: { investigations })
@@ -240,8 +239,8 @@ export function recordLinks(records, max = 8) {
     return { parts, more: records.length - parts.length };
 }
 
-// A call of the journal at `now`: { time (HH:MM:SS of its start), state (what its plate of state doesn't say: how long a
-// done one took, the error of a failed one; "" for one running or cancelled), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
+// A call of the journal at `now`: { time (HH:MM:SS of its start), took (how long a done one took; "" else), error (the error
+// of a failed one; "" else), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
 // fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the plate
 // after its tool, a word with an icon, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
 // else "done") }. `took` in ms. The time a result waits is told once: no timer
@@ -250,13 +249,13 @@ export function callText(call, now = Date.now()) {
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
     const task = taskText(call, now);
     switch (call.state) {
-        case "running": return { time, state: "", task, stateMark: "running" };
-        case "cancelled": return { time, state: "", task, stateMark: "cancelled" };
-        case "failed": return { time, state: call.error ?? "", task, stateMark: "failed" };
+        case "running": return { time, took: "", error: "", task, stateMark: "running" };
+        case "cancelled": return { time, took: "", error: "", task, stateMark: "cancelled" };
+        case "failed": return { time, took: "", error: call.error ?? "", task, stateMark: "failed" };
     }
-    const state = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
+    const took = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
         : tr("{seconds} s", { seconds: (call.took / 1000).toFixed(1) });
-    return { time, state, task, stateMark: "done" };
+    return { time, took, error: "", task, stateMark: "done" };
 }
 
 // What became of the task of MCP a call became, at `now`; "" if none

@@ -409,8 +409,8 @@ final class DocumentColumns
     }
 }
 
-/// The color of the filter rule `rule` of the document `docId`, for the columns and the painter of its tables; false: none
-bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule, out Color color)
+// The color of the filter rule `rule` of the document `docId`, for the bar of the rule in its tables (DocumentRows.ruleColor); false: none
+private bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule, out Color color)
 {
     return ruleColorOf(session.ruleColor(docId, rule), color);
 }

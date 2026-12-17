@@ -60,6 +60,8 @@ struct DrawState
     Rect area, clip;
     RowState row; /// the state of the row the cell is in (selected, odd, under the mouse, current)
     bool hover, pressed; /// the mouse over this cell, the button down on it
+    /// Part of the text of this cell is selected (not the row: `row.selected`): [selectionFrom, selectionTo), positions in the text
+    /// of the cell, set by FramePainter for the cells the selection of text crosses; the columns draw that text in its own ink
     bool hasSelection;
     uint selectionFrom, selectionTo; /// positions in the cell, in order
 }

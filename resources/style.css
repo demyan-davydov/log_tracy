@@ -1002,9 +1002,9 @@ frameset > splitter:active {
     cursor: text;
 }
 
-/* A log of the head: the name of its file, its path in its title */
+/* A log of the head: the name of its file, its path in its title; a name wider than the plate breaks, not cut */
 .mcp-log {
-    white-space: nowrap;
+    overflow-wrap: break-word;
 }
 
 /* The findings: a numbered list of selectable text, copied as it is; only the links of their ranges are pressed,

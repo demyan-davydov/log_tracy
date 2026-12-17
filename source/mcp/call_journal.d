@@ -1,7 +1,8 @@
 //! The journal of the calls of a server (docs/stories/mcp.md, «Этап 10»; docs/stories/mcp-stateless.md, 5d): the last
 //! calls of tools, each with the client that called, a short text of its arguments, the investigation it is of (apart
 //! from the text: the window shows the calls of an investigation, docs/stories/scripts.md), when it started, how
-//! long it took and how it ended, the code it ran (of run_script: up to maxCode, cut past it), and of a call that
+//! long it took and how it ended (the error of a failed one up to maxError), the code it ran (of run_script: up to
+//! maxCode, cut past it), and of a call that
 //! became a task of MCP whether its result waits for the client, till when, or was fetched; the oldest go a batch at
 //! a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it found.
 //! Plain data, not thread-safe: WorkJournal keeps it under its leaf lock.

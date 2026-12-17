@@ -601,7 +601,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     of the page past a line (user, 2026-12-17, as the mockup). A
     failed call's error is under its row, on lines of its own, wrapped, whole: the journal keeps
     it with its lines (up to 4 KB, `maxError`), never cut, in the monospace font: the caret under
-    the column it points at is set by spaces (user, 2026-12-17) (user, 2026-12-17, as the mockup, in
+    the column it points at is set by spaces (user, 2026-12-17, as the mockup, in
     place of one line after the arguments of 2026-12-12). Right after its tool every call shows how it stands as a
     small plate of a word, an icon and a color on a pale ground of it: Running (a triangle, the
     accent), Done (a check, green), Failed (a cross, red), Cancelled (a grey square); what the
@@ -611,7 +611,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     clients of the MCP Server page), the one that works at once comes first and the one that
     asks most of the user comes last: the Universal block, pasted in a file by hand, after the
     clients that take one command (user, 2026-12-16).
-70. **The arrow of a drop-down is inside its field.** A field with a list to drop (the search field
+72. **The arrow of a drop-down is inside its field.** A field with a list to drop (the search field
     and its history, an editable list) draws its arrow inside its own frame, on its ground, as a
     part of it: not a button beside it. The focus ring goes round the whole field, the arrow too,
     and the list drops as wide as the field (user, 2026-12-17).

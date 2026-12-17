@@ -27,13 +27,12 @@ import { markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
-    investigationLine, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector, logName,
-    PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
+    investigationLine, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
+    linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
-// The link of a range a press `evt` is on, with where it was: { link, x, y }; null if on none
-function recordPressAt(evt) {
-    const link = evt.target?.closest?.(".mcp-record");
-    return link ? { link, x: evt.clientX, y: evt.clientY } : null;
+// The link of a range of a finding a press or release `evt` is on (null: none) and where, as linkClicked takes them
+function recordAt(evt) {
+    return { link: evt.target?.closest?.(".mcp-record") ?? null, x: evt.clientX, y: evt.clientY };
 }
 
 const noInvestigations = { investigations: [], closed: [], clients: [] };
@@ -56,7 +55,7 @@ export class McpPage {
         this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0 };
         this.detail = { findings: [], journal: [] }; // of the server, asked while the page is shown
         this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
-        this.copiedTimer = 0;
+        this.recordPress = null; // a press on the link of a range of a finding (recordAt), till its release: a click or a drag
         this.items = []; // of the list on the left (listItems) in the order of its areas (listAreas), as rendered last
         this.selected = null; // the key of the item selected
         this.dismissed = new Set(); // the closed investigations removed from the page (dismissKey)
@@ -308,9 +307,9 @@ export class McpPage {
         </div>;
     }
 
-    // What the item `item` shows at `now`. Of its text the calls are selected and copied (.mcp-calls, selectable:
-    // several calls at once), a finding by its copy button: a selectable element keeps the press and the release
-    // from its children, so the findings and the button are not in one
+    // What the item `item` shows at `now`. Three parts of it are selectable text, each on its own: the head, the
+    // findings and the calls (several calls at once); the links of the ranges of the findings are pressed in the
+    // sinking phase (bind), as a selectable element keeps the click
     renderItem(item, now) {
         const { findings, journal } = this.detail;
         if (item.kind === "findings") return this.renderFindings(findingsOf(findings, item), { owners: true });
@@ -323,7 +322,7 @@ export class McpPage {
         const names = [];
         logs.forEach((log, i) => {
             if (i) names.push(", "); // text, not a span: Sciter drops the space at the end of a span
-            names.push(<span class="mcp-log" title={log.path}>{logName(log.path)}</span>);
+            names.push(<span class="mcp-log" title={log.path}>{log.name}</span>);
         });
         return [
             <div class="mcp-detail-head">
@@ -381,15 +380,13 @@ export class McpPage {
     }
 
     // @param mark - of a call of an investigation (journalGroups): "closing", "afterClose", "" or none
-    // @returns the plate of the call: its row, under it a failed call's error on a line of its own (wrapped, whole), and
-    //   the code it ran if any (as the model wrote it, up to maxCode
-    //   of call_journal.d, 16 KB: past that cut with "…"). The row and the code with their keys as `anchor` too
-    //   (journalRows)
+    // @returns the plate of the call: its row, under it a failed call's error on lines of its own (wrapped, whole), and
+    //   the code it ran if any (as the model wrote it, up to maxCode of call_journal.d, 16 KB: past that cut with "…").
+    //   The row, the error and the code with their keys as `anchor` too (journalRows)
     renderCall(call, now, mark = "") {
         const text = callText(call, now);
         const word = stateWords[text.stateMark]?.() ?? "";
         const classes = { closing: "mcp-call closing", afterClose: "mcp-call after-close" };
-        const failed = text.stateMark === "failed";
         const row = classes[mark] ?? "mcp-call";
         const key = callKey(call);
         const line = <div key={"call " + key} anchor={"call " + key} class={row}>
@@ -397,14 +394,14 @@ export class McpPage {
             <span class="mcp-call-tool">{call.tool}</span>
             <span class="mcp-call-badge" mark={text.stateMark}><span class="mcp-call-mark" />{word}</span>
             <span class="mcp-call-args">{call.arguments}</span>
-            {text.state && !failed ? <span class="mcp-call-state">{text.state}</span> : []}
+            {text.took ? <span class="mcp-call-state">{text.took}</span> : []}
             {text.task ? <span class="mcp-call-task">{text.task}</span> : []}
         </div>;
         const code = mark === "afterClose" ? "mcp-call-code after-close" : "mcp-call-code";
         const error = mark === "afterClose" ? "mcp-call-error after-close" : "mcp-call-error";
         return [<div key={"plate " + key} class="mcp-call-plate">
             {line}
-            {failed && text.state ? <div key={"error " + key} anchor={"error " + key} class={error}>{text.state}</div> : []}
+            {text.error ? <div key={"error " + key} anchor={"error " + key} class={error}>{text.error}</div> : []}
             {call.code ? <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div> : []}
         </div>];
     }
@@ -425,15 +422,16 @@ export class McpPage {
         // from its parents (.ai/knowledge/sciter.md); a render in the middle of a drag would lose the text it selects
         this.root.on("^mousedown", evt => {
             this.renders.press();
-            this.recordPress = recordPressAt(evt);
+            this.recordPress = recordAt(evt);
         });
         // A range of a finding: the list is selectable and keeps the click from it, so the link is pressed and released
         // in the sinking phase, where a selectable element lets them by; a drag from it selects text, no jump
         this.root.on("^mouseup", evt => {
             const press = this.recordPress;
             this.recordPress = null;
-            const link = evt.target?.closest?.(".mcp-record");
-            if (!press || link !== press.link || Math.hypot(evt.clientX - press.x, evt.clientY - press.y) > 3) return;
+            const release = recordAt(evt);
+            if (!linkClicked(press, release)) return;
+            const link = release.link;
             this.goTo(link.closest(".mcp-finding"), { first: parseInt(link.getAttribute("record")), last: parseInt(link.getAttribute("last")) });
         });
         // Released outside the window: no mouseup came here

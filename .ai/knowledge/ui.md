@@ -79,13 +79,13 @@ behaviour: `.ai/knowledge/sciter.md`.
   "Close Investigation", a cross, `canClose` (a closed one's "Remove from the list", a bin); `backend.closeMcpInvestigation`: its programs stop and the model
   is told so), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
-  selected: of an investigation its head on a plate (goal, times, "Logs:" with the names of their files: `logName`),
+  selected: of an investigation its head on a plate (goal, times, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
   findings and calls; all the findings, each with whose it is (`findingOwner`); the calls outside. A finding shows
   its number first (`findingNumber`, "5.": the id of the server, which the user names to the AI). Of the item
   selected three parts are `selectable` each on its own (the head, `.mcp-findings`, `.mcp-calls`), not the whole
   item; the findings are a numbered list copied as selected text, with nothing pressed but the links of their
   ranges: a selectable element keeps the click, so a link is pressed and released in the sinking phase
-  (`recordPressAt`, a drag selects text instead). The arrows move the selection of the list, scrolled to it. The line
+  (`linkClicked`, a drag selects text instead). The arrows move the selection of the list, scrolled to it. The line
   under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
   journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
   limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the

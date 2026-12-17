@@ -251,10 +251,11 @@ class LogPainter : Painter
             return;
         const a = row.area;
         const color = tableHasFocus ? _palette.currentRow : _palette.currentRowInactive;
-        canvas.fillRect(Rect(a.x, a.y, a.w, 1), color);
-        canvas.fillRect(Rect(a.x, a.bottom - 1, a.w, 1), color);
-        canvas.fillRect(Rect(a.x, a.y + 1, 1, a.h - 2), color);
-        canvas.fillRect(Rect(a.right - 1, a.y + 1, 1, a.h - 2), color);
+        enum w = currentRowFrame;
+        canvas.fillRect(Rect(a.x, a.y, a.w, w), color);
+        canvas.fillRect(Rect(a.x, a.bottom - w, a.w, w), color);
+        canvas.fillRect(Rect(a.x, a.y + w, w, a.h - 2 * w), color);
+        canvas.fillRect(Rect(a.right - w, a.y + w, w, a.h - 2 * w), color);
     }
 
     override void paintTextSelection(Canvas canvas, Rect area, bool tableHasFocus)

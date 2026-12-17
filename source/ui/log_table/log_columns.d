@@ -12,7 +12,7 @@ import ptable_text.measurer : TextMeasurer;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
 import ui.log_table.marks : marksOf;
-import ui.log_table.log_look : LogFont, LogLook, levelFontOf, levelInkOf;
+import ui.log_table.log_look : currentRowFrame, LogFont, LogLook, levelFontOf, levelInkOf;
 import ui.log_table.text_column : TextColumn;
 
 import std.algorithm.comparison : max;
@@ -69,7 +69,7 @@ final class AnchorColumn : TextColumn
         double anchorMiddle() { return middleOf(widthOf(LogFont.mark, anchorRun) / markRun); }
         Color rule;
         if (marks.rule.isValid() && _ruleColor !is null && _ruleColor(marks.rule, rule))
-            canvas.fillRect(ruleBarOf(area, state.row.focused), rule); // on a selected row too
+            canvas.fillRect(ruleBarOf(area, state.row.focused), rule); // on a selected row too; inside the frame of the current row
         if (!anchored && !(full ? state.hover || state.pressed : state.row.hover))
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
@@ -94,12 +94,13 @@ final class AnchorColumn : TextColumn
         canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, spot.baseline - unit, anchored ? palette.anchorInk : palette.anchorFaint);
     }
 
-    // The bar of a filter rule in the cell `area` as high as its row: at its left edge, 3 dips of the font of the cells wide (2 at least), a dip
-    // free under it; inside the frame of the row the keys move from (LogPainter.paintRowOver), which covers a dip at each side
-    private Rect ruleBarOf(Rect area, bool framed) const
+    // The bar of a filter rule in the cell `area` as high as its row: at its left edge, 3 dips of the font of the cells wide (2 at least), a
+    // pixel free under it; in the row the keys move from (`current`) inside its frame of currentRowFrame (LogPainter.paintRowOver)
+    private Rect ruleBarOf(Rect area, bool current) const
     {
         const width = max(2.0, round(3 * unit));
-        return framed ? Rect(area.x + 1, area.y + 1, width, area.h - 3) : Rect(area.x, area.y, width, area.h - 1);
+        enum f = currentRowFrame;
+        return current ? Rect(area.x + f, area.y + f, width, area.h - 1 - 2 * f) : Rect(area.x, area.y, width, area.h - 1);
     }
 }
 
