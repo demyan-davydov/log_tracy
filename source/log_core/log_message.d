@@ -644,9 +644,7 @@ body
     }
     else
     {
-        import std.utf : byCodeUnit;
-
-        foreach (ref c; str.byCodeUnit)
+        foreach (ref c; str) // by code units: foreach of a wchar[] decodes nothing
         {
             if (isASCII(c) && !isPrintable(c))
                 c = replacement;

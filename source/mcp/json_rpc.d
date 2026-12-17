@@ -205,7 +205,7 @@ unittest
 unittest
 {
     import std.json : parseJSON;
-    import std.utf : validate;
+    import utils.utf : isUtf8;
 
     // A half of a surrogate pair as QuickJS writes a string cut in the middle of a character
     enum half = "ab\xED\xA0\x80c";
@@ -213,11 +213,11 @@ unittest
             errorText(JSONValue(1), ErrorCode.internalError, half),
             notificationText("x", JSONValue([half: 1]))])
     {
-        validate(text);
+        assert(isUtf8(text), text);
         parseJSON(text);
     }
     const written = parseJSON(responseText(JSONValue(1), JSONValue(["a": half])))["result"]["a"].str;
-    assert(written[0 .. 2] == "ab" && written[$ - 1] == 'c' && written[2 .. 5] == "\uFFFD", written);
+    assert(written == "ab\uFFFD\uFFFD\uFFFDc", written); // a U+FFFD a byte (utils/utf)
 }
 
 @("responseText, errorText, notificationText: one line of JSON-RPC 2.0")

@@ -45,12 +45,6 @@ private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width
     buffer.put(digits[at .. $]);
 }
 
-/// Appends text of UTF-8 as UTF-16 (utils/utf: a byte that starts no character is U+FFFD)
-void putUtf8(ref Buffer!wchar buffer, const(char)[] text) nothrow
-{
-    putUtf16!((piece) { buffer.put(piece); })(text);
-}
-
 // The date in the order `order`, "/" between its parts
 private void putDate(ref Buffer!wchar buffer, int year, int month, int day, bool withYear, DateOrder order) nothrow
 {
@@ -274,7 +268,7 @@ void putNumberOf(ref Buffer!wchar buffer, ref const ColumnInfo info, long value)
         break;
     case ColumnKind.Enum:
         if (value >= 0 && value < info.labels.length)
-            putUtf8(buffer, info.labels[cast(size_t) value]);
+            putUtf16!((piece) { buffer.put(piece); })(info.labels[cast(size_t) value]); // UTF-8 to UTF-16
         else
             buffer.put("unknown"w);
         break;
