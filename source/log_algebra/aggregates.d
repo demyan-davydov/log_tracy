@@ -4,10 +4,12 @@
 //! the time of the first and the last record with one; the least and the most time; a value extracted from each record
 //! (extract); the values of some columns of a page of records (materialize); and the shaping
 //! of a table for output (sortBy, slice). Each reads the log of its set once (LogSource.group,
-//! timeCounts, edgeTime, timeExtent, rowsOf); a table keeps the caveats of the set (docs/stories/
+//! timeCounts, edgeTime, timeExtent, rowsOf), topMessages the records of its n groups twice
+//! (then LogSource.placesOf, for the values of their places); a table keeps the caveats of the set (docs/stories/
 //! record-sets.md, section 15). Memory: distinct by its groups (a key, its cells); groupBy, topMessages and
 //! extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by group
-//! (4 more), topMessages the records and the cells of its n groups alone (docs/experiments/2026-12-11-count-tools-vs-programs.md).
+//! (4 more), topMessages the records and the cells of its n groups alone, and for their places 8 bytes a record
+//! of them and the values kept of each place (docs/experiments/2026-12-11-count-tools-vs-programs.md).
 module log_algebra.aggregates;
 
 import log_algebra.caveats : Caveated, caveatsBy;
@@ -94,7 +96,10 @@ private uint[] allGroups(size_t count) pure nothrow
 
 //! @returns the `n` most frequent templates of the texts of the records of `a` (the least
 //!   frequent ones with `least`), apart for each sender by the columns `per`: a row each, the
-//!   template and the sender, `count`, `records`; the same count by their first records
+//!   template and the sender, `count`, `records`, `filled` (the template with the values of its
+//!   places put back: place_values.MessagePlaces.filled), `varying` (its places of many values:
+//!   MessagePlaces.varying); the same count by their first records. Two passes: the groups, then
+//!   the records of the `n` groups alone for their places (LogSource.placesOf)
 //! @throws CoreException: badArgument for `n` of 0, a log without a text column or a column
 //!   of `per` not there; logClosed; cancelled
 Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, size_t n,
@@ -127,11 +132,15 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
     });
     const all = groups.groups;
     const numbers = groupNumbers(groups.numbers, groups.groupAt, chosen, all.length);
+    auto sets = new ComputedRecords[numbers.length];
+    foreach (i, ref set; sets)
+        set = ComputedRecords(groups.reading, numbers[i]);
+    const places = source.placesOf(sets, op); // a second pass: the records of the groups chosen alone
     auto builder = TableBuilder((compiled.fields ~ [Field("count", CellType.integer), Field("records",
-        CellType.records)]).idup);
+        CellType.records), Field("filled", CellType.text), Field("varying", CellType.text)]).idup);
     foreach (i, id; chosen)
-        builder.addRow(all[id].cells ~ [immutable Cell(cast(long) all[id].count),
-            immutable Cell(ComputedRecords(groups.reading, numbers[i]))]);
+        builder.addRow(all[id].cells ~ [immutable Cell(cast(long) all[id].count), immutable Cell(sets[i]),
+            immutable Cell(places[i].filled), immutable Cell(places[i].varying)]);
     return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
@@ -501,14 +510,17 @@ unittest
 {
     auto t = TestEvaluation([one: storeOf(30)]); // 25 of "line #", 5 of "line # seven"
     const most = topMessages(t.evaluation, all(t.evaluation, one), 1).value;
-    assert(fieldNames(most) == ["template", "count", "records"]);
+    assert(fieldNames(most) == ["template", "count", "records", "filled", "varying"]);
     assert(column(most, "template") == ["line #"] && column(most, "count") == ["25"]);
+    assert(column(most, "filled") == ["line #"] && column(most, "varying") == ["#1: >8 values, 1..29"]);
     const least = topMessages(t.evaluation, all(t.evaluation, one), 5, null, true).value;
     assert(column(least, "template") == ["line # seven", "line #"], "the least first; all of them, fewer than 5");
     assert(column(least, "records")[0] == "[0, 7, 14, 21, 28]");
+    assert(column(least, "filled")[0] == "line {0|7|14|21|28} seven" && column(least, "varying")[0] == "",
+        "up to 8 values put back");
     auto even = TestEvaluation([one: frames(["1 can0 a1", "2 can1 a2", "3 can0 a3", "4 can1 a4"])]);
     const tied = topMessages(even.evaluation, all(even.evaluation, one), 2, ["channel"]).value;
-    assert(fieldNames(tied) == ["template", "col.channel", "count", "records"]);
+    assert(fieldNames(tied) == ["template", "col.channel", "count", "records", "filled", "varying"]);
     assert(column(tied, "col.channel") == ["can0", "can1"], "the same count: by their first records");
     assert(errorOf(topMessages(t.evaluation, all(t.evaluation, one), 0)) == CoreErrorKind.badArgument);
 }

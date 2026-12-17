@@ -152,9 +152,16 @@ void writeMessageKey(ref KeyBytes key, ref const(LogMessage!wchar) msg, const(Co
 
     key.clear();
     key.beginText();
-    templateUnits!((wchar unit) { key.unitOf(unit); })(msg.payloadText);
+    templateUnits!((wchar unit) { key.unitOf(unit); })(messageText(msg));
     key.endText();
     writeValues(key, msg, columns, timeOffset);
+}
+
+//! @returns the text of `msg` that is its message: its payload. The key of a message is its template
+//!   (writeMessageKey); whoever reads the values of that template reads this same text
+const(wchar)[] messageText(ref const(LogMessage!wchar) msg) pure nothrow @nogc @safe
+{
+    return msg.payloadText;
 }
 
 // The values of `columns` of `msg`, appended to `key`

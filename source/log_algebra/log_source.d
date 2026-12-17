@@ -1,6 +1,7 @@
 //! A log as the record sets see it (LogSource): its reading, its columns, and the records of a
 //! tree of sets (log_algebra/record_node), with a limit and a direction. And its records by time: those in windows of time,
-//! the time of each record of a set, the first and the last time, the least and the most time. One implementation reads a
+//! the time of each record of a set, the first and the last time, the least and the most time; the places of the
+//! templates of the texts of sets summed up (placesOf). One implementation reads a
 //! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
 //! (DocumentId) and a window of time (TimeInterval); its records and leases are read by leased_log and, for the blocks
 //! of a tree, by log_algebra/node_scan. What a run has computed of its trees is passed along with them (TreeCache). The operations
@@ -19,6 +20,7 @@ import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
 import log_algebra.table : Cell;
 import log_algebra.utils.key_table : KeyTable;
+import log_algebra.utils.place_values : MessagePlaces;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
@@ -241,6 +243,15 @@ interface LogSource
     //! @throws CoreException: badArgument, logClosed, roomNeeded, cancelled as for scanTree
     RecordRow[] rowsOf(const ComputedRecords set,
         scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where);
+
+    //! @returns of each set of `sets` (of the reading it shares with the log), in their order, the places of the
+    //!   templates of the texts of its records (log_core/column_key.messageText, utils/text_template) summed up:
+    //!   the template of its first text, the values of each place (log_algebra/utils/place_values). The records of
+    //!   all the sets are decoded in one pass, in parallel blocks, by the order of their numbers; a record in two
+    //!   sets counts for both; a record that can't be decoded is not counted (its `records` and `otherShape`
+    //!   together at most the length of its set)
+    //! @throws CoreException: badArgument for a set of another log; logClosed, roomNeeded, cancelled as for scanTree
+    MessagePlaces[] placesOf(const(ComputedRecords)[] sets, string where);
 
     //! @returns true if the times of the records of the log never decrease, as known by its
     //!   time summary; false if they do, or without the summary (no sample is trusted); ditto

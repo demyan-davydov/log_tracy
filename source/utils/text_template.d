@@ -12,7 +12,8 @@
 //! that is not base64 are read as words, none starts a run of its own (`Library/aHR0cHM6...`
 //! keeps its tail: a text is read once, never again from each word). Read by code units,
 //! never decoded. Given unit by unit as it is read (templateUnits: the key of a group writes it,
-//! no text built per record), written out only for what is shown (templateText).
+//! no text built per record), each place of a value told by the slice it replaced (to sum up the
+//! values of a place), written out only for what is shown (templateText).
 module utils.text_template;
 
 //! @returns the template of `text`
@@ -25,8 +26,10 @@ wstring templateText(scope const(wchar)[] text) pure nothrow @safe
 }
 
 //! @brief Gives `sink` the code units of the template of `text`, in order: what templateText
-//! writes, without building it
-void templateUnits(alias sink)(scope const(wchar)[] text)
+//! writes, without building it; and `place(start, end)` the slice `text[start .. end]` of each
+//! value, just before the `#` that replaces it: a run of digits, a hex word (with its `0x`), the
+//! letters of a colour (not its `#`, a unit of the text), a run of base64 (with its `=`)
+void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
 {
     size_t i = 0;
     size_t notBase64Until = 0; // a run up to there was not base64: a word inside it starts none
@@ -42,6 +45,7 @@ void templateUnits(alias sink)(scope const(wchar)[] text)
             const run = runOf(text[i .. $]);
             if (run.mayBeBase64 && isBase64(text[i .. i + run.length], run.plus))
             {
+                place(i, i + run.length);
                 sink('#');
                 i += run.length;
                 continue;
@@ -51,28 +55,38 @@ void templateUnits(alias sink)(scope const(wchar)[] text)
         size_t end = i;
         while (end < text.length && isWordUnit(text[end]))
             ++end;
-        templateOfWord!sink(text[i .. end], i > 0 && text[i - 1] == '#');
+        templateOfWord!(sink, place)(text[i .. end], i, i > 0 && text[i - 1] == '#');
         i = end;
     }
 }
 
-// The template of one word; `afterHash`: a `#` is before it
-private void templateOfWord(alias sink)(scope const(wchar)[] word, bool afterHash)
+// No place told: the key of a group needs the units alone
+private void noPlace(size_t, size_t) pure nothrow @nogc @safe
+{
+}
+
+// The template of one word, `at` in its text; `afterHash`: a `#` is before it
+private void templateOfWord(alias sink, alias place)(scope const(wchar)[] word, size_t at, bool afterHash)
 {
     if (isHexValue(word, afterHash))
-        return sink('#');
-    bool inDigits = false;
-    foreach (unit; word)
     {
-        if (isDigit(unit))
+        place(at, at + word.length);
+        return sink('#');
+    }
+    size_t k = 0;
+    while (k < word.length)
+    {
+        if (!isDigit(word[k]))
         {
-            if (!inDigits)
-                sink('#');
-            inDigits = true;
+            sink(word[k++]);
             continue;
         }
-        inDigits = false;
-        sink(unit);
+        size_t end = k;
+        while (end < word.length && isDigit(word[end]))
+            ++end;
+        place(at + k, at + end);
+        sink('#');
+        k = end;
     }
 }
 
@@ -258,4 +272,25 @@ unittest
     wchar[] units;
     templateUnits!((wchar unit) { units ~= unit; })("Retry 3 of 5 for id=48716"w);
     assert(units == "Retry # of # for id=#"w && units == templateText("Retry 3 of 5 for id=48716"w));
+}
+
+@("templateUnits: each place of a value told by the slice of the text it replaced, before its #")
+unittest
+{
+    static string[] placesOf(wstring text)
+    {
+        import std.conv : to;
+
+        string[] seen;
+        templateUnits!((wchar unit) { if (unit == '#') seen ~= "#"; },
+            (size_t start, size_t end) { seen ~= text[start .. end].to!string; })(text);
+        return seen;
+    }
+
+    assert(placesOf("id48716 at 3.14"w) == ["48716", "#", "3", "#", "14", "#"], "runs of digits in a word");
+    assert(placesOf("addr 0x1F3a, magic deadbeef"w) == ["0x1F3a", "#", "deadbeef", "#"], "a hex word, 0x with it");
+    assert(placesOf("color #ABCDEF"w) == ["#", "ABCDEF", "#"], "a colour: its letters, the # before them a unit");
+    assert(placesOf("key M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU= end"w)
+        == ["M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU=", "#"], "a run of base64 whole");
+    assert(placesOf("no values here"w) == [], "no place");
 }

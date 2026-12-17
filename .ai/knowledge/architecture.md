@@ -112,7 +112,8 @@ ptable  ←  ptable_text  ←  ui
   are grouped by: `column_key` (the bytes of a key, `KeyBytes`: the values of some columns, or the
   template of the text and the values of the sender, as they are shown, a tag before each value
   and a length before each text, `writeColumnsKey` / `writeMessageKey`; two keys are equal when
-  their bytes are, the hash of the bytes only picks a place), the values of a condition as a model writes them:
+  their bytes are, the hash of the bytes only picks a place; `messageText`, the one place that says
+  which text of a record is its message, for the key and for the values of its places), the values of a condition as a model writes them:
   `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
@@ -234,7 +235,10 @@ ptable  ←  ptable_text  ←  ui
   an origin, `utils/time_steps.stepOf`, by `foldTimes` into a `GroupTable`, no record decoded;
   those without a time a count), `rowsOf` (`RecordRow`: a row of cells a record of a set, made
   by a delegate on the threads of a fold from the record decoded, given in the order of the
-  numbers), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
+  numbers), `placesOf` (`log_algebra/utils/place_values.MessagePlaces` a set: the places of the
+  templates of the texts of its records summed up, the records of all the sets in one fold in the
+  order of their numbers; the text of a record is `column_key.messageText`, as for the key of a
+  message), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
   record of a set with a time: its runs by `TimeSearch.edgeTime`, written numbers one by one;
   the last below a record is `edgeTime` of `ComputedRecords.allBelow`), `timeExtent` (`TimeExtent`:
   the least and the most time of a set, exact: the whole blocks of the time summary within its runs
@@ -256,7 +260,7 @@ ptable  ←  ptable_text  ←  ui
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own (or `turns`: the scans of AI agents run in
   portions, each on the pool of its own turn of `mcp/agent_scans`; `utils/parallel_scan` `ScanTurns`/`Portions`),
   progress, cancel, and `grown`: the passes that build a value a record or a group (`group`,
-  `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`) tell it their growth (`PassGrowth`:
+  `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`, `placesOf`) tell it their growth (`PassGrowth`:
   groups, rough bytes) after each block, on the thread of the pass, and stop as for a cancel on
   false; `group` tells too before the fold what it is about to take (4 bytes a record, `ofRecords`: the refusal
   then suggests `distinct()`) and after it the cells it is about to make (`cells.keyCellsWeight`): what the pass builds itself, not what its caller makes of it
@@ -317,7 +321,8 @@ ptable  ←  ptable_text  ←  ui
   `aggregates` (`count` of records or spans, the log not read; `groupBy` / `distinct` by a
   `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
   keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
-  numbers of the chosen groups only), `extract` (a row a record with the group found),
+  numbers of the chosen groups only; a second pass over their records alone, `placesOf`, for
+  `filled` and `varying`: the values of their places put back, the places of many values), `extract` (a row a record with the group found),
   `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
   of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `timeExtent` (`MomentExtent`: the
@@ -328,7 +333,10 @@ ptable  ←  ptable_text  ←  ui
   numbers from 0 in the order keys come, counts, first and last items (in order only when items
   come in order: `blocks` merges its two scans into one for the numbers); `merge` of a later part
   gives its numbers in this table; memory of its own, malloc, its bytes in an arena of blocks;
-  the utilities of the engine only live in `log_algebra/utils/`),
+  the utilities of the engine only live in `log_algebra/utils/`), `log_algebra/utils/place_values`
+  (`PlaceSummary`: the first 8 distinct values of a place of a template, their counts, the least and the
+  most of numbers; `MessagePlaces`: the template of the first text cut at its places, the summaries,
+  the texts of another count of places left out; blocks merged in order; `filled`, `varying`),
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `y` read only in the windows of `x` (`inTimes`) when `x` is small for it

@@ -47,8 +47,8 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
 
     return guarded(context, "topMessages", (ref ScriptRun run) {
         enum op = "topMessages", usage = `set.topMessages(10): the 10 most frequent messages, numbers, hex and base64 left out `
-            ~ `(retry # of #); {least: true}: the least frequent; {per: "app"} or {per: ["ecu", "app"]}: counted apart `
-            ~ `for each app, 10 rows in all`;
+            ~ `(retry # of #), with the values put back (filled) and the # of many values (varying); {least: true}: `
+            ~ `the least frequent; {per: "app"} or {per: ["ecu", "app"]}: counted apart for each app, 10 rows in all`;
         if (args.length < 1 || args.length > 2)
             throw badArgument(op, "it takes a count and may take {per, least}", usage);
         const n = position(args[0], op, "a count", usage);
@@ -347,14 +347,14 @@ unittest
 unittest
 {
     const t = tableOf(run(`return openLogById(1).records().topMessages(2);`));
-    assert(fieldsOf(t) == ["template", "count", "records"]);
-    assert(t.rowCount == 2 && rowOf(t, 0) == ["connected id=#", "1", "[0]"] && rowOf(t, 1) == ["retry # of #", "1", "[1]"],
-        "a tie by the first record");
+    assert(fieldsOf(t) == ["template", "count", "records", "filled", "varying"]);
+    assert(t.rowCount == 2 && rowOf(t, 0) == ["connected id=#", "1", "[0]", "connected id=42", ""]
+        && rowOf(t, 1) == ["retry # of #", "1", "[1]", "retry 3 of 5", ""], "a tie by the first record; values put back");
     const least = tableOf(run(`return openLogById(1).records().topMessages(1, {least: true});`));
     assert(least.rowCount == 1 && rowOf(least, 0)[0] == "connected id=#");
     const per = tableOf(run(`return openLogById(1).records().topMessages(9, {per: ["tag"]});`));
-    assert(fieldsOf(per) == ["template", "col.tag", "count", "records"] && per.rowCount == 4
-        && rowOf(per, 2) == ["failed id=#", "Disk", "1", "[2]"]);
+    assert(fieldsOf(per) == ["template", "col.tag", "count", "records", "filled", "varying"] && per.rowCount == 4
+        && rowOf(per, 2) == ["failed id=#", "Disk", "1", "[2]", "failed id=7", ""]);
     const one = tableOf(run(`return openLogById(1).records().topMessages(9, {per: "tag"});`));
     assert(fieldsOf(one) == fieldsOf(per) && one.rowCount == 4 && rowOf(one, 2) == rowOf(per, 2), "a column as a string");
 }

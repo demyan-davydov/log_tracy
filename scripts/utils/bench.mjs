@@ -21,7 +21,7 @@ Usage: node scripts/build.mjs bench [log] [benchmark arguments] [options] [-- mo
                   searches all of them in any case;
                   index: [query] [text|regex] [ic|cs] (by default: error);
                   exact-keys: <case> [threads] (by default: template; the cases:
-                  distinct-id groupby-id template blocks-cols blocks-id);
+                  distinct-id groupby-id template top-messages blocks-cols blocks-id);
                   group-extract: [threads];
                   time-summary: [build] [blockLength] [threads] (the one case: build; the log is its
                   own, the log argument is not read);
