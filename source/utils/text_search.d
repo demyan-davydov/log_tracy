@@ -28,14 +28,14 @@ struct TextPattern
     this(const(wchar)[] text, bool ignoreCase) pure
     {
         import std.algorithm.searching : any;
-        import std.utf : byCodeUnit;
+        import std.string : representation;
 
         if (!ignoreCase)
         {
             _pattern = text.idup;
             _compare = Compare.Exact;
         }
-        else if (text.byCodeUnit.any!(c => c >= 0xD800 && c <= 0xDFFF)) // a pair: beyond the BMP
+        else if (text.representation.any!(c => c >= 0xD800 && c <= 0xDFFF)) // a pair: beyond the BMP
         {
             _pattern = text.idup;
             _compare = Compare.ByDecoding;
@@ -112,17 +112,16 @@ struct TextPattern
 
     private ptrdiff_t findDecoding(const(wchar)[] value, size_t from, out size_t end) const
     {
-        import std.typecons : Yes;
         import std.uni : toLower;
-        import std.utf : decode, stride;
+        import utils.utf : decodeUtf16, isPairAt;
 
-        for (size_t at = from; at <= value.length; at += at < value.length ? stride(value, at) : 1)
+        // A character at a time: a pair one, a lone surrogate U+FFFD of one unit (utils/utf)
+        for (size_t at = from; at <= value.length; at += at < value.length && isPairAt(value, at) ? 2 : 1)
         {
             size_t v = at, p = 0;
             bool same = true;
             while (same && p < _pattern.length && v < value.length)
-                same = toLower(decode!(Yes.useReplacementDchar)(value, v))
-                    == toLower(decode!(Yes.useReplacementDchar)(_pattern, p));
+                same = toLower(decodeUtf16(value, v)) == toLower(decodeUtf16(_pattern, p));
             if (same && p == _pattern.length)
             {
                 end = v;
@@ -151,9 +150,9 @@ version (unittest)
     // [start, end) of every occurrence, as a highlight walks them
     private size_t[2][] occurrences(string pattern, bool ignoreCase, wstring value)
     {
-        import std.utf : toUTF16;
+        import utils.utf : utf16Of;
 
-        const p = TextPattern(pattern.toUTF16, ignoreCase);
+        const p = TextPattern(utf16Of(pattern), ignoreCase);
         size_t[2][] all;
         size_t end;
         for (ptrdiff_t at = p.find(value, 0, end); at >= 0; at = p.find(value, end, end))
@@ -218,6 +217,13 @@ unittest
         const wchar[1] text = [c];
         assert(TextPattern(pattern[], true).foundIn(text[]));
     }
+}
+
+@("TextPattern: in any case, beyond the BMP, an occurrence right after a lone high surrogate is found")
+unittest
+{
+    const wchar[] value = [cast(wchar) 0xD800, 'A', cast(wchar) 0xD83D, cast(wchar) 0xDE00];
+    assert(occurrences("a😀", true, value.idup) == [[1, 4]]);
 }
 
 @("TextPattern: beyond the BMP")

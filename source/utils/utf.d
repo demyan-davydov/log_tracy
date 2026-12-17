@@ -177,6 +177,20 @@ bool isPairAt(Units)(scope const ref Units text, size_t i)
     return isHighSurrogate(text[i]) && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF;
 }
 
+//! @returns the character at unit `at` of `text`, `at` moved past it: a pair of surrogates is one, a lone
+//! surrogate U+FFFD of one unit (std.utf.stride takes the unit after a lone high one too)
+dchar decodeUtf16(scope const(wchar)[] text, ref size_t at) pure nothrow @nogc @safe
+{
+    const unit = text[at];
+    if (isPairAt(text, at))
+    {
+        at += 2;
+        return 0x10000 + ((unit - 0xD800) << 10) + (text[at - 1] - 0xDC00);
+    }
+    ++at;
+    return unit >= 0xD800 && unit <= 0xDFFF ? 0xFFFD : unit;
+}
+
 // ─── UTF-8 to UTF-16 ────────────────────────────────────────────────────────
 
 //! @returns the units of `utf8` in UTF-16, as writeUtf16 writes them
@@ -487,6 +501,17 @@ unittest
     assert(buffer[0 .. 4] == "A�");
     const ubyte[] highThenOdd = [0x3D, 0xD8, 0x42]; // a high surrogate, then an odd byte
     assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(highThenOdd), buffer[]).written] == "��");
+}
+
+@("decodeUtf16: a pair one character, a lone surrogate U+FFFD of one unit, the unit after it read on its own")
+unittest
+{
+    const wchar[] text = ['a', cast(wchar) 0xD83D, cast(wchar) 0xDE00, cast(wchar) 0xD83D, 'b', cast(wchar) 0xDC00];
+    size_t at = 0;
+    dchar[] read;
+    while (at < text.length)
+        read ~= decodeUtf16(text, at);
+    assert(read == "a\U0001F600\uFFFDb\uFFFD"d);
 }
 
 @("utf16Of: well-formed UTF-8 of every length at the edges of each, as std.utf reads it")
