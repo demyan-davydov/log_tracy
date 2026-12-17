@@ -23,7 +23,6 @@ import ui.log_table.document_model : DocumentRows, LogColumnLook, LogRow, docume
 import ui.log_table.log_look : LogLook;
 import ui.log_table.painter : LogPainter, LogScrollBarPainter;
 import ui.log_table.sort_mark : SortMark;
-import ui.log_table.text_column : sortMarkReach;
 
 /// What a log table shows: a view of a document and the column host the tables of the document share
 struct TableSource
@@ -149,7 +148,7 @@ final class LogTable
             _sortMarks.remove(columnId);
         else
             _sortMarks[columnId] = mark;
-        _table.updateHeader(sortMarkReach); // a mark reaches into the rows
+        _table.updateHeader();
     }
 
     /// The note at the right of the header (`Table.setHeaderNote`); empty: none
@@ -467,7 +466,8 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { marks += fill == mark; }
+        void fillPolygon(const(double)[] xy, Color color) { marks += color == mark; }
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
         void fillLine(Rect area, Color color, LineStyle style) {}
@@ -493,7 +493,7 @@ unittest
     log.events.invalidateArea = (Rect r) { areas ~= r; };
     log.events.invalidate = () { ++whole; };
     log.setSortMark(indexColumnId, SortMark.sorted);
-    assert(areas.length == 1 && areas[0].y == 0 && whole == 0, "the header only, and the room under it the circle reaches");
+    assert(areas.length == 1 && areas[0].y == 0 && whole == 0, "the header only");
     assert(paint() == 1, "the Index shows it");
     log.setSortMark(indexColumnId, SortMark.sorted);
     assert(areas.length == 1, "the same mark: nothing");
@@ -565,6 +565,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}

@@ -105,6 +105,17 @@ struct Canvas
         graphicsApi().gDrawText(handle, text.handle, x, y, TEXT_POSITION.topLeft);
     }
 
+    /// A polygon of the points `xy` (the x and the y of each in turn), filled in `color`, with no outline
+    void fillPolygon(const(float)[] xy, SC_COLOR color) nothrow @nogc
+    {
+        auto api = graphicsApi();
+        api.gStateSave(handle); // as `circle`
+        api.gLineWidth(handle, 0);
+        api.gFillColor(handle, color);
+        api.gPolygon(handle, xy.ptr, cast(UINT)(xy.length / 2));
+        api.gStateRestore(handle);
+    }
+
     /// A circle of the center (cx, cy) and `radius`, filled and outlined 1 dip wide
     void circle(float cx, float cy, float radius, SC_COLOR fill, SC_COLOR line) nothrow @nogc
     {

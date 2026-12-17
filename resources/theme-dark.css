@@ -83,7 +83,7 @@
     --group-line-color: #494949;
     --text-group-plate: #b9b9b9;
     --text-table-header-note: #a1a1a1;
-    --bg-table-header-sort: #808080; /* the circle of a sort mark on a title: quieter than the title (user, 2026-12-17) */
+    --bg-table-header-sort: #808080; /* the corner of a sort mark on a title: quieter than the title (user, 2026-12-17) */
     --bg-row: #1e1e1e; /* every row: no stripes */
     /* The rows the search found, in both tables: a teal, not warm as in the light theme (a dark sand read as
        muddy; user, 2026-12-17) */

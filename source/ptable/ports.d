@@ -91,6 +91,9 @@ interface Canvas
     /// A text wrapped in `width` by the host, its first line's top at `top`: for what `wrappedLines` answered
     void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color);
 
+    /// A polygon of the points `xy` (the x and the y of each in turn, 8 points at most), filled, with no outline
+    void fillPolygon(const(double)[] xy, Color color);
+
     /// A circle of the center (`cx`, `cy`) and `radius`, filled and outlined by a line 1 dip wide
     void fillCircle(double cx, double cy, double radius, Color fill, Color line);
 

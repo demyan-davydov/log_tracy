@@ -337,6 +337,15 @@ final class SciterCanvas : Canvas
             _gfx.drawText(layout, _ox + cast(float) x, _oy + cast(float) top);
     }
 
+    void fillPolygon(const(double)[] xy, Color color)
+    {
+        float[16] points = void; // the 8 points of Canvas.fillPolygon at most, moved to the table's place
+        assert(xy.length <= points.length && xy.length % 2 == 0);
+        foreach (i, v; xy)
+            points[i] = cast(float)(v + (i % 2 ? _oy : _ox));
+        _gfx.fillPolygon(points[0 .. xy.length], rgba(color.r, color.g, color.b, color.a));
+    }
+
     void fillCircle(double cx, double cy, double radius, Color fill, Color line)
     {
         _gfx.circle(_ox + cast(float) cx, _oy + cast(float) cy, cast(float) radius, rgba(fill.r, fill.g, fill.b, fill.a),

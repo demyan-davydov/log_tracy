@@ -259,12 +259,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   for a table attached later. The panel of a document writes the numbers there (`view-counts.js` over `backend.viewCounts`, on
   every change of a view): the total, or what the filter shows of it and the percent; found (or anchored) of the main table's rows and the percent.
 - Sort marks on the titles (`LogTable.setSortMark(columnId, SortMark)`, `SortMark.none` for none): any number of columns, all drawn
-  alike: a circle on the middle of the bottom edge of the part of the title seen, its lower part over the rows (no further than
-  `sortMarkReach`); an ellipsis of squares there while a sort goes on (`SortMark.sorting`) (`--bg-table-header-sort`,
+  alike: a corner, a right triangle (`Canvas.fillPolygon`) in the top right corner of the part of the title seen, inside the header,
+  so the title is no wider; nothing while a sort goes on (`SortMark.sorting`, user, 2026-12-17) (`--bg-table-header-sort`,
   `LogPalette.headerSortMark`). The marks are the `LogTable`'s, by the ids of the columns: the columns ask them (`TextColumn.sortMarkOf`,
   given through `LogColumnLook`), so columns made anew show them. They are drawn over the titles (`TableColumn.drawOverTitle`) over all
-  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header and the room under
-  it a mark reaches (`Table.updateHeader(sortMarkReach)`). The table sets none itself: the behavior that builds it
+  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). The table sets none itself: the behavior that builds it
   (`ui/log_table_behavior`) gives the Index `sorted`, the order of the log, to the main table and the search's.
 
 ## Menu

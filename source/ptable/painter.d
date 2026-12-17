@@ -225,6 +225,7 @@ version (unittest)
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
 
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; }
         void pushClip(Rect area) { calls ~= "clip"; }
         void popClip() { calls ~= "unclip"; }

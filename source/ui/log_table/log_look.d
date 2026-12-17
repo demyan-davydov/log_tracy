@@ -82,7 +82,7 @@ struct LogPalette
     Color selectedInactive = Color(0xe9, 0xe9, 0xe9); // a selected row while the table has not the focus (--row-selected-inactive)
     Color found = Color(0xfc, 0xf4, 0xe1), header = Color(0xee, 0xee, 0xee);
     Color headerNote = Color(0x61, 0x61, 0x61); // the note at the right of the header (--text-table-header-note)
-    Color headerSortMark = Color(0x8c, 0x8c, 0x8c); // the circle of a sort mark on a title (--bg-table-header-sort)
+    Color headerSortMark = Color(0x8c, 0x8c, 0x8c); // the corner of a sort mark on a title (--bg-table-header-sort)
     Color border = Color(0xdf, 0xdf, 0xdf), textSelected = Color(0x98, 0xbc, 0xf5);
     Color hover = Color(20, 30, 45, 11); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x21, 0x60, 0xc4); // the frame of the row the keys move from (--border-row-current)
