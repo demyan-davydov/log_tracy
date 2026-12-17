@@ -675,7 +675,14 @@ ptable  ←  ptable_text  ←  ui
   `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
   `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
   shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:
-  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them). An investigation the user closes is
+  `LogSession`'s observer reads them from its tools, `McpSession` only keeps them). The same observer tells
+  `mcp/investigation_costs.InvestigationCosts` of `SharedWork` (`SharedWork.costs`, its leaf lock) of each call of an
+  investigation: the characters the model wrote and read (`mcp/call_size`: the arguments as JSON, the texts of the
+  content of the result, told at `callEnded`; none of a call cancelled), counted to the investigation open as it
+  started by its `InvestigationId` (`Investigations.openId`; of `create_investigation`, as it ended): from the start of
+  its first call to the end of its latest and the time while any of its calls ran (calls together counted once). A closed one is found by `ClosedName.id`; the
+  window gives them in `investigationsJson` (`totals`), the page shows them with an estimate of tokens
+  (`investigationCost`). An investigation the user closes is
   closed by `McpServer.closeInvestigation` on a thread of its own. The window reads only the work of the server, never
   a session: its locks may be held while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
   session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for

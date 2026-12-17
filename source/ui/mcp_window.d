@@ -19,6 +19,7 @@ import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
 import mcp.findings : Finding, Findings;
 import mcp.investigations : Investigations;
 import mcp.logs : HeldLog;
+import mcp.investigation_costs : InvestigationCosts;
 import mcp.work_journal : WorkJournal;
 import std.datetime.date : DateTime;
 import std.datetime.systime : SysTime;
@@ -226,21 +227,40 @@ final class WindowMcpHost : McpControl
         import mcp.session : clientText;
         import std.conv : to;
         import std.datetime.systime : Clock;
+        import mcp.investigation_id : InvestigationId;
         import std.json : JSONValue;
 
         JSONValue[] open, closed, clients;
         if (_server !is null)
         {
             auto investigations = _server.investigations;
+            const costs = _server.costs.all;
+            // What the calls of the investigation `id` came to (InvestigationCosts): `spent` from the start of its
+            // first call to the end of its latest, `busy` the time while any of its calls ran, both in ms; none if no call of it ended
+            void addTotals(ref JSONValue j, InvestigationId id)
+            {
+                if (const c = id in costs)
+                    j.object["totals"] = JSONValue(["spent": JSONValue((c.last - c.first).total!"msecs"),
+                        "busy": JSONValue(c.busy.total!"msecs"), "characters": JSONValue(c.characters)]);
+            }
+
             foreach (closing, list; [investigations.list, investigations.closing])
                 foreach (i; list)
-                    open ~= JSONValue(["name": JSONValue(i.name), "goal": JSONValue(i.goal),
+                {
+                    JSONValue j = ["name": JSONValue(i.name), "goal": JSONValue(i.goal),
                         "created": msecsOf(i.created), "lastCallBy": JSONValue(clientText(i.lastCaller.client)),
                         "lastCallAt": msecsOf(i.lastCallAt), "running": JSONValue(i.running),
-                        "closing": JSONValue(closing == 1)]);
+                        "closing": JSONValue(closing == 1)];
+                    addTotals(j, i.id);
+                    open ~= j;
+                }
             foreach (c; investigations.closedNames)
-                closed ~= JSONValue(["name": JSONValue(c.name), "goal": JSONValue(c.goal),
-                    "by": JSONValue(c.by.to!string), "when": msecsOf(c.when)]);
+            {
+                JSONValue j = ["name": JSONValue(c.name), "goal": JSONValue(c.goal),
+                    "by": JSONValue(c.by.to!string), "when": msecsOf(c.when)];
+                addTotals(j, c.id);
+                closed ~= j;
+            }
             foreach (c; _server.journal.clients(Clock.currTime - 1.hours))
                 clients ~= JSONValue(["client": JSONValue(c.client), "lastCall": msecsOf(c.lastCall)]);
         }
@@ -523,6 +543,12 @@ final class WindowMcp
     WorkJournal journal()
     {
         return _work.journal;
+    }
+
+    //! @returns what the calls of each investigation came to (SharedWork.costs)
+    InvestigationCosts costs()
+    {
+        return _work.costs;
     }
 
     //! @returns the logs the investigations of its sessions hold (SharedWork.heldLogs)
@@ -1360,6 +1386,9 @@ unittest
         q.toString);
     assert(now["clients"].array.length == 1 && now["clients"][0]["client"].str == "claude-code 2.1"
         && now["clients"][0]["lastCall"].integer > 0, now.toString);
+    const counted = q["totals"];
+    assert(counted["characters"].integer > `{"name":"q","goal":"the lines"}`.length && counted["busy"].integer >= 0
+        && counted["spent"].integer >= counted["busy"].integer, "what its calls came to: " ~ q.toString);
 
     assert(t.host.closeInvestigation("q"));
     waitFor(() => parseJSON(t.host.investigationsJson())["closed"].array.length == 1);
@@ -1367,10 +1396,13 @@ unittest
     assert(now["investigations"].array.length == 0 && now["closed"][0]["name"].str == "q"
         && now["closed"][0]["by"].str == "user" && now["closed"][0]["goal"].str == "the lines"
         && now["closed"][0]["when"].integer > 0, now.toString);
+    assert(now["closed"][0]["totals"]["characters"].integer >= counted["characters"].integer, "kept once closed: " ~ now.toString);
     waitFor(() => parseJSON(t.host.heldLogsJson()).array.length == 0);
     const after = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`
         ~ ` "arguments": {"investigation": "q", "script": "return 1;"}}}`);
     assert(after.canFind("The user closed investigation"), after);
+    assert(parseJSON(t.host.investigationsJson())["closed"][0]["totals"] == now["closed"][0]["totals"],
+        "a call refused once closed counts to none");
 
     t.host.apply(McpSettings(McpEnabled.no, 0, "token")); // off
     assert(!t.host.closeInvestigation("q"), "no server");

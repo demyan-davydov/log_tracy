@@ -1195,7 +1195,7 @@ unittest
                     ~ sink.messages.length.to!string;
         }
 
-        void callEnded(string key, CallState state, string error)
+        void callEnded(string key, CallState state, string error, const JSONValue result)
         {
             synchronized (this)
                 told ~= "end " ~ name(key) ~ " " ~ state.to!string ~ (error.length ? " " ~ error : "");
