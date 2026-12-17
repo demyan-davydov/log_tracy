@@ -85,7 +85,7 @@
     --group-line-color: #c7c7c7;
     --text-group-plate: #505050;
     --text-table-header-note: #616161;
-    --bg-table-header-sort: #505050; /* the circle of a sort mark on a title */
+    --bg-table-header-sort: #8c8c8c; /* the circle of a sort mark on a title: quieter than the title (user, 2026-12-17) */
     --bg-row: #ffffff; /* every row: no stripes */
     /* The rows the search found, in both tables: a pale warm sand, close to white, the only warm ground of the table */
     --bg-row-found: #fcf4e1;
