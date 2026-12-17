@@ -294,14 +294,14 @@ struct MessagePlaces
     //!   PlaceSummary.kept `{a|b}`, of more `#`; "" before a text
     string filled() const pure nothrow @safe
     {
-        import log_algebra.cells : utf8Of;
+        import utils.utf16 : utf8Of;
 
         if (_shapes.length == 0)
             return "";
         wstring text = pieces[0];
         foreach (k, ref place; places)
             text ~= place.shown ~ pieces[k + 1];
-        return utf8Of(text); // a lone surrogate U+FFFD, as in the cell of the template
+        return utf8Of(text); // a lone surrogate U+FFFD, as in the cell of the template (log_algebra/cells)
     }
 
     //! @returns the places of more than PlaceSummary.kept values, by their number from 1 among all
