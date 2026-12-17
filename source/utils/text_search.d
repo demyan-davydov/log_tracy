@@ -29,13 +29,14 @@ struct TextPattern
     {
         import std.algorithm.searching : any;
         import std.string : representation;
+        import utils.utf : isSurrogate;
 
         if (!ignoreCase)
         {
             _pattern = text.idup;
             _compare = Compare.Exact;
         }
-        else if (text.representation.any!(c => c >= 0xD800 && c <= 0xDFFF)) // a pair: beyond the BMP
+        else if (text.representation.any!(c => isSurrogate(c))) // a pair: beyond the BMP
         {
             _pattern = text.idup;
             _compare = Compare.ByDecoding;

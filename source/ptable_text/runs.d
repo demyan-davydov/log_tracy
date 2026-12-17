@@ -7,7 +7,7 @@
 //! last mark before what it looks for.
 module ptable_text.runs;
 
-import ptable_text.utf16 : isLow;
+import ptable_text.utf16 : isLowSurrogate, isSurrogate;
 import ptable.cellmemo : CellMemo, MemoRef, PlaceMark;
 import ptable_text.safetext : safeGlyph;
 import ptable_text.wordpick : caretAt;
@@ -64,7 +64,7 @@ size_t runEnd(const(wchar)[] line, size_t start) pure nothrow @safe
     const cut = lastGraphemeEnd(line[start .. $], maxRun);
     if (cut > 0)
         return start + cut;
-    return isLow(line[i]) ? i + 1 : i; // one character longer than a run: at the bound, not inside a pair
+    return isLowSurrogate(line[i]) ? i + 1 : i; // one character longer than a run: at the bound, not inside a pair
 }
 
 /// Where a line of `text` that starts at `start` is cut at `at` or before it so that no grapheme (a letter and its marks, an emoji
@@ -106,7 +106,7 @@ private bool joins(wchar c) pure nothrow @nogc @safe
 {
     import std.uni : isMark;
 
-    return (c >= 0xD800 && c < 0xE000) || isMark(c) || c == 0x200C || c == 0x200D || (c >= 0x1100 && c < 0x1200)
+    return isSurrogate(c) || isMark(c) || c == 0x200C || c == 0x200D || (c >= 0x1100 && c < 0x1200)
         || (c >= 0xA960 && c < 0xA980) || (c >= 0xD7B0 && c < 0xD800) || c == 0x0E33 || c == 0x0EB3 || c == 0xFF9E || c == 0xFF9F;
 }
 

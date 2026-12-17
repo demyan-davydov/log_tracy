@@ -505,18 +505,18 @@ struct Decoder(Builder)
             builder.appendUtf8(cast(const(char)[]) bytes, false);
         }
         else
-            appendUtf16(bytes, big);
+            appendUtf16(bytes, big ? ByteOrder.big : ByteOrder.little);
         builder.appendAscii(`"`, false);
         return true;
     }
 
-    // UTF-16 of `big` order unless its byte order mark tells, up to its first zero, as UTF-8 (utils/utf:
+    // UTF-16 of `order` unless its byte order mark tells, up to its first zero, as UTF-8 (utils/utf:
     // a lone surrogate and an odd last byte U+FFFD)
-    void appendUtf16(const(ubyte)[] bytes, bool big) nothrow @nogc
+    void appendUtf16(const(ubyte)[] bytes, ByteOrder order) nothrow @nogc
     {
         if (bytes.length >= 2 && (bytes[0] == 0xFE && bytes[1] == 0xFF || bytes[0] == 0xFF && bytes[1] == 0xFE))
         {
-            big = bytes[0] == 0xFE;
+            order = bytes[0] == 0xFE ? ByteOrder.big : ByteOrder.little;
             bytes = bytes[2 .. $];
         }
         for (size_t at; at + 1 < bytes.length; at += 2)
@@ -525,13 +525,14 @@ struct Decoder(Builder)
                 bytes = bytes[0 .. at];
                 break;
             }
-        if (big)
-            appendUtf16Of!(ByteOrder.big)(bytes);
+        if (order == ByteOrder.big)
+            appendUtf16As!(ByteOrder.big)(bytes);
         else
-            appendUtf16Of!(ByteOrder.little)(bytes);
+            appendUtf16As!(ByteOrder.little)(bytes);
     }
 
-    private void appendUtf16Of(ByteOrder order)(const(ubyte)[] bytes) nothrow @nogc
+    // `bytes` of UTF-16 in `order` as UTF-8, a chunk at a time
+    private void appendUtf16As(ByteOrder order)(const(ubyte)[] bytes) nothrow @nogc
     {
         import std.algorithm.comparison : min;
 
@@ -540,6 +541,7 @@ struct Decoder(Builder)
         {
             const written = writeUtf8(Utf16Bytes!order(bytes), chunk[]); // 4 bytes at least: never stuck
             builder.appendUtf8(chunk[0 .. written.written], false);
+            // Units read to bytes: an odd last byte counts as a unit of its own, hence min
             bytes = bytes[min(2 * written.read, bytes.length) .. $];
         }
     }

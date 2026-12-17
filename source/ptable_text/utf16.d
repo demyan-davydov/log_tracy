@@ -1,15 +1,15 @@
 //! UTF-16 a character at a time for the text columns: a pair of surrogates is one character, a lone surrogate U+FFFD of one
-//! unit. The rule of utils/utf, a copy of its own: ptable_text imports only ptable and std (AGENTS.md).
+//! unit. The rule of utils/utf, a copy of its own under the same names: ptable_text imports only ptable and std (AGENTS.md).
 module ptable_text.utf16;
 
 /// true for the first unit of a pair of surrogates
-bool isHigh(wchar c) pure nothrow @nogc @safe
+bool isHighSurrogate(wchar c) pure nothrow @nogc @safe
 {
     return c >= 0xD800 && c < 0xDC00;
 }
 
 /// true for the second unit of a pair of surrogates
-bool isLow(wchar c) pure nothrow @nogc @safe
+bool isLowSurrogate(wchar c) pure nothrow @nogc @safe
 {
     return c >= 0xDC00 && c < 0xE000;
 }
@@ -23,12 +23,12 @@ bool isSurrogate(dchar c) pure nothrow @nogc @safe
 /// true for a high surrogate at unit `i` of `text` with a low one after it: one character
 bool isPairAt(const(wchar)[] text, size_t i) pure nothrow @nogc @safe
 {
-    return isHigh(text[i]) && i + 1 < text.length && isLow(text[i + 1]);
+    return isHighSurrogate(text[i]) && i + 1 < text.length && isLowSurrogate(text[i + 1]);
 }
 
 /// The character at unit `at` of `text`, `at` moved past it: a pair is one, a lone surrogate U+FFFD of one unit (std.utf's
 /// replacement takes the unit after it too)
-dchar nextChar(const(wchar)[] text, ref size_t at) pure nothrow @nogc @safe
+dchar decodeUtf16(const(wchar)[] text, ref size_t at) pure nothrow @nogc @safe
 {
     if (isPairAt(text, at))
     {
@@ -52,14 +52,14 @@ size_t unitsOf(dchar c, ref wchar[2] units) pure nothrow @nogc @safe
     return 2;
 }
 
-@("nextChar: a pair one character, a lone surrogate U+FFFD of one unit, the unit after it read on its own")
+@("decodeUtf16: a pair one character, a lone surrogate U+FFFD of one unit, the unit after it read on its own")
 unittest
 {
     const wchar[] text = ['a', cast(wchar) 0xD83D, cast(wchar) 0xDE00, cast(wchar) 0xD83D, 'b', cast(wchar) 0xDC00];
     size_t at = 0;
     dchar[] read;
     while (at < text.length)
-        read ~= nextChar(text, at);
+        read ~= decodeUtf16(text, at);
     assert(read == "a\U0001F600�b�"d);
 }
 

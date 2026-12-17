@@ -3,7 +3,7 @@
 //! Its glyphs are read by ptable_text/utf16 (a lone surrogate U+FFFD, the rule of utils/utf).
 module ptable_text.wrap;
 
-import ptable_text.utf16 : isHigh, isLow, nextChar, unitsOf;
+import ptable_text.utf16 : decodeUtf16, isPairAt, unitsOf;
 import ptable.ports : FontId;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.runs : PieceWidth, graphemeCut, lineWidth, runEnd, shownGlyph;
@@ -69,7 +69,7 @@ private void wrapLine(ref LineSpan[] lines, const(wchar)[] text, size_t start, s
         while (reach < end && !isGap(text[reach]))
         {
             size_t next = reach;
-            const step = advance(nextChar(text, next));
+            const step = advance(decodeUtf16(text, next));
             if (x + estimate + step > width)
                 break;
             estimate += step;
@@ -96,14 +96,14 @@ private void wrapLine(ref LineSpan[] lines, const(wchar)[] text, size_t start, s
         // part is not measured by the host: it is a new text on each line (a layout each), and drawn it is no wider than its glyphs (read off
         // runs of them, rounded up) and the rounding of each of its runs
         size_t first = i;
-        nextChar(text, first);
+        decodeUtf16(text, first);
         size_t cut = reach > first ? reach : first;
         double sum = estimate; // the glyphs of text[i .. reach], x is 0 at the start of a line
         while (cut > first && sum + runsIn(text[i .. cut]) > width)
         {
-            size_t back = cut - (cut - 2 >= i && isLow(text[cut - 1]) && isHigh(text[cut - 2]) ? 2 : 1);
+            size_t back = cut - (cut >= i + 2 && isPairAt(text, cut - 2) ? 2 : 1);
             size_t past = back;
-            sum -= advance(nextChar(text, past));
+            sum -= advance(decodeUtf16(text, past));
             cut = back;
         }
         cut = graphemeCut(text, i, cut); // back to the end of a grapheme: only further in if the first one alone is wider than the line

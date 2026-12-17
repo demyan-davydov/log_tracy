@@ -228,6 +228,13 @@ unittest
     assert(line.line == "#1201 | 2025-11-03T09:19:51.000+00:00 | 0.0000 |  | none | 9 | 0 | -3 | a");
 }
 
+@("cutText: a lone \\r, \\r at the start and \\r\\r\\n each a break of their own, \\r\\n one")
+unittest
+{
+    assert(cutText("\ra\rb\r\r\nc\n"w, 20) == `\na\nb\n\nc\n`);
+    assert(cutText("a\r\nb"w, 2) == `a\n… (1 chars more)`, "\\r\\n is one character");
+}
+
 @("RecordLine: a long text cut with what is left, line breaks written \\n")
 unittest
 {

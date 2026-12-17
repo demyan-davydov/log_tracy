@@ -3,7 +3,7 @@
 //! U+FFFD, the rule of utils/utf).
 module ptable_text.wordpick;
 
-import ptable_text.utf16 : isLow, isPairAt, nextChar;
+import ptable_text.utf16 : decodeUtf16, isLowSurrogate, isPairAt;
 import ptable.selection : Part;
 import std.algorithm.comparison : max, min;
 
@@ -54,7 +54,7 @@ private bool isWordChar(dchar c) pure nothrow @safe
 // [start, end) of the character with the unit `i`: two units for one outside the BMP
 private size_t[2] charSpan(const(wchar)[] text, size_t i) pure nothrow @nogc @safe
 {
-    if (isLow(text[i]) && i > 0 && isPairAt(text, i - 1))
+    if (isLowSurrogate(text[i]) && i > 0 && isPairAt(text, i - 1))
         return [i - 1, i + 1];
     if (isPairAt(text, i))
         return [i, i + 2];
@@ -64,7 +64,7 @@ private size_t[2] charSpan(const(wchar)[] text, size_t i) pure nothrow @nogc @sa
 private dchar charOf(const(wchar)[] text, size_t[2] span) pure nothrow @nogc @safe
 {
     size_t at = span[0];
-    return nextChar(text, at);
+    return decodeUtf16(text, at);
 }
 
 /// The word at `offset` a double click selects ([from, to)): the character alone if it is not part

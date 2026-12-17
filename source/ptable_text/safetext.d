@@ -6,7 +6,7 @@
 module ptable_text.safetext;
 
 import ptable.memory : Buffer, mallocAllocator;
-import ptable_text.utf16 : isHigh, isPairAt, isSurrogate;
+import ptable_text.utf16 : isHighSurrogate, isPairAt, isSurrogate;
 
 /// What stands for what has no place in a text engine and has no picture of its own: a C1 control, U+2028, U+FFFE, U+FFFF, a lone surrogate
 enum wchar replacement = '\uFFFD';
@@ -52,7 +52,7 @@ const(wchar)[] safeText(const(wchar)[] text, ref Buffer!wchar scratch) nothrow
             first = i;
             break;
         }
-        if (isHigh(c))
+        if (isHighSurrogate(c))
             ++i; // the low unit of the pair
     }
     if (first == text.length)
@@ -64,7 +64,7 @@ const(wchar)[] safeText(const(wchar)[] text, ref Buffer!wchar scratch) nothrow
     {
         const c = text[i];
         bool done;
-        if (isHigh(c) && isPairAt(text, i))
+        if (isHighSurrogate(c) && isPairAt(text, i))
         {
             done = scratch.put(c) && scratch.put(text[i + 1]);
             ++i;

@@ -16,7 +16,7 @@
 //! caller of as many whole characters as fit, no memory taken, nothing thrown, and what was read
 //! told back for a text cut (writeUtf8, writeUtf16); the same in pieces to a function of the caller,
 //! whatever the length (putUtf16); a string of its own of the exact length (utf8Of, utf16Of).
-//! UTF-16 read a character at a time: decodeUtf16, isPairAt, isHighSurrogate; of bytes in a byte
+//! UTF-16 read a character at a time: decodeUtf16, isPairAt, isHighSurrogate, isLowSurrogate, isSurrogate; of bytes in a byte
 //! order (ByteOrder): Utf16Bytes, utf16UnitAt. UTF-8 as it is: whether it is UTF-8 (isUtf8), the
 //! length of its start in ASCII (asciiLength), the bytes of a character cut at its end
 //! (utf8CutTail), broken UTF-8 repaired by the same rule (repairedUtf8). It neither checks nor
@@ -24,8 +24,9 @@
 //!
 //! Not here: the cold code and what talks to Sciter (paths for Windows with a zero at the end,
 //! texts of the window that are ours), and a module that only walks a text by characters with
-//! std.utf, stay on std.utf; a module that uses this one uses no std.utf besides. ptable and
-//! ptable_text keep std.utf and a copy of the rule of their own by the rule of packages (AGENTS.md).
+//! std.utf, stay on std.utf; a module that uses this one uses no std.utf besides. ptable_text keeps
+//! a copy of the rule of its own, ptable_text/utf16, by the rule of packages (AGENTS.md); ptable
+//! has no UTF.
 //! Measured: docs/experiments/2026-12-17-utf16-to-utf8.md, docs/experiments/2026-12-17-utf8-to-utf16.md.
 module utils.utf;
 
@@ -131,7 +132,7 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
             ++i;
             continue;
         }
-        if (c >= 0xD800 && c <= 0xDFFF)
+        if (isSurrogate(c))
         {
             if (isPairAt(text, i))
             {
@@ -175,10 +176,22 @@ bool isHighSurrogate(wchar unit) pure nothrow @nogc @safe
     return unit >= 0xD800 && unit <= 0xDBFF;
 }
 
+//! @returns true if `unit` is the second half of a surrogate pair
+bool isLowSurrogate(wchar unit) pure nothrow @nogc @safe
+{
+    return unit >= 0xDC00 && unit <= 0xDFFF;
+}
+
+//! @returns true for either half of a surrogate pair: alone, no character
+bool isSurrogate(dchar unit) pure nothrow @nogc @safe
+{
+    return unit >= 0xD800 && unit <= 0xDFFF;
+}
+
 //! @returns true for a high surrogate at unit `i` of `text` with a low one after it: one character
 bool isPairAt(Units)(scope const ref Units text, size_t i)
 {
-    return isHighSurrogate(text[i]) && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF;
+    return isHighSurrogate(text[i]) && i + 1 < text.length && isLowSurrogate(text[i + 1]);
 }
 
 //! @returns the character at unit `at` of `text`, `at` moved past it: a pair of surrogates is one, a lone
@@ -192,7 +205,7 @@ dchar decodeUtf16(scope const(wchar)[] text, ref size_t at) pure nothrow @nogc @
         return 0x10000 + ((unit - 0xD800) << 10) + (text[at - 1] - 0xDC00);
     }
     ++at;
-    return unit >= 0xD800 && unit <= 0xDFFF ? 0xFFFD : unit;
+    return isSurrogate(unit) ? 0xFFFD : unit;
 }
 
 // ─── UTF-8 to UTF-16 ────────────────────────────────────────────────────────
