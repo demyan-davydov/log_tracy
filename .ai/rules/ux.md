@@ -226,8 +226,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     only by the room above and under the text of every cell (`--row-pad-top`, `--row-pad-bottom`:
     a dip more under than above): no line between two rows and no room for one.
     A row the search found, in both tables, has a background a bit darker than a row
-    (lighter in the dark theme), slightly warm: the only warm ground of the table, its header and
-    the surroundings are a neutral grey; the text keeps its
+    (lighter in the dark theme), slightly warm in the light theme: the only warm ground of the
+    table, its header and the surroundings are a neutral grey; in the dark theme a teal (a dark sand
+    read as muddy; user, 2026-12-17); the text keeps its
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
     The row under the mouse is marked, in the table the mouse is over, a selected or a found one
@@ -352,7 +353,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
     time, not by detection; with no saved format it is detected and then remembered. The
     format is shown left of the name as a badge; all badges look uniform (three-letter
-    abbreviations of the same shape).
+    abbreviations of the same shape). A file with no saved format has the same square, dashed
+    and empty (user, 2026-12-17), not an empty place.
 37. **Recent files tell when they were used.** Right of the name, at the right edge of the row
     (as far from it as the format badge is from the left one): "Opened" for an open file
     (clicking it switches to its tab), otherwise when it was worked with last: "Just now",

@@ -171,8 +171,10 @@ header {
     white-space: nowrap;
 }
 
+/* No format saved (never opened yet, an archive, an entry of old settings): the same square
+   dashed and empty, so the place doesn't look as a badge gone missing */
 .recent-file-badge.empty {
-    border-color: transparent;
+    border-style: dashed;
     background: none;
 }
 

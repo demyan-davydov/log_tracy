@@ -11,7 +11,7 @@
     "& — and": "& — и",
     "(no name)": "(без имени)",
     ", © Terra Informatica Software, Inc.": ", © Terra Informatica Software, Inc.",
-    ", © University of Cambridge and Philip Hazel": ", © University of Cambridge и Philip Hazel",
+    ", © University of Cambridge and Philip Hazel": ", © University of Cambridge и\u00a0Philip\u00a0Hazel",
     "2 days ago, {time}": "Позавчера, {time}",
     "A host has no spaces, slashes or port": "В имени хоста не бывает пробелов, косых черт и порта",
     "A number of them": "Заданное число",

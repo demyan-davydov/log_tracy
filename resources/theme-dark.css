@@ -85,8 +85,9 @@
     --text-table-header-note: #9ba2ad;
     --bg-table-header-sort: #b4bac3; /* the circle of a sort mark on a title */
     --bg-row: #1c1e22; /* every row: no stripes */
-    /* The rows the search found, in both tables: a dim warm sand, close to the row's own background */
-    --bg-row-found: #2a261b;
+    /* The rows the search found, in both tables: a teal, not warm as in the light theme (a dark sand read as
+       muddy; user, 2026-12-17) */
+    --bg-row-found: #21403c;
     /* The row under the mouse: a translucent layer over its background, whatever it is; it lightens */
     --bg-row-hover: rgba(255, 255, 255, 0.055);
     /* Text selected in the cells of a log table (the log table, ptable/selection), on any row */
