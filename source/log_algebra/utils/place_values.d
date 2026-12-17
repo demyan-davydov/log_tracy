@@ -16,12 +16,13 @@ struct PlaceSummary
     enum shownUnits = 40; //!< units of a value kept
     enum maxDigits = 18; //!< digits of a value read as a number: more than a long holds are text
 
-    //! A distinct value: cut at shownUnits, how many times met, the hash of it whole
+    //! A distinct value: cut at shownUnits, how many times met, the hash of it whole, whether it was cut
     struct Value
     {
         wstring text;
         size_t count;
         ulong hash;
+        bool cut;
     }
 
     Value[] values; //!< the first `kept` distinct values, in the order met; their counts exact while `more` is false
@@ -50,7 +51,7 @@ struct PlaceSummary
             return;
         }
         roomForAll();
-        values ~= Value(value[0 .. keptLength(value)].idup, 1, hash);
+        values ~= Value(value[0 .. keptLength(value)].idup, 1, hash, value.length > shownUnits);
     }
 
     //! @brief Adds what `later` met, of the texts after those of this one
@@ -100,17 +101,24 @@ struct PlaceSummary
         return bytes;
     }
 
-    //! @returns the place as `filled` writes it: its value if one, `{a|b}` if up to `kept`, `#` past them
+    //! @returns the place as `filled` writes it: its value if one, `{a|b}` if up to `kept`, `#` past them; a value
+    //!   kept cut ends with `…`
     wstring shown() const pure nothrow @safe
     {
         if (more || values.length == 0)
             return "#";
         if (values.length == 1)
-            return values[0].text;
+            return shownOf(values[0]);
         wstring text = "{";
         foreach (i, ref value; values)
-            text ~= (i ? "|"w : ""w) ~ value.text;
+            text ~= (i ? "|"w : ""w) ~ shownOf(value);
         return text ~ "}";
+    }
+
+    // A value as shown: `…` after one kept cut
+    private static wstring shownOf(ref const Value value) pure nothrow @safe
+    {
+        return value.cut ? value.text ~ "…"w : value.text;
     }
 
     //! @returns the units of `value` it keeps: those of its start, at most shownUnits
@@ -127,7 +135,7 @@ struct PlaceSummary
         assert(met == 0 && slot.length == 1 && keptText.length == keptLength(value));
         ++met;
         addNumber(value);
-        slot[0] = Value(keptText, 1, hashOf(value));
+        slot[0] = Value(keptText, 1, hashOf(value), value.length > shownUnits);
         values = slot;
     }
 
@@ -284,16 +292,16 @@ struct MessagePlaces
 
     //! @returns the template with the values put back: a place of one value its value, of up to
     //!   PlaceSummary.kept `{a|b}`, of more `#`; "" before a text
-    string filled() const pure @safe
+    string filled() const pure nothrow @safe
     {
-        import std.utf : toUTF8;
+        import log_algebra.cells : utf8Of;
 
         if (_shapes.length == 0)
             return "";
         wstring text = pieces[0];
         foreach (k, ref place; places)
             text ~= place.shown ~ pieces[k + 1];
-        return text.toUTF8;
+        return utf8Of(text); // a lone surrogate U+FFFD, as in the cell of the template
     }
 
     //! @returns the places of more than PlaceSummary.kept values, by their number from 1 among all
@@ -511,6 +519,35 @@ unittest
         odd.add(text);
     first.add(odd);
     assert(first.filled == "n {3|1|2}" && first.records == 3 && first.otherShape == 1, first.varying);
+}
+
+@("MessagePlaces.filled: a lone surrogate of a text is U+FFFD, the text never refused")
+unittest
+{
+    auto text = "x? 7"w.dup;
+    text[1] = 0xD800; // a high surrogate alone: a text cut
+    MessagePlaces m;
+    m.add(text);
+    assert(m.filled == "x\uFFFD 7", m.filled);
+}
+
+@("MessagePlaces.filled: a value kept cut ends with …, so it is not read for the whole")
+unittest
+{
+    import std.array : replicate;
+    import std.conv : to;
+
+    const long_ = "0x" ~ "f".replicate(50);
+    MessagePlaces m;
+    m.add(("v " ~ long_).to!wstring);
+    assert(m.filled == "v " ~ long_[0 .. PlaceSummary.shownUnits] ~ "…", m.filled);
+    MessagePlaces two;
+    two.add(("v " ~ long_ ~ "1 a").to!wstring);
+    two.add(("v " ~ long_ ~ "2 a").to!wstring);
+    assert(two.filled == "v {" ~ long_[0 .. 40] ~ "…|" ~ long_[0 .. 40] ~ "…} a", two.filled);
+    MessagePlaces whole;
+    whole.add(("v " ~ long_[0 .. PlaceSummary.shownUnits]).to!wstring);
+    assert(whole.filled == "v " ~ long_[0 .. PlaceSummary.shownUnits], "a value as long as kept is whole");
 }
 
 @("MessagePlaces: a block of many shapes before the first text's counts that text all the same")
