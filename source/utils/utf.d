@@ -96,44 +96,52 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
     while (i < text.length)
     {
         uint c = text[i];
-        size_t units = 1;
+        if (c < 0x80)
+        {
+            static if (bounded)
+                if (n == into.length)
+                    break;
+            into[n++] = cast(char) c;
+            ++i;
+            continue;
+        }
+        if (c < 0x800)
+        {
+            static if (bounded)
+                if (n + 2 > into.length)
+                    break;
+            into[n] = cast(char)(0xC0 | (c >> 6));
+            into[n + 1] = cast(char)(0x80 | (c & 0x3F));
+            n += 2;
+            ++i;
+            continue;
+        }
         if (c >= 0xD800 && c <= 0xDFFF)
         {
             if (isPairAt(text, i))
             {
+                static if (bounded)
+                    if (n + 4 > into.length)
+                        break;
                 c = 0x10000 + ((c - 0xD800) << 10) + (text[i + 1] - 0xDC00);
-                units = 2;
+                into[n] = cast(char)(0xF0 | (c >> 18));
+                into[n + 1] = cast(char)(0x80 | ((c >> 12) & 0x3F));
+                into[n + 2] = cast(char)(0x80 | ((c >> 6) & 0x3F));
+                into[n + 3] = cast(char)(0x80 | (c & 0x3F));
+                n += 4;
+                i += 2;
+                continue;
             }
-            else
-                c = 0xFFFD; // lone: the unit after it is read on its own
+            c = 0xFFFD; // lone: the unit after it is read on its own
         }
-        const size_t length = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
         static if (bounded)
-            if (n + length > into.length)
+            if (n + 3 > into.length)
                 break;
-        final switch (length)
-        {
-        case 1:
-            into[n] = cast(char) c;
-            break;
-        case 2:
-            into[n] = cast(char)(0xC0 | (c >> 6));
-            into[n + 1] = cast(char)(0x80 | (c & 0x3F));
-            break;
-        case 3:
-            into[n] = cast(char)(0xE0 | (c >> 12));
-            into[n + 1] = cast(char)(0x80 | ((c >> 6) & 0x3F));
-            into[n + 2] = cast(char)(0x80 | (c & 0x3F));
-            break;
-        case 4:
-            into[n] = cast(char)(0xF0 | (c >> 18));
-            into[n + 1] = cast(char)(0x80 | ((c >> 12) & 0x3F));
-            into[n + 2] = cast(char)(0x80 | ((c >> 6) & 0x3F));
-            into[n + 3] = cast(char)(0x80 | (c & 0x3F));
-            break;
-        }
-        n += length;
-        i += units;
+        into[n] = cast(char)(0xE0 | (c >> 12));
+        into[n + 1] = cast(char)(0x80 | ((c >> 6) & 0x3F));
+        into[n + 2] = cast(char)(0x80 | (c & 0x3F));
+        n += 3;
+        ++i;
     }
     return Transcoded(n, i);
 }
@@ -202,6 +210,24 @@ Transcoded writeUtf16(scope const(char)[] utf8, scope wchar[] into) pure nothrow
                 break;
             into[n++] = b;
             ++i;
+            continue;
+        }
+        // The common characters of 2 and 3 bytes first, any other by sequenceAt
+        if (b >= 0xC2 && b <= 0xDF && i + 1 < utf8.length && (utf8[i + 1] & 0xC0) == 0x80)
+        {
+            if (n == into.length)
+                break;
+            into[n++] = cast(wchar)((b & 0x1F) << 6 | (utf8[i + 1] & 0x3F));
+            i += 2;
+            continue;
+        }
+        if (b >= 0xE1 && b <= 0xEF && b != 0xED && i + 2 < utf8.length && (utf8[i + 1] & 0xC0) == 0x80
+            && (utf8[i + 2] & 0xC0) == 0x80)
+        {
+            if (n == into.length)
+                break;
+            into[n++] = cast(wchar)((b & 0x0F) << 12 | (utf8[i + 1] & 0x3F) << 6 | (utf8[i + 2] & 0x3F));
+            i += 3;
             continue;
         }
         const length = sequenceAt(utf8, i);
