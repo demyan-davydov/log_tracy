@@ -1,10 +1,13 @@
 //! The messages of JSON-RPC 2.0 as MCP uses them: one message a text, read into a Message
 //! or refused with the error to answer; responses and notifications written as compact text
 //! (one line: the stdio transport of MCP separates messages by newlines). No batches: MCP
-//! dropped them (protocol version 2025-06-18).
+//! dropped them (protocol version 2025-06-18). Every text written is UTF-8: a byte that is not is
+//! U+FFFD (utils/utf.repairedUtf8), as a string of a program of run_script may hold a half of a
+//! surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error.
 module mcp.json_rpc;
 
 import std.json : JSONValue;
+import utils.utf : repairedUtf8;
 
 //! The error codes of JSON-RPC 2.0, and those MCP adds (revision 2026-07-28)
 enum ErrorCode : int
@@ -131,7 +134,7 @@ string responseText(const JSONValue id, const JSONValue result)
     JSONValue message = ["jsonrpc": "2.0"];
     message["id"] = id;
     message["result"] = result;
-    return validUtf8(message.toString);
+    return repairedUtf8(message.toString);
 }
 
 //! @returns the text of an error response; `id` null if the request couldn't be read
@@ -144,7 +147,7 @@ string errorText(const JSONValue id, ErrorCode code, const(char)[] message, cons
     JSONValue response = ["jsonrpc": "2.0"];
     response["id"] = id;
     response["error"] = error;
-    return validUtf8(response.toString);
+    return repairedUtf8(response.toString);
 }
 
 //! @returns the text of a notification; `params` null for none
@@ -153,29 +156,7 @@ string notificationText(const(char)[] method, const JSONValue params)
     JSONValue message = ["jsonrpc": "2.0", "method": method.idup];
     if (!params.isNull)
         message["params"] = params;
-    return validUtf8(message.toString);
-}
-
-// `text` with what is not UTF-8 as U+FFFD: a string of a program of run_script may hold a half of a
-// surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error
-private string validUtf8(string text)
-{
-    import std.array : appender;
-    import std.typecons : Yes;
-    import std.utf : decode, UTFException, validate;
-
-    try
-    {
-        validate(text);
-        return text;
-    }
-    catch (UTFException)
-    {
-    }
-    auto written = appender!string;
-    for (size_t at; at < text.length;)
-        written.put(decode!(Yes.useReplacementDchar)(text, at));
-    return written.data;
+    return repairedUtf8(message.toString);
 }
 
 @("parseMessage: a request, a notification, a response")
@@ -224,7 +205,7 @@ unittest
 unittest
 {
     import std.json : parseJSON;
-    import std.utf : validate;
+    import utils.utf : isUtf8;
 
     // A half of a surrogate pair as QuickJS writes a string cut in the middle of a character
     enum half = "ab\xED\xA0\x80c";
@@ -232,11 +213,11 @@ unittest
             errorText(JSONValue(1), ErrorCode.internalError, half),
             notificationText("x", JSONValue([half: 1]))])
     {
-        validate(text);
+        assert(isUtf8(text), text);
         parseJSON(text);
     }
     const written = parseJSON(responseText(JSONValue(1), JSONValue(["a": half])))["result"]["a"].str;
-    assert(written[0 .. 2] == "ab" && written[$ - 1] == 'c' && written[2 .. 5] == "\uFFFD", written);
+    assert(written == "ab\uFFFD\uFFFD\uFFFDc", written); // a U+FFFD a byte (utils/utf)
 }
 
 @("responseText, errorText, notificationText: one line of JSON-RPC 2.0")

@@ -69,7 +69,7 @@ unittest
 //! nothing once the buffer exists. They stay valid until the next decode.
 //! A decode is: beginRecord(), setText()/setNumber() for the fields, then
 //! payloadBuilder() last: the payload takes the rest of the buffer.
-struct LogMessage(Char) if (isSomeChar!Char)
+struct LogMessage(Char) if (is(Char == char) || is(Char == wchar))
 {
     @disable this(ref LogMessage);
     @disable void opAssign(ref LogMessage);
@@ -140,8 +140,9 @@ struct LogMessage(Char) if (isSomeChar!Char)
         _allocator.reset(capacity);
     }
 
-    //! Copies a UTF-8 text into the field, non-printable characters become '?'.
-    //! Must be called before payloadBuilder().
+    //! Copies a UTF-8 text into the field, cut without a mark if it does not fit: for wchar
+    //! a byte that starts no character becomes U+FFFD (utils/utf), for char the bytes stay as
+    //! they are; then control characters become '?'. Must be called before payloadBuilder().
     void setText(size_t field, const(char)[] utf8) pure nothrow @nogc
     {
         debug assert(!_payloadStarted, "fields must be set before the payload");
@@ -214,7 +215,7 @@ private struct ByteScratch
 }
 
 //! Primitive allocator for decoded messages
-private struct LinearAllocator(Char) if (isSomeChar!Char)
+private struct LinearAllocator(Char) if (is(Char == char) || is(Char == wchar))
 {
     enum alignment = 16;
 
@@ -318,7 +319,7 @@ private struct LinearAllocator(Char) if (isSomeChar!Char)
 //! Writes the payload of a LogMessage into the rest of its buffer. What does not fit is lost,
 //! and the payload then ends with cutMark: the room for it is kept at the end of the buffer
 //! from the start, so the mark always fits. Filters see the mark as part of the payload.
-private struct PayloadBuilder(Char) if (isSomeChar!Char)
+private struct PayloadBuilder(Char) if (is(Char == char) || is(Char == wchar))
 {
     //! Ends a payload that lost what did not fit
     enum immutable(Char)[] cutMark = "…";
@@ -414,7 +415,9 @@ private struct PayloadBuilder(Char) if (isSomeChar!Char)
         put(text);
     }
 
-    //! `separated`: false joins the text to the previous argument
+    //! @brief Appends a UTF-8 text: for wchar a byte that starts no character becomes U+FFFD
+    //! (utils/utf), for char the bytes stay as they are
+    //! @param separated - false joins the text to the previous argument
     void appendUtf8(const(char)[] utf8, bool separated = true) pure nothrow @nogc
     {
         if (separated)
@@ -641,9 +644,7 @@ body
     }
     else
     {
-        import std.utf : byCodeUnit;
-
-        foreach (ref c; str.byCodeUnit)
+        foreach (ref c; str) // by code units: foreach of a wchar[] decodes nothing
         {
             if (isASCII(c) && !isPrintable(c))
                 c = replacement;
@@ -658,9 +659,10 @@ private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst) pure nothrow @no
     return copyUtf8to(utf8, dst, cut);
 }
 
-//! @brief copy as mach symbols as possible from Source range to Target range
+//! @brief Copies `utf8` into `dst`, as many whole characters as fit: for char the bytes as they
+//! are, for wchar by the rule of utils/utf (a byte that starts no character is U+FFFD)
 //! @param cut - set if some of `utf8` did not fit
-//! @returns least size of Target range
+//! @returns the rest of `dst`, not written
 private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst, ref bool cut) pure nothrow @nogc
 {
     static if (is(Char == char))
@@ -671,78 +673,12 @@ private Char[] copyUtf8to(Char)(const(char)[] utf8, Char[] dst, ref bool cut) pu
     }
     else
     {
-        // Decode UTF-8 into dchar codepoints, then write as Char (wchar/dchar)
-        size_t i = 0;
-        while (i < utf8.length && dst.length > 0)
-        {
-            dchar cp;
-            ubyte b0 = cast(ubyte) utf8[i];
+        import utils.utf : writeUtf16;
 
-            if (b0 < 0x80)
-            {
-                cp = b0;
-                i += 1;
-            }
-            else if ((b0 & 0xE0) == 0xC0 && i + 1 < utf8.length)
-            {
-                cp = ((b0 & 0x1F) << 6) | (cast(ubyte) utf8[i + 1] & 0x3F);
-                i += 2;
-            }
-            else if ((b0 & 0xF0) == 0xE0 && i + 2 < utf8.length)
-            {
-                cp = ((b0 & 0x0F) << 12) |
-                    ((cast(ubyte) utf8[i + 1] & 0x3F) << 6) |
-                    (
-                        cast(ubyte) utf8[i + 2] & 0x3F);
-                i += 3;
-            }
-            else if ((b0 & 0xF8) == 0xF0 && i + 3 < utf8.length)
-            {
-                cp = ((b0 & 0x07) << 18) |
-                    (
-                        (cast(ubyte) utf8[i + 1] & 0x3F) << 12) |
-                    (
-                        (cast(ubyte) utf8[i + 2] & 0x3F) << 6) |
-                    (cast(ubyte) utf8[i + 3] & 0x3F);
-                i += 4;
-            }
-            else
-            {
-                // Invalid UTF-8 byte — replace with '?' and skip
-                cp = '?';
-                i += 1;
-            }
-
-            static if (is(Char == wchar))
-            {
-                if (cp <= 0xFFFF)
-                {
-                    dst[0] = cast(wchar) cp;
-                    dst = dst[1 .. $];
-                }
-                else if (cp <= 0x10FFFF)
-                {
-                    // Surrogate pair
-                    if (dst.length < 2)
-                    {
-                        cut = true;
-                        break;
-                    }
-                    dst[0] = cast(wchar)(((cp - 0x10000) >> 10) + 0xD800);
-                    dst[1] = cast(wchar)(((cp - 0x10000) & 0x3FF) + 0xDC00);
-                    dst = dst[2 .. $];
-                }
-            }
-            else static if (is(Char == dchar))
-            {
-                dst[0] = cast(dchar) cp;
-                dst = dst[1 .. $];
-            }
-        }
-        if (i < utf8.length)
+        const written = writeUtf16(utf8, dst);
+        if (written.read < utf8.length)
             cut = true;
-
-        return dst;
+        return dst[written.written .. $];
     }
 }
 
@@ -1001,18 +937,6 @@ unittest
     assert(msg.payloadText == "привет Андрей"w);
 }
 
-@("PayloadBuilder: appendUtf8 dchar string")
-unittest
-{
-    LogMessage!dchar msg;
-    msg.beginRecord();
-    auto builder = msg.payloadBuilder();
-    builder.appendUtf8("привет Андрей");
-    builder.storePayload();
-
-    assert(msg.payloadText == "привет Андрей"d);
-}
-
 @("PayloadBuilder: appendInt positive")
 unittest
 {
@@ -1246,15 +1170,6 @@ unittest
     assert(buf.rest() == 0);
 }
 
-@("LogMessage: setText dchar")
-unittest
-{
-    LogMessage!dchar msg;
-    msg.beginRecord();
-    msg.setText(0, "HELLO");
-    assert(msg.text(0) == "HELLO"d);
-}
-
 @("LogMessage: setText replaces embedded nulls")
 unittest
 {
@@ -1399,7 +1314,6 @@ unittest
 
     fill!char();
     fill!wchar();
-    fill!dchar();
 }
 
 @("PayloadBuilder: a float of any size is written whole")
@@ -1521,36 +1435,16 @@ unittest
     assert(remaining.length == 0); // Buffer full
 }
 
-@("copyUtf8to: dchar target")
-unittest
-{
-    dchar[10] buffer;
-    auto remaining = copyUtf8to("привет", buffer[]);
-    assert(buffer[0 .. 6] == "привет"d);
-    assert(remaining.length == 4);
-
-    dchar[3] smallBuffer; // "при" is 3 dchar
-    remaining = copyUtf8to("привет", smallBuffer[]);
-    assert(smallBuffer[] == "при"d);
-    assert(remaining.length == 0); // Buffer full
-}
-
-/*@("copyUtf8to: invalid utf8 — char target")
-unittest
-{
-    char[10] buffer;
-    auto remaining = copyUtf8to("abc\x80def", buffer[]);
-    assert(buffer[0 .. 7] == "abc?def");
-    assert(remaining.length == 3);
-}*/
-
-@("copyUtf8to: invalid utf8 — wchar target")
+@("copyUtf8to: invalid utf8 — wchar target, each bad byte U+FFFD (utils/utf)")
 unittest
 {
     wchar[10] bufferW;
     auto remaining = copyUtf8to("abc\x80def", bufferW[]);
-    assert(bufferW[0 .. 7] == "abc?def"w);
+    assert(bufferW[0 .. 7] == "abc\uFFFDdef"w);
     assert(remaining.length == 3);
+    remaining = copyUtf8to("\xC3\x41", bufferW[]);
+    assert(bufferW[0 .. 2] == "\uFFFDA"w, "A is no continuation byte: kept");
+    assert(remaining.length == 8);
 }
 
 @("copyUtf8to: surrogate pairs to wchar")
@@ -1608,7 +1502,6 @@ unittest
 
     check!char();
     check!wchar();
-    check!dchar();
 }
 
 @("PayloadBuilder: a payload that fills its buffer whole has no mark; full() counts the room of the mark as taken")
@@ -1657,7 +1550,7 @@ unittest
     check!char(3, (ref b) => b.appendUtf8("Grüße"), "UTF-8 to char");
     check!char(3, (ref b) => b.append(123_456), "an integer");
     check!char(0, (ref b) => b.appendBool(true), "a bool, not even its separator");
-    check!dchar(4, (ref b) => b.append(1.5), "a float");
+    check!wchar(4, (ref b) => b.append(1.5), "a float");
 }
 
 @("LogMessage.scratch: the same bytes again, cut to the most it holds")

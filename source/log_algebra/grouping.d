@@ -439,7 +439,7 @@ unittest
     assert(keylessNumbers(RecordNumbers.init, null).empty);
 }
 
-@("CompiledGrouping: the cells of a key of broken UTF-16 are written with U+FFFD, not refused")
+@("CompiledGrouping: the cells of a key of broken UTF-8 (a surrogate encoded) are written with U+FFFD, not refused")
 unittest
 {
     LogMessage!wchar msg;
@@ -452,10 +452,10 @@ unittest
 
     const columns = [ColumnInfo("payload", "Payload", ColumnKind.Payload)];
     const byTemplate = compile(Grouping.byTemplate(), columns, LogClock.init, "topMessages");
-    assert(textOf(keyCells(keyBytes(byTemplate, msg).get)[0]) == "code=� at #");
+    assert(textOf(keyCells(keyBytes(byTemplate, msg).get)[0]) == "code=��� at #");
     const byExtract = compile(Grouping.byExtract(PortableRegex.parse(`code=(\S+)`), 1), columns, LogClock.init,
         "groupBy");
-    assert(textOf(keyCells(keyBytes(byExtract, msg).get)[0]) == "�");
+    assert(textOf(keyCells(keyBytes(byExtract, msg).get)[0]) == "���");
 }
 
 @("CompiledGrouping: by extract, a word and a number of any script are the value as they are")

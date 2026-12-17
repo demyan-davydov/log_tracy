@@ -10,9 +10,9 @@ import utils.ui_text : uiText, UiTextException;
 //! @brief `text` (a name, a date a writer sent, the text of a file) safe for the DOM of Sciter
 string safeForDom(string text)
 {
-    import std.utf : toUTF8;
+    import utils.utf : utf8Of;
 
-    return toUTF8(safeForDomUtf16(text));
+    return utf8Of(safeForDomUtf16(text));
 }
 
 //! @brief `text` safe for the DOM of Sciter, in UTF-16 as Sciter takes it: a big text (the text of a
@@ -23,11 +23,10 @@ wstring safeForDomUtf16(string text, RCIAllocator scratchMemory = mallocAllocato
 {
     import ptable.memory : Buffer;
     import ptable_text.safetext : safeText;
-    import std.encoding : sanitize;
-    import std.utf : toUTF16;
+    import utils.utf : utf16Of;
 
     auto scratch = Buffer!wchar(scratchMemory);
-    const wide = toUTF16(sanitize(text));
+    const wide = utf16Of(text); // an invalid byte U+FFFD
     const safe = safeText(wide, scratch);
     if (safe.length != wide.length) // no memory for the copy: never shown as a text of nothing
         throw new UiTextException(uiText("not enough memory for the text"));

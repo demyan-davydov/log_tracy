@@ -60,7 +60,7 @@ ptable  ←  ptable_text  ←  ui
   Imports only `std`; `tests/js/ptable-boundary.test.mjs` keeps it so, and keeps the names of the text out of it.
 - `ptable_text/`: the text columns of the log table, over `ptable` (it imports only `ptable` and `std`, nothing imports it but `ui`): `ptable_text/safetext` (what the text engine is given: `safeText` cleans a text 1:1 in UTF-16 units into a scratch, `safeGlyph` the same for one glyph; a NUL in a Sciter layout faults it, `.ai/knowledge/sciter.md`; `ui/sciter_table/host` `SciterTextCache` applies it on a miss, the model and the payload keep the original text, `runs.shownGlyph` takes its rule), `ptable_text/columnstyle` (`ColumnStyle`, `CellStyle`, `Halign`, `Valign`, `alignedX`,
   `alignOffset`: how a text column looks, as data; `CellStyle.keepInViewX`/`keepInViewY`: a text cut by the edge of the rows aligns in the part of its cell seen, each axis on its own, by `alignedXInView`/`alignedTopInView` over `Span` (`ptable/ports`, with `Rect.across`/`down`), never out of its paddings; `TextCell.spotOf` takes the view, so drawing, the hit test and the selection agree; `TextCell.alignedAcross` places a column's own marks (the anchor) the same way; a paragraph the host wraps is kept by all of its lines), `ptable_text/measurer` (`TextMeasurer`: metrics of a font, the width of a text, the lines the host wraps itself; the host implements it), `ptable_text/wrap`
-  (`LineSpan`, `wrapLines` by the widths its runs are drawn with, a long word cut by the advances of the glyphs at the end of a grapheme (`graphemeCut` of `ptable_text/runs`), `glyphWidth` read off a run of the glyph, `firstLineWidth`), `ptable_text/wordpick` (`caretAt`, `charAt`, `wordAt`, `wholeText`: where a point or a click falls in a text),
+  (`LineSpan`, `wrapLines` by the widths its runs are drawn with, a long word cut by the advances of the glyphs at the end of a grapheme (`graphemeCut` of `ptable_text/runs`), `glyphWidth` read off a run of the glyph, `firstLineWidth`), `ptable_text/wordpick` (`caretAt`, `charAt`, `wordAt`, `wholeText`: where a point or a click falls in a text), `ptable_text/utf16` (UTF-16 a character at a time by the rule of `utils/utf`, a copy of its own under the same names for the rule of packages: `decodeUtf16`, `isPairAt`, `isSurrogate`, `unitsOf`),
   `ptable_text/runs` (a line as runs, a word or a gap of spaces or of tabs (a tab as wide as a space, drawn as one), at most `maxRun` units, a long word cut only at the end of a grapheme (`std.uni.graphemeStride`): a text cell draws a line run by run, each by a layout of its own, only those that cross the part seen (`eachRun`), and places a match, a selection or the caret by the same widths (`xAt`, `placeAt`): the start of a long line is never laid out, only its words, whose widths the host keeps; a long line walks from the marks of its cell's memo), `ptable_text/texthit` (`TextSpot`, `caretInText`, `rectsInText`, `unitInText`: what a text column answers the hit tests by), `ptable_text/textcell` (`TextCell : TableColumn`: the column of text,
   which measures, lays out, draws, hit-tests, answers a double click; its lines are wrapped again at each call, the last wrap kept; `ui/log_table/text_column` (`TextColumn`) adds the colors of the log),
   `ptable_text/testing` (`FakeMeasurer`, `TestText`, `withText`). A new kind of column (a picture, a chip) is a `TableColumn` of its own and needs none of it. The log table on it (the host
@@ -76,8 +76,11 @@ ptable  ←  ptable_text  ←  ui
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
   uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
-  the template of a text (`utils/text_template`), UTF-16 to UTF-8 by one rule, a lone surrogate U+FFFD
-  (`utils/utf16`: `utf8Of`, `writeUtf8` into a buffer, `utf8Length`), a 64-bit hash of a
+  the template of a text (`utils/text_template`), UTF-16 and UTF-8 into each other by one rule,
+  whatever is broken U+FFFD and a text never refused (`utils/utf`: `utf8Of`/`utf16Of`, `writeUtf8`/`writeUtf16`
+  into a buffer as many whole characters as fit, `putUtf16` in pieces, `isUtf8`, `repairedUtf8`; the
+  record decoder of `LogMessage` and the UTF-16 logs go through it; the cold code and what talks to Sciter
+  stay on `std.utf`), a 64-bit hash of a
   stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
@@ -115,7 +118,7 @@ ptable  ←  ptable_text  ←  ui
   and a length before each text, `writeColumnsKey` / `writeMessageKey`; two keys are equal when
   their bytes are, the hash of the bytes only picks a place; `messageText`, the one place that says
   which text of a record is its message, for the key and for the values of its places), the values of a condition as a model writes them:
-  `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
+  `condition_values`, the encodings of text logs, which one and UTF-16 of either byte order to UTF-8 by `utils/utf`: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.

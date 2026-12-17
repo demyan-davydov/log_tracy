@@ -244,7 +244,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - Text formats parse UTF-8 only. UTF-16 is read by `inEncoding` (`log_core/text/text_format`):
   a `LogFormat` over the text format that finds lines and records in UTF-16 (a line ends at
   the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`decodeText` their
-  text converted to UTF-8 on the stack. A UTF-16 record is cut at 2/3 of `maxRecordLength`
+  text converted to UTF-8 on the stack (`transcodeUtf16`, by `utils/utf`: a lone surrogate U+FFFD).
+  A record's UTF-8 becomes the UTF-16 of `LogMessage` by `utils/utf` too: a byte that starts no
+  character is one U+FFFD (not '?'), the byte after it read on its own. A UTF-16 record is cut at 2/3 of `maxRecordLength`
   bytes, so its UTF-8 fits the limit every format relies on.
 - The encoding (`log_core/text_encoding`) is decided by `formats/registry`, not by the
   formats. The detectors see the data as it is and, for UTF-16, in UTF-8: with a UTF-16 byte

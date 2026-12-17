@@ -122,49 +122,31 @@ string cutText(const(wchar)[] value, size_t maxChars)
 {
     import std.array : appender;
     import std.format : formattedWrite;
-    import std.utf : encode;
+    import utils.utf : isPairAt, utf8Of;
 
-    auto text = appender!string;
-    size_t taken, total;
-    bool cut;
-    for (size_t i = 0; i < value.length; i++)
+    // The characters of `value` (a line break of \r\n one too), and where the first maxChars end
+    size_t total, end = value.length;
+    for (size_t i = 0; i < value.length; ++total)
     {
-        wchar c = value[i];
-        if (c == '\r')
-        {
-            if (i + 1 < value.length && value[i + 1] == '\n')
-                i++;
-            c = '\n';
-        }
-        total++;
-        const pair = c >= 0xD800 && c <= 0xDBFF && i + 1 < value.length && value[i + 1] >= 0xDC00
-            && value[i + 1] <= 0xDFFF;
-        if (cut || taken == maxChars)
-        {
-            cut = true;
-            if (pair)
-                i++; // one character
-            continue;
-        }
-        taken++;
-        if (c == '\n')
-            text ~= `\n`;
-        else if (pair)
-        {
-            const dchar code = 0x10000 + ((c - 0xD800) << 10) + (value[i + 1] - 0xDC00);
-            char[4] bytes;
-            text ~= bytes[0 .. encode(bytes, code)];
-            i++;
-        }
-        else
-        {
-            char[4] bytes;
-            const dchar code = c >= 0xD800 && c <= 0xDFFF ? '\uFFFD' : c; // a unit of a broken pair
-            text ~= bytes[0 .. encode(bytes, code)];
-        }
+        if (total == maxChars)
+            end = i;
+        const crlf = value[i] == '\r' && i + 1 < value.length && value[i + 1] == '\n';
+        i += crlf || isPairAt(value, i) ? 2 : 1;
     }
-    if (total > taken)
-        text.formattedWrite!"… (%s chars more)"(total - taken);
+    // The lines of the start kept in UTF-8 (utils/utf: a unit of a broken pair U+FFFD), each break as `\n`
+    auto text = appender!string;
+    size_t line = 0;
+    foreach (i; 0 .. end)
+        if (value[i] == '\r' || value[i] == '\n')
+        {
+            text ~= utf8Of(value[line .. i]);
+            if (value[i] == '\r' || i == 0 || value[i - 1] != '\r')
+                text ~= `\n`; // \r\n once
+            line = i + 1;
+        }
+    text ~= utf8Of(value[line .. end]);
+    if (total > maxChars)
+        text.formattedWrite!"… (%s chars more)"(total - maxChars);
     return text.data;
 }
 
@@ -244,6 +226,13 @@ unittest
     line.number(6, -3);
     line.text(7, "a"w);
     assert(line.line == "#1201 | 2025-11-03T09:19:51.000+00:00 | 0.0000 |  | none | 9 | 0 | -3 | a");
+}
+
+@("cutText: a lone \\r, \\r at the start and \\r\\r\\n each a break of their own, \\r\\n one")
+unittest
+{
+    assert(cutText("\ra\rb\r\r\nc\n"w, 20) == `\na\nb\n\nc\n`);
+    assert(cutText("a\r\nb"w, 2) == `a\n… (1 chars more)`, "\\r\\n is one character");
 }
 
 @("RecordLine: a long text cut with what is left, line breaks written \\n")

@@ -1,7 +1,9 @@
 //! Where a point or a click falls in a text: the caret nearest to a point, the character under it, the word a double click selects, the whole
-//! text of a triple click. Pure: the widths come in as delegates.
+//! text of a triple click. Pure: the widths come in as delegates. Reads characters by ptable_text/utf16 (a broken one is
+//! U+FFFD, the rule of utils/utf).
 module ptable_text.wordpick;
 
+import ptable_text.utf16 : decodeUtf16, isLowSurrogate, isPairAt;
 import ptable.selection : Part;
 import std.algorithm.comparison : max, min;
 
@@ -52,23 +54,17 @@ private bool isWordChar(dchar c) pure nothrow @safe
 // [start, end) of the character with the unit `i`: two units for one outside the BMP
 private size_t[2] charSpan(const(wchar)[] text, size_t i) pure nothrow @nogc @safe
 {
-    const code = text[i];
-    if (code >= 0xDC00 && code <= 0xDFFF && i > 0 && text[i - 1] >= 0xD800 && text[i - 1] <= 0xDBFF)
+    if (isLowSurrogate(text[i]) && i > 0 && isPairAt(text, i - 1))
         return [i - 1, i + 1];
-    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF)
+    if (isPairAt(text, i))
         return [i, i + 2];
     return [i, i + 1];
 }
 
-private dchar charOf(const(wchar)[] text, size_t[2] span) pure nothrow @safe
+private dchar charOf(const(wchar)[] text, size_t[2] span) pure nothrow @nogc @safe
 {
-    import std.utf : decode;
-
     size_t at = span[0];
-    try
-        return decode(text, at);
-    catch (Exception)
-        return 0xFFFD;
+    return decodeUtf16(text, at);
 }
 
 /// The word at `offset` a double click selects ([from, to)): the character alone if it is not part

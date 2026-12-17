@@ -294,7 +294,7 @@ struct MessagePlaces
     //!   PlaceSummary.kept `{a|b}`, of more `#`; "" before a text
     string filled() const pure nothrow @safe
     {
-        import utils.utf16 : utf8Of;
+        import utils.utf : utf8Of;
 
         if (_shapes.length == 0)
             return "";

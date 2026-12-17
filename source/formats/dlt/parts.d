@@ -15,7 +15,7 @@ import formats.dlt.protocol;
 import log_core.log_format : PieceKind, RecordPart;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage;
-import log_core.text_encoding : asciiLength, isUtf8, utf8CutTail;
+import utils.utf : asciiLength, isUtf8, utf8CutTail;
 
 import std.traits : isSomeChar;
 
@@ -68,7 +68,7 @@ private bool appendTexts(Builder)(Builder builder, const(ubyte[])[] parts, bool 
     // A UTF-8 character the writer cut between two parts: its bytes in the part before
     char[4] cut;
     size_t cutLength = 0;
-    // Never completed, the cut is UTF-8 cut short ("?") if its part is surely UTF-8 (marked so,
+    // Never completed, the cut is UTF-8 cut short (U+FFFD a byte) if its part is surely UTF-8 (marked so,
     // or beyond ASCII before it: readMarkedAscii), else a character per byte
     bool cutUtf8;
     void flushCut()
@@ -684,7 +684,7 @@ unittest
 {
     const a = textRecord("1/2: a" ~ "д"[0 .. 1], 0, true);
     const b = textRecord("2/2: bc", 1, false);
-    assert(payloadOf(a, b) == "a?bc");
+    assert(payloadOf(a, b) == "a\uFFFDbc");
 }
 
 @("parseDltParts: parts marked ASCII are joined as UTF-8 when their bytes are UTF-8")
@@ -705,7 +705,7 @@ unittest
 unittest
 {
     const cut = "好呀"[0 .. 5];
-    assert(payloadOf(textRecord("1/2: a", 0), textRecord("2/2: " ~ cut, 1)) == "a好??");
+    assert(payloadOf(textRecord("1/2: a", 0), textRecord("2/2: " ~ cut, 1)) == "a好\uFFFD\uFFFD");
     assert(payloadOf(textRecord("1/2: a", 0), textRecord("2/2: c\xE9", 1)) == "ac\u00e9");
 }
 
