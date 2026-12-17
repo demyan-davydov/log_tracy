@@ -14,15 +14,19 @@
 //!
 //! Each direction: the length first (utf8Length, utf16Length); the writing into a buffer of the
 //! caller of as many whole characters as fit, no memory taken, nothing thrown, and what was read
-//! told back for a text cut (writeUtf8, writeUtf16); a string of its own of the exact length
-//! (utf8Of, utf16Of). Besides: whether a text is UTF-8 (isUtf8, asciiLength, utf8CutTail) and
-//! broken UTF-8 repaired by the same rule (repairedUtf8). It neither checks nor refuses for a
-//! caller: a caller that refuses a text not UTF-8 asks isUtf8.
+//! told back for a text cut (writeUtf8, writeUtf16); the same in pieces to a function of the caller,
+//! whatever the length (putUtf16); a string of its own of the exact length (utf8Of, utf16Of).
+//! UTF-16 read a character at a time: decodeUtf16, isPairAt, isHighSurrogate; of bytes in a byte
+//! order (ByteOrder): Utf16Bytes, utf16UnitAt. UTF-8 as it is: whether it is UTF-8 (isUtf8), the
+//! length of its start in ASCII (asciiLength), the bytes of a character cut at its end
+//! (utf8CutTail), broken UTF-8 repaired by the same rule (repairedUtf8). It neither checks nor
+//! refuses for a caller: a caller that refuses a text not UTF-8 asks isUtf8.
 //!
 //! Not here: the cold code and what talks to Sciter (paths for Windows with a zero at the end,
-//! texts of the window that are ours) stay on std.utf; ptable and ptable_text keep std.utf and a
-//! copy of the rule of their own by the rule of packages (AGENTS.md).
-//! Measured: docs/experiments/2026-12-17-utf16-to-utf8.md.
+//! texts of the window that are ours), and a module that only walks a text by characters with
+//! std.utf, stay on std.utf; a module that uses this one uses no std.utf besides. ptable and
+//! ptable_text keep std.utf and a copy of the rule of their own by the rule of packages (AGENTS.md).
+//! Measured: docs/experiments/2026-12-17-utf16-to-utf8.md, docs/experiments/2026-12-17-utf8-to-utf16.md.
 module utils.utf;
 
 //! What a writing into a buffer did
@@ -300,7 +304,8 @@ wstring utf16Of(scope const(char)[] utf8) pure nothrow @safe
 }
 
 //! @brief Gives `utf8` in UTF-16, as writeUtf16 writes it, to `put` (a function of `const(wchar)[]`) a
-//! piece at a time: no memory taken, whatever its length
+//! piece at a time: no memory taken, whatever its length. A piece is valid only during its call of
+//! `put` (a buffer on the stack, written again by the next piece): copy what is kept
 void putUtf16(alias put)(scope const(char)[] utf8)
 {
     wchar[128] units = void;

@@ -1,12 +1,12 @@
 //! The messages of JSON-RPC 2.0 as MCP uses them: one message a text, read into a Message
 //! or refused with the error to answer; responses and notifications written as compact text
 //! (one line: the stdio transport of MCP separates messages by newlines). No batches: MCP
-//! dropped them (protocol version 2025-06-18).
+//! dropped them (protocol version 2025-06-18). Every text written is UTF-8: a byte that is not is
+//! U+FFFD (utils/utf.repairedUtf8), as a string of a program of run_script may hold a half of a
+//! surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error.
 module mcp.json_rpc;
 
 import std.json : JSONValue;
-// What is not UTF-8 is written as U+FFFD (repairedUtf8): a string of a program of run_script may hold a
-// half of a surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error
 import utils.utf : repairedUtf8;
 
 //! The error codes of JSON-RPC 2.0, and those MCP adds (revision 2026-07-28)
