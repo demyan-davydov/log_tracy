@@ -254,7 +254,7 @@ private FileType byExtension(string ext)
 //! NUL and few other controls
 private bool looksLikeText(const(ubyte)[] h)
 {
-    import std.utf : validate, UTFException;
+    import utils.utf : isUtf8, utf8CutTail;
 
     if (h.length >= 2 && ((h[0] == 0xFF && h[1] == 0xFE) || (h[0] == 0xFE && h[1] == 0xFF)))
         return true;
@@ -268,21 +268,8 @@ private bool looksLikeText(const(ubyte)[] h)
     }
     if (controls * 50 > h.length) // more than 2%
         return false;
-    // A character cut by the end of the bytes: up to 3 of them are left out
-    foreach (cut; 0 .. 4)
-    {
-        if (cut > h.length)
-            break;
-        try
-        {
-            validate(cast(const(char)[]) h[0 .. $ - cut]);
-            return true;
-        }
-        catch (UTFException)
-        {
-        }
-    }
-    return false;
+    const text = cast(const(char)[]) h;
+    return isUtf8(text[0 .. $ - utf8CutTail(text)]); // a character cut by the end of the bytes left out
 }
 
 version (unittest)
