@@ -77,7 +77,7 @@ ptable  ←  ptable_text  ←  ui
   uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), UTF-16 to UTF-8 by one rule, a lone surrogate U+FFFD
-  (`utils/utf16`: `utf8Of`, `writeUtf8` into a buffer, `utf8Length`), a 64-bit hash of a
+  (`utils/utf`: `utf8Of`, `writeUtf8` into a buffer, `utf8Length`), a 64-bit hash of a
   stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic

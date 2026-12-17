@@ -11,7 +11,7 @@ import log_algebra.clock : LogClock;
 import log_algebra.table : Cell, CellType, Field;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
-import utils.utf16 : utf8Of;
+import utils.utf : utf8Of;
 
 //! @returns the fields of the values of `columns`: `col.<id>` each, of the type of its kind (a
 //!   time since boot a duration)
@@ -213,18 +213,17 @@ unittest
     assert(numberOf(columnCells(msg, testColumns, LogClock.init)[5]) == long.max);
 }
 
-@("columnCells: a text of broken UTF-16 (a lone surrogate) is written with U+FFFD, not refused")
+@("columnCells: a text of broken UTF-8 (a surrogate encoded) is written with U+FFFD, not refused")
 unittest
 {
     LogMessage!wchar msg;
     msg.beginRecord();
     {
         auto builder = msg.payloadBuilder();
-        builder.appendUtf8("a\xED\xA0\x80b"); // U+D800 encoded in UTF-8: a lone surrogate once decoded
+        builder.appendUtf8("a\xED\xA0\x80b"); // U+D800 encoded in UTF-8: a U+FFFD a byte (utils/utf)
     }
-    const wchar[] broken = ['a', cast(wchar) 0xD800, 'b'];
-    assert(msg.payloadText == broken, "the case of the test");
-    assert(textOf(columnCells(msg, testColumns, LogClock.init)[7]) == "a�b");
+    assert(msg.payloadText == "a\uFFFD\uFFFD\uFFFDb"w, "the case of the test");
+    assert(textOf(columnCells(msg, testColumns, LogClock.init)[7]) == "a���b");
 }
 
 @("keyCells: the cells of the bytes of a key of columns are the cells of those columns")

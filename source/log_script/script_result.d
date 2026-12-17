@@ -13,6 +13,7 @@ import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
 import log_algebra.value : EngineValue = Value;
 import std.typecons : Rebindable;
+import utils.utf : isUtf8;
 
 //! A node of what a program returns
 struct ScriptResult
@@ -316,65 +317,6 @@ unittest
     assert(log.compacted.kind == ScriptResult.Kind.log && log.compacted.log == DocumentId(7));
     const nested = ScriptResult.objectOf(["l"], [log]);
     assert(nested.compacted.items[0].log == DocumentId(7));
-}
-
-// Whether `text` is UTF-8, well formed (The Unicode Standard, table 3-7): no surrogate (0xD800..0xDFFF), no
-// overlong form, nothing past 0x10FFFF. Told without an exception: a text cut inside a pair of JS is not rare
-private bool isUtf8(string text) pure nothrow @nogc
-{
-    size_t i;
-    while (i < text.length)
-    {
-        const c = cast(ubyte) text[i];
-        if (c < 0x80)
-        {
-            ++i;
-            continue;
-        }
-        size_t more; // bytes after the first
-        ubyte low = 0x80, high = 0xBF; // of the second
-        if (c >= 0xC2 && c <= 0xDF)
-            more = 1;
-        else if (c == 0xE0)
-        {
-            more = 2;
-            low = 0xA0;
-        }
-        else if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF)
-            more = 2;
-        else if (c == 0xED)
-        {
-            more = 2;
-            high = 0x9F;
-        }
-        else if (c == 0xF0)
-        {
-            more = 3;
-            low = 0x90;
-        }
-        else if (c >= 0xF1 && c <= 0xF3)
-            more = 3;
-        else if (c == 0xF4)
-        {
-            more = 3;
-            high = 0x8F;
-        }
-        else
-            return false;
-        if (text.length - i <= more)
-            return false;
-        const second = cast(ubyte) text[i + 1];
-        if (second < low || second > high)
-            return false;
-        foreach (k; 2 .. more + 1)
-        {
-            const b = cast(ubyte) text[i + k];
-            if (b < 0x80 || b > 0xBF)
-                return false;
-        }
-        i += more + 1;
-    }
-    return true;
 }
 
 // Writes `node`, a plain leaf (isPlain) or a packed node, as JSON to `to`: a number as exact as a double

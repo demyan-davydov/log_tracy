@@ -1,15 +1,15 @@
 //! Measures UTF-16 to UTF-8 (docs/experiments/2026-12-17-utf16-to-utf8.md): std.utf.toUTF8, the loop that
-//! appends a character at a time with std.utf.encode (log_algebra/cells.utf8Of before utils/utf16), and
-//! utils/utf16 (utf8Of: one allocation of the exact length; writeUtf8 into a buffer, no allocation), each on one
+//! appends a character at a time with std.utf.encode (log_algebra/cells.utf8Of before utils/utf), and
+//! utils/utf (utf8Of: one allocation of the exact length; writeUtf8 into a buffer, no allocation), each on one
 //! text a million times; an ASCII line of a log and one of Cyrillic and an emoji. The answers are checked equal.
 //!
-//! ldc2 -O3 -release -preview=in -preview=dip1000 -preview=dtorfields -Isource scripts/utils/bench_utf16.d \
-//!     source/utils/utf16.d -of=build/tools/bench_utf16 && build/tools/bench_utf16
+//! ldc2 -O3 -release -preview=in -preview=dip1000 -preview=dtorfields -Isource scripts/utils/bench_utf.d \
+//!     source/utils/utf.d -of=build/tools/bench_utf && build/tools/bench_utf
 import std.datetime.stopwatch : AutoStart, StopWatch;
 import std.stdio : writefln;
-import utils.utf16 : utf8Of, writeUtf8;
+import utils.utf : utf8Of, writeUtf8;
 
-// The loop of log_algebra/cells.utf8Of before utils/utf16
+// The loop of log_algebra/cells.utf8Of before utils/utf
 string appendedOf(scope const(wchar)[] text) pure nothrow @safe
 {
     import std.typecons : Yes;

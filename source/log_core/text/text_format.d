@@ -4,7 +4,8 @@ module log_core.text.text_format;
 import log_core.log_format;
 import log_core.log_message : LogMessage, TimeKind;
 static import log_core.log_message;
-import log_core.text_encoding : bomLength, isHighSurrogate, TextEncoding, transcodeUtf16, unitAt;
+import log_core.text_encoding : bomLength, TextEncoding, transcodeUtf16, unitAt;
+import utils.utf : isHighSurrogate;
 
 import core.stdc.string : memchr;
 
