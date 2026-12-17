@@ -10,11 +10,9 @@
        3dip a side, so the empty field is as high: a gap of 1.3em left the field a dip lower than
        the buttons beside it (Sciter lays a line of 1.3em out taller than 1.3em) */
     padding: 1dip 2dip;
-    background: var(--bg-input);
-    border: 1dip solid var(--border-input);
-    border-radius: 4dip;
+    background: transparent; /* the field's (.search-field) */
+    border: none; /* the field's border (.search-field) is the one the height above counts */
     cursor: text;
-    transition: background-color linear 150ms;
     /* The state of the search at the right edge of the field (see below): its
        room is the right padding, so the chips and the caret never go under it */
     padding-right: 24dip;
@@ -37,10 +35,21 @@
     fill: var(--search-state-pending);
 }
 
-/* The focused field (.focused: the focus is anywhere in the editor, a chip included): an edge
-   of the accent and a ring of a dip around it, no glow (it lit the header of the table in the
-   dark theme) */
-.chip-editor.focused {
+/* The field: the editor and the button of its history in one frame, the button's arrow on the
+   ground of the field, as a drop-down list (style.css, select[editable]) */
+.search-field {
+    width: *;
+    flow: horizontal;
+    background: var(--bg-input);
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    transition: background-color linear 150ms;
+}
+
+/* The focused field (.focused, set by the editor: the focus is anywhere in it, a chip included):
+   an edge of the accent and a ring of a dip around it, the button inside, no glow (it lit the
+   header of the table in the dark theme) */
+.search-field.focused {
     border-color: var(--border-focus);
     box-shadow: 0 0 0 1dip var(--border-focus);
 }
@@ -201,8 +210,17 @@
 button.btn-chip-history {
     behavior: clickable;
     width: 12dip; /* its icon: the button has no text to size it */
-    padding: 4dip 7dip; /* about square, as high as the field beside it */
+    height: *; /* the height of the field */
+    padding: 0 7dip;
+    margin: 0;
+    border: none;
+    border-radius: 0 3dip 3dip 0;
+    background: transparent; /* the arrow on the field, as in a drop-down list */
     stroke: var(--text-main);
+}
+
+button.btn-chip-history:hover {
+    background: var(--btn-default-hover);
 }
 
 /* The search history: the queries of the document under the editor */

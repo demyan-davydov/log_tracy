@@ -21,6 +21,7 @@ export class SearchBar {
             onCommit: () => this.run(),
             history: () => backend.searchHistory(this.docId),
             historyButton: root.$(".btn-chip-history"),
+            frame: root.$(".search-field"),
             removeHistory: query => backend.removeSearch(this.docId, query),
         });
         this.updatePending();

@@ -604,3 +604,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     clients of the MCP Server page), the one that works at once comes first and the one that
     asks most of the user comes last: the Universal block, pasted in a file by hand, after the
     clients that take one command (user, 2026-12-16).
+70. **The arrow of a drop-down is inside its field.** A field with a list to drop (the search field
+    and its history, an editable list) draws its arrow inside its own frame, on its ground, as a
+    part of it: not a button beside it. The focus ring goes round the whole field, the arrow too,
+    and the list drops as wide as the field (user, 2026-12-17).
