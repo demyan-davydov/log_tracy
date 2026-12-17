@@ -120,13 +120,11 @@ string investigationNameFault(string name)
     import std.json : JSONValue;
     import std.range : walkLength;
     import std.uni : isAlpha, isNumber;
-    import std.utf : UTFException, validate;
+    import utils.utf : isUtf8;
 
     const fault = format!"the name %s is not allowed: %s, no space last; at most %s characters"(quoted(name),
         investigationNameChars, maxInvestigationName);
-    try
-        validate(name); // the loop below decodes: a name that is not UTF-8 is refused, not thrown
-    catch (UTFException)
+    if (!isUtf8(name)) // the loop below decodes: a name that is not UTF-8 is refused, not thrown
         return fault;
     static bool word(dchar c) => c.isAlpha || c.isNumber || c == '_';
     const length = name.walkLength;

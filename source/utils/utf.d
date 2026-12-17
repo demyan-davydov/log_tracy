@@ -160,8 +160,8 @@ bool isHighSurrogate(wchar unit) pure nothrow @nogc @safe
     return unit >= 0xD800 && unit <= 0xDBFF;
 }
 
-// true for a high surrogate at `i` with a low one after it
-private bool isPairAt(Units)(scope const ref Units text, size_t i)
+//! @returns true for a high surrogate at unit `i` of `text` with a low one after it: one character
+bool isPairAt(Units)(scope const ref Units text, size_t i)
 {
     return isHighSurrogate(text[i]) && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF;
 }
