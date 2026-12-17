@@ -69,7 +69,10 @@ last hour, and lists:
 - **Findings**: records of a log with the model's comment. Click a range and the records are
   selected in the log. You can name a finding to the model by its number.
 - **Investigations**: one per question, with its goal, its logs and its findings. Close one to
-  let its logs and data go.
+  let its logs and data go. Its head says how long it took, from its first call to the end of its
+  latest (pauses included), the work of the server in brackets, and an estimate of the tokens the
+  tools gave the model and took from it: the characters of the calls divided by 3.5, so the model
+  spends more than that.
 - **The journal of calls**: every program the model ran, its code and how it ended.
 
 **Limits** in the same section of Settings set how much of the machine the model's scans take:

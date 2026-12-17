@@ -79,7 +79,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   "Close Investigation", a cross, `canClose` (a closed one's "Remove from the list", a bin); `backend.closeMcpInvestigation`: its programs stop and the model
   is told so), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
-  selected: of an investigation its head on a plate (goal, times, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
+  selected: of an investigation its head on a plate (goal, times and what its calls came to, `investigationCost`, its hint on that part alone, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
   findings and calls; all the findings, each with whose it is (`findingOwner`); the calls outside. A finding shows
   its number first (`findingNumber`, "5.": the id of the server, which the user names to the AI). Of the item
   selected three parts are `selectable` each on its own (the head, `.mcp-findings`, `.mcp-calls`), not the whole

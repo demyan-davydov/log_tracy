@@ -99,7 +99,9 @@ interface McpControl
     //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
     //!   ("model", "idle", "sessionEnded", "user"), "when"}] (the names closed in this start of the server, the oldest
     //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
-    //!   times in ms since 1970; all empty while it doesn't serve
+    //!   times in ms since 1970; all empty while it doesn't serve. An investigation open or closed, once a call of it
+    //!   ended, has "totals": {"spent" (ms from the start of its first call to the end of its latest), "busy" (ms while
+    //!   any of its calls ran), "characters" (the model wrote and read: mcp/call_size)} (mcp/investigation_costs)
     string investigationsJson();
 
     //! @brief Closes the investigation `name` as the user asks: its programs stop, the model is told so when it calls

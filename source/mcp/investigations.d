@@ -219,6 +219,17 @@ final class Investigations
         _closed = new ClosedNames;
     }
 
+    //! @returns the id of the investigation `name` open now (not closed, nor closing while a run of it goes on);
+    //!   InvestigationId.init if none
+    InvestigationId openId(string name)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        auto investigation = open(name);
+        return investigation is null ? InvestigationId.init : investigation.info.id;
+    }
+
     //! @returns the id of the investigation `name`
     //! @throws ToolError if there is no such investigation, naming those there are
     InvestigationId idOf(string name)
@@ -478,6 +489,7 @@ final class Investigations
                 return closed;
             record.goal = investigation.info.goal;
             record.when = now;
+            record.id = investigation.info.id;
             _closed.remember(record);
             investigation.closed = true;
             if (record.by == ClosedBy.user)
@@ -703,6 +715,19 @@ unittest
     assert(boot.id != net.id && boot.lastRun == SysTime.init);
     const listed = f.investigations.list;
     assert(listed.length == 2 && listed[0].name == "boot" && listed[1].name == "net" && f.investigations.names == ["boot", "net"]);
+}
+
+@("Investigations.openId: the id of the investigation open under a name; none once closed or never made; the closed name keeps it")
+unittest
+{
+    auto f = Fixture.make();
+    const boot = f.investigations.create("boot", "a goal", Caller.init);
+    assert(f.investigations.openId("boot") == boot.id && f.investigations.openId("net") == InvestigationId.init);
+    f.investigations.close("boot");
+    assert(f.investigations.openId("boot") == InvestigationId.init, "closed");
+    assert(f.investigations.closedNames[0].id == boot.id, "the closed name keeps the id: its cost is found by it");
+    const again = f.investigations.create("boot", "a goal", Caller.init);
+    assert(f.investigations.openId("boot") == again.id && again.id != boot.id);
 }
 
 @("Investigations.closeLastCalledBy: those a legacy session called last close as it ends; one another called since stays")

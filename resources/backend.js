@@ -76,9 +76,11 @@ export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify
 // logs: [{ id, path, investigations
 // (the names of those that hold it) }] (those the investigations of the server
 // hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
-// lastCallAt, running, closing }], closed: [{ name, goal, by ("model", "idle",
-// "sessionEnded", "user"), when }], clients: [{ client, lastCall }] } (times in
-// ms since 1970) }, null if none. onMcpChanged() tells when it changed
+// lastCallAt, running, closing, totals }], closed: [{ name, goal, by ("model",
+// "idle", "sessionEnded", "user"), when, totals }], clients: [{ client,
+// lastCall }] } (times in ms since 1970; totals, once a call of it ended:
+// { spent, busy (ms), characters }) }, null if none. onMcpChanged() tells
+// when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
 // The findings of the MCP server, of every session: [{ id, path, name (as its
 // tab's), records: [[first, last]], count, comment, jump ("tab", "open",

@@ -31,27 +31,35 @@ export function sizeText(bytes) {
     return units[unit](value.toFixed(1));
 }
 
-// A duration of `ms` milliseconds for people: its largest unit of days, hours, minutes and seconds and
-// at most the two after it, a unit of zero left out ("1 d 15 h 35 min", "2 h 5 s"); what is less than a
-// second is said so
-export function durationText(ms) {
-    // Each a literal for scripts/utils/i18n-extract
-    const units = [
-        [86_400_000, (count) => tr("{count} d", { count })],
-        [3_600_000, (count) => tr("{count} h", { count })],
-        [60_000, (count) => tr("{count} min", { count })],
-        [1000, (count) => tr("{count} s", { count })],
-    ];
+// The parts of a duration of `ms` milliseconds as people say it: its largest unit of days, hours, minutes
+// and seconds and at most the two after it, a unit of zero left out, each { count, unit: "d", "h", "min"
+// or "s" }; none if it is less than a second. The texts are of whoever shows it (durationText)
+export function durationParts(ms) {
+    const units = [[86_400_000, "d"], [3_600_000, "h"], [60_000, "min"], [1000, "s"]];
     const first = units.findIndex(([length]) => ms >= length);
-    if (first < 0) return tr("less than a second");
+    if (first < 0) return [];
     const parts = [];
     let rest = ms;
-    for (const [length, text] of units.slice(first, first + 3)) {
+    for (const [length, unit] of units.slice(first, first + 3)) {
         const count = Math.floor(rest / length);
         rest -= count * length;
-        if (count > 0) parts.push(text(count));
+        if (count > 0) parts.push({ count, unit });
     }
-    return parts.join(" ");
+    return parts;
+}
+
+// A duration of `ms` milliseconds for people (durationParts): "1 d 15 h 35 min", "2 h 5 s"; what is less
+// than a second is said so
+export function durationText(ms) {
+    // Each a literal for scripts/utils/i18n-extract
+    const texts = {
+        d: (count) => tr("{count} d", { count }),
+        h: (count) => tr("{count} h", { count }),
+        min: (count) => tr("{count} min", { count }),
+        s: (count) => tr("{count} s", { count }),
+    };
+    const parts = durationParts(ms);
+    return parts.length ? parts.map(p => texts[p.unit](p.count)).join(" ") : tr("less than a second");
 }
 
 // The time range of a log, `range` of backend.timeRange ({from, to, ms}), as the Summary shows it: the

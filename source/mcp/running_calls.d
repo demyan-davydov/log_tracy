@@ -30,7 +30,8 @@ interface CallObserver
     void callStarted(string key, string tool, string client, const JSONValue arguments);
     //! @param error - what the answer of a failed call says; of a cancelled one too, if its tool failed (the tool
     //!   runs to its end, its answer is not sent)
-    void callEnded(string key, CallState state, string error);
+    //! @param result - the result of tools/call it answered, or would have if cancelled; null if the server failed
+    void callEnded(string key, CallState state, string error, const JSONValue result);
     //! @brief The call `key` became a task of MCP: told before it ended, from the thread of the call or of the
     //! alarms, maybe twice
     void callBecameTask(string key);
@@ -249,7 +250,7 @@ final class RunningCalls
                 _observer.callBecameTask(call._number); // before its end, whenever the alarm told it
             if (_observer !is null)
                 _observer.callEnded(call._number, cancelled ? CallState.cancelled : outcome.failure.length
-                    ? CallState.failed : CallState.done, outcome.failure);
+                    ? CallState.failed : CallState.done, outcome.failure, outcome.result);
             if (broken !is null)
             {
                 import utils.fatal : dieOn;
@@ -597,7 +598,7 @@ unittest
             started ~= key;
         }
 
-        void callEnded(string key, CallState state, string error)
+        void callEnded(string key, CallState state, string error, const JSONValue result)
         {
             ended ~= key;
         }
@@ -644,7 +645,7 @@ unittest
             told ~= "start " ~ client;
         }
 
-        void callEnded(string key, CallState state, string error)
+        void callEnded(string key, CallState state, string error, const JSONValue result)
         {
             told ~= "end";
         }

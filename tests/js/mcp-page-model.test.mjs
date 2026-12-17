@@ -2,8 +2,10 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { setCatalog } from "../../resources/i18n/i18n.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
-    findingsOf, logsOf, investigationLine, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
+    findingsOf, logsOf, investigationLine, investigationCost, tokensText, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
@@ -157,14 +159,48 @@ test("whose a finding is, among all of them: its investigation, the client that 
 });
 
 test("the line of an investigation selected: when made and the last call; of one closed, when, then why", () => {
-    assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02 · last call by claude-code 2.1 at 10:41");
+    assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02, last call by claude-code 2.1 at 10:41");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "model" } }), "closed by the model at 09:30");
     assert.equal(investigationLine({ info: null, closed: can }), "closed at 09:30: no calls for long");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "sessionEnded" } }), "closed at 09:30: its session ended");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "later" } }), "closed at 09:30");
     assert.equal(investigationLine({ info: { ...boot, closing: true }, closed: { ...can, by: "user" } }),
-        "Created 10:02 · last call by claude-code 2.1 at 10:41 · closed by you at 09:30");
+        "Created 10:02, last call by claude-code 2.1 at 10:41, closed by you at 09:30");
+});
+
+test("what the calls of an investigation came to: the time, of the server after a colon in brackets, the tokens an estimate, its hint", () => {
+    const nb = "\u00a0";
+    const totals = { spent: 17 * 60_000 + 3000, busy: 100_000, characters: 147_000 };
+    const cost = investigationCost({ info: { ...boot, totals }, closed: null });
+    assert.equal(cost.text, `17min${nb}3s (server: 1min${nb}40s), ≈${nb}42K tokens (estimate)`);
+    assert.match(cost.title, /estimated/);
+    assert.equal(investigationCost({ info: null, closed: { ...can, totals: { spent: 400, busy: 300, characters: 70 } } }).text,
+        `under 1s (server: under 1s), ≈${nb}20 tokens (estimate)`);
+    assert.equal(investigationCost({ info: boot, closed: null }), null, "no call of it ended");
+});
+
+test("what the calls came to in Russian: the form of a word by the number shown, K always «токенов»", () => {
+    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+    try {
+        const nb = "\u00a0";
+        const of = characters => investigationCost({ info: { ...boot, totals: { spent: 63_000, busy: 1000, characters } }, closed: null }).text;
+        assert.equal(of(3504), `1мин${nb}3с (сервер: 1с), ≈${nb}1K токенов (оценка)`, "1001 tokens shown 1K");
+        assert.equal(of(14_707), `1мин${nb}3с (сервер: 1с), ≈${nb}4.2K токенов (оценка)`, "4202 tokens shown 4.2K");
+        assert.equal(of(7), `1мин${nb}3с (сервер: 1с), ≈${nb}2 токена (оценка)`);
+    } finally {
+        setCatalog(null);
+    }
+});
+
+test("tokensText: the number up to a thousand, K with a tenth below ten thousands, then K, M from a million", () => {
+    assert.equal(tokensText(999), "999");
+    assert.equal(tokensText(1000), "1K");
+    assert.equal(tokensText(4249), "4.2K");
+    assert.equal(tokensText(9960), "10K");
+    assert.equal(tokensText(42_400), "42K");
+    assert.equal(tokensText(999_600), "1M");
+    assert.equal(tokensText(1_250_000), "1.3M");
 });
 
 test("a finding leads to its records, or says why not", () => {
