@@ -76,8 +76,11 @@ ptable  ←  ptable_text  ←  ui
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
   uses PCRE2; no `std.regex` left in `source/`),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
-  the template of a text (`utils/text_template`), UTF-16 to UTF-8 by one rule, a lone surrogate U+FFFD
-  (`utils/utf`: `utf8Of`, `writeUtf8` into a buffer, `utf8Length`), a 64-bit hash of a
+  the template of a text (`utils/text_template`), UTF-16 and UTF-8 into each other by one rule,
+  whatever is broken U+FFFD and a text never refused (`utils/utf`: `utf8Of`/`utf16Of`, `writeUtf8`/`writeUtf16`
+  into a buffer as many whole characters as fit, `putUtf16` in pieces, `isUtf8`, `repairedUtf8`; the
+  record decoder of `LogMessage` and the UTF-16 logs go through it; the cold code and what talks to Sciter
+  stay on `std.utf`), a 64-bit hash of a
   stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
@@ -115,7 +118,7 @@ ptable  ←  ptable_text  ←  ui
   and a length before each text, `writeColumnsKey` / `writeMessageKey`; two keys are equal when
   their bytes are, the hash of the bytes only picks a place; `messageText`, the one place that says
   which text of a record is its message, for the key and for the values of its places), the values of a condition as a model writes them:
-  `condition_values`, the encodings of text: `text_encoding`); `log_core/text/` the base of the text
+  `condition_values`, the encodings of text logs, which one and UTF-16 of either byte order to UTF-8 by `utils/utf`: `text_encoding`); `log_core/text/` the base of the text
   formats.
 - `formats/`: every format, one module (`formats/logcat.d`) or a package when it has several
   (`formats/dlt/`, `formats/can/`, `formats/syslog/`). `formats/registry.d` lists them.
