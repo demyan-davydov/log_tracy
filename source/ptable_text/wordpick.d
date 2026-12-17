@@ -1,5 +1,6 @@
 //! Where a point or a click falls in a text: the caret nearest to a point, the character under it, the word a double click selects, the whole
-//! text of a triple click. Pure: the widths come in as delegates.
+//! text of a triple click. Pure: the widths come in as delegates. Decodes by std.utf, not utils/utf: ptable_text imports only
+//! ptable and std.
 module ptable_text.wordpick;
 
 import ptable.selection : Part;

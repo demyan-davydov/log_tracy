@@ -1,5 +1,6 @@
 //! Wrapping a text into lines by the widths its runs are drawn with (ptable_text/runs), and the widths a text column asks of its measurer.
 //! Pure: no Sciter; the width of a piece of text and the advance of a glyph come in as delegates. The lines are the business of a text column (the table keeps none).
+//! Its glyphs are read by a copy of the rule of utils/utf (nextGlyph: a lone surrogate U+FFFD): ptable_text imports only ptable and std.
 module ptable_text.wrap;
 
 import ptable.ports : FontId;

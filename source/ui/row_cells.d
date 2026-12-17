@@ -10,6 +10,7 @@ import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
 import utils.date_order : DateOrder;
+import utils.utf : putUtf16, utf16Of;
 import domain.time_search : TimeRange;
 import std.format : formattedWrite;
 
@@ -47,8 +48,6 @@ private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width
 /// Appends text of UTF-8 as UTF-16 (utils/utf: a byte that starts no character is U+FFFD)
 void putUtf8(ref Buffer!wchar buffer, const(char)[] text) nothrow
 {
-    import utils.utf : putUtf16;
-
     putUtf16!((piece) { buffer.put(piece); })(text);
 }
 
@@ -250,7 +249,7 @@ struct CellTexts
             texts[column] = formatDuration(value, info.unitsPerSecond);
             break;
         case ColumnKind.Enum:
-            texts[column] = value >= 0 && value < info.labels.length ? info.labels[cast(size_t) value].to!wstring : "unknown";
+            texts[column] = value >= 0 && value < info.labels.length ? utf16Of(info.labels[cast(size_t) value]) : "unknown";
             break;
         case ColumnKind.Time:
         case ColumnKind.Level:
