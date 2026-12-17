@@ -1203,7 +1203,7 @@ AI (у файла в пределах сессии: лог, открытый в 
 |---|---|---|
 | `set.groupBy(key)` | `groupBy` | таблица: поля ключа, `count`, `records` (набор записей группы); строки — по первой записи группы |
 | `set.distinct(key)` | `distinct` | то же без `records` |
-| `set.topMessages(n, {per, least})` | `topMessages` | `n` самых частых (редких с `least`) шаблонов текста, отдельно для каждого отправителя по колонкам `per`: `template`, поля `per`, `count`, `records` |
+| `set.topMessages(n, {per, least})` | `topMessages` | `n` самых частых (редких с `least`) шаблонов текста, отдельно для каждого отправителя по колонкам `per`: `template`, поля `per`, `count`, `records`; позже (2026-12-17) `filled` и `varying` — значения мест `#`, а из шаблона уходят и hex, и base64 (`record-sets.md`) |
 | `set.extract(re, group, {column})` | `extract` | `record`, `value`: группа выражения в каждой записи, где оно найдено (в колонке или в тексте записи) |
 | `set.histogram(stepMs, {origin})` | `histogram` | `time`, `count`: только непустые шаги от первой записи набора (или от `origin`), записи без времени — последней строкой |
 | `table.sortBy(field, {descending})` | `sortBy` | строки по полю, устойчиво; ячейки без значения — последними |

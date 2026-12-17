@@ -10,7 +10,7 @@ import std.stdint;
 import std.traits : isSomeChar;
 
 import log_core.log_message;
-import log_core.text_encoding : asciiLength, isUtf8, utf8CutTail;
+import utils.utf : asciiLength, isUtf8, utf8CutTail;
 import formats.dlt.fields;
 import formats.dlt.fibex : Fibex, FibexMessage, FibexValue;
 import formats.someip.services : SomeipServices;
@@ -1556,11 +1556,11 @@ unittest
     assert(parseDltItem(msg, verbose(verboseAsciiStringArg("好呀 ok"), 1).bytes()));
     assert(msg.payloadText == "好呀 ok"w, msg.payloadText.to!string);
 
-    // Cut by its writer in the middle of the last character: still UTF-8, the cut bytes "?"
+    // Cut by its writer in the middle of the last character: still UTF-8, each cut byte U+FFFD
     const cut = "好呀"[0 .. 5];
     auto cutArg = argument(0x200, bytesOf(cast(ushort) 6) ~ cast(ubyte[]) cut.dup ~ cast(ubyte) 0);
     assert(parseDltItem(msg, verbose(cutArg, 1).bytes()));
-    assert(msg.payloadText == "好??"w, msg.payloadText.to!string);
+    assert(msg.payloadText == "好\uFFFD\uFFFD"w, msg.payloadText.to!string);
 
     // Not UTF-8 (Latin-1): a character per byte, as before; also a last byte that may
     // start a character of UTF-8 after ASCII alone

@@ -4,7 +4,8 @@ module log_core.text.text_format;
 import log_core.log_format;
 import log_core.log_message : LogMessage, TimeKind;
 static import log_core.log_message;
-import log_core.text_encoding : bomLength, isHighSurrogate, TextEncoding, transcodeUtf16, unitAt;
+import log_core.text_encoding : bomLength, TextEncoding, transcodeUtf16, unitAt;
+import utils.utf : isHighSurrogate;
 
 import core.stdc.string : memchr;
 
@@ -741,7 +742,7 @@ unittest
 {
     import std.algorithm : canFind;
     import std.array : replicate;
-    import std.utf : toUTF16;
+    import utils.utf : utf16Of;
 
     enum max = TextFormat.maxRecordLength;
     // A surrogate pair at every odd unit: a cut at any even unit count splits one
@@ -765,7 +766,7 @@ unittest
             assert(msg.payloadText.length * 3 / 2 <= max, "its UTF-8 fits a record of UTF-8");
             joined ~= msg.payloadText;
         }
-        assert(joined == line.toUTF16, "the parts hold the line, every character once");
+        assert(joined == utf16Of(line), "the parts hold the line, every character once");
     }
 }
 

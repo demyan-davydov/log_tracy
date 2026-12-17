@@ -219,9 +219,15 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "regular expression and its group, a number or a name: groupBy(re(\"user=(\\\\w+)\"), 1), "
         ~ "{column: \"payload\"} to look in a column, not the text of the record\n"
         ~ "  set.distinct(key)          the same without records\n"
-        ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers left out (template "
-        ~ "\"retry # of #\"): template, count, records; {least: true}: the least frequent (a rare message is often "
-        ~ "the one); {per: \"app\"} or {per: [\"ecu\", \"app\"]}: a message counted apart for each app, a column "
+        ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers, hex and base64 left out "
+        ~ "(template \"retry # of #\"): template, count, records, filled (the template with the values put back: "
+        ~ "one value of a # in all its records the value, up to 8 \"{0|5}\", more \"#\"; a value past 40 units cut, "
+        ~ "with \"…\" after it; {, |, }, # of a value not "
+        ~ "escaped), varying (the # of more than 8 values, numbered from 1 among the # of values, a # written in the text not counted: "
+        ~ "\"#2: >8 values, 3..42000\", the least and the most of numbers; then notes: places past #64 not summed up, "
+        ~ "records of another count of places left out; joined by \"; \", \"\" if none; a run of base64 is one value, "
+        ~ "even of several words); {least: true}: the least frequent (a rare "
+        ~ "message is often the one); {per: \"app\"} or {per: [\"ecu\", \"app\"]}: a message counted apart for each app, a column "
         ~ "of the row each; n rows in all, not n for each app\n"
         ~ format!"  set.extract(re, group, {column}) a row a record the group is found in: record, value; a set of %s "(
             tableRows)

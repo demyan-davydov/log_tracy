@@ -10,6 +10,7 @@ import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
 import utils.date_order : DateOrder;
+import utils.utf : putUtf16, utf16Of;
 import domain.time_search : TimeRange;
 import std.format : formattedWrite;
 
@@ -42,33 +43,6 @@ private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width
     foreach (_; 0 .. (width > digits.length - at ? width - (digits.length - at) : 0))
         buffer.put('0');
     buffer.put(digits[at .. $]);
-}
-
-/// Appends text of UTF-8 as UTF-16
-void putUtf8(ref Buffer!wchar buffer, const(char)[] text) nothrow
-{
-    import std.utf : decode;
-
-    size_t at = 0;
-    while (at < text.length)
-    {
-        dchar c;
-        try
-            c = decode(text, at);
-        catch (Exception)
-        {
-            c = 0xFFFD;
-            at++;
-        }
-        if (c < 0x10000)
-            buffer.put(cast(wchar) c);
-        else
-        {
-            const v = c - 0x10000;
-            buffer.put(cast(wchar)(0xD800 + (v >> 10)));
-            buffer.put(cast(wchar)(0xDC00 + (v & 0x3FF)));
-        }
-    }
 }
 
 // The date in the order `order`, "/" between its parts
@@ -269,7 +243,7 @@ struct CellTexts
             texts[column] = formatDuration(value, info.unitsPerSecond);
             break;
         case ColumnKind.Enum:
-            texts[column] = value >= 0 && value < info.labels.length ? info.labels[cast(size_t) value].to!wstring : "unknown";
+            texts[column] = value >= 0 && value < info.labels.length ? utf16Of(info.labels[cast(size_t) value]) : "unknown";
             break;
         case ColumnKind.Time:
         case ColumnKind.Level:
@@ -294,7 +268,7 @@ void putNumberOf(ref Buffer!wchar buffer, ref const ColumnInfo info, long value)
         break;
     case ColumnKind.Enum:
         if (value >= 0 && value < info.labels.length)
-            putUtf8(buffer, info.labels[cast(size_t) value]);
+            putUtf16!((piece) { buffer.put(piece); })(info.labels[cast(size_t) value]); // UTF-8 to UTF-16
         else
             buffer.put("unknown"w);
         break;

@@ -11,6 +11,7 @@ import log_algebra.clock : LogClock;
 import log_algebra.table : Cell, CellType, Field;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
+import utils.utf : utf8Of;
 
 //! @returns the fields of the values of `columns`: `col.<id>` each, of the type of its kind (a
 //!   time since boot a duration)
@@ -117,30 +118,6 @@ immutable(Cell)[] keyCells(const(ubyte)[] bytes)
     return assumeUnique(cells);
 }
 
-//! @returns `text` in UTF-8, what is not UTF-16 (a lone surrogate: a text cut, a log that is
-//!   not what it says) as U+FFFD: a text of a log is never refused
-string utf8Of(scope const(wchar)[] text) pure nothrow @safe
-{
-    import std.typecons : Yes;
-    import std.utf : encode, replacementDchar;
-
-    // Not std.utf.byUTF with the replacement: a high surrogate alone takes the unit after it with it
-    char[] utf8;
-    utf8.reserve(text.length);
-    for (size_t i = 0; i < text.length; ++i)
-    {
-        const unit = text[i];
-        dchar c = unit;
-        if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF)
-            c = 0x10000 + ((unit - 0xD800) << 10) + (text[++i] - 0xDC00);
-        else if (unit >= 0xD800 && unit <= 0xDFFF)
-            c = replacementDchar;
-        char[4] buffer;
-        utf8 ~= buffer[0 .. encode!(Yes.useReplacementDchar)(buffer, c)];
-    }
-    return (() @trusted => cast(string) utf8)();
-}
-
 version (unittest)
 {
     import log_algebra.table : NoValue;
@@ -236,29 +213,17 @@ unittest
     assert(numberOf(columnCells(msg, testColumns, LogClock.init)[5]) == long.max);
 }
 
-@("columnCells: a text of broken UTF-16 (a lone surrogate) is written with U+FFFD, not refused")
+@("columnCells: a text of broken UTF-8 (a surrogate encoded) is written with U+FFFD, not refused")
 unittest
 {
     LogMessage!wchar msg;
     msg.beginRecord();
     {
         auto builder = msg.payloadBuilder();
-        builder.appendUtf8("a\xED\xA0\x80b"); // U+D800 encoded in UTF-8: a lone surrogate once decoded
+        builder.appendUtf8("a\xED\xA0\x80b"); // U+D800 encoded in UTF-8: a U+FFFD a byte (utils/utf)
     }
-    const wchar[] broken = ['a', cast(wchar) 0xD800, 'b'];
-    assert(msg.payloadText == broken, "the case of the test");
-    assert(textOf(columnCells(msg, testColumns, LogClock.init)[7]) == "a�b");
-}
-
-@("utf8Of: a pair of surrogates one character; a lone one U+FFFD, the unit after it kept")
-unittest
-{
-    const wchar[] pair = ['x', cast(wchar) 0xD83D, cast(wchar) 0xDE00, 'y'];
-    assert(utf8Of(pair) == "x\U0001F600y");
-    const wchar[] lowAlone = [cast(wchar) 0xDE00, 'z'];
-    assert(utf8Of(lowAlone) == "�z");
-    const wchar[] highAtEnd = ['z', cast(wchar) 0xD83D];
-    assert(utf8Of(highAtEnd) == "z�");
+    assert(msg.payloadText == "a\uFFFD\uFFFD\uFFFDb"w, "the case of the test");
+    assert(textOf(columnCells(msg, testColumns, LogClock.init)[7]) == "a���b");
 }
 
 @("keyCells: the cells of the bytes of a key of columns are the cells of those columns")

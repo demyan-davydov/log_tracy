@@ -152,9 +152,16 @@ void writeMessageKey(ref KeyBytes key, ref const(LogMessage!wchar) msg, const(Co
 
     key.clear();
     key.beginText();
-    templateUnits!((wchar unit) { key.unitOf(unit); })(msg.payloadText);
+    templateUnits!((wchar unit) { key.unitOf(unit); })(messageText(msg));
     key.endText();
     writeValues(key, msg, columns, timeOffset);
+}
+
+//! @returns the text of `msg` that is its message: its payload. The key of a message is its template
+//!   (writeMessageKey); whoever reads the values of that template reads this same text
+const(wchar)[] messageText(ref const(LogMessage!wchar) msg) pure nothrow @nogc @safe
+{
+    return msg.payloadText;
 }
 
 // The values of `columns` of `msg`, appended to `key`
@@ -240,14 +247,16 @@ private struct ValueWriter
     // A text of UTF-8, as UTF-16 units (a label: ASCII mostly, written unit by unit as it is)
     private void utf8(string text)
     {
-        import std.utf : byWchar;
+        import utils.utf : putUtf16;
 
         foreach (c; text)
             if (c >= 0x80)
             {
                 key.beginText();
-                foreach (unit; text.byWchar)
-                    key.unitOf(unit);
+                putUtf16!((piece) {
+                    foreach (unit; piece)
+                        key.unitOf(unit);
+                })(text);
                 key.endText();
                 return;
             }

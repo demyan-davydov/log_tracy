@@ -6,6 +6,7 @@
 module ptable_text.safetext;
 
 import ptable.memory : Buffer, mallocAllocator;
+import ptable_text.utf16 : isHighSurrogate, isPairAt, isSurrogate;
 
 /// What stands for what has no place in a text engine and has no picture of its own: a C1 control, U+2028, U+FFFE, U+FFFF, a lone surrogate
 enum wchar replacement = '\uFFFD';
@@ -46,12 +47,12 @@ const(wchar)[] safeText(const(wchar)[] text, ref Buffer!wchar scratch) nothrow
     for (size_t i = 0; i < text.length; ++i)
     {
         const c = text[i];
-        if ((isUnsafe(c) && !crOfBreak(text, i)) || (c >= 0xD800 && c < 0xE000 && !pairAt(text, i)))
+        if ((isUnsafe(c) && !crOfBreak(text, i)) || (isSurrogate(c) && !isPairAt(text, i)))
         {
             first = i;
             break;
         }
-        if (c >= 0xD800 && c < 0xDC00)
+        if (isHighSurrogate(c))
             ++i; // the low unit of the pair
     }
     if (first == text.length)
@@ -63,13 +64,13 @@ const(wchar)[] safeText(const(wchar)[] text, ref Buffer!wchar scratch) nothrow
     {
         const c = text[i];
         bool done;
-        if (c >= 0xD800 && c < 0xDC00 && pairAt(text, i))
+        if (isHighSurrogate(c) && isPairAt(text, i))
         {
             done = scratch.put(c) && scratch.put(text[i + 1]);
             ++i;
         }
         else
-            done = scratch.put(c >= 0xD800 && c < 0xE000 ? replacement : crOfBreak(text, i) ? c : unitFor(c));
+            done = scratch.put(isSurrogate(c) ? replacement : crOfBreak(text, i) ? c : unitFor(c));
         if (!done)
             return null;
     }
@@ -82,20 +83,13 @@ private bool crOfBreak(const(wchar)[] text, size_t i) pure nothrow @nogc @safe
     return text[i] == '\r' && i + 1 < text.length && text[i + 1] == '\n';
 }
 
-// Whether the unit at `i` is the high unit of a pair whose low unit follows
-private bool pairAt(const(wchar)[] text, size_t i) pure nothrow @nogc @safe
-{
-    const c = text[i];
-    return c >= 0xD800 && c < 0xDC00 && i + 1 < text.length && text[i + 1] >= 0xDC00 && text[i + 1] < 0xE000;
-}
-
 /// A glyph as `safeText` makes it (a code point on its own: a surrogate is lone, one beyond the BMP is fine): the one rule of the width of a
 /// glyph and of the text drawn
 dchar safeGlyph(dchar glyph) pure nothrow @nogc @safe
 {
     if (glyph >= 0x10000)
         return glyph;
-    return glyph >= 0xD800 && glyph < 0xE000 ? replacement : unitFor(cast(wchar) glyph);
+    return isSurrogate(glyph) ? replacement : unitFor(cast(wchar) glyph);
 }
 
 @("safeText: a text with nothing unsafe is returned as it is, not copied")

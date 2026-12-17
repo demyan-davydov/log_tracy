@@ -27,6 +27,8 @@ import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyedTime, L
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
 import log_algebra.utils.key_table : KeyTable;
+import log_algebra.utils.place_values : MessagePlaces;
+import log_algebra.numbers : RecordNumbers;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.log_message : TimeKind;
@@ -54,6 +56,83 @@ private struct KeyedFold(Row)
     KeyTable!() table;
     KeyBytes key; // of the record being folded: a buffer reused
     Row[] rows;
+}
+
+// The places of the sets a block of placesOf came to, those alone: a block meets few of many sets
+private struct BlockPlaces
+{
+    uint[] sets; // in the order the block met them
+    MessagePlaces[] places; // of each of `sets`
+    private uint[] _slots; // a table by open addressing: of a set, 1 + its place in `sets`; 0 empty
+    private uint _shift; // 32 less the bits of the table's length
+
+    // The places of the set `set`, made when it is first met; `setCount`: the sets there are, to size the table
+    // once (a block meets at most scanBlockLength of them)
+    ref MessagePlaces of(uint set, size_t setCount)
+    {
+        if (_slots.length == 0)
+        {
+            const most = setCount < scanBlockLength ? setCount : scanBlockLength;
+            uint bits = 1;
+            while ((size_t(1) << bits) < 2 * most)
+                ++bits;
+            _slots = new uint[size_t(1) << bits];
+            _shift = 32 - bits;
+        }
+        const mask = _slots.length - 1;
+        for (size_t slot = (set * 0x9E3779B1u) >> _shift;; slot = (slot + 1) & mask)
+        {
+            if (_slots[slot] == 0)
+            {
+                sets ~= set;
+                places ~= MessagePlaces.init;
+                _slots[slot] = cast(uint) sets.length;
+                return places[$ - 1];
+            }
+            if (sets[_slots[slot] - 1] == set)
+                return places[_slots[slot] - 1];
+        }
+    }
+}
+
+// The numbers of all of `sets` in one order (`recordAt`) and the set of each (`setAt`): a k-way merge by a heap of the
+// next number of each set; a record of several sets once for each, by the order of the sets. `stop` is called every
+// so often and throws to stop
+private void inOrderOfNumbers(const(RecordNumbers)[] sets, out uint[] recordAt, out uint[] setAt,
+    scope void delegate() stop)
+{
+    import std.container.binaryheap : BinaryHeap;
+
+    struct Next
+    {
+        uint record, set;
+        size_t position; // of `record` in its set
+    }
+
+    size_t total;
+    foreach (ref set; sets)
+        total += set.length;
+    recordAt = new uint[total];
+    setAt = new uint[total];
+    auto heap = BinaryHeap!(Next[], (a, b) => a.record > b.record || (a.record == b.record && a.set > b.set))(
+        new Next[sets.length], 0);
+    foreach (i, ref set; sets)
+        if (set.length)
+            heap.insert(Next(set.at(0), cast(uint) i, 0));
+    enum stopEvery = 1 << 16;
+    size_t k = 0;
+    while (!heap.empty)
+    {
+        if (k % stopEvery == 0)
+            stop();
+        const next = heap.front;
+        recordAt[k] = next.record;
+        setAt[k++] = next.set;
+        if (next.position + 1 < sets[next.set].length)
+            heap.replaceFront(Next(sets[next.set].at(next.position + 1), next.set, next.position + 1));
+        else
+            heap.removeFront();
+    }
 }
 
 // Merges the keys of a block into `all` (blocks in order); returns the number in `all` of each
@@ -498,6 +577,55 @@ final class LeasedLog : LogSource
                 }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
         return rows;
+    }
+
+    override MessagePlaces[] placesOf(const(ComputedRecords)[] sets, string where)
+    {
+        import domain.index.record_fold : foldRecordsAt;
+        import log_algebra.log_ref : sharedReading;
+        import log_core.column_key : messageText;
+        import log_core.log_message : LogMessage;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto records = lease.records;
+        auto numbers = new RecordNumbers[sets.length];
+        size_t total;
+        foreach (i, ref set; sets)
+        {
+            numbers[i] = heldBy(set.numbers, sharedReading(set.reading, readingOf(records), where));
+            total += numbers[i].length;
+        }
+        // What it is about to take, before it takes it: a record and its set a position
+        if (!grown(where, 0, total * 2 * uint.sizeof, true))
+            throw stoppedReading(records, where);
+        uint[] recordAt, setAt;
+        inOrderOfNumbers(numbers, recordAt, setAt, sampledBy(records, where));
+        auto all = new MessagePlaces[sets.length];
+        size_t placesBytes; // of `all`
+        auto bytesOf = new size_t[sets.length]; // of each of `all`, as placesBytes counts it
+        if (!foldRecordsAt!BlockPlaces(records, 0, recordAt.length, (size_t p) => cast(size_t) recordAt[p],
+                (ref BlockPlaces acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                    acc.of(setAt[position], sets.length).add(messageText(msg));
+                }, stopOf,
+                (size_t done, ref BlockPlaces acc) {
+                    foreach (k, set; acc.sets)
+                    {
+                        if (all[set].empty)
+                        {
+                            all[set] = acc.places[k]; // taken, not copied: a merged block is used no more
+                            acc.places[k] = MessagePlaces.init; // the block holds them no more
+                        }
+                        else
+                            all[set].add(acc.places[k]);
+                        const bytes = all[set].memoryBytes;
+                        placesBytes += bytes - bytesOf[set];
+                        bytesOf[set] = bytes;
+                    }
+                    return grown(where, 0, roomBytes(recordAt) + roomBytes(setAt) + roomBytes(bytesOf) + placesBytes);
+                }, _resources.pool, _resources.progress, _resources.turns))
+            throw stoppedReading(records, where);
+        return all;
     }
 
     override KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where)
@@ -1203,6 +1331,42 @@ unittest
     assert(groupNumbers(groups.numbers, groups.groupAt, 1)[0].array == [0, 7, 14, 21, 28]);
     const counts = t.log.group(allOf(t.log), byWord, GroupKeep.counts, "distinct");
     assert(counts.groups[0].count == 5 && counts.keyless == 22, "counted alike without the records");
+}
+
+@("LeasedLog.placesOf: the places of each set summed up over the blocks, in the order of the sets")
+unittest
+{
+    const n = 3 * scanBlockLength; // several blocks merged
+    auto t = TestLog(storeOf(n));
+    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "x");
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, [1, 0], groups.groups.length);
+    LogReading shorter = t.log.reading;
+    shorter.snapshot = 10;
+    const few = ComputedRecords(shorter, RecordNumbers.of([2, 3, 9, 12])); // 12 past the snapshot of the set
+    const places = t.log.placesOf([ComputedRecords(t.log.reading, numbers[0]),
+        ComputedRecords(t.log.reading, numbers[1]), few], "topMessages");
+    assert(places.length == 3);
+    assert(places[0].records == numbers[0].length && places[0].filled == "line #", "the plain lines first, as asked");
+    assert(places[0].varying == "#1: >8 values, 1..49151");
+    assert(places[1].records == numbers[1].length && places[1].filled == "line # seven");
+    assert(places[1].places[0].least == 0 && places[1].places[0].most == (n - 1) / 7 * 7);
+    assert(places[2].records == 3 && places[2].filled == "line {2|3|9}" && places[2].varying == "");
+    assert(t.log.placesOf(null, "x").length == 0);
+}
+
+@("LeasedLog.placesOf: a record of two sets counts for both; another generation, cancelled as for a scan")
+unittest
+{
+    auto t = TestLog(storeOf(30));
+    const a = ComputedRecords(t.log.reading, RecordNumbers.of([1, 4])), b = ComputedRecords(t.log.reading,
+        RecordNumbers.of([4, 5]));
+    const places = t.log.placesOf([a, b], "x");
+    assert(places[0].filled == "line {1|4}" && places[1].filled == "line {4|5}");
+    LogReading anew = t.log.reading;
+    ++anew.log.generation;
+    assert(errorOf(t.log.placesOf([ComputedRecords.allBelow(anew, 5)], "x")) == CoreErrorKind.logClosed);
+    t.cancel.on = true;
+    assert(errorOf(t.log.placesOf([allOf(t.log)], "x")) == CoreErrorKind.cancelled);
 }
 
 @("LeasedLog.group: a set written out, below its snapshot; another generation, cancelled as for a scan")
