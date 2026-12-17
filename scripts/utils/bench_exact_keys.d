@@ -1,6 +1,7 @@
 //! Measures the exact keys of the record sets (docs/experiments/2026-11-24-exact-keys.md):
 //! LogSource.group by a value extracted (`id=(\d+)`, with the records or not) and by template, topMessages(10)
-//! (the groups by template, then the places of the records of the 10: LogSource.placesOf),
+//! (the groups by template, then the places of the records of the 10: LogSource.placesOf) and topMessages of
+//! all the groups, the least frequent first (top-messages-all: the second pass over every group),
 //! blocks from `started` to `stopped` by the columns `ecu`, `app` or by the value extracted. The
 //! store of a log loaded whole, a LeasedLog over it; one case a process (its peak memory, by
 //! getrusage, is its own), the best of 3, GC.collect before each; what it found on its line
@@ -8,7 +9,8 @@
 //!
 //! node scripts/build.mjs bench --bench exact-keys --against <rev> <log> <case> [threads]
 //!
-//! Cases: distinct-id groupby-id template top-messages blocks-cols blocks-id (scripts/utils/bench.mjs)
+//! Cases: distinct-id groupby-id template top-messages top-messages-all blocks-cols blocks-id
+//! (scripts/utils/bench.mjs)
 import core.memory : GC;
 import core.time : MonoTime;
 import std.stdio : writefln;
@@ -132,11 +134,12 @@ void main(string[] args)
             answer = format!"%s groups, %s keyless, records %s, firsts %s"(groups.groups.length, groups.keyless,
                 counts, firsts);
             break;
-        case "top-messages":
+        case "top-messages", "top-messages-all":
             import log_algebra.aggregates : topMessages;
             import std.sumtype : match;
 
-            const top = topMessages(new OneLog(log), Caveated!ComputedRecords(all), 10).value;
+            const top = kase == "top-messages" ? topMessages(new OneLog(log), Caveated!ComputedRecords(all), 10).value
+                : topMessages(new OneLog(log), Caveated!ComputedRecords(all), size_t.max, null, true).value;
             import utils.hash64 : hashOf;
 
             const count = top.fieldIndex("count"), filled = top.fieldIndex("filled"),

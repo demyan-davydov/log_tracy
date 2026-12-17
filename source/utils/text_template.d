@@ -4,10 +4,12 @@
 //! ASCII. A word of hex digits is `#` when a digit is among them, when `0x` is before them,
 //! when it has 8 letters or more (`deadbeef`, `FFFFFFFF`) or when it has 6 letters after a `#`
 //! (a colour, `#ABCDEF`); in another word each run of digits is `#` (`id48716` is `id#`,
-//! `eth0` is `eth#`); a word without digits stays (`added`, `decade`). A run of base64 (20
-//! units or more of letters, digits, `+`, `/`, `_`, `-`, `=` at its end, of mixed kinds) is one
-//! `#`, unless a word of a name shows in it (5 small letters or 6 capitals in a row, as in
-//! `getStatPr5ST3Attribute`) and no `=` at its end or `+` says otherwise. A run starts at a
+//! `eth0` is `eth#`); another word without digits stays (`added`, `decade`). A run of base64 (20
+//! units or more of letters, digits, `+`, `/`, `_`, `-`, `=` at its end with no word after, of
+//! mixed kinds) is one `#`, unless a word of a name shows in it (5 small letters or 6 capitals in
+//! a row, as in `getStatPr5ST3Attribute`) and no `=` at its end or `+` says otherwise; the `=` of
+//! `key=value` ends no run. A run is tried first, at each word that may start one; the rules of
+//! words apply to the rest (another word without digits stays). A run starts at a
 //! word and goes on through `/`, `+`, `-`, so it may hold several words; the words of a run
 //! that is not base64 are read as words, none starts a run of its own (`Library/aHR0cHM6...`
 //! keeps its tail: a text is read once, never again from each word). Read by code units,
@@ -43,14 +45,14 @@ void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
         if (i >= notBase64Until)
         {
             const run = runOf(text[i .. $]);
-            if (run.mayBeBase64 && isBase64(text[i .. i + run.length], run.plus))
+            if (isBase64(text[i .. i + run]))
             {
-                place(i, i + run.length);
+                place(i, i + run);
                 sink('#');
-                i += run.length;
+                i += run;
                 continue;
             }
-            notBase64Until = i + run.length;
+            notBase64Until = i + run;
         }
         size_t end = i;
         while (end < text.length && isWordUnit(text[end]))
@@ -113,37 +115,34 @@ private enum
 {
     minRun = 20, // units of a run at least
     minDigits = 2, // digits in it at least
-    changesIn5 = 2, // changes of the kind of a unit (digit, small, capital) at least, of 5 units
+    minChangesPer5 = 2, // a share: changes of the kind of a unit (digit, small, capital) at least, 2 of 5 units
     nameSmalls = 5, // small letters in a row: a word of a name
     nameCapitals = 6, // capitals in a row: a word of a name
 }
 
-// A run of base64 units at the start of a text: letters, digits, `+`, `/`, `_`, `-`, then `=`
-private struct Run
-{
-    size_t length;
-    bool mayBeBase64; // long enough: isBase64 has the rest to say
-    bool plus; // a `+` in it
-}
-
-private Run runOf(scope const(wchar)[] text) pure nothrow @nogc @safe
+// The length of a run of base64 units at the start of a text: letters, digits, `+`, `/`, `_`, `-`, then `=` with no
+// unit of a word after them (the `=` of `key=value` is not one)
+private size_t runOf(scope const(wchar)[] text) pure nothrow @nogc @safe
 {
     size_t end = 0;
-    bool plus;
     while (end < text.length && isRunUnit(text[end]))
-        plus |= text[end++] == '+';
-    while (end < text.length && text[end] == '=')
         ++end;
-    return Run(end, end >= minRun, plus);
+    size_t padded = end;
+    while (padded < text.length && text[padded] == '=')
+        ++padded;
+    return padded < text.length && isWordUnit(text[padded]) ? end : padded;
 }
 
 // true for a run that is base64: minRun units or more; small letters, capitals and minDigits digits at least; the kind
-// of a unit changing at changesIn5 of 5 of them at least; a `=` at its end, a `+` (`plus`), or no word of a name in it
+// of a unit changing at minChangesPer5 of 5 of them at least; a `=` at its end, a `+`, or no word of a name in it
 // (nameSmalls small letters or nameCapitals capitals in a row)
-private bool isBase64(scope const(wchar)[] run, bool plus) pure nothrow @nogc @safe
+private bool isBase64(scope const(wchar)[] run) pure nothrow @nogc @safe
 {
     if (run.length < minRun)
         return false;
+    bool plus;
+    foreach (unit; run)
+        plus |= unit == '+';
     const nameDecides = run[$ - 1] != '=' && !plus; // a word of a name says no at once
     enum Kind { other, digit, small, capital }
     size_t smalls, capitals, digits, changes, counted, smallRow, capitalRow;
@@ -165,7 +164,7 @@ private bool isBase64(scope const(wchar)[] run, bool plus) pure nothrow @nogc @s
         last = kind;
         ++counted;
     }
-    return smalls && capitals && digits >= minDigits && changes * 5 >= counted * changesIn5;
+    return smalls && capitals && digits >= minDigits && changes * 5 >= counted * minChangesPer5;
 }
 
 private bool isDigit(wchar unit) pure nothrow @nogc @safe
@@ -249,6 +248,14 @@ unittest
     assert(templateText("123e4567-e89b-12d3-a456-426614174000"w) == "#-#-#-#-#"w);
     assert(templateText("/System/Library/Frameworks2/X11/Data3"w) == "/System/Library/Frameworks#/X#/Data#"w);
     assert(templateText("com_apple_MobileAsset/9ebe8df2b81b6d9d8d8453e6"w) == "com_apple_MobileAsset/#"w);
+}
+
+@("templateText: a = followed by a word ends no run of base64: a key of key=value keeps its words")
+unittest
+{
+    assert(templateText("someVeryLongKey12AB=5"w) == "someVeryLongKey#AB=#"w);
+    assert(templateText("key M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU=&x=1"w) == "key #&x=#"w, "= then no word");
+    assert(templateText("tok=aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ= end"w) == "tok=# end"w);
 }
 
 @("templateText: a word inside a run that is not base64 is read as a word, starts no run")

@@ -359,7 +359,7 @@ ptable  ←  ptable_text  ←  ui
   its run, of other keys too: the records of its key are a `where` by the key's columns over
   it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
   by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
-  `timeCounts`, `rowsOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
+  `timeCounts`, `rowsOf`, `placesOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
   doesn't go into an interface.
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB

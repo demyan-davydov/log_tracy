@@ -222,7 +222,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "  set.topMessages(n, {per, least}) the n most frequent messages, numbers, hex and base64 left out "
         ~ "(template \"retry # of #\"): template, count, records, filled (the template with the values put back: "
         ~ "one value of a # in all its records the value, up to 8 \"{0|5}\", more \"#\"; {, |, }, # of a value not "
-        ~ "escaped), varying (the # of more than 8 values, numbered from 1 among all the # of the template: "
+        ~ "escaped), varying (the # of more than 8 values, numbered from 1 among the # of values (a # of the text itself is not one): "
         ~ "\"#2: >8 values, 3..42000\", the least and the most of numbers; then notes: places past #64 not summed up, "
         ~ "records of another count of places left out; joined by \"; \", \"\" if none; a run of base64 is one value, "
         ~ "even of several words); {least: true}: the least frequent (a rare "

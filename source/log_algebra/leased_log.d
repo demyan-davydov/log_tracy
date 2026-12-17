@@ -58,6 +58,32 @@ private struct KeyedFold(Row)
     Row[] rows;
 }
 
+// The places of the sets a block of placesOf came to, those alone: a block meets few of many sets
+private struct BlockPlaces
+{
+    uint[] sets; // in the order the block met them
+    MessagePlaces[] places; // of each of `sets`
+    private size_t[uint] _at; // of a set, its place in `sets`
+    private size_t _last; // the place of the set met last: the records of one set often come in a row
+
+    // The places of the set `set`, made when it is first met
+    ref MessagePlaces of(uint set)
+    {
+        if (_last < sets.length && sets[_last] == set)
+            return places[_last];
+        if (auto at = set in _at)
+            _last = *at;
+        else
+        {
+            _last = sets.length;
+            _at[set] = _last;
+            sets ~= set;
+            places ~= MessagePlaces.init;
+        }
+        return places[_last];
+    }
+}
+
 // The numbers of all of `sets` in one order (`recordAt`) and the set of each (`setAt`): a k-way merge by a heap of the
 // next number of each set; a record of several sets once for each, by the order of the sets. `stop` is called every
 // so often and throws to stop
@@ -566,20 +592,19 @@ final class LeasedLog : LogSource
         inOrderOfNumbers(numbers, recordAt, setAt, sampledBy(records, where));
         auto all = new MessagePlaces[sets.length];
         size_t placesBytes; // of `all`
-        if (!foldRecordsAt!(MessagePlaces[])(records, 0, recordAt.length, (size_t p) => cast(size_t) recordAt[p],
-                (ref MessagePlaces[] acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
-                    if (acc.length == 0)
-                        acc = new MessagePlaces[sets.length];
-                    acc[setAt[position]].add(messageText(msg));
+        if (!foldRecordsAt!BlockPlaces(records, 0, recordAt.length, (size_t p) => cast(size_t) recordAt[p],
+                (ref BlockPlaces acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                    acc.of(setAt[position]).add(messageText(msg));
                 }, stopOf,
-                (size_t done, ref MessagePlaces[] acc) {
-                    foreach (i, ref places; acc) // the sets this block came to alone
+                (size_t done, ref BlockPlaces acc) {
+                    foreach (k, set; acc.sets)
                     {
-                        if (places.records == 0 && places.otherShape == 0)
-                            continue;
-                        placesBytes -= all[i].memoryBytes;
-                        all[i].add(places);
-                        placesBytes += all[i].memoryBytes;
+                        placesBytes -= all[set].memoryBytes;
+                        if (all[set].empty)
+                            all[set] = acc.places[k]; // taken, not copied: the block is done with it
+                        else
+                            all[set].add(acc.places[k]);
+                        placesBytes += all[set].memoryBytes;
                     }
                     return grown(where, 0, roomBytes(recordAt) + roomBytes(setAt) + placesBytes);
                 }, _resources.pool, _resources.progress, _resources.turns))
