@@ -23,7 +23,7 @@ import log_algebra.grouping : compile, Grouping;
 import log_algebra.key : Key;
 import log_algebra.leased_log : LeasedLog, ScanResources;
 import log_algebra.log_ref : LogRef;
-import log_algebra.log_source : LogSource, LogSources;
+import log_algebra.log_source : GroupKeep, LogSource, LogSources;
 import log_algebra.numbers : RecordNumbers, Run;
 import log_algebra.predicate : Predicate;
 import log_algebra.span_operations : blocks;
@@ -121,7 +121,7 @@ void main(string[] args)
         case "template":
             const grouping = kase == "template" ? compile(Grouping.byTemplate(), columns, reading.clock, "x")
                 : compile(Grouping.byExtract(PortableRegex.parse(`id=(\d+)`), 1), columns, reading.clock, "x");
-            const groups = log.group(all, grouping, kase != "distinct-id", "x");
+            const groups = log.group(all, grouping, kase != "distinct-id" ? GroupKeep.records : GroupKeep.counts, "x");
             ulong firsts, counts;
             foreach (ref g; groups.groups)
             {
