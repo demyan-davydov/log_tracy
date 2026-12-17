@@ -69,12 +69,12 @@ alias MatchBuffer = MatchRange[maxMatchRanges];
 //! @return the error message, "" for a valid one
 string checkRegex(const(char)[] pattern, bool ignoreCase)
 {
-    import std.utf : toUTF16;
     import utils.text_regex : RegexError;
+    import utils.utf : utf16Of;
 
     try
     {
-        TextRegex(pattern.toUTF16(), ignoreCase);
+        TextRegex(utf16Of(pattern), ignoreCase);
         return "";
     }
     catch (RegexError e)
@@ -98,12 +98,12 @@ final class SearchFilter : LogFilter!wchar
         //! @throws RegexError if a regex chip is not a valid regular expression
         this(const(char)[] textUtf8, bool isRegex, bool ignoreCase, bool withPrevious, uint chip)
         {
-            import std.utf : toUTF16;
+            import utils.utf : utf16Of;
 
             if (isRegex)
-                regex = TextRegex(textUtf8.toUTF16(), ignoreCase);
+                regex = TextRegex(utf16Of(textUtf8), ignoreCase);
             else
-                text = PlainText(textUtf8.toUTF16(), ignoreCase);
+                text = PlainText(utf16Of(textUtf8), ignoreCase);
             this.isRegex = isRegex;
             this.withPrevious = withPrevious;
             this.chip = chip;

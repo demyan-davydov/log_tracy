@@ -20,7 +20,7 @@ import std.format : format;
 import utils.text_regex : PlainText, RegexSet, TextRegex;
 import std.typecons : Nullable;
 import std.uni : icmp, sicmp;
-import std.utf : toUTF16;
+import utils.utf : utf16Of;
 import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
 
 //! What a rule does with the records it matches
@@ -233,9 +233,9 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
     case ColumnKind.Text:
     case ColumnKind.Payload:
         if (condition.check == Check.Contains)
-            compiled.substring = PlainText(condition.text.toUTF16, condition.ignoreCase);
+            compiled.substring = PlainText(utf16Of(condition.text), condition.ignoreCase);
         else
-            compiled.text = condition.text.toUTF16;
+            compiled.text = utf16Of(condition.text);
         if (condition.check == Check.Regex)
             compiled.regexes = regexes.isNull ? RegexSet([TextRegex(compiled.text, condition.ignoreCase)]) // throws
                 : regexes.get;

@@ -124,10 +124,10 @@ version (unittest)
     //! @returns `text` in UTF-16 of `encoding`, with its byte order mark if `bom`
     const(ubyte)[] utf16Bytes(string text, TextEncoding encoding, bool bom = false) pure @safe
     {
-        import std.utf : toUTF16;
+        import utils.utf : utf16Of;
 
         ubyte[] result;
-        const units = (bom ? "﻿"w : ""w) ~ text.toUTF16;
+        const units = (bom ? "﻿"w : ""w) ~ utf16Of(text);
         foreach (wchar u; units)
         {
             const ubyte lo = u & 0xFF, hi = u >> 8;
