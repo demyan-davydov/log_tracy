@@ -21,3 +21,4 @@ workflow only when the task is that process. In Claude Code most of them are ski
 - Updating the Sciter library: `.ai/workflows/update-sciter.md` (`/update-sciter`)
 - A screenshot of the app, a dialog in scapp, driving the app through the debug channel:
   `.ai/workflows/preview-ui.md` (`/screenshot`, `/app`)
+- Retaking the screenshots of the project's web page: `.ai/workflows/site-screenshots.md`
