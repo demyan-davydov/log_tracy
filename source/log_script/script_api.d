@@ -658,7 +658,7 @@ private ModelValue valueOf(ref ScriptRun run, ref Value v, string op)
     throw badArgument(op, "a value of a condition is a string or a number");
 }
 
-// The string at `at` of a call of `count` arguments
+// The string at `at` of a call of `count` arguments, as textOf copies it: not always UTF-8
 package string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t count, string op, string usage)
 {
     if (args.length != count || !args[at].isString)
@@ -666,7 +666,8 @@ package string stringOf(ref ScriptRun run, scope Value[] args, size_t at, size_t
     return textOf(run, args[at], op);
 }
 
-// A copy of the string `v` of an argument, its length checked before it is copied, its memory counted
+// A copy of the string `v` of an argument, its length checked before it is copied, its memory counted. Not
+// always UTF-8: QuickJS keeps a lone half of a surrogate pair, as 3 bytes (`ED A0 80`)
 package string textOf(ref ScriptRun run, ref Value v, string op)
 {
     import std.format : format;
@@ -749,6 +750,16 @@ unittest
     const trimmed = run(`const n = openLogById(2).records().count(); return n > 0 ? 1 : 0;`);
     assert(numberOf(trimmed) == 1 && trimmed.value.caveats.trimmed.length == 1, "the head of the stream is gone");
     assert(run(`return openLogById(1).records().count();`).value.caveats.empty);
+}
+
+@("re: a lone half of a surrogate pair in the pattern or the flags is a wrong argument, not the end of the run")
+unittest
+{
+    assert(numberOf(run(`try { re("a\uD83D"); } catch (e) { return 7; } return 0;`)) == 7);
+    const pattern = errorOf(run(`return re("a\uD83D");`));
+    assert(pattern.kind == ScriptErrorKind.badArgument && pattern.where == "re"
+        && pattern.message.canFind("surrogate"), pattern.message);
+    assert(errorOf(run(`return re("a", "\uDC00");`)).kind == ScriptErrorKind.badArgument);
 }
 
 @("guarded: a wrong argument is an error the program may catch, with the operation and a hint")

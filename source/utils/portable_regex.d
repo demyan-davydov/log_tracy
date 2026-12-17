@@ -15,9 +15,9 @@ import std.typecons : Nullable;
 //! Why a pattern or its flags were refused
 enum Refusal
 {
-    invalid, //!< not a regular expression in any dialect
+    invalid, //!< not a regular expression in any dialect, or not UTF-8
     unsupported, //!< valid somewhere, but the dialects read it differently
-    badFlag, //!< a flag other than `i`, `s`, `m`, or one given twice
+    badFlag, //!< a flag other than `i`, `s`, `m`, or one given twice, or flags not UTF-8
 }
 
 //! @brief A pattern or flags refused; `position` is where, in code points of
@@ -120,13 +120,14 @@ struct PortableRegex
     //! The tree of the expression
     ref immutable(Node) root() const return => _root[0];
 
-    //! @throws PortableRegexError if `pattern` or `flags` are not of the dialect
+    //! @throws PortableRegexError if `pattern` or `flags` are not of the dialect; also if they are not UTF-8
+    //! (a lone half of a surrogate pair from a string of a script): `invalid` (`badFlag` for the flags) at its
+    //! first broken character.
     static PortableRegex parse(string pattern, string flags = "")
     {
-        import std.conv : to;
-
-        const parsedFlags = flagsOf(flags);
-        auto parser = Parser(pattern.to!dstring);
+        const parsedFlags = flagsOf(flags); // the flags first: their refusal before one of the pattern
+        refuseNotUtf8(pattern, Refusal.invalid);
+        auto parser = Parser(codePointsOf(pattern));
         auto root = parser.parseAll();
         return PortableRegex(pattern, parsedFlags, parser.names.length, [root], parser.names.idup);
     }
@@ -141,13 +142,39 @@ struct PortableRegex
     }
 }
 
-//! @throws PortableRegexError if `flags` are not `i`, `s`, `m`, each once
+// `utf8` by code points (UTF-8, refuseNotUtf8 before: a broken byte would be U+FFFD), read by utils/utf: the one decoder of the code
+private dstring codePointsOf(string utf8) pure @safe
+{
+    import utils.utf : decodeUtf16, utf16Of;
+
+    const units = utf16Of(utf8);
+    auto chars = new dchar[units.length];
+    size_t n;
+    for (size_t at = 0; at < units.length;)
+        chars[n++] = decodeUtf16(units, at);
+    return (() @trusted => cast(dstring) chars[0 .. n])(); // no other reference to it
+}
+
+// A text not UTF-8 refused as `refusal` at its first broken character, in code points
+private void refuseNotUtf8(string text, Refusal refusal) pure @safe
+{
+    import utils.utf : utf8StartLength;
+
+    const start = utf8StartLength(text);
+    if (start == text.length)
+        return;
+    size_t position;
+    foreach (b; cast(const(ubyte)[]) text[0 .. start])
+        position += (b & 0xC0) != 0x80; // a byte that starts a character
+    throw new PortableRegexError(refusal, position, "a lone half of a surrogate pair, or a byte not UTF-8");
+}
+
+//! @throws PortableRegexError if `flags` are not `i`, `s`, `m`, each once, or not UTF-8
 private RegexFlags flagsOf(string flags) pure @safe
 {
-    import std.conv : to;
-
+    refuseNotUtf8(flags, Refusal.badFlag);
     RegexFlags result;
-    foreach (i, c; flags.to!dstring)
+    foreach (i, c; codePointsOf(flags))
     {
         bool given;
         switch (c)
@@ -165,10 +192,10 @@ private RegexFlags flagsOf(string flags) pure @safe
             result.multiline = true;
             break;
         default:
-            throw new PortableRegexError(Refusal.badFlag, i, "unknown flag '" ~ c.to!string ~ "': the flags are i, s, m");
+            throw new PortableRegexError(Refusal.badFlag, i, "unknown flag '" ~ toUtf8(c) ~ "': the flags are i, s, m");
         }
         if (given)
-            throw new PortableRegexError(Refusal.badFlag, i, "flag '" ~ c.to!string ~ "' given twice");
+            throw new PortableRegexError(Refusal.badFlag, i, "flag '" ~ toUtf8(c) ~ "' given twice");
     }
     return result;
 }
@@ -637,18 +664,21 @@ private bool isHex(dchar c) pure nothrow @nogc @safe => isDigit(c) || ((c | 0x20
 
 private uint hexValue(dchar c) pure nothrow @nogc @safe => isDigit(c) ? c - '0' : (c | 0x20) - 'a' + 10;
 
-private string toUtf8(dchar c) pure @safe
-{
-    import std.conv : to;
-
-    return [c].to!string;
-}
+// The characters of the pattern back in UTF-8, for a message: by utils/utf, as the pattern was read
+private string toUtf8(dchar c) pure @safe => toUtf8([c]);
 
 private string toUtf8(const(dchar)[] s) pure @safe
 {
-    import std.conv : to;
+    import utils.utf : encodeUtf8, utf8Length;
 
-    return s.to!string;
+    size_t length;
+    foreach (c; s)
+        length += utf8Length(c);
+    auto utf8 = new char[length];
+    size_t n;
+    foreach (c; s)
+        n += encodeUtf8(c, utf8[n .. $]);
+    return (() @trusted => cast(string) utf8)(); // no other reference to it
 }
 
 version (unittest)
@@ -750,6 +780,16 @@ unittest
         assertRefused(`(?Px)`, invalid, 3);
         assertRefused(`ж(`, invalid, 2, ""); // in code points, not UTF-8 bytes
     }
+}
+
+@("PortableRegex.parse: a pattern or flags not UTF-8 (a lone half of a surrogate pair from a script) are refused where they break")
+unittest
+{
+    const half = "\xED\xA0\x80"; // U+D800 as QuickJS gives it to UTF-8
+    assertRefused("ж" ~ half ~ "b", Refusal.invalid, 1);
+    assertRefused("a\xC3", Refusal.invalid, 1); // a byte cut short
+    assertRefused("a", Refusal.badFlag, 1, "i" ~ half);
+    assert(refusalOf("ж" ~ half).msg == "a lone half of a surrogate pair, or a byte not UTF-8");
 }
 
 @("PortableRegex.parse: groups past the nesting limit are refused, not recursed into")

@@ -57,7 +57,9 @@
   (`Limits.match`, some 25 ms a text) as "not found" (`docs/backlog.md`).
 - The portable dialect (`utils/portable_regex`): `PortableRegex.parse` checks a pattern and its
   flags (`i s m`) and refuses, with its position (`PortableRegexError.refusal`, `position` in
-  code points), what JS, Python, PCRE, Java and .NET read differently. Its meaning is ours,
+  code points), what JS, Python, PCRE, Java and .NET read differently; a pattern or flags not
+  UTF-8 (a lone half of a surrogate pair from a script) too, `invalid` / `badFlag`, while
+  `eq`/`contains` take such a text as utils/utf reads it (U+FFFD). Its meaning is ours,
   fixed in the tree: `.` any but `\n`, `^ $` the ends of the text (of a line under `m`), `i` by
   simple case folding of Unicode, `\d \w \s \b` by the properties of Unicode, as in the
   expressions of the window (`Shorthand`: `\d` Nd; `\w` L, N, Mn, Pc; `\s` Z and the white-space

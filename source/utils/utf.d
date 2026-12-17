@@ -15,12 +15,13 @@
 //! Each direction: the length first (utf8Length, utf16Length); the writing into a buffer of the
 //! caller of as many whole characters as fit, no memory taken, nothing thrown, and what was read
 //! told back for a text cut (writeUtf8, writeUtf16); the same in pieces to a function of the caller,
-//! whatever the length (putUtf16); a string of its own of the exact length (utf8Of, utf16Of).
+//! whatever the length (putUtf16); a string of its own of the exact length (utf8Of, utf16Of). One
+//! character in UTF-8: utf8Length(dchar), encodeUtf8 (the one encoding: writeUtf8 writes by it too).
 //! UTF-16 read a character at a time: decodeUtf16, isPairAt, isHighSurrogate, isLowSurrogate, isSurrogate; of bytes in a byte
-//! order (ByteOrder): Utf16Bytes, utf16UnitAt. UTF-8 as it is: whether it is UTF-8 (isUtf8), the
+//! order (ByteOrder): Utf16Bytes, utf16UnitAt. UTF-8 as it is: whether it is UTF-8 (isUtf8, utf8StartLength: up to where), the
 //! length of its start in ASCII (asciiLength), the bytes of a character cut at its end
 //! (utf8CutTail), broken UTF-8 repaired by the same rule (repairedUtf8). It neither checks nor
-//! refuses for a caller: a caller that refuses a text not UTF-8 asks isUtf8.
+//! refuses for a caller: a caller that refuses a text not UTF-8 asks isUtf8 (utf8StartLength to tell where).
 //!
 //! Not here: the cold code and what talks to Sciter (paths for Windows with a zero at the end,
 //! texts of the window that are ours), and a module that only walks a text by characters with
@@ -75,6 +76,52 @@ struct Utf16Bytes(ByteOrder order)
 
 // ─── UTF-16 to UTF-8 ────────────────────────────────────────────────────────
 
+//! @returns the bytes of `c` in UTF-8, as encodeUtf8 writes it: 3 for a surrogate or past U+10FFFF (U+FFFD)
+size_t utf8Length(dchar c) pure nothrow @nogc @safe
+{
+    pragma(inline, true);
+    return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 || c > 0x10FFFF ? 3 : 4;
+}
+
+//! @brief Writes `c` in UTF-8 at the start of `into`, utf8Length(c) bytes long at least: a surrogate or a
+//! value past U+10FFFF as U+FFFD (no character). The one encoding of a character of the code: writeUtf8 too
+//! @returns the bytes written
+size_t encodeUtf8(dchar c, scope char[] into) pure nothrow @nogc @safe
+{
+    if (c >= 0x800 && (isSurrogate(c) || c > 0x10FFFF))
+        c = 0xFFFD;
+    const length = utf8Length(c);
+    putUtf8(c, length, into);
+    return length;
+}
+
+// `c`, a character, in UTF-8 of `length` (utf8Length(c)) bytes at the start of `into`
+private void putUtf8(uint c, size_t length, scope char[] into) pure nothrow @nogc @safe
+{
+    pragma(inline, true);
+    switch (length)
+    {
+    case 1:
+        into[0] = cast(char) c;
+        break;
+    case 2:
+        into[0] = cast(char)(0xC0 | (c >> 6));
+        into[1] = cast(char)(0x80 | (c & 0x3F));
+        break;
+    case 3:
+        into[0] = cast(char)(0xE0 | (c >> 12));
+        into[1] = cast(char)(0x80 | ((c >> 6) & 0x3F));
+        into[2] = cast(char)(0x80 | (c & 0x3F));
+        break;
+    default:
+        into[0] = cast(char)(0xF0 | (c >> 18));
+        into[1] = cast(char)(0x80 | ((c >> 12) & 0x3F));
+        into[2] = cast(char)(0x80 | ((c >> 6) & 0x3F));
+        into[3] = cast(char)(0x80 | (c & 0x3F));
+        break;
+    }
+}
+
 //! @returns the bytes of `text` in UTF-8, as writeUtf8 writes them
 size_t utf8Length(scope const(wchar)[] text) pure nothrow @nogc @safe
 {
@@ -121,13 +168,13 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
             ++i;
             continue;
         }
+        // Each length written by putUtf8 with it known: the switch of putUtf8 goes when it is inlined
         if (c < 0x800)
         {
             static if (bounded)
                 if (n + 2 > into.length)
                     break;
-            into[n] = cast(char)(0xC0 | (c >> 6));
-            into[n + 1] = cast(char)(0x80 | (c & 0x3F));
+            putUtf8(c, 2, into[n .. $]);
             n += 2;
             ++i;
             continue;
@@ -139,11 +186,7 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
                 static if (bounded)
                     if (n + 4 > into.length)
                         break;
-                c = 0x10000 + ((c - 0xD800) << 10) + (text[i + 1] - 0xDC00);
-                into[n] = cast(char)(0xF0 | (c >> 18));
-                into[n + 1] = cast(char)(0x80 | ((c >> 12) & 0x3F));
-                into[n + 2] = cast(char)(0x80 | ((c >> 6) & 0x3F));
-                into[n + 3] = cast(char)(0x80 | (c & 0x3F));
+                putUtf8(0x10000 + ((c - 0xD800) << 10) + (text[i + 1] - 0xDC00), 4, into[n .. $]);
                 n += 4;
                 i += 2;
                 continue;
@@ -153,9 +196,7 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
         static if (bounded)
             if (n + 3 > into.length)
                 break;
-        into[n] = cast(char)(0xE0 | (c >> 12));
-        into[n + 1] = cast(char)(0x80 | ((c >> 6) & 0x3F));
-        into[n + 2] = cast(char)(0x80 | (c & 0x3F));
+        putUtf8(c, 3, into[n .. $]);
         n += 3;
         ++i;
     }
@@ -336,6 +377,13 @@ void putUtf16(alias put)(scope const(char)[] utf8)
 //! needs, no surrogate, nothing beyond U+10FFFF
 bool isUtf8(scope const(char)[] text) pure nothrow @nogc @safe
 {
+    return utf8StartLength(text) == text.length;
+}
+
+//! @returns the bytes of the longest start of `text` that is UTF-8 (isUtf8): the offset of the first byte
+//! where no whole character starts (a broken sequence, or one cut short at the end), or `text.length`
+size_t utf8StartLength(scope const(char)[] text) pure nothrow @nogc @safe
+{
     size_t i = 0;
     while (i < text.length)
     {
@@ -346,10 +394,10 @@ bool isUtf8(scope const(char)[] text) pure nothrow @nogc @safe
         }
         const length = sequenceAt(text, i);
         if (length == 0)
-            return false;
+            break;
         i += length;
     }
-    return true;
+    return i;
 }
 
 //! @returns `text` itself if it is UTF-8, else a copy of it with each byte that starts no
@@ -481,6 +529,34 @@ unittest
     assert(utf8Of(text) == text.toUTF8);
     assert(utf8Of(""w) == "" && utf8Length(""w) == 0);
     assert(utf8Length(text) == text.toUTF8.length && utf8Of(text).length == utf8Length(text));
+}
+
+@("utf8StartLength: up to the first byte where no whole character starts")
+unittest
+{
+    assert(utf8StartLength("") == 0);
+    assert(utf8StartLength("aж😀") == "aж😀".length, "a whole text");
+    assert(utf8StartLength("aж\x80b") == 3, "a stray byte in the middle");
+    assert(utf8StartLength("aж\xED\xA0\x80") == 3, "a surrogate");
+    assert(utf8StartLength("aж" ~ "好"[0 .. 2]) == 3, "a character cut short at the end");
+}
+
+@("encodeUtf8: a character at the edges of each length, a surrogate and past U+10FFFF as U+FFFD")
+unittest
+{
+    import std.utf : encode;
+
+    foreach (dchar c; [dchar(0), 'a', 0x7F, 0x80, 'я', 0x7FF, 0x800, '好', 0xFFFF, 0x10000, '😀', 0x10FFFF])
+    {
+        char[4] expected;
+        const length = encode(expected, c);
+        char[4] into;
+        assert(utf8Length(c) == length && encodeUtf8(c, into[0 .. length]) == length
+            && into[0 .. length] == expected[0 .. length]);
+    }
+    char[4] into;
+    foreach (c; [cast(dchar) 0xD800, cast(dchar) 0xDFFF, cast(dchar) 0x110000])
+        assert(utf8Length(c) == 3 && encodeUtf8(c, into[]) == 3 && into[0 .. 3] == "\uFFFD");
 }
 
 @("writeUtf8: into a buffer of the caller, no memory taken; the length told ahead")

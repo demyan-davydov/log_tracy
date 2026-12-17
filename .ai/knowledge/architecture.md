@@ -78,7 +78,7 @@ ptable  ←  ptable_text  ←  ui
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
   the template of a text (`utils/text_template`), UTF-16 and UTF-8 into each other by one rule,
   whatever is broken U+FFFD and a text never refused (`utils/utf`: `utf8Of`/`utf16Of`, `writeUtf8`/`writeUtf16`
-  into a buffer as many whole characters as fit, `putUtf16` in pieces, `isUtf8`, `repairedUtf8`; the
+  into a buffer as many whole characters as fit, `putUtf16` in pieces, `isUtf8`, `utf8StartLength`, `repairedUtf8`, one character by `encodeUtf8`; the
   record decoder of `LogMessage` and the UTF-16 logs go through it; the cold code and what talks to Sciter
   stay on `std.utf`), a 64-bit hash of a
   stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
