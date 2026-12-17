@@ -137,6 +137,7 @@
         let kept = [];
         const color = colorControls(rule);
         let colorOn = color.on; // the rule has a color: the swatch of none isn't chosen
+        let keptColor = color.kept; // a color switched off in an older file, kept till a swatch or a color is chosen
         let swatchColor = color.picked.toLowerCase(); // the color as a swatch names it: the field's text may differ
 
         // The swatch of the color of the rule ringed (of none, or of its color, none of a color of its own); the field
@@ -314,7 +315,7 @@
                 name: $("#name").value || "",
                 kind: type ? type.getAttribute("value") : "include",
                 enabled: rule.enabled !== false, // switched on and off in the list of rules
-                ...colorFields(colorOn, $("#color").value.toString("RGB")),
+                ...colorFields(colorOn, $("#color").value.toString("RGB"), keptColor),
                 conditions: conditionsFromRows(readRows(), columns, kept)
             };
         }
@@ -371,6 +372,7 @@
         function chooseSwatch(swatch) {
             const value = swatch.getAttribute("color") ?? null; // undefined, not null, on the swatch of none
             colorOn = value !== null;
+            keptColor = ""; // a choice, the swatch of none too
             if (colorOn) {
                 swatchColor = value;
                 $("#color").value = value;

@@ -50,15 +50,17 @@ export function rowColumns(columns) {
 }
 
 // The color controls of the editor for a rule: `on` whether it has a color (else the swatch of
-// no color is chosen), `picked` the color of the field. A color switched off (colorEnabled false,
-// of an older filter file) is no color
+// no color is chosen), `picked` the color of the field, `kept` a color switched off (colorEnabled
+// false, of an older filter file: no color in the editor) to keep while no swatch is chosen ("" none)
 export function colorControls(rule) {
-    return { on: !!rule.color && rule.colorEnabled !== false, picked: rule.color || "#000000" };
+    const off = !!rule.color && rule.colorEnabled === false;
+    return { on: !!rule.color && !off, picked: rule.color || "#000000", kept: off ? rule.color : "" };
 }
 
-// The fields of the rule by those controls: no color keeps nothing of one chosen before
-export function colorFields(on, picked) {
-    return on ? { color: picked, colorEnabled: true } : { color: "", colorEnabled: false };
+// The fields of the rule by those controls: no color keeps nothing of one chosen before, but `kept`,
+// a color switched off that the user left as it was
+export function colorFields(on, picked, kept = "") {
+    return on ? { color: picked, colorEnabled: true } : { color: kept, colorEnabled: false };
 }
 
 function emptyRow(column) {

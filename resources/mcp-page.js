@@ -23,7 +23,7 @@
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trc, trn } from "i18n/i18n.js";
-import { markTokens } from "platform.js";
+import { isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
@@ -33,6 +33,11 @@ import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitin
 // The link of a range of a finding a press or release `evt` is on (null: none) and where, as linkClicked takes them
 function recordAt(evt) {
     return { link: evt.target?.closest?.(".mcp-record") ?? null, x: evt.clientX, y: evt.clientY };
+}
+
+// Whether the press `evt` may click a link: the left button, not the press of a context menu (Ctrl on a Mac)
+function leftPress(evt) {
+    return (evt.button === 0 || evt.button === undefined) && !(isMac() && evt.ctrlKey);
 }
 
 const noInvestigations = { investigations: [], closed: [], clients: [] };
@@ -422,7 +427,7 @@ export class McpPage {
         // from its parents (.ai/knowledge/sciter.md); a render in the middle of a drag would lose the text it selects
         this.root.on("^mousedown", evt => {
             this.renders.press();
-            this.recordPress = recordAt(evt);
+            this.recordPress = leftPress(evt) ? recordAt(evt) : null; // a right click jumps nowhere
         });
         // A range of a finding: the list is selectable and keeps the click from it, so the link is pressed and released
         // in the sinking phase, where a selectable element lets them by; a drag from it selects text, no jump
