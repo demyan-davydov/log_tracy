@@ -1,7 +1,7 @@
-//! The columns of the log table that draw more than text: the anchors (a circle of the color of the filter rule with a tail into the line
-//! under the row, a circle with the anchor over it, the faint one over a cell with none, the sign of a refusal), the level (bold by the
-//! row's level, a rounded badge for a Fatal one, the color of the level, a selected row too) and a column of the format colored by the level
-//! of its record (`ColumnInfo.byLevel`). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
+//! The columns of the log table that draw more than text: the anchors (a bar of the color of the filter rule at the left edge of the row,
+//! the anchor on a disc of the theme's colors, the faint one over a cell with none, the sign of a refusal), the level (bold by the row's level, a
+//! rounded badge for a Fatal one, the color of the level, a selected row too, the main ink where its text is selected) and a column of
+//! the format colored by the level of its record (`ColumnInfo.byLevel`). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
 module ui.log_table.log_columns;
 
 import ptable.column : CellInput, DrawState, TableColumn;
@@ -12,7 +12,7 @@ import ptable_text.measurer : TextMeasurer;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
 import ui.log_table.marks : marksOf;
-import ui.log_table.log_look : LogFont, LogLook, levelFontOf, levelInkOf, ruleLineOf;
+import ui.log_table.log_look : currentRowFrame, LogFont, LogLook, levelFontOf, levelInkOf;
 import ui.log_table.text_column : TextColumn;
 
 import std.algorithm.comparison : max;
@@ -42,9 +42,9 @@ final class AnchorColumn : TextColumn
     private enum wstring anchorRun = "⚓⚓⚓⚓⚓⚓⚓⚓"w, refusedRun = "⊘⊘⊘⊘⊘⊘⊘⊘"w;
     static assert(anchorRun.length == markRun && refusedRun.length == markRun);
 
-    // A circle of the color of the filter rule the record matches is in the middle of the cell; an anchor is in a grey circle (the colors of the
-    // theme) over it; the mouse over a row with none shows a faint one with no circle; when none can be set, the row shows nothing and the mouse over the
-    // cell itself a big sign of a refusal, a bigger one while the button is down on it
+    // A bar of the color of the filter rule the record matches is at the left edge of the cell; an anchor is a glyph on a disc (both in
+    // the colors of the theme, --anchor-ink on --bg-anchor) in the middle; the mouse over a row with none shows a faint one with no disc; when none can be set, the row
+    // shows nothing and the mouse over the cell itself a big sign of a refusal, a bigger one while the button is down on it
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
@@ -57,8 +57,7 @@ final class AnchorColumn : TextColumn
         const anchored = marks.anchored;
         const full = !anchored && (state.row.hover || state.pressed) && _anchorsFull !is null && _anchorsFull();
         double widthOf(FontId font, const(wchar)[] text) { return measurer !is null ? measurer.width(font, text) : 0; }
-        // the circle of an anchor, and the one of the color of the filter rule the record matches, a dip wider, under it (on a selected row too)
-        const radius = 7.5 * unit;
+        const radius = 7.5 * unit; // of the disc of an anchor
         const metrics = cellMetrics;
         const centerY = spot.baseline + (metrics.descent - metrics.ascent) / 2;
         double middleOf(double width) // where the middle of a mark `width` wide stands
@@ -66,15 +65,11 @@ final class AnchorColumn : TextColumn
             return area.x + area.w / 2 + alignedAcross(width, area, state.clip)
                 - alignedX(style.halign, area.x, area.w, width, style.left(sidePad), style.right(sidePad));
         }
-        // both circles stand about it; asked only when one is drawn: most cells of the column draw nothing
+        // the disc stands about it; asked only when one is drawn: most cells of the column draw nothing
         double anchorMiddle() { return middleOf(widthOf(LogFont.mark, anchorRun) / markRun); }
         Color rule;
         if (marks.rule.isValid() && _ruleColor !is null && _ruleColor(marks.rule, rule))
-        {
-            const cx = anchorMiddle();
-            drawTail(canvas, cx, centerY, area, rule);
-            canvas.fillCircle(cx, centerY, radius + 1, rule, rule);
-        }
+            canvas.fillRect(ruleBarOf(area, state.row.focused), rule); // on a selected row too; inside the frame of the current row
         if (!anchored && !(full ? state.hover || state.pressed : state.row.hover))
             return;
         // The width of the glyph is read off a run of it: the host rounds the width of a text up to a whole pixel (Sciter), which put the
@@ -95,23 +90,17 @@ final class AnchorColumn : TextColumn
         }
         if (anchored)
             canvas.fillCircle(middle, centerY, radius, palette.anchorFill, palette.anchorLine);
-        // the anchor of DejaVu stands low on its baseline: raised to the middle of its circle
-        canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, spot.baseline - unit, anchored ? inkOf(false) : palette.anchorFaint);
+        // the anchor of DejaVu stands low on its baseline: raised to the middle of its disc
+        canvas.drawText(LogFont.mark, mark, middle - markWidth / 2, spot.baseline - unit, anchored ? palette.anchorInk : palette.anchorFaint);
     }
 
-    // The tail of the circle of the rule: a quarter of an ellipse from the middle of the circle down to the right edge of the cell, into the
-    // line under the row, which goes on from there (LogPainter: the column's style keeps the line from under it). As wide as the line; its
-    // ends are cut flat by a clip
-    private static void drawTail(Canvas canvas, double cx, double cy, Rect area, Color color)
+    // The bar of a filter rule in the cell `area` as high as its row: at its left edge, 3 dips of the font of the cells wide (2 at least), a
+    // pixel free under it; in the row the keys move from (`current`) inside its frame of currentRowFrame (LogPainter.paintRowOver)
+    private Rect ruleBarOf(Rect area, bool current) const
     {
-        const line = ruleLineOf(area);
-        const right = line.x + line.w, bottom = line.y + line.h, half = line.h / 2;
-        const rx = right - cx, ry = line.y + half - cy;
-        if (rx <= 0 || ry <= 0)
-            return;
-        canvas.pushClip(Rect(cx - half, cy, rx + half, bottom - cy));
-        canvas.strokeEllipse(right, cy, rx, ry, line.h, color);
-        canvas.popClip();
+        const width = max(2.0, round(3 * unit));
+        enum f = currentRowFrame;
+        return current ? Rect(area.x + f, area.y + f, width, area.h - 1 - 2 * f) : Rect(area.x, area.y, width, area.h - 1);
     }
 }
 
@@ -147,16 +136,21 @@ final class LevelColumn : TextColumn
         super.drawBack(canvas, cell, state);
     }
 
+    // the main ink where its text is selected: the color of a level is pale on the selection (ux.md 29); a Fatal keeps the ink of its
+    // badge, on which the main ink can't be read
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
-        if (cell.data !is null && cell.data.text.length != 0)
-            drawText(canvas, cell, state, levelInkOf(look.palette, marksOf(cell).level));
+        if (cell.data is null || cell.data.text.length == 0)
+            return;
+        const level = marksOf(cell).level;
+        drawText(canvas, cell, state, state.hasSelection && level != LogLevel.Fatal ? inkOf(state) : levelInkOf(look.palette, level));
     }
 }
 
 /// A column of the format colored by the level of its record (`ColumnInfo.byLevel`: an HTTP status shown as it is): its text in
 /// the color of the level, kept on a selected row as the level column keeps it; the font and the place are the column's (a number
-/// as the others: no bold, the small font has none). A record of no level, or a Fatal (whose color is for its plate), has the ink.
+/// as the others: no bold, the small font has none). A record of no level, or a Fatal (whose color is for its plate), has the ink of
+/// its style; its text selected, the main ink.
 final class LevelInkColumn : TextColumn
 {
     this(ColumnDef def, LogLook look, TextMeasurer measurer = null)
@@ -169,7 +163,7 @@ final class LevelInkColumn : TextColumn
         fillBack(canvas, state);
         const level = marksOf(cell).level;
         const plain = level == LogLevel.None || level == LogLevel.Fatal;
-        drawText(canvas, cell, state, plain ? inkOf(state.row.selected) : levelInkOf(look.palette, level));
+        drawText(canvas, cell, state, plain || state.hasSelection ? inkOf(state) : levelInkOf(look.palette, level));
     }
 }
 
@@ -208,6 +202,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}

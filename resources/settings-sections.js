@@ -20,20 +20,17 @@ export function startFontSize(setting) {
 
 // The marks of the slider: { value, label, className }, one at every step:
 // "major" every 20% with its label, "ten" every 10%, "step" between; the
-// normal size is also "normal", the size the dialog opened with "initial" so
-// the user sees where they started. A start off the step (settings edited by
-// hand) gets a mark of its own without a label
-export function fontSizeMarks(setting) {
-    const start = startFontSize(setting);
+// normal size is also "normal". Where the dialog started is no mark: the
+// ghost of the slider's knob shows it (Slider's `initial`)
+export function fontSizeMarks() {
     const { min, max, step } = fontSizeRange;
     const marks = [];
     for (let value = min; value <= max; value += step) {
         const kind = value % 20 === 0 ? "major" : value % 10 === 0 ? "ten" : "step";
         marks.push({
             value, label: kind === "major" ? `${value}%` : "",
-            className: [kind, value === 100 ? "normal" : "", value === start ? "initial" : ""].filter(Boolean).join(" "),
+            className: [kind, value === 100 ? "normal" : ""].filter(Boolean).join(" "),
         });
     }
-    if (!marks.some(m => m.value === start)) marks.push({ value: start, label: "", className: "initial" });
     return marks;
 }

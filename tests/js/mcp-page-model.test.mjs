@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
-    findingsOf, logsOf, investigationLine, findingOwner, findingCopy, findingReason, recordLinks, recordsLeft, callText, journalGroups,
-    findingJumpStep, jumpNotice, focusSelector, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
+    findingsOf, logsOf, investigationLine, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
+    findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
 
@@ -156,14 +156,6 @@ test("whose a finding is, among all of them: its investigation, the client that 
     assert.equal(findingOwner({ investigation: "", addedBy: "", added: at(9, 5) }), "no investigation · unnamed client · 09:05");
 });
 
-test("a finding copied: its number, its records left, each range whole, the path of its log, its comment", () => {
-    const f = { id: 5, path: "/logs/ecu.dlt", records: [[1200, 1210], [1300, 1300]], firstRecord: 0, comment: "watchdog\nreset" };
-    assert.equal(findingCopy(f), "Finding 5 · Records 1200–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset");
-    assert.equal(findingCopy({ ...f, records: [[4, 4]], firstRecord: 0 }), "Finding 5 · Record 4 · /logs/ecu.dlt\nwatchdog\nreset");
-    assert.equal(findingCopy({ ...f, firstRecord: 1205 }), "Finding 5 · Records 1205–1210, 1300 · /logs/ecu.dlt\nwatchdog\nreset",
-        "of a stream whose head went: those left");
-});
-
 test("the line of an investigation selected: when made and the last call; of one closed, when, then why", () => {
     assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02 · last call by claude-code 2.1 at 10:41");
     assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
@@ -202,12 +194,12 @@ test("the records of a finding left of a stream whose head went: from the first 
 
 test("a call of the journal: when it started, how it ended", () => {
     const started = new Date(2026, 10, 13, 9, 5, 7).getTime();
-    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", state: "12 ms", task: "", stateMark: "done" });
-    assert.equal(callText({ started, took: 2500, state: "done" }).state, "2.5 s");
-    assert.equal(callText({ started, took: 0, state: "running" }).state, "running…");
-    assert.equal(callText({ started, took: 3, state: "cancelled" }).state, "cancelled");
+    assert.deepEqual(callText({ started, took: 12, state: "done" }), { time: "09:05:07", took: "12 ms", error: "", task: "", stateMark: "done" });
+    assert.equal(callText({ started, took: 2500, state: "done" }).took, "2.5 s");
+    assert.equal(callText({ started, took: 0, state: "running" }).took, "");
+    assert.equal(callText({ started, took: 3, state: "cancelled" }).took, "");
     assert.deepEqual(callText({ started, took: 3, state: "failed", error: "no log with id 7" }),
-        { time: "09:05:07", state: "no log with id 7", task: "", stateMark: "failed" });
+        { time: "09:05:07", took: "", error: "no log with id 7", task: "", stateMark: "failed" });
 });
 
 test("the mark of a call after its tool: running, done, failed or cancelled", () => {
@@ -305,11 +297,10 @@ test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
 });
 
-test("the focus goes back to what had it: by its class, a finding by its number, the × and the stop of an item by its key", () => {
+test("the focus goes back to what had it: by its class, the × and the stop of an item by its key", () => {
     assert.equal(focusSelector(["mcp-items"], {}), ".mcp-items");
     assert.equal(focusSelector(["mcp-configure"], {}), ".mcp-configure");
     assert.equal(focusSelector(["mcp-close-investigation"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-close-investigation');
-    assert.equal(focusSelector(["mcp-finding", "unavailable"], { finding: "3" }), '.mcp-finding[finding="3"]');
     assert.equal(focusSelector(["mcp-dismiss"], { item: "inv:can" }), '.mcp-item[item="inv:can"] .mcp-dismiss');
     assert.equal(focusSelector(["mcp-content"], {}), null, "nothing of the page that is made anew");
 });
@@ -382,4 +373,15 @@ test("the code to color: the blocks within a screen above and below the view; no
         { top: 1900, bottom: 2100 }, { top: 2001, bottom: 2100 }];
     assert.deepEqual(codeToColor(view, boxes), [1, 2, 3]);
     assert.deepEqual(codeToColor({ top: 0, bottom: 0, height: 0 }, boxes), [], "hidden: all would count as seen");
+});
+
+test("a press on a link and its release: a click on the same link moved no more than a few dip, else a drag", () => {
+    const link = {}, other = {};
+    const press = { link, x: 10, y: 20 };
+    assert.equal(linkClicked(press, { link, x: 10, y: 20 }), true);
+    assert.equal(linkClicked(press, { link, x: 12, y: 22 }), true, "a hand that shakes a little");
+    assert.equal(linkClicked(press, { link, x: 14, y: 20 }), false, "moved: text selected");
+    assert.equal(linkClicked(press, { link: other, x: 10, y: 20 }), false, "released on another link");
+    assert.equal(linkClicked(press, { link: null, x: 10, y: 20 }), false, "released off the link");
+    assert.equal(linkClicked(null, { link, x: 10, y: 20 }), false, "pressed off any link");
 });

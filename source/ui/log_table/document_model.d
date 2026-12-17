@@ -30,7 +30,7 @@ import ui.log_table.text_column : TextColumn;
 import ui.log_table.marks;
 import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn;
 import ui.log_table.column_widths : anchorMinWidth, columnMinWidth, columnMinWidthKey, indexMinWidth, minWidthOf, payloadMinWidth;
-import ui.log_table.log_look : LogFont, LogLook, defaultLogLook;
+import ui.log_table.log_look : LogColor, LogFont, LogLook, defaultLogLook;
 import ui.log_table.view_events : ViewChangeTracker;
 import ui.row_cells : putColumnText, putNumber, tableZone;
 import ui.view_listeners : ViewListener, ViewVersion;
@@ -87,11 +87,11 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
     anchorDef.clickable = true; // a click sets or clears the anchor
     auto anchor = new AnchorColumn(anchorDef, palette, look.anchorsFull, look.ruleColor, look.measurer);
     anchor.style.cell.halign = Halign.center; // the mark stands in the middle of its cell
-    anchor.style.rowLine = false; // the line of a rule under a row starts right of it: the tail of its circle goes there
     auto index = new TextColumn(ColumnDef(indexColumnId, "Index", minWidthOf(look.minWidths, indexColumnId, indexMinWidth)), palette, look.measurer);
     index.style.cell.halign = Halign.right;
     anchor.style.header.halign = index.style.header.halign = Halign.center;
     anchor.style.cell.font = index.style.cell.font = LogFont.aux;
+    index.style.cell.ink = LogColor.aux; // a number that helps to read the row, not what it says: muted
     anchor.style.header.font = LogFont.markHeader; // its title is the mark itself
     anchor.style.cell.keepInViewY = index.style.cell.keepInViewY = true; // in a row the Payload makes tall, they stay in the part seen
     anchor.style.cell.valign = index.style.cell.valign = Valign.middle;
@@ -110,6 +110,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         // the titles are in the middle but the Payload's
         column.style.cell.halign = c.kind == ColumnKind.Level ? Halign.center : Halign.right;
         column.style.cell.font = c.kind == ColumnKind.Level ? LogFont.level : LogFont.aux;
+        if (c.kind != ColumnKind.Level && !def.flex)
+            column.style.cell.ink = LogColor.aux; // times, ids, types: muted, the Payload and the levels in their own
         column.style.header.halign = Halign.center;
         column.sortMarkOf = look.sortMarkOf;
         column.style.cell.keepInViewY = !def.flex; // the Payload makes the row tall, the others stay in the part of it seen
@@ -407,8 +409,8 @@ final class DocumentColumns
     }
 }
 
-/// The color of the filter rule `rule` of the document `docId`, for the columns and the painter of its tables; false: none
-bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule, out Color color)
+// The color of the filter rule `rule` of the document `docId`, for the bar of the rule in its tables (DocumentRows.ruleColor); false: none
+private bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule, out Color color)
 {
     return ruleColorOf(session.ruleColor(docId, rule), color);
 }
@@ -650,4 +652,17 @@ unittest
     auto defs = logColumns(infos);
     assert(styleOf(defs[0]).cell.font == LogFont.aux && styleOf(defs[1]).cell.font == LogFont.aux && styleOf(defs[2]).cell.font == LogFont.aux);
     assert(styleOf(defs[3]).cell.font == LogFont.level && styleOf(defs[4]).cell.font == LogFont.payload);
+}
+
+@("logColumns: the Index and the columns of the format but the level and the Payload are in the muted ink of the auxiliary cells")
+unittest
+{
+    ColumnInfo status = ColumnInfo("status", "Status", ColumnKind.Integer);
+    status.byLevel = true;
+    const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("level", "Level", ColumnKind.Level), status,
+        ColumnInfo("payload", "Payload", ColumnKind.Payload)];
+    auto defs = logColumns(infos);
+    assert(styleOf(defs[1]).cell.ink == LogColor.aux && styleOf(defs[2]).cell.ink == LogColor.aux, "the Index, the time");
+    assert(styleOf(defs[4]).cell.ink == LogColor.aux, "a column colored by the level, where its record has none");
+    assert(styleOf(defs[3]).cell.ink == LogColor.none && styleOf(defs[5]).cell.ink == LogColor.none, "the level and the Payload: their own");
 }

@@ -82,8 +82,11 @@ function renderPane(splitters) {
                 {/* The search bar: search-bar.js */}
                 <div class="search-bar">
                     <div class="toolbar search-toolbar chip-search-toolbar">
-                        <div class="chip-search chip-editor" tabindex="0"></div>
-                        <button class="btn-chip-history icon-chevron-down" data-tr-title="Search history (↓)"></button>
+                        {/* the field and the button of its history: one control, as a drop-down list */}
+                        <div class="search-field">
+                            <div class="chip-search chip-editor" tabindex="0"></div>
+                            <button class="btn-chip-history icon-chevron-down" data-tr-title="Search history (↓)"></button>
+                        </div>
                         <button class="btn-chip-search" data-tr="Search" />
                     </div>
                     <div class="chip-search-message" style="display:none;"></div>

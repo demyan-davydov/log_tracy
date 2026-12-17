@@ -1,6 +1,6 @@
 //! How the log table looks when the log table (ptable) draws it: the fonts, the colors (`LogPalette`) and the
 //! spacing (`LogSpacing`) the script reads from the CSS of the themes and of the table (resources/log-table-look.js), the
-//! cells of the Index, the levels, the anchor marks, the Payload, the groups of rows (a day) and the line of a filter rule under a row,
+//! cells of the Index, the levels, the anchor marks and the bar of a filter rule, the Payload, the groups of rows (a day),
 //! written as a `Painter`. Free of Sciter. See docs/stories/painted-table.md.
 module ui.log_table.painter;
 
@@ -12,7 +12,6 @@ import ptable.layout : ColumnDef;
 import ui.log_table.marks;
 import ui.log_table.log_look;
 import log_core.log_level : LogLevel;
-import log_core.rule_filter : RuleId;
 import ptable.model : RowData;
 import ptable.painter;
 import ptable.ports;
@@ -130,15 +129,11 @@ class LogPainter : Painter
 {
     private LogLook _look;
     private TextMeasurer _measurer; // for the note of the header; null: no note
-    private bool delegate(RuleId, out Color) _ruleColor;
-    private double _lineFrom = -double.infinity; // where the line of a rule starts: right of the columns of the frame it does not run under
 
-    /// `ruleColor` gives the color of a filter rule a record matches, for the line under its row; null: none is drawn
-    this(LogLook look, TextMeasurer measurer = null, bool delegate(RuleId, out Color) ruleColor = null)
+    this(LogLook look, TextMeasurer measurer = null)
     {
         _look = look;
         _measurer = measurer;
-        _ruleColor = ruleColor;
     }
 
     this()
@@ -163,19 +158,6 @@ class LogPainter : Painter
         g.marginTop = _look.spacing.rowsMarginTop; // room above the first row and under the last one: the background of the table fills it
         g.marginBottom = _look.spacing.rowsMarginBottom;
         return g;
-    }
-
-    override void beginFrame(Canvas canvas, size_t firstRow, size_t rowCount)
-    {
-        _lineFrom = -double.infinity;
-    }
-
-    // A column whose style keeps the line from under it stands first, pinned: the line starts right of its cells
-    override void paintCell(Canvas canvas, ref CellContext cell, bool tableHasFocus)
-    {
-        auto column = cast(TextCell) cell.column;
-        if (!cell.isHeader && column !is null && !column.style.rowLine)
-            _lineFrom = max(_lineFrom, cell.area.right);
     }
 
     // The margin of a group is empty, as a row
@@ -248,40 +230,32 @@ class LogPainter : Painter
     // a found one); under the cells, so their texts and badges keep their colors
     override void paintRow(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
-        canvas.fillRect(row.area, backOf(row));
+        canvas.fillRect(row.area, backOf(row, tableHasFocus));
         if (row.state.hover)
             canvas.fillRect(row.area, _palette.hover);
     }
 
     // The background of a row: one color for every row, odd or even (no stripes and no lines between the rows, they stand apart by the
-    // room in their cells, ux.md 27); a selected one's, a found one's
-    private Color backOf(ref const RowContext row) const
+    // room in their cells, ux.md 27); a selected one's (grey while the table has not the focus), a found one's
+    private Color backOf(ref const RowContext row, bool tableHasFocus) const
     {
         const found = row.data !is null && marksOf(row.data.extra).found;
-        return row.state.selected ? _palette.selected : found ? _palette.found : _palette.row;
+        return row.state.selected ? (tableHasFocus ? _palette.selected : _palette.selectedInactive) : found ? _palette.found : _palette.row;
     }
 
-    // A row of a filter rule with a color has a line of that color near its bottom, across the columns whose style lets it. The row the
-    // keys move from has a frame over its cells (and over that line), so the borders of the columns do not cross it; a paler one while
-    // the table has not the focus (the keys go to the other table)
+    // The row the keys move from has a frame over its cells, so the borders of the columns do not cross it; a paler one while the table has
+    // not the focus (the keys go to the other table). The bar of a filter rule stays inside it (AnchorColumn)
     override void paintRowOver(Canvas canvas, ref const RowContext row, bool tableHasFocus)
     {
-        const rule = row.data !is null ? marksOf(row.data.extra).rule : RuleId.init;
-        Color ruled;
-        if (rule.isValid() && _ruleColor !is null && _ruleColor(rule, ruled))
-        {
-            const line = ruleLineOf(row.area);
-            const from = max(line.x, _lineFrom);
-            canvas.fillRect(Rect(from, line.y, line.right - from, line.h), ruled);
-        }
         if (!row.state.focused)
             return;
         const a = row.area;
         const color = tableHasFocus ? _palette.currentRow : _palette.currentRowInactive;
-        canvas.fillRect(Rect(a.x, a.y, a.w, 1), color);
-        canvas.fillRect(Rect(a.x, a.bottom - 1, a.w, 1), color);
-        canvas.fillRect(Rect(a.x, a.y + 1, 1, a.h - 2), color);
-        canvas.fillRect(Rect(a.right - 1, a.y + 1, 1, a.h - 2), color);
+        enum w = currentRowFrame;
+        canvas.fillRect(Rect(a.x, a.y, a.w, w), color);
+        canvas.fillRect(Rect(a.x, a.bottom - w, a.w, w), color);
+        canvas.fillRect(Rect(a.x, a.y + w, w, a.h - 2 * w), color);
+        canvas.fillRect(Rect(a.right - w, a.y + w, w, a.h - 2 * w), color);
     }
 
     override void paintTextSelection(Canvas canvas, Rect area, bool tableHasFocus)
@@ -381,6 +355,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { calls ~= "round"; colors ~= color; }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -409,6 +384,18 @@ unittest
     column.drawBack(canvas, cell, state);
     column.draw(canvas, cell, state);
     assert(canvas.calls == ["round", "text"] && canvas.colors == [palette.fatalBg, palette.fatalText], "the rounded plate of a Fatal, on a selected row too");
+
+    DrawState picked = state;
+    picked.hasSelection = true;
+    picked.selectionTo = 1;
+    canvas = new Inks;
+    cell.data = &error;
+    column.draw(canvas, cell, picked);
+    assert(canvas.colors == [palette.ink], "a cell whose text is selected is all in the main ink: the level's color is pale on the selection");
+    canvas = new Inks;
+    cell.data = &fatal;
+    column.draw(canvas, cell, picked);
+    assert(canvas.colors == [palette.fatalText], "a Fatal keeps the ink of its badge");
 }
 
 @("LevelInkColumn: the text is in the color of the level of its record, the ordinary ink when it has none")
@@ -424,6 +411,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -443,6 +431,13 @@ unittest
     cell.data = &none;
     column.draw(canvas, cell, state);
     assert(canvas.texts == [look.palette.error, look.palette.ink], "an Error in red, a record of no level in the ink");
+    DrawState picked = state;
+    picked.hasSelection = true;
+    picked.selectionTo = 1;
+    canvas = new Inks;
+    cell.data = &error;
+    column.draw(canvas, cell, picked);
+    assert(canvas.texts == [look.palette.ink], "its text selected: the main ink");
 }
 
 @("LogPainter: a group's margin has room above its plate and lines at its top and bottom that take no room; the plate, as high as the header, reaches the bottom")
@@ -469,6 +464,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -496,6 +492,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -525,6 +522,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -561,7 +559,7 @@ unittest
     assert(over.areas.length == 0, "the layer is under the cells: their texts and badges keep their colors");
 }
 
-@("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected and the text selected are its own colors")
+@("LogPainter: the background, the header, the rows (one color, odd or even: no stripes), selected (grey while the table has not the focus) and the text selected are its own colors")
 unittest
 {
     import ptable.model : RowData;
@@ -575,6 +573,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -595,8 +594,9 @@ unittest
     painter.paintRow(canvas, row, true);
     row.state.selected = true;
     painter.paintRow(canvas, row, true);
+    painter.paintRow(canvas, row, false);
     painter.paintTextSelection(canvas, Rect(0, 0, 5, 10), true);
-    assert(canvas.colors == [palette.row, palette.header, palette.row, palette.row, palette.selected,
+    assert(canvas.colors == [palette.row, palette.header, palette.row, palette.row, palette.selected, palette.selectedInactive,
         palette.textSelected]);
 }
 
@@ -611,6 +611,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -654,7 +655,7 @@ unittest
     assert(painter.geometry().marginTop == 3 && painter.geometry().marginBottom == 8);
 }
 
-@("LogPainter: a column's style gives the ink and the background of its cells, a selected row keeps its own colors")
+@("LogPainter: a column's style gives the ink and the background of its cells, a selected row keeps the ink of the style, a cell whose text is selected has the main ink")
 unittest
 {
     import ptable.model : CellData;
@@ -674,6 +675,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -700,7 +702,19 @@ unittest
     row.state.selected = true;
     canvas = new Fills;
     paintAll(canvas, painter, ctx);
-    assert(canvas.calls == ["text:7"] && canvas.colors[0] == Color(0, 0, 0), "no background over a selected row, its ink");
+    assert(canvas.calls == ["text:7"] && canvas.colors[0] == LogPalette.init.error, "no background over a selected row, the ink of the style kept");
+    columnColumn.style.cell.ink = LogColor.none;
+    canvas = new Fills;
+    paintAll(canvas, painter, ctx);
+    assert(canvas.colors[$ - 1] == LogPalette.init.selectedInk, "no ink in the style: the selected row's");
+    columnColumn.style.cell.ink = LogColor.aux;
+    canvas = new Fills;
+    DrawState picked = stateOf(ctx);
+    picked.hasSelection = true;
+    picked.selectionTo = 1;
+    const input = inputOf(ctx);
+    columnColumn.draw(canvas, input, picked);
+    assert(canvas.colors[$ - 1] == LogPalette.init.ink, "its text selected: the main ink, not the muted one of the style");
 }
 
 @("LogPainter: the row the keys move from has a frame over its cells in the color of the current row, inside the row")
@@ -715,6 +729,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -764,6 +779,7 @@ unittest
     auto canvas = new RecordingCanvas;
     paintAll(canvas, painter, ctx);
     assert(canvas.calls == ["circle", "text:⚓"], "the circle under the anchor");
+    assert(canvas.textColors[$ - 1] == LogPalette.init.anchorInk, "the anchor in its own ink on its disc, not the text's");
     cell.extra = packMarks(LogMarks.init);
     auto empty = new RecordingCanvas;
     paintAll(empty, painter, ctx);
@@ -805,60 +821,101 @@ unittest
     assert(anchoredFull.calls == ["circle", "text:⚓"], "an anchor that is there is shown as before");
 }
 
-@("AnchorColumn: a record that matches a filter rule with a color has a circle of it, a dip wider than the anchor's, under the anchor, on a selected row too")
+@("AnchorColumn: a record that matches a filter rule with a color has a bar of it at the left edge of the cell, a dip short of the bottom, inside the frame of the current row, as wide as the font makes it, on a selected row too")
 unittest
 {
     import log_core.rule_filter : RuleId;
     import ptable.column : CellInput, DrawState;
     import ptable.model : CellData;
+    import ptable_text.measurer : FontMetrics;
     import std.algorithm : equal, filter;
+
+    enum green = Color(0, 200, 0);
 
     static final class Areas : Canvas
     {
         string[] calls;
-        double[] radii;
-        Color[] colors; // of the circles
-        void fillRect(Rect area, Color color) { calls ~= "fill"; }
+        Rect[] bars; // the areas filled in the color of the rule
+        void fillRect(Rect area, Color color)
+        {
+            calls ~= color == green ? "bar" : "fill";
+            if (color == green)
+                bars ~= area;
+        }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { calls ~= "text"; }
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= "circle"; radii ~= radius; colors ~= fill; }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) { calls ~= "ellipse"; }
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { calls ~= fill == green ? "rule circle" : "circle"; }
         void pushClip(Rect area) {}
         void popClip() {}
         void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
     }
 
-    bool green(RuleId rule, out Color color)
+    // a font whose line is `line` high: 14 is a unit of 1
+    static final class Lines : TextMeasurer
     {
-        color = Color(0, 200, 0);
+        double line;
+        this(double line) { this.line = line; }
+        FontMetrics metrics(FontId font) { return FontMetrics(line * 0.75, line * 0.25, line); }
+        double width(FontId font, const(wchar)[] text) { return text.length * 6; }
+        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+    }
+
+    bool ruled(RuleId rule, out Color color)
+    {
+        color = green;
         return rule == RuleId(5);
     }
 
-    auto column = new AnchorColumn(ColumnDef("anchor", "⚓"), defaultLogLook(), null, &green);
+    AnchorColumn columnOf(double line)
+    {
+        auto column = new AnchorColumn(ColumnDef("anchor", "⚓"), defaultLogLook(), null, &ruled, new Lines(line));
+        column.lookChanged();
+        return column;
+    }
+
+    auto column = columnOf(14);
     LogMarks marks;
     marks.rule = RuleId(5);
     marks.anchored = true;
     const data = CellData(""w, packMarks(marks));
     const cell = CellInput(0, 0, &data);
-    const area = Rect(0, 21, 24, 16);
+    const area = Rect(10, 21, 24, 16);
     auto canvas = new Areas;
     const state = DrawState(area, area);
     column.draw(canvas, cell, state);
-    assert(canvas.calls.filter!(c => c != "fill").equal(["circle", "circle", "text"]) && canvas.colors[0] == Color(0, 200, 0) && canvas.radii[0] == canvas.radii[1] + 1,
-        "the circle of the rule, the anchor's over it");
+    assert(canvas.calls.filter!(c => c != "fill").equal(["bar", "circle", "text"]), "the bar, the anchor over it");
+    assert(canvas.bars == [Rect(10, 21, 3, 15)], "3 dips at the left edge, a dip free at the bottom");
+
+    RowState current;
+    current.focused = true;
+    canvas = new Areas;
+    const onCurrent = DrawState(area, area, current);
+    column.draw(canvas, cell, onCurrent);
+    assert(canvas.bars == [Rect(11, 22, 3, 13)], "inside the frame of the current row: a dip from its left and top, two from its bottom");
+
     RowState selected;
     selected.selected = true;
     canvas = new Areas;
     const onSelected = DrawState(area, area, selected);
     column.draw(canvas, cell, onSelected);
-    assert(canvas.colors.length == 2 && canvas.colors[0] == Color(0, 200, 0), "a selected row keeps the color of its rule");
+    assert(canvas.bars.length == 1, "a selected row keeps the color of its rule");
+
+    canvas = new Areas;
+    columnOf(28).draw(canvas, cell, state);
+    assert(canvas.bars == [Rect(10, 21, 6, 15)], "twice the font, twice as wide");
+    canvas = new Areas;
+    columnOf(7).draw(canvas, cell, state);
+    assert(canvas.bars == [Rect(10, 21, 2, 15)], "never thinner than 2 dips");
+
     marks.rule = RuleId.init;
     const plain = CellData(""w, packMarks(marks));
     const none = CellInput(0, 0, &plain);
     canvas = new Areas;
     column.draw(canvas, none, state);
-    assert(canvas.calls == ["circle", "text"], "no rule: the anchor only");
+    assert(canvas.calls.filter!(c => c != "fill").equal(["circle", "text"]), "no rule: the anchor only");
 }
 
 @("AnchorColumn: kept in view across, the anchor and its circle stand in the middle of the part of the cell seen")
@@ -878,6 +935,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}
@@ -928,6 +986,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { circleX = cx; }
         void pushClip(Rect area) {}
         void popClip() {}

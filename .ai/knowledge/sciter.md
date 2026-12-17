@@ -472,6 +472,15 @@ was removed with the move to 6.0.5.7.
 
 ## CSS and Layout
 
+- `:has()` matches (`element.matches` says so) but is not restyled when a class changes inside the element, and
+  `:focus-within` is not known (6.0.5.8, 2026-12-17: the frame of the search field around its editor): the script sets
+  a class on the outer element itself (`SearchEditor`'s `frame`).
+- The `margin` of a rule as `.segmented > button` beat `* + *` and `:not(:first-child)` rules that gave the neighbours
+  of a segment their overlap; the overlap went into the base rule with a `:first-child` exception. `position:
+  relative` with `z-index` on a checked segment moved it 13px left (6.0.5.8, 2026-12-17): none on a segment.
+- A space at an edge of an inline span is dropped: `<span>{", "}</span>` between two spans draws ","
+  and the names touch (measured in 6.0.5.8, 2026-12-17). A separator is a text node between the
+  spans (`", "` in the JSX array), which keeps its space and lets the line break there.
 - The size of a window is set by the attributes of its `<html>` (`window-width`, `window-height`,
   `window-min-width`, `window-min-height`, `window-resizable`; `Window.this.minSize` from the
   script), not by CSS: `width`, `min-height` on `html` or `body` lay out the document inside the

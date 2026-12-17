@@ -46,9 +46,9 @@ function setHead(set, s, renaming) {
 // kind in it (a checkerboard for a rule without a color), its name and its
 // buttons (edit, remove), shown on hover. Its set-index and rule-index are read
 // by the handlers. Its tooltip (and its mark's: a cut name has a tooltip of its
-// own) says what the rule does; a rule not applied is marked, its error in its
-// tooltip. `set` is the rule's set (its row fades while the set is off); a rule
-// not applied is wrapped with why (failedRule), the wrapper fading instead.
+// own) says what the rule does; a rule not applied has its name in red and a red
+// triangle after it, why in the tooltip of the row: it takes no width. `set` is
+// the rule's set (its row fades while the set is off).
 // The color is set on the circle itself, not as a custom property of the row:
 // Sciter hangs on SVG icons in 9+ elements with their own custom properties
 // (.ai/knowledge/sciter.md).
@@ -58,11 +58,12 @@ function ruleRow(rule, s, r, set) {
     const mark = ["filter-kind", rule.kind];
     if (!rule.color) mark.push("no-color");
     const look = rule.color ? `background-color: ${rule.color}; fill: ${contrastText(rule.color)}` : "";
-    const row = rule.error ? "filter-rule error" : itemClass("filter-rule", set);
+    const row = itemClass(rule.error ? "filter-rule error" : "filter-rule", set);
     return <div class={row} set-index={s} rule-index={r} title={title}>
         <input type="checkbox" class="filter-rule-switch" />
         <span class={mark.join(" ")} title={kind} style={look} />
         <span class="filter-name">{rule.name || tr("(no name)")}</span>
+        {rule.error ? <span class="filter-failed-mark" /> : []}
         <span class="filter-button filter-rule-edit icon-edit" title={tr("Edit this rule (or double-click it)")}></span>
         <span class="filter-button filter-rule-remove icon-close" title={tr("Remove this rule")}></span>
     </div>;
@@ -74,8 +75,7 @@ function ruleRow(rule, s, r, set) {
 // measure again the width of a wrapped block when its height changes
 // (.ai/knowledge/sciter.md). A line between two sets is an item of its own,
 // a column of its own in the list (.filter-sep). The items of a set switched off
-// have the class off (itemClass). A rule not applied has a line under it saying
-// why, the two kept together by .filter-failed.
+// have the class off (itemClass).
 // The switches and the name being edited (set `renaming`, null if none) get
 // their state here: the markup can't set it.
 function renderSets(panel, sets, renaming) {
@@ -89,19 +89,10 @@ function renderSets(panel, sets, renaming) {
         if (set.rules.length === 0)
             panel.append(<div class={itemClass("filter-note hint", set)}>{tr("No rules")}</div>);
         set.rules.forEach((rule, r) => {
-            panel.append(rule.error ? failedRule(rule, s, r, set) : ruleRow(rule, s, r, set));
+            panel.append(ruleRow(rule, s, r, set));
             panel.lastElementChild.$(".filter-rule-switch").value = rule.enabled;
         });
     });
-}
-
-// A rule not applied: its row and why, under it (the name is in the row), on
-// one line cut to the row (style.css), whole in its tooltip
-function failedRule(rule, s, r, set) {
-    return <div class={itemClass("filter-failed", set)}>
-        {ruleRow(rule, s, r, set)}
-        <div class="filter-note error-note">{tr("Not applied: {error}", { error: rule.error })}</div>
-    </div>;
 }
 
 export class FilterPanel {

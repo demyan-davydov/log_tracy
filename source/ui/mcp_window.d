@@ -198,6 +198,7 @@ final class WindowMcpHost : McpControl
 
     string heldLogsJson()
     {
+        import log_core.stream_address : sourceDisplayName;
         import mcp.investigation_id : InvestigationId;
         import std.json : JSONValue;
 
@@ -213,7 +214,8 @@ final class WindowMcpHost : McpControl
             foreach (owner; log.owners)
                 if (auto name = owner in names) // one closed this moment, its logs going, is left out
                     owners ~= *name;
-            logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path), "investigations": JSONValue(owners)]);
+            logs ~= JSONValue(["id": JSONValue(log.id), "path": JSONValue(log.path), "name": JSONValue(sourceDisplayName(log.path)),
+                "investigations": JSONValue(owners)]);
         }
         return JSONValue(logs).toString;
     }
@@ -1266,7 +1268,7 @@ unittest
     import std.algorithm.searching : canFind;
     import std.file : write;
     import std.json : parseJSON;
-    import std.path : buildPath;
+    import std.path : baseName, buildPath;
     import utils.file_stamp : fileStamp;
 
     auto t = HostFixture.make("findings", (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
@@ -1287,6 +1289,7 @@ unittest
         ~ ` "arguments": {"logId": 1, "records": "[1, 3)", "comment": "here"}}}`).canFind("isError"));
 
     assert(parseJSON(t.host.heldLogsJson()).array[0]["path"].str == log, "the logs held, of the server");
+    assert(parseJSON(t.host.heldLogsJson()).array[0]["name"].str == baseName(log), "named as a tab names its log");
     const found = t.host.findings();
     assert(found.length == 1 && found[0].id == 1 && found[0].path == log && found[0].comment == "here"
         && found[0].count == 2 && found[0].records.length == 1 && found[0].records[0].first == 1, found.to!string);

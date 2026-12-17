@@ -1,7 +1,8 @@
 //! The journal of the calls of a server (docs/stories/mcp.md, «Этап 10»; docs/stories/mcp-stateless.md, 5d): the last
 //! calls of tools, each with the client that called, a short text of its arguments, the investigation it is of (apart
 //! from the text: the window shows the calls of an investigation, docs/stories/scripts.md), when it started, how
-//! long it took and how it ended, the code it ran (of run_script: up to maxCode, cut past it), and of a call that
+//! long it took and how it ended (the error of a failed one up to maxError), the code it ran (of run_script: up to
+//! maxCode, cut past it), and of a call that
 //! became a task of MCP whether its result waits for the client, till when, or was fetched; the oldest go a batch at
 //! a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it found.
 //! Plain data, not thread-safe: WorkJournal keeps it under its leaf lock.
@@ -50,7 +51,8 @@ struct CallEntry
     SysTime started;
     Duration took; /// once it ended
     CallState state;
-    string error; /// the first line of the error, short; empty unless failed
+    string error; /// the error, its lines kept: up to maxError (4 KB), cut past it with "…" on a line of its own; empty
+                  /// unless failed
     InvestigationStep investigationStep; /// what it did to its investigation: once its tool ran without an error, answered (done) or not
                        /// (cancelled, no error); none before and otherwise
     string code; /// the code it ran (Tool.codeArgument), its lines kept: up to maxCode (16 KB), cut past it with
@@ -109,7 +111,7 @@ struct CallJournal
         {
             e.state = state;
             e.took = time - e.started;
-            e.error = state == CallState.failed ? shortLine(error, 200) : null;
+            e.error = state == CallState.failed ? (error.length > maxError ? cutText(error, maxError) : error) : null;
             // A cancelled call was not answered, but its tool ran (McpSession runs it to its end)
             const ran = state == CallState.done || (state == CallState.cancelled && !error.length);
             if (ran)
@@ -202,6 +204,10 @@ struct CallJournal
 //! refused for its size (run_script's maxScriptBytes) or many long ones don't make the journal heavy to keep and show
 enum size_t maxCode = 16 << 10;
 
+//! The most bytes of the error of a failed call the journal keeps (CallEntry.error), shown whole under its row: an error
+//! of a program is a few lines, the rest is cut
+enum size_t maxError = 4 << 10;
+
 //! The arguments of a call as the journal keeps them: the investigation they name and the code they run apart from the
 //! text of the rest
 struct CallArguments
@@ -236,16 +242,17 @@ CallArguments callArguments(const JSONValue arguments, string investigationArgum
     foreach (name, value; arguments.object)
         if (!(investigation !is null && name == investigationArgument) && !(code !is null && name == codeArgument))
             rest[name] = value;
-    return CallArguments(investigation, argumentsText(rest), code.length > maxCode ? cutCode(code) : code);
+    return CallArguments(investigation, argumentsText(rest), code.length > maxCode ? cutText(code, maxCode) : code);
 }
 
-// `code` cut to maxCode bytes, not inside a character of UTF-8, then "…" on a line of its own (as argumentsText cuts)
-private string cutCode(string code)
+// `text` (longer than `max`) cut to `max` bytes, not inside a character of UTF-8, then "…" on a line of its own (as
+// argumentsText cuts)
+private string cutText(string text, size_t max)
 {
-    size_t end = maxCode;
-    while (end > 0 && (code[end] & 0xC0) == 0x80) // a byte inside a character: cut before it
+    size_t end = max;
+    while (end > 0 && (text[end] & 0xC0) == 0x80) // a byte inside a character: cut before it
         --end;
-    return code[0 .. end] ~ "\n…";
+    return text[0 .. end] ~ "\n…";
 }
 
 //! @returns the arguments of a call as a short line for people: `log=3, regex="err|fail",
@@ -327,6 +334,21 @@ private string shortLine(string text, size_t max)
     return line;
 }
 
+@("CallJournal: an error longer than maxError is kept cut, within a character, with \"…\" on a line of its own")
+unittest
+{
+    import std.algorithm.searching : endsWith, startsWith;
+    import std.array : replicate;
+    import std.datetime.systime : Clock;
+
+    CallJournal journal;
+    const t = Clock.currTime;
+    journal.started("1", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.ended("1", CallState.failed, "x" ~ "ж".replicate(maxError), t);
+    const error = journal.entries[0].error;
+    assert(error.length < maxError + 10 && error.startsWith("xжж") && error.endsWith("ж\n…"), error[$ - 10 .. $]);
+}
+
 @("CallJournal: a call started, ended as done, failed or cancelled; how long it took")
 unittest
 {
@@ -346,7 +368,7 @@ unittest
     assert(e[0].investigation == "a" && e[1].investigation == "q" && e[1].arguments == `script="return 1;"` && e[2].investigation.length == 0,
         "the investigation apart from the arguments");
     assert(e[0].took == 30.msecs && e[0].error.length == 0);
-    assert(e[1].state == CallState.failed && e[1].error == "no log with id 1 …");
+    assert(e[1].state == CallState.failed && e[1].error == "no log with id 1\nmore", "the whole error, its lines kept");
     assert(e[2].state == CallState.running);
     journal.ended("3", CallState.cancelled, null, t + 1.msecs);
     journal.ended("3", CallState.done, null, t); // ended already

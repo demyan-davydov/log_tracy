@@ -37,7 +37,9 @@ export class SearchEditor {
     // @param history() -> the queries searched in the document, the latest first
     // @param historyButton - the button that shows them; it owns the history popup
     // @param removeHistory(query) -> whether a query of history() was removed from the document's history
-    constructor(root, { checkRegex, onEdited, onCommit, history, historyButton, removeHistory }) {
+    // @param frame - the element drawn as the field around the editor, the editor itself by default: it
+    //   gets .focused with the editor (Sciter restyles no :has() or :focus-within on a change inside)
+    constructor(root, { checkRegex, onEdited, onCommit, history, historyButton, removeHistory, frame }) {
         this.root = root;
         this.checkRegexBy = checkRegex;
         this.onEdited = onEdited;
@@ -45,6 +47,7 @@ export class SearchEditor {
         this.historyOf = history ?? (() => []);
         this.historyButton = historyButton ?? null;
         this.removeFromHistory = removeHistory ?? (() => false);
+        this.frame = frame ?? root;
         this.historyPopup = null; // {element, queries, current} while the history is shown
         this.caretBlink = null; // {gap, hidden} of the caret blinking (blinkCaret)
         this.state = { chips: [], pos: { gap: 0 } };
@@ -220,6 +223,7 @@ export class SearchEditor {
         // the hint of "&", while the caret is after the last chip
         this.root.$(".join-hint")?.classList.toggle("shown", caretShown && pos.gap === chips.length);
         this.root.classList.toggle("focused", focused);
+        this.frame.classList.toggle("focused", focused);
     }
 
     // The caret in a gap blinks by a timer of the element (Element.timer), which shows
@@ -544,8 +548,8 @@ export class SearchEditor {
                 </div>
                 <span class="history-remove icon-close"></span>
             </div>);
-        // under the editor, as wide as it, wherever the button is
-        const [x, y, width, height] = this.root.state.box("xywh", "border", "window");
+        // under the field, as wide as it
+        const [x, y, width, height] = this.frame.state.box("xywh", "border", "window");
         const element = this.historyElement;
         element.innerHTML = "";
         if (queries.length) for (const item of items) element.append(item);

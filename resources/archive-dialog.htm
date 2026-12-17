@@ -1,4 +1,4 @@
-<html theme="light" window-width="460" window-height="420">
+<html theme="light" window-width="690" window-height="420">
 
 <!-- The files of an archive to open, opened modal by script.js once an archive with more than one log
      is listed. Parameters: { theme, catalog, archive (its path), rows (archive-tree.js archiveRows) }.
@@ -15,7 +15,7 @@
         body { flow: vertical; }
         main { size: *; padding: 9pt 12pt; flow: vertical; border-spacing: 6pt; }
         /* A long path cut in the middle: the name of the archive stays */
-        #name { white-space: nowrap; overflow-x: hidden; text-overflow: path-ellipsis; color: var(--text-label); }
+        #name { display: block; width: *; white-space: nowrap; /* as wide as the window: cut, not wider */ overflow-x: hidden; text-overflow: path-ellipsis; color: var(--text-hint); }
         #files {
             size: *;
             overflow-y: auto;
@@ -28,7 +28,7 @@
         /* A long name cut, the whole of it in the tooltip of the cut */
         #files > .row > .name { width: *; overflow-x: hidden; text-overflow: ellipsis; }
         #files > label.row { cursor: pointer; }
-        #files > label.row:hover { background: var(--bg-header); }
+        #files > label.row:hover { background: var(--bg-tab-hover); }
         /* The check box of a file and the icon of a folder have one fixed size, so the names align */
         #files > label.row > input { width: 15dip; height: 15dip; margin: 0; padding: 0; }
         #files > .folder { color: var(--text-label); }

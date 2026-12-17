@@ -23,8 +23,8 @@ body {
 }
 
 header {
-    background: var(--bg-header);
-    border-bottom: 1dip solid var(--border-color);
+    background: var(--bg-tab-inactive);
+    border-bottom: 1dip solid var(--border-strong);
     padding: 4dip;
 }
 
@@ -47,8 +47,13 @@ header {
 }
 
 /* ... and the field itself is tinted too: the toolbar's strip around it is thin */
-.search-toolbar.pending .chip-editor {
+.search-toolbar.pending .search-field {
     background: var(--bg-input-search-pending);
+}
+
+/* its border too, unless the focus's edge is there */
+.search-toolbar.pending .search-field:not(.focused) {
+    border-color: var(--border-input-search-pending);
 }
 
 .main-content {
@@ -62,7 +67,7 @@ header {
 #empty-placeholder {
     size: *;
     flow: vertical;
-    background: var(--bg-main);
+    background: var(--bg-tab-active); /* that of the New Tab over it: the tab opens into its page */
     color: var(--text-main);
     overflow-y: auto;
 }
@@ -103,7 +108,7 @@ header {
     padding: 0 4dip;
     line-height: 1.3em;
     vertical-align: baseline;
-    border: 1dip solid var(--border-color);
+    border: 1dip solid var(--border-strong);
     border-radius: 4dip;
     background: var(--bg-header);
     font-family: inherit;
@@ -120,7 +125,7 @@ header {
    when it has nothing */
 .hint {
     font-size: var(--font-small);
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 /* What is wrong with a field or a rule, under it */
@@ -132,7 +137,7 @@ header {
 /* The details of an item under or beside its name: the size, the format, the date, the folder of a file */
 .details {
     font-size: var(--font-small);
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 .recent-files-header {
@@ -160,7 +165,7 @@ header {
 .recent-file-badge {
     size: 32dip;
     margin: * 10dip * 0;
-    border: 1dip solid var(--border-color);
+    border: 1dip solid var(--border-strong);
     border-radius: 6dip;
     background: var(--bg-header);
     color: var(--text-label);
@@ -171,8 +176,10 @@ header {
     white-space: nowrap;
 }
 
+/* No format saved (never opened yet, an archive, an entry of old settings): the same square
+   dashed and empty, so the place doesn't look as a badge gone missing */
 .recent-file-badge.empty {
-    border-color: transparent;
+    border-style: dashed;
     background: none;
 }
 
@@ -247,7 +254,7 @@ header {
 /* A file not found stays listed, grayed, with a note under its path; so does
    a file that failed to open, with the reason */
 .recent-file.missing .recent-file-name {
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 .recent-file-note {
@@ -338,16 +345,12 @@ body > header {
     background: var(--bg-tab-hover);
 }
 
-/* A document's active tab takes the color of its table's header; the New Tab
-   has no table and stays on the page's color */
+/* The active tab has the color of what is under it: its table's header, the
+   start screen under the New Tab */
 .tab.active {
     color: var(--text-main);
-    background: var(--bg-table-header);
-    border-color: var(--border-color);
-}
-
-#new-tab.active {
     background: var(--bg-tab-active);
+    border-color: var(--border-strong);
 }
 
 .tab .tab-name {
@@ -453,8 +456,8 @@ body > header {
 .tab.dragging {
     z-index: 10;
     color: var(--text-main);
-    background: var(--bg-table-header);
-    border-color: var(--border-color);
+    background: var(--bg-tab-active);
+    border-color: var(--border-strong);
     transition: none;
 }
 
@@ -522,9 +525,9 @@ frameset > splitter:active {
     background: var(--splitter-bg-hover);
 }
 
-/* The splitter between the main table and the bottom panel: a beam of the color of
-   the table headers with an edge on either side and a grip in the middle, so the two
-   parts are seen apart and the border is seen to be draggable */
+/* The splitter between the main table and the bottom panel: a grey beam with an edge on
+   either side and a grip in the middle, so the two parts are seen apart and the border is
+   seen to be draggable. Under the mouse and while dragged the grip lights up, the beam stays */
 .document-pane > splitter {
     height: 7dip; /* 9dip with the edges */
     background: var(--splitter-bg);
@@ -539,9 +542,8 @@ frameset > splitter:active {
 
 .document-pane > splitter:hover,
 .document-pane > splitter:active {
-    background: var(--splitter-bg-hover);
-    border-color: var(--splitter-bg-hover);
-    fill: #fff;
+    background: var(--splitter-bg); /* over the one of every splitter (above) */
+    fill: var(--splitter-bg-hover);
 }
 
 /* The panels of the documents: one shown, the others display: none */
@@ -578,8 +580,8 @@ frameset > splitter:active {
     box-sizing: border-box;
     height: 28dip;
     padding: 0 3pt 2pt;
-    border-top: 1dip solid var(--border-color);
-    background: var(--bg-header);
+    border-top: 1dip solid var(--border-strong);
+    background: var(--bg-bottom-tabs);
     white-space: nowrap;
     overflow: visible;
 }
@@ -615,7 +617,7 @@ frameset > splitter:active {
    (DocumentPane.renderCollapsed); the splitter neither shows nor drags */
 .document-pane.collapsed > .bottom-panel {
     min-height: 28dip; /* the height of .bottom-tabs: the same number, rounded the same */
-    border-top: 1dip solid var(--border-color); /* expanded, the splitter's edge is the line */
+    border-top: 1dip solid var(--border-strong); /* expanded, the splitter's edge is the line */
 }
 
 .document-pane.collapsed > splitter {
@@ -662,7 +664,7 @@ frameset > splitter:active {
 .bottom-tab.active {
     color: var(--text-main);
     background: var(--bg-main);
-    border-color: var(--border-color);
+    border-color: var(--border-strong);
 }
 
 .bottom-tab .bottom-tab-name {
@@ -786,11 +788,11 @@ frameset > splitter:active {
 .mcp-empty-title {
     margin-top: *;
     font-weight: 600;
-    color: var(--btn-primary-bg);
+    color: var(--text-link);
 }
 
 .mcp-empty-hint {
-    color: var(--text-label);
+    color: var(--text-hint);
     font-size: var(--font-small);
 }
 
@@ -831,11 +833,11 @@ frameset > splitter:active {
     border-top: 1dip solid var(--border-color);
 }
 
-/* The icon of an item that is no investigation, at the right of its title: a gem of the findings (an outline), a
-   bolt of the calls outside (filled); in the color of the text selected on the item selected */
+/* The icon of an item that is no investigation, at the left of its title: a gem of the findings (an outline), a
+   bolt of the calls outside (filled) */
 .mcp-item-icon {
-    width: 13.5pt; /* as the buttons of an investigation's row: the icons of the list on one vertical line */
-    min-width: 13.5pt;
+    width: 9pt;
+    min-width: 9pt;
     height: *; /* the height of the title's line, the image centred in it (a box of 9pt sat below the middle) */
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
@@ -854,14 +856,6 @@ frameset > splitter:active {
     stroke: none;
 }
 
-.mcp-item.selected .mcp-item-icon[kind=findings] {
-    stroke: var(--btn-primary-text);
-}
-
-.mcp-item.selected .mcp-item-icon[kind=outside] {
-    fill: var(--btn-primary-text);
-}
-
 .mcp-item {
     flow: horizontal;
     vertical-align: middle;
@@ -874,8 +868,7 @@ frameset > splitter:active {
 }
 
 .mcp-item.selected {
-    background: var(--btn-primary-bg);
-    color: var(--btn-primary-text);
+    background: var(--bg-item-selected); /* one look of the item selected in every list of a page: pale, the text as it is */
 }
 
 .mcp-item-texts {
@@ -890,7 +883,7 @@ frameset > splitter:active {
     text-overflow: ellipsis;
 }
 
-/* The title, and at its right the icon of an item that is no investigation, centred on the title's line */
+/* The title, and at its left the icon of an item that is no investigation, centred on the title's line */
 .mcp-item-title {
     flow: horizontal;
     vertical-align: middle;
@@ -944,11 +937,6 @@ frameset > splitter:active {
     visibility: visible;
 }
 
-.mcp-item.selected .mcp-dismiss,
-.mcp-item.selected .mcp-close-investigation {
-    stroke: var(--btn-primary-text);
-}
-
 .mcp-dismiss:hover,
 .mcp-close-investigation:hover {
     background: var(--tab-close-hover);
@@ -963,11 +951,11 @@ frameset > splitter:active {
     overflow-y: auto;
 }
 
-/* The calls are selected and copied, several at once; a finding by its copy button (.mcp-copy-finding). Not the
-   whole item: a selectable element keeps the clicks of the findings in it */
+/* The calls are selected and copied, several at once, as the findings (.mcp-findings) and the head. Not the whole
+   item: each part is selectable on its own */
 .mcp-calls {
     flow: vertical;
-    border-spacing: 3pt;
+    border-spacing: 6dip; /* between the cards of the calls */
     behavior: selectable;
     cursor: text;
 }
@@ -1001,12 +989,31 @@ frameset > splitter:active {
     margin-top: 0;
 }
 
-/* A path cut in the middle, whole on hover */
+/* The head of an investigation's detail: its goal, times and logs on a plate as a call's (.mcp-call-plate), its text
+   selectable (user, 2026-12-17) */
+.mcp-detail-head {
+    flow: vertical;
+    border-spacing: 4dip;
+    padding: 8dip 10dip;
+    border: 1dip solid var(--border-color);
+    border-radius: 8dip;
+    background: var(--bg-plate);
+    behavior: selectable;
+    cursor: text;
+}
+
+/* A log of the head: the name of its file, its path in its title; a name wider than the plate breaks, not cut */
 .mcp-log {
-    width: *;
-    white-space: nowrap;
-    overflow-x: hidden;
-    text-overflow: path-ellipsis;
+    overflow-wrap: break-word;
+}
+
+/* The findings: a numbered list of selectable text, copied as it is; only the links of their ranges are pressed,
+   in the sinking phase (mcp-page.js: a selectable element keeps the click) */
+.mcp-findings {
+    flow: vertical;
+    border-spacing: 6dip;
+    behavior: selectable;
+    cursor: text;
 }
 
 /* A finding: its number, and in a column beside it its records (each number a link), the name of its log, the
@@ -1015,17 +1022,6 @@ frameset > splitter:active {
 .mcp-finding {
     flow: horizontal;
     border-spacing: 0.3em;
-    padding: 3dip 5dip;
-    border-radius: 4dip;
-    cursor: pointer;
-}
-
-.mcp-finding:hover {
-    background: var(--bg-tab-hover);
-}
-
-.mcp-finding:focus {
-    box-shadow: inset 0 0 0 1dip var(--border-focus);
 }
 
 .mcp-finding-body {
@@ -1047,6 +1043,7 @@ frameset > splitter:active {
 
 .mcp-record {
     color: var(--text-link); /* a link (rule 61 of .ai/rules/ux.md) */
+    cursor: pointer;
     white-space: nowrap; /* a range "100–119" is one link: not broken after its dash */
 }
 
@@ -1082,49 +1079,11 @@ frameset > splitter:active {
     white-space: nowrap;
     overflow-x: hidden;
     text-overflow: ellipsis;
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 .mcp-finding-comment {
     white-space: pre-wrap;
-}
-
-/* Copies the finding (findingCopy): an icon button at the end of its head, as the attachments' (.btn-copy-attachment),
-   shown under the mouse and with the focus of the finding, hidden, not removed, else: the head keeps its width */
-.mcp-copy-finding {
-    height: *; /* the height of the line, which the text sets: the button has none of its own */
-    width: 13.5pt;
-    min-width: 13.5pt;
-    border-radius: 3pt;
-    foreground-image: url(icons/copy.svg);
-    foreground-repeat: no-repeat;
-    foreground-position: 50% 50%;
-    foreground-size: auto 80%;
-    stroke: var(--text-label);
-    visibility: hidden;
-    cursor: default; /* copies an unavailable finding too: not its not-allowed */
-}
-
-.mcp-finding:hover .mcp-copy-finding,
-.mcp-finding:focus .mcp-copy-finding {
-    visibility: visible;
-}
-
-.mcp-copy-finding:hover {
-    background: var(--tab-close-hover);
-}
-
-/* Just copied: a check mark for a moment, seen though the mouse left the finding */
-.mcp-copy-finding.copied {
-    foreground-image: url(icons/check.svg);
-    foreground-size: auto 60%;
-    fill: var(--file-complete);
-    stroke: none;
-    visibility: visible;
-}
-
-.mcp-finding.unavailable {
-    cursor: not-allowed;
 }
 
 .mcp-finding.unavailable .mcp-finding-number,
@@ -1136,12 +1095,13 @@ frameset > splitter:active {
 .mcp-finding.unavailable .mcp-record {
     color: inherit;
     text-decoration: none;
+    cursor: not-allowed;
 }
 
 /* Whose a finding is, among all of them: its investigation, the client, when */
 .mcp-finding-owner,
 .mcp-finding-reason {
-    color: var(--text-label);
+    color: var(--text-hint);
     font-size: var(--font-small);
 }
 
@@ -1159,22 +1119,29 @@ frameset > splitter:active {
 
 /* A call of an investigation after it was closed: refused, greyed; its error grey too, still readable */
 .mcp-call.after-close,
+.mcp-call-error.after-close,
 .mcp-call-code.after-close {
     opacity: 0.55;
 }
 
-.mcp-call.after-close .mcp-call-state.failed {
+.mcp-call-error.after-close {
     color: var(--text-label);
 }
 
-/* A call and its code on a plate of their own, the calls told apart (a card of --bg-details, as the groups of the rule
-   editor, in both themes) */
+.mcp-call.after-close .mcp-call-badge[mark=failed] {
+    color: var(--text-label);
+    background: var(--btn-default-hover);
+}
+
+/* A call and its code on a card of their own, the calls told apart (as the mockup): an edge, the row (and a failed
+   call's error) on the grey of a card (--bg-details, as the groups of the rule editor), the code under them on the
+   ground of the page (--bg-main) past a line; the corners of a group box */
 .mcp-call-plate {
     flow: vertical;
-    border-spacing: 3pt;
-    padding: 3pt 0;
-    border-radius: 3pt;
+    border: 1dip solid var(--border-color);
+    border-radius: 8dip;
     background: var(--bg-details);
+    overflow: hidden;
 }
 
 /* A call of the journal: time, tool, arguments (wrapped, whole), how it ended. The time, the tool and
@@ -1182,7 +1149,7 @@ frameset > splitter:active {
 .mcp-call {
     flow: horizontal;
     border-spacing: 8dip;
-    padding: 0 5dip;
+    padding: 4dip 8dip;
 }
 
 .mcp-call-time,
@@ -1206,26 +1173,45 @@ frameset > splitter:active {
     font-weight: 600;
 }
 
-/* How the call stands, as an icon right after its tool (callText's stateMark), centered on the first line; the text of
-   the state stays at its place. In em, not pt: it grows with the font of its row. 1.3em is the height of a line of text
-   of the row (17px at 13px, measured): a box of its own height in a row of wrapped arguments, not the row's. Greyed with
-   its row after a close (.mcp-call.after-close), the cross grey as the error */
+/* How the call stands, as a plate right after its tool (callText's stateMark): an icon and a word in one color on a
+   pale ground of it, on the first line; how long a done call took stays after the arguments, a failed one's error is
+   a line of its own under the row (.mcp-call-error). Running in the accent, done green, failed red, cancelled grey. Greyed with its row after a close
+   (.mcp-call.after-close), a failed one grey as its error */
+.mcp-call-badge {
+    flow: horizontal;
+    vertical-align: middle;
+    height: 1.3em; /* a line of text of the row: centred on the first line of wrapped arguments */
+    margin-left: -3pt; /* 3pt from its tool, not the row's 8dip (6pt): it goes with the tool, not the arguments */
+    padding: 0 5dip 0 3dip;
+    border-spacing: 2dip;
+    border-radius: 0.65em;
+    white-space: nowrap;
+    font-size: var(--font-small);
+    font-weight: 600;
+    line-height: 1.3em;
+}
+
+.mcp-call-badge[mark=running] { color: var(--text-link); background: var(--bg-item-selected); }
+.mcp-call-badge[mark=done] { color: var(--file-complete); background: var(--success-tint); }
+.mcp-call-badge[mark=failed] { color: var(--log-error); background: var(--danger-tint); }
+.mcp-call-badge[mark=cancelled] { color: var(--text-label); background: var(--btn-default-hover); }
+
+/* The icon of the plate, in its color (an SVG file doesn't take currentColor: set per state) */
 .mcp-call-mark {
     width: 1em;
     min-width: 1em;
-    height: 1.3em;
-    margin-left: -3pt; /* 3pt from its tool, not the row's 8dip (6pt): it goes with the tool, not the arguments */
+    height: *;
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
     foreground-size: auto 70%;
     stroke: none;
 }
 
-.mcp-call-mark[mark=running] { foreground-image: url(icons/stream-play.svg); fill: var(--stream-online); }
-.mcp-call-mark[mark=done] { foreground-image: url(icons/check.svg); fill: var(--file-complete); }
-.mcp-call-mark[mark=failed] { foreground-image: url(icons/close.svg); fill: none; stroke: var(--log-error); }
-.mcp-call-mark[mark=cancelled] { foreground-image: url(icons/stream-stop.svg); fill: var(--text-label); }
-.mcp-call.after-close .mcp-call-mark[mark=failed] { stroke: var(--text-label); }
+.mcp-call-badge[mark=running] > .mcp-call-mark { foreground-image: url(icons/stream-play.svg); fill: var(--text-link); }
+.mcp-call-badge[mark=done] > .mcp-call-mark { foreground-image: url(icons/check.svg); fill: var(--file-complete); }
+.mcp-call-badge[mark=failed] > .mcp-call-mark { foreground-image: url(icons/close.svg); fill: none; stroke: var(--log-error); }
+.mcp-call-badge[mark=cancelled] > .mcp-call-mark { foreground-image: url(icons/stream-stop.svg); fill: var(--text-label); }
+.mcp-call.after-close .mcp-call-badge[mark=failed] > .mcp-call-mark { stroke: var(--text-label); }
 
 /* Wrapped at the row's width; a word longer than it (a path, a script) broken */
 .mcp-call-args {
@@ -1235,27 +1221,23 @@ frameset > splitter:active {
     font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
 }
 
-/* A failed call: its error right after the arguments, not at the edge of the row. Both share the
-   width left: each as wide as its text while it fits, else the arguments wrap in 3/4 of it and the
-   error is cut on one line in the rest (the whole error in the tooltip of the cut) */
-.mcp-call.failed .mcp-call-args {
-    width: 3*;
-    max-width: max-content;
-}
-
-.mcp-call-state.failed {
-    width: *;
-    min-width: 30pt;
-    max-width: max-content;
-    overflow-x: hidden;
-    text-overflow: ellipsis;
+/* A failed call's error: lines of its own under the row, wrapped, whole (the journal keeps it with its lines, up to
+   maxError of call_journal.d, 4 KB), never cut. It begins where the text of its row does. Monospace, as the code: an
+   error of a program points at its column with a caret under the line, set by spaces */
+.mcp-call-error {
+    white-space: pre-wrap;
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
+    padding: 0 8dip 4dip; /* under the row, at its left */
+    overflow-wrap: break-word;
     color: var(--log-error);
 }
 
 /* The code a call ran (the script of run_script) under its row, on its plate: up to 16 KB (cut by the backend), the
    lines and indents of the model kept, a line longer than the row wrapped. It begins where the text of its row does */
 .mcp-call-code {
-    padding: 0 3.75pt; /* as .mcp-call */
+    padding: 4dip 8dip; /* its text where the row's begins */
+    border-top: 1dip solid var(--border-color);
+    background: var(--bg-main);
     white-space: pre-wrap;
     overflow-x: hidden;
     overflow-wrap: break-word;
@@ -1396,26 +1378,20 @@ span.text-link {
     border-radius: 4dip;
 }
 
-/* A head on a grey plate, the grey of the tab strip: told apart from the rules
-   under it */
+/* A head on a grey plate: told apart from the rules under it */
 .filter-set-head {
     font-weight: 600;
-    background: var(--bg-header);
+    background: var(--bg-plate);
 }
 
 /* The rows of a column are as wide as the widest of them: no narrower than what
    each shows (min-width), stretched to the column (width). Sciter: either alone
    doesn't do it in a vertical-wrap, `*` squeezes a row, 100% is the whole list */
 .filter-set-head,
-.filter-rule,
-.filter-failed {
+.filter-rule {
     width: *;
     min-width: max-content;
     box-sizing: border-box;
-}
-
-.filter-failed {
-    flow: vertical;
 }
 
 /* A hover of the tabs' grey */
@@ -1466,33 +1442,31 @@ input[type=text].filter-name-edit {
     font-weight: inherit;
 }
 
-/* A rule not applied: its name in red, why in a line under it (.filter-failed) */
+/* A rule not applied: its name in red and a red triangle after it; why is in the
+   tooltip of the row (filter-panel.js), so it takes no width */
 .filter-rule.error .filter-name {
     color: var(--log-error);
 }
 
-/* A line among the rules: "No rules", why a rule isn't applied */
+.filter-failed-mark {
+    width: 12dip;
+    height: 12dip;
+    vertical-align: middle;
+    foreground-image: url(icons/warning.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip;
+    fill: var(--log-error);
+    stroke: none;
+}
+
+/* A line among the rules: "No rules" */
 .filter-note {
     width: max-content;
     padding: 0 4dip;
 }
 
-/* Why a rule isn't applied: one line as wide as the row above, cut at its end,
-   the whole text in the overflow tooltip. Not wrapped: a rule and its error
-   are one item of the column, and an item taller than the column is cut at
-   its bottom (the list doesn't scroll down). Sciter: as wide as the wrapper
-   by min-width: 100%, of no width of its own (0) so its text doesn't widen the
-   column; `width: *` and 100% alone count the whole text */
-.filter-failed > .filter-note {
-    width: 0;
-    min-width: 100%;
-    box-sizing: border-box;
-    white-space: nowrap;
-    overflow-x: hidden;
-    text-overflow: ellipsis;
-}
-
-/* What a rule does: + include, − exclude, ◆ marker, an icon (its class, set by
+/* What a rule does: + include, − exclude, ⚡ marker, an icon (its class, set by
    the script) in a circle of the rule's color, a little larger than the switch. The
    script sets the color and the fill of the icon that reads best on it
    (ruleRow): an SVG file doesn't take currentColor. Outlined whatever its
@@ -1502,7 +1476,7 @@ input[type=text].filter-name-edit {
     width: 17dip;
     height: 17dip;
     box-sizing: border-box;
-    border: 1dip solid var(--border-color);
+    border: 1dip solid var(--border-input);
     border-radius: 8.5dip;
     vertical-align: middle;
     foreground-repeat: no-repeat;
@@ -1514,7 +1488,7 @@ input[type=text].filter-name-edit {
 
 .filter-kind.include { foreground-image: url(icons/include.svg); }
 .filter-kind.exclude { foreground-image: url(icons/exclude.svg); }
-.filter-kind.marker { foreground-image: url(icons/marker.svg); }
+.filter-kind.marker { foreground-image: url(icons/bolt.svg); }
 
 /* No color: a checkerboard, as transparency is shown in image editors: a tile
    of 2x2 cells repeated, its gray cells translucent over the background of the
@@ -1544,11 +1518,10 @@ input[type=text].filter-name-edit {
    is told by its switch. The classes are those of the items renderSets of
    filter-panel.js puts in the list with the class off (itemClass) */
 .filter-set-head.off .filter-name {
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 .filter-rule.off,
-.filter-failed.off,
 .filter-note.off {
     opacity: 0.5;
 }
@@ -1610,7 +1583,7 @@ input[type=text].filter-name-edit {
 .file-info .descriptions-path.muted,
 .file-info .descriptions-kind,
 .file-info .descriptions-note {
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 .file-info .descriptions-kind {
@@ -1621,7 +1594,7 @@ input[type=text].filter-name-edit {
 /* The earlier records a stream let go (its ring), muted (by design, not a failure),
    wrapped as one piece */
 .file-info .dropped {
-    color: var(--text-label);
+    color: var(--text-hint);
     white-space: nowrap;
 }
 
@@ -1653,7 +1626,7 @@ input[type=text].filter-name-edit {
     max-width: 100%;
     vertical-align: middle;
     border-radius: 4dip;
-    background: var(--bg-tab-inactive);
+    background: var(--bg-plate);
 }
 
 .file-info .descriptions-value {
@@ -1681,10 +1654,10 @@ input[type=text].filter-name-edit {
     min-height: 48dip;
 }
 
-/* The list and the file selected as the sections and a section of the Settings: the list on the
-   ground of the sections with a line on its right edge, the file on the ground of the window. The
-   splitter is of the ground of the file, so the line is all that is seen; it is caught wider than the
-   line and lit as the splitter of the panel under the mouse and while dragged */
+/* The list and the file selected as the sections and a section of the Settings, but both on the
+   ground of the window, as every page of the bottom panel: the list has a line on its right edge. The
+   splitter is of the same ground, so the line is all that is seen; it is caught wider than the
+   line and lit whole under the mouse and while dragged (it has no grip to light, as the panel's has) */
 .attachments > splitter {
     width: 4dip;
     height: auto;
@@ -1692,11 +1665,10 @@ input[type=text].filter-name-edit {
 }
 
 /* The list: the Summary pinned at its top, then the caption of the files and the files, which alone scroll; a
-   file on two lines, its name, then its state, size and type (a trial: the ground of the list on this page is to
-   be chosen) */
+   file on two lines, its name, then its state, size and type */
 .attachment-list {
     flow: vertical;
-    background: var(--bg-sidebar);
+    background: var(--bg-main);
     border-right: 1dip solid var(--border-color);
     margin: 0;
     padding: 3pt;
@@ -1733,7 +1705,7 @@ input[type=text].filter-name-edit {
 
 .attachment-summary.selected,
 .attachment.selected {
-    background: var(--bg-row-selected);
+    background: var(--bg-item-selected);
 }
 
 /* "Files (3)" over the files, a gap under the Summary; as the header of the recent files, its text on the line
@@ -1873,7 +1845,7 @@ input[type=text].filter-name-edit {
     font-size: inherit;
     vertical-align: middle;
     border-radius: 4dip;
-    background: var(--bg-tab-inactive);
+    background: var(--bg-plate);
     outline: 1dip solid var(--border-color);
     outline-offset: -1dip;
     color: var(--text-main);
@@ -2011,7 +1983,7 @@ input[type=text].filter-name-edit {
     max-width: 100%; /* wrapped only when the part is narrower than it */
     padding: 2pt 6pt;
     border-radius: 4dip;
-    background: var(--bg-tab-inactive);
+    background: var(--bg-plate);
     outline: 1dip solid var(--border-color);
     outline-offset: -1dip;
 }
@@ -2119,6 +2091,61 @@ button:active {
     background: var(--btn-default-hover);
 }
 
+/* A segmented control (ux.md 65): a few choices of one setting as buttons joined into one group, the
+   chosen one in the primary color (as the clients of MCP in Settings were first). Its buttons are radios
+   by their name (behavior: radio, not type="radio": Sciter would draw its circle over the caption); or
+   spans of the class segment, the chosen one .selected by the script (the values of an enum column of
+   the rule editor: a button would take the focus after a press). A sign before the text of a segment
+   stands on its line. As high as a field: a line, 4dip and the border above and below */
+.segmented {
+    flow: horizontal;
+}
+
+.segmented > button {
+    behavior: radio;
+}
+
+.segmented > button,
+.segmented > .segment {
+    flow: horizontal;
+    vertical-align: middle;
+    border-spacing: 5dip;
+    line-height: 1.3em; /* the line of the controls */
+    margin: 0 0 0 -1dip;
+    padding: 4dip 12dip;
+    border: 1dip solid var(--border-input);
+    border-radius: 0;
+    background: var(--btn-default-bg);
+    color: var(--text-main);
+    font-weight: normal;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.segmented > :first-child { border-radius: 4dip 0 0 4dip; }
+.segmented > :last-child { border-radius: 0 4dip 4dip 0; }
+/* the borders of two neighbours one line: each over the right edge of the one before (in the rule
+   of the buttons: a rule of its own lost to that rule's margin, the line was double) */
+.segmented > button:first-child,
+.segmented > .segment:first-child { margin-left: 0; }
+
+.segmented > button:hover,
+.segmented > .segment:hover {
+    background: var(--btn-default-hover);
+}
+
+.segmented > button:checked,
+.segmented > .segment.selected {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    border-color: var(--btn-primary-border);
+}
+
+.segmented > button:focus,
+.segmented > .segment:focus {
+    outline: 2dip solid var(--border-focus) -1dip;
+}
+
 /* Every <select> of the app, in every window: as high as a text field of the dialogs (the line
    of text, 4dip and the border on each side), its text at the field's 6dip. A page gives it a
    width and the border of a wrong value, nothing of its height or look. !important: Sciter's own
@@ -2166,8 +2193,7 @@ select[editable] > caption[hint]:empty::marker {
     size: * !important;
     padding: 1dip 6dip 0 6dip !important;
     content-vertical-align: middle !important;
-    color: var(--text-label) !important;
-    opacity: 0.6 !important; /* paler than a label: a hint, not content */
+    color: var(--text-hint) !important; /* not content */
     white-space: nowrap !important;
 }
 
@@ -2185,7 +2211,7 @@ select > popup > .empty-list {
 
 /* The line of a list with nothing to choose ("No ports found"): to read, not to pick */
 select > popup > .empty-list {
-    color: var(--text-label) !important;
+    color: var(--text-hint) !important;
     white-space: nowrap;
 }
 
@@ -2224,50 +2250,63 @@ button.primary {
     border: 1dip solid var(--btn-primary-border);
 }
 
-/* A slider (slider.js), drawn like a switch: a rounded track with a white
-   knob, the part left of the knob filled with the accent as a switch that is
-   on, marks under it, the value on its right. No transitions: with one on
-   `left` the knob stayed at the left end when the dialog opened The rail
-   is the path of the knob's middle: the track's padding and half a knob in
-   from each end, so the marks under it stand under the knob's middle */
+/* A slider (slider.js), flat: a thin rounded track, the part left of the knob
+   filled with the accent, a white knob with an edge, marks under it, the value
+   on its right. No transitions: with one on `left` the knob stayed at the left
+   end when the dialog opened. The rail is the path of the knob's middle: half a
+   knob in from each end of the track, so the marks under it stand under the
+   knob's middle. The track is 4dip high, the knob 16dip: the knob stands out of
+   it by 6dip above and below, the room of the track's margin */
 .slider {
     flow: horizontal;
     vertical-align: top;
     border-spacing: 10dip;
     outline: none;
 }
-.slider-body { flow: vertical; width: 300dip; }
+.slider-body { flow: vertical; width: 300dip; cursor: pointer; }
 .slider-track {
-    box-sizing: border-box;
-    height: 20dip;
-    padding: 2dip;
-    border-radius: 10dip;
+    height: 4dip;
+    margin: 6dip 0;
+    border-radius: 2dip;
     background: var(--border-color);
-    cursor: pointer;
 }
-.slider:focus .slider-track { outline: 2dip solid var(--border-focus) 1dip; }
-.slider-rail { position: relative; height: 16dip; margin: 0 8dip; }
-/* From the left end of the track to the knob's middle, then round past the knob
-   (width: the knob's place, set by the script; the paddings reach the ends) */
+.slider-rail { position: relative; height: 4dip; margin: 0 8dip; }
+/* From the left end of the track to the knob's middle (width: the knob's place,
+   set by the script; the padding reaches the end) */
 .slider-fill {
     position: absolute;
-    left: -10dip; top: -2dip;
+    left: -8dip; top: 0;
     box-sizing: content-box;
-    height: 20dip;
-    padding: 0 10dip;
-    border-radius: 10dip;
+    height: 4dip;
+    padding-left: 8dip;
+    border-radius: 2dip;
     background: var(--btn-primary-bg);
 }
 .slider-knob {
     position: absolute;
-    left: 0; top: 0;
+    left: 0; top: -6dip;
     width: 16dip; height: 16dip;
+    box-sizing: border-box;
     margin-left: -8dip; /* left: its middle, set by the script */
+    border: 1dip solid var(--border-strong);
     border-radius: 8dip;
     background: var(--slider-knob);
     box-shadow: 0 1dip 2dip var(--shadow-color); /* the small shadow */
 }
-.slider-marks { position: relative; height: 2.2em; margin: 4dip 10dip 0; cursor: pointer; }
+.slider:focus .slider-knob { outline: 2dip solid var(--border-focus) 1dip; }
+/* Where the value was when the slider opened (Slider's initial): a faint circle of
+   the knob's size under the knob, seen once the knob leaves it */
+.slider-ghost {
+    position: absolute;
+    left: 0; top: -6dip;
+    width: 16dip; height: 16dip;
+    box-sizing: border-box;
+    margin-left: -8dip;
+    border: 1dip solid var(--border-strong);
+    border-radius: 8dip;
+    background: var(--border-color);
+}
+.slider-marks { position: relative; height: 2.2em; margin: 4dip 8dip 0; cursor: pointer; }
 .slider-mark {
     position: absolute;
     top: 0;
@@ -2275,22 +2314,22 @@ button.primary {
     margin-left: -20dip; /* left: its middle, set by the script */
     flow: vertical;
     font-size: var(--font-small);
-    color: var(--text-label);
+    color: var(--text-hint);
 }
-.slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-label); }
+.slider-tick { width: 1dip; height: 4dip; margin: 0 *; background: var(--text-hint); }
 .slider-mark > span { margin: 2dip * 0; }
-.slider-value { min-width: 3.5em; line-height: 20dip; text-align: right; }
+.slider-value { min-width: 3.5em; line-height: 16dip; text-align: right; }
 
 /* A range slider (RangeSlider): two knobs, the fill between them (left and
-   width set by the script, the margin and paddings round it past both knobs),
-   ticks only under the track; the value of the left knob above the track, of
-   the right one under the ticks, so the two never cover each other */
+   width set by the script, from one knob's middle to the other's), ticks only
+   under the track; the value of the left knob above the track, of the right one
+   under the ticks, so the two never cover each other */
 .slider.range { width: *; }
 .slider.range .slider-body { width: *; }
-.slider.range .slider-fill { margin-left: -10dip; }
+.slider.range .slider-fill { padding-left: 0; }
 .slider.range .slider-knob:focus { outline: 2dip solid var(--border-focus) 1dip; }
 .slider.range .slider-marks { height: 8dip; margin-top: 3dip; }
-.slider-labels { position: relative; height: 1.4em; margin: 0 10dip; }
+.slider-labels { position: relative; height: 1.4em; margin: 0 8dip; }
 .slider-label {
     position: absolute;
     top: 0;
@@ -2301,8 +2340,8 @@ button.primary {
     font-size: var(--font-small);
 }
 /* At an end of the track: from its left end, or up to its right one */
-.slider-label.start { margin-left: -10dip; text-align: left; }
-.slider-label.end { margin-left: -70dip; text-align: right; }
+.slider-label.start { margin-left: -8dip; text-align: left; }
+.slider-label.end { margin-left: -72dip; text-align: right; }
 
 /* A switch: a button with behavior check drawn as a track with a knob, left off,
    right on (Sciter has no switch of its own). Its value is true when on */
@@ -2316,7 +2355,7 @@ button.toggle-switch {
     margin: 0;
     border: none;
     border-radius: 10dip;
-    background: var(--border-color);
+    background: var(--border-input);
     cursor: pointer;
     transition: background linear 120ms;
 }

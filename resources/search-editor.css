@@ -4,16 +4,15 @@
     width: *;
     flow: horizontal-wrap;
     vertical-align: middle;
-    /* As high as the controls beside it (style.css: a line of 1.3em, 4dip and the border above and
-       below): a chip is a line of 1.3em with its padding, border and margin 3dip a side, the
-       editor's padding 1dip. The other items of a row take the same 3dip a side, so the empty
-       field is as high */
+    /* As high as the controls beside it (style.css: a line of text, 4dip and the border above and
+       below; 29 at the font of the window, measured): a chip is a line of text with its padding,
+       border and margin a side, the editor's padding 1dip. The gaps are the line of 1.4em with
+       3dip a side, so the empty field is as high: a gap of 1.3em left the field a dip lower than
+       the buttons beside it (Sciter lays a line of 1.3em out taller than 1.3em) */
     padding: 1dip 2dip;
-    background: var(--bg-input);
-    border: 1dip solid var(--border-input);
-    border-radius: 4dip;
+    background: transparent; /* the field's (.search-field) */
+    border: none; /* the field's border (.search-field) is the one the height above counts */
     cursor: text;
-    transition: background-color linear 150ms, box-shadow ease-out 250ms;
     /* The state of the search at the right edge of the field (see below): its
        room is the right padding, so the chips and the caret never go under it */
     padding-right: 24dip;
@@ -36,17 +35,29 @@
     fill: var(--search-state-pending);
 }
 
-/* A soft glow around the focused field (.focused: the focus is anywhere in the editor, a
-   chip included), which comes up and fades by the transition of .chip-editor */
-.chip-editor.focused {
+/* The field: the editor and the button of its history in one frame, the button's arrow on the
+   ground of the field, as a drop-down list (style.css, select[editable]) */
+.search-field {
+    width: *;
+    flow: horizontal;
+    background: var(--bg-input);
+    border: 1dip solid var(--border-input);
+    border-radius: 4dip;
+    transition: background-color linear 150ms;
+}
+
+/* The focused field (.focused, set by the editor: the focus is anywhere in it, a chip included):
+   an edge of the accent and a ring of a dip around it, the button inside, no glow (it lit the
+   header of the table in the dark theme) */
+.search-field.focused {
     border-color: var(--border-focus);
-    box-shadow: 0 0 8dip 3dip var(--input-glow);
+    box-shadow: 0 0 0 1dip var(--border-focus);
 }
 
 /* The place between chips; the caret is a 1dip line in the middle of it */
 .chip-editor > .gap {
     width: 5dip;
-    height: 1.3em;
+    height: 1.4em; /* a line of text as Sciter lays it out (see .chip-editor) */
     margin: 3dip 0;
 }
 
@@ -65,7 +76,7 @@
     margin: 2dip 1dip;
     padding: 0 3dip;
     line-height: 1.3em;
-    color: var(--chip-toggle-on);
+    color: var(--text-label);
     border: 1dip solid transparent;
     border-radius: 4dip;
     cursor: default;
@@ -96,18 +107,16 @@
 .chip-editor .join-hint-text {
     margin-left: 4dip;
     line-height: 1.3em;
-    color: var(--text-label);
+    color: var(--text-hint);
     visibility: hidden;
 }
 
 .chip-editor > .join-hint.shown > .join-hint-text {
-    opacity: 0.6; /* as pale as the placeholder */
     visibility: visible;
 }
 
 .chip-editor > .placeholder {
-    color: var(--text-label);
-    opacity: 0.6; /* paler than a label: a hint, not content */
+    color: var(--text-hint); /* not content */
     margin: 3dip 0;
     line-height: 1.3em;
 }
@@ -169,19 +178,25 @@
 }
 
 /* The switches of a chip (.flag-mark), on its left: always shown, so nothing moves when one
-   is switched; the ones on are accented */
+   is switched; the ones on are an inverted plate (the text's color behind, the ground's in front) */
 .chip-editor .chip-toggle {
     line-height: 1.6em;
     padding: 0 2dip;
     color: var(--text-label);
     opacity: var(--chip-toggle-off-opacity);
     cursor: default;
-    border-radius: 2dip;
+    border-radius: 4dip; /* two neighbours read apart: with 2dip they ran together (user, 2026-12-17) */
+}
+
+/* the second switch (Aa) a dip from the first, so two switches on read as two (user, 2026-12-17) */
+.chip-editor .chip-case {
+    margin-left: 1dip;
 }
 
 .chip-editor .chip.regex > .chip-regex,
 .chip-editor .chip.matchcase > .chip-case {
-    color: var(--chip-toggle-on);
+    background: var(--chip-toggle-on);
+    color: var(--chip-toggle-on-text);
     opacity: 1;
 }
 
@@ -195,8 +210,17 @@
 button.btn-chip-history {
     behavior: clickable;
     width: 12dip; /* its icon: the button has no text to size it */
-    padding: 4dip 7dip; /* about square, as high as the field beside it */
+    height: *; /* the height of the field */
+    padding: 0 7dip;
+    margin: 0;
+    border: none;
+    border-radius: 0 3dip 3dip 0;
+    background: transparent; /* the arrow on the field, as in a drop-down list */
     stroke: var(--text-main);
+}
+
+button.btn-chip-history:hover {
+    background: var(--btn-default-hover);
 }
 
 /* The search history: the queries of the document under the editor */
@@ -212,7 +236,7 @@ popup.search-history {
 
 popup.search-history > .history-empty {
     padding: 3dip 6dip;
-    color: var(--text-label);
+    color: var(--text-hint);
 }
 
 popup.search-history > .history-item,
@@ -279,7 +303,7 @@ popup.search-history .history-chip {
 }
 
 popup.search-history .history-and {
-    color: var(--chip-toggle-on);
+    color: var(--text-label);
     vertical-align: middle;
 }
 

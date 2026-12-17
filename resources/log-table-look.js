@@ -13,6 +13,7 @@ import { matchColorCount } from "./match-colors.js";
 export const paletteVariables = {
     row: "bg-row",
     selected: "bg-row-selected",
+    selectedInactive: "row-selected-inactive",
     found: "bg-row-found",
     hover: "bg-row-hover",
     currentRow: "border-row-current",
@@ -24,12 +25,14 @@ export const paletteVariables = {
     textSelected: "bg-text-selected",
     ink: "text-main",
     selectedInk: "text-row-selected",
+    auxInk: "aux-text",
     fatalBg: "log-fatal-bg",
     fatalText: "log-fatal-text",
     error: "log-error",
     warn: "log-warn",
     info: "log-info",
     debug_: "log-debug",
+    verbose: "log-verbose",
     groupBand: "bg-group",
     groupPlate: "bg-group-plate",
     groupLine: "group-line-color",
@@ -38,6 +41,7 @@ export const paletteVariables = {
     anchorLine: "anchor-border-color",
     anchorFaint: "anchor-faint",
     anchorRefused: "anchor-refused",
+    anchorInk: "anchor-ink",
 };
 
 // The fields of the spacing of the log table (source/ui/log_table/log_look.d, LogSpacing) and the CSS variables of

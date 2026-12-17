@@ -198,14 +198,10 @@ export function findingNumber(f) {
     return `${f.id}.`;
 }
 
-// The text of the finding `f` copied (its copy button): "Finding 5" (not the card's findingNumber "5."), its records
-// left (recordsLeft), each range whole, the path of its log, then its comment, as the card shows them
-export function findingCopy(f) {
-    const left = recordsLeft(f.records, f.firstRecord);
-    const ranges = left.records.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join(", ");
-    // "Finding 5", not the "5." of the card: the AI is to know the number for a finding's, and a chat of Markdown would
-    // number lines "5.", "7." anew as a list
-    return `${tr("Finding {id}", { id: f.id })} · ${trn("Record", "Records", left.count)} ${ranges} · ${f.path}\n${f.comment}`;
+// Whether a press and its release were a click on a link: { link, x, y } each, the link the mouse was on (null: none)
+// and where; the same link, moved by `slop` dip at most (a hand shakes), else it selected text. A press off any link: null
+export function linkClicked(press, release, slop = 3) {
+    return !!press && !!release.link && release.link === press.link && Math.hypot(release.x - press.x, release.y - press.y) <= slop;
 }
 
 // The logs its investigation holds (backend logs: { investigations })
@@ -243,23 +239,23 @@ export function recordLinks(records, max = 8) {
     return { parts, more: records.length - parts.length };
 }
 
-// A call of the journal at `now`: { time (HH:MM:SS of its start), state (how it ended, or that it runs: the error of a
-// failed one), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
-// fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the icon after
-// its tool, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
+// A call of the journal at `now`: { time (HH:MM:SS of its start), took (how long a done one took; "" else), error (the error
+// of a failed one; "" else), task (of a call that became a task of MCP: that it is one, till when its result waits for the client, that it was
+// fetched or let go unfetched, by its time or before it; "" else), stateMark (the state of the call itself for the plate
+// after its tool, a word with an icon, and "failed": said in the error color; call.state "running", "failed" or "cancelled" as it is, anything
 // else "done") }. `took` in ms. The time a result waits is told once: no timer
 export function callText(call, now = Date.now()) {
     const at = new Date(call.started);
     const time = [at.getHours(), at.getMinutes(), at.getSeconds()].map(n => String(n).padStart(2, "0")).join(":");
     const task = taskText(call, now);
     switch (call.state) {
-        case "running": return { time, state: tr("running…"), task, stateMark: "running" };
-        case "cancelled": return { time, state: tr("cancelled"), task, stateMark: "cancelled" };
-        case "failed": return { time, state: call.error ?? "", task, stateMark: "failed" };
+        case "running": return { time, took: "", error: "", task, stateMark: "running" };
+        case "cancelled": return { time, took: "", error: "", task, stateMark: "cancelled" };
+        case "failed": return { time, took: "", error: call.error ?? "", task, stateMark: "failed" };
     }
-    const state = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
+    const took = call.took < 1000 ? tr("{ms} ms", { ms: call.took })
         : tr("{seconds} s", { seconds: (call.took / 1000).toFixed(1) });
-    return { time, state, task, stateMark: "done" };
+    return { time, took, error: "", task, stateMark: "done" };
 }
 
 // What became of the task of MCP a call became, at `now`; "" if none
@@ -340,10 +336,9 @@ export function jumpNotice(step, record) {
 // ── The page made anew ─────────────────────────────────────────────────────
 
 // The selector that finds what had the focus once the page is made anew, null
-// if it is none of its parts: `classes` of the element focused, the number of
-// its `finding`, the key of the `item` of the list it is in
-export function focusSelector(classes, { finding, item }) {
-    if (classes.includes("mcp-finding")) return `.mcp-finding[finding="${finding}"]`;
+// if it is none of its parts: `classes` of the element focused, the key of the
+// `item` of the list it is in
+export function focusSelector(classes, { item }) {
     for (const button of ["mcp-dismiss", "mcp-close-investigation"])
         if (classes.includes(button)) return `.mcp-item[item="${item}"] .${button}`;
     const known = ["mcp-items", "mcp-configure", "mcp-connect"]

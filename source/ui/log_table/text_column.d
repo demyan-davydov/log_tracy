@@ -31,12 +31,8 @@ version (unittest)
     }
 }
 
-// The circle of a sort mark: its radius, and how far above the bottom edge of the title its center stands
-private enum double sortMarkRadius = 3, sortMarkLift = 1;
-
-/// How far a sort mark reaches under the header, in whole dips: the circle with its outline (half of its 1 dip outside the radius); what
-/// the table paints again under the header when a mark changes (`Table.updateHeader`)
-enum double sortMarkReach = sortMarkRadius - sortMarkLift + 1;
+// The legs of the corner of a sort mark, in dips
+private enum double sortCorner = 7;
 
 /// A column of text in the colors of a look: its cells are broken into lines by the advances of the glyphs, or the measurer of the host wraps them
 class TextColumn : TextCell
@@ -71,25 +67,16 @@ class TextColumn : TextCell
         canvas.drawText(headerFont, title, titleX(area), baseline, pick(palette, style.ink, palette.ink));
     }
 
-    /// The sort mark (`sortMarkOf`) over the title: a circle in the middle of the bottom edge of the part of the title seen (`view`; its
-    /// center `sortMarkLift` above the edge), its lower part over the rows, no further than `sortMarkReach`; while the sort goes on an
-    /// ellipsis there instead, three squares above the edge
+    /// The sort mark (`sortMarkOf`) over the title: a corner, a right triangle of legs `sortCorner` in the top right corner of the part of
+    /// the title seen (`view`), inside the header: it adds no width to the title. Nothing while the sort goes on (user, 2026-12-17)
     override void drawOverTitle(Canvas canvas, Rect area, Rect view)
     {
-        enum double dot = 2, gap = 2;
         const mark = sortMarkOf !is null ? sortMarkOf(def.id) : SortMark.none;
-        if (mark == SortMark.none)
+        if (mark != SortMark.sorted)
             return;
-        const color = look.palette.headerSortMark;
-        const x = round(view.x + view.w / 2);
-        if (mark == SortMark.sorting)
-        {
-            const left = x - (3 * dot + 2 * gap) / 2;
-            foreach (i; 0 .. 3)
-                canvas.fillRect(Rect(left + i * (dot + gap), area.bottom - 1 - dot, dot, dot), color);
-        }
-        else
-            canvas.fillCircle(x, area.bottom - sortMarkLift, sortMarkRadius, color, color);
+        const right = view.right, top = area.y;
+        const double[6] corner = [right - sortCorner, top, right, top, right, top + sortCorner];
+        canvas.fillPolygon(corner[], look.palette.headerSortMark);
     }
 
     /// The head of a group on the plate the painter drew: the color behind it if the style gives one, its text aligned by the style and centered
@@ -115,18 +102,21 @@ class TextColumn : TextCell
             canvas.fillRect(state.area, pick(look.palette, back, look.palette.row));
     }
 
-    /// The ink of the text of a cell: the selected row's, else the style's, else the theme's
-    protected final Color inkOf(bool selected) const
+    /// The ink of the text of a cell: the theme's where its text is selected (ux.md 29), else the style's (a selected row keeps it: the
+    /// muted ink of an auxiliary cell stays muted), else the selected row's or the theme's
+    protected final Color inkOf(ref const DrawState state) const
     {
         const palette = look.palette;
-        return selected ? palette.selectedInk : pick(palette, style.cell.ink, palette.ink);
+        if (state.hasSelection)
+            return palette.ink;
+        return pick(palette, style.cell.ink, state.row.selected ? palette.selectedInk : palette.ink);
     }
 
     /// The cell: the color behind it its style gives, then its text
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
         fillBack(canvas, state);
-        drawText(canvas, cell, state, inkOf(state.row.selected));
+        drawText(canvas, cell, state, inkOf(state));
     }
 
     /// The text of the cell in `ink` (a paragraph in the theme's ink)
@@ -242,6 +232,15 @@ unittest
     import ptable.painter : CellContext;
     import ptable.ports : Color, FontId, Rect;
 
+    // the colors by their roles, not their values: the theme may change them
+    static string roleOf(Color color)
+    {
+        import std.conv : to;
+        import ui.log_table.log_look : LogPalette;
+
+        return color == LogPalette.init.error ? "error" : color == LogPalette.init.ink ? "ink" : color.r.to!string;
+    }
+
     final class Noted : Canvas
     {
         string[] calls;
@@ -252,7 +251,7 @@ unittest
             import std.conv : to;
             import std.format : format;
 
-            calls ~= format("%s@%s,%s:%s", text.to!string, x, baseline, color.r);
+            calls ~= format("%s@%s,%s:%s", text.to!string, x, baseline, roleOf(color));
         }
 
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color)
@@ -260,12 +259,13 @@ unittest
             import std.conv : to;
             import std.format : format;
 
-            calls ~= format("paragraph %s@%s,%s w%s:%s", text.to!string, x, top, width, color.r);
+            calls ~= format("paragraph %s@%s,%s w%s:%s", text.to!string, x, top, width, roleOf(color));
         }
 
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
 
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -290,22 +290,22 @@ unittest
     state.clip = state.area;
     auto canvas = new Noted;
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255", "ef@65,13:255", " @85,13:255"],
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error", "ef@65,13:error", " @85,13:error"],
         "it fits: one line, a word and a gap after another at the widths of those before");
     canvas.calls = null;
     state.area = Rect(0, 0, 68, 60); // 68 - 5 - 3 = 60: six glyphs of 10 in a line
     state.clip = state.area;
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255", "ef@5,27:255", " @25,27:255"],
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error", "ef@5,27:error", " @25,27:error"],
         "the second line starts again at the left");
     canvas.calls = null;
     state.clip = Rect(0, 0, 100, 10); // only the first line is on the screen: the second starts at 16
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["ab@5,13:255", " @25,13:255", "cd@35,13:255", " @55,13:255"]);
+    assert(canvas.calls == ["ab@5,13:error", " @25,13:error", "cd@35,13:error", " @55,13:error"]);
     canvas.calls = null;
     state.clip = Rect(40, 0, 20, 60); // only the second word of each line is seen
     column.draw(canvas, input, state);
-    assert(canvas.calls == ["cd@35,13:255", " @55,13:255"], "a run out of the part seen is not drawn");
+    assert(canvas.calls == ["cd@35,13:error", " @55,13:error"], "a run out of the part seen is not drawn");
     canvas.calls = null;
     auto host = new Paragraphs;
     column = new TextColumn(def, null, host); // the host wraps: the column asks it when it lays a cell out
@@ -316,7 +316,7 @@ unittest
     Arena arena;
     column.layout(input, 68, arena);
     column.draw(canvas, input, state);
-    assert(canvas.calls.length == 1 && canvas.calls[0][0 .. 9] == "paragraph" && canvas.calls[0][$ - 3 .. $] == ":51", "a paragraph is the host's");
+    assert(canvas.calls.length == 1 && canvas.calls[0][0 .. 9] == "paragraph" && canvas.calls[0][$ - 4 .. $] == ":ink", "a paragraph is the host's");
 }
 
 @("TextColumn.drawBack: a rectangle in the chip's color behind each part of each line a fragment takes, none for a paragraph")
@@ -336,6 +336,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -413,6 +414,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -463,6 +465,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -515,6 +518,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) {}
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -676,6 +680,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}
@@ -715,25 +720,25 @@ unittest
         == format("%s", error), "the back and the ink of the style");
 }
 
-@("TextColumn.drawOverTitle: the sort mark is a circle on the middle of the bottom edge of the title's part seen, reaching no further than sortMarkReach; an ellipsis while sorting; none unmarked")
+@("TextColumn.drawOverTitle: the sort mark is a corner at the top right of the title's part seen, inside it; nothing while sorting, nothing unmarked")
 unittest
 {
     static final class Marks : Canvas
     {
         Color mark;
-        Rect[] squares;
-        double[3][] circles; /// the center and the radius
-        bool foreign; /// something drawn not in the color of the marks
-        void fillRect(Rect area, Color color) { squares ~= area; foreign |= color != mark; }
+        double[][] polygons;
+        bool foreign; /// something drawn but a polygon in the color of the marks
+        void fillRect(Rect area, Color color) { foreign = true; }
         void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) {}
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { foreign = true; }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) { foreign = true; }
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line)
+        void fillPolygon(const(double)[] xy, Color color)
         {
-            circles ~= [cx, cy, radius];
-            foreign |= fill != mark || line != mark;
+            polygons ~= xy.dup;
+            foreign |= color != mark;
         }
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) { foreign = true; }
         void pushClip(Rect area) {}
         void popClip() {}
         void fillLine(Rect area, Color color, LineStyle style) { foreign = true; }
@@ -742,7 +747,6 @@ unittest
     auto look = defaultLogLook();
     auto column = new TextColumn(ColumnDef("index", "Index"), look);
     const area = Rect(40, 10, 90, 21);
-    const middle = area.x + area.w / 2;
     Marks draw(SortMark mark, Rect view = area)
     {
         auto canvas = new Marks;
@@ -753,27 +757,26 @@ unittest
     }
 
     auto none = draw(SortMark.none);
-    assert(none.squares.length == 0 && none.circles.length == 0, "an unmarked title: nothing");
+    assert(none.polygons.length == 0 && !none.foreign, "an unmarked title: nothing");
 
     auto sorted = draw(SortMark.sorted);
-    assert(sorted.squares.length == 0 && sorted.circles.length == 1 && !sorted.foreign, "one circle in the color of the marks");
-    const c = sorted.circles[0];
-    assert(c[0] == middle && c[1] <= area.bottom && c[1] > area.bottom - c[2], "in the middle, on the bottom edge: part of it over the rows");
-    assert(c[1] + c[2] + 0.5 <= area.bottom + sortMarkReach, "no further under the header than it says");
+    assert(sorted.polygons.length == 1 && sorted.polygons[0].length == 6 && !sorted.foreign, "one triangle in the color of the marks");
+    const t = sorted.polygons[0];
+    assert(t[0] < area.right && t[1] == area.y, "its left corner on the top edge");
+    assert(t[2] == area.right && t[3] == area.y, "the corner of the title its right angle");
+    assert(t[4] == area.right && t[5] > area.y && t[5] < area.bottom, "its lower corner on the right edge, inside the header");
+    assert(area.right - t[0] == t[5] - area.y, "its legs equal");
 
     auto sorting = draw(SortMark.sorting);
-    assert(sorting.circles.length == 0 && sorting.squares.length == 3 && !sorting.foreign, "an ellipsis of three squares");
-    foreach (square; sorting.squares)
-        assert(square.y > area.y + area.h / 2 && square.bottom <= area.bottom, "in the lower part of the title");
-    assert(sorting.squares[0].x + sorting.squares[2].right == 2 * middle, "in the middle");
+    assert(sorting.polygons.length == 0 && !sorting.foreign, "while sorting: nothing");
 
-    const seen = Rect(100, area.y, 30, area.h); // the title scrolled sideways: its right part seen
-    assert(draw(SortMark.sorted, seen).circles[0][0] == seen.x + seen.w / 2, "in the middle of the part seen");
+    const seen = Rect(60, area.y, 30, area.h); // the title scrolled sideways: its left part seen
+    assert(draw(SortMark.sorted, seen).polygons[0][2] == seen.right, "at the right of the part seen");
 
     column.sortMarkOf = null;
     auto nobody = new Marks;
     column.drawOverTitle(nobody, area, area);
-    assert(nobody.squares.length == 0 && nobody.circles.length == 0, "no marks given: nothing");
+    assert(nobody.polygons.length == 0, "no marks given: nothing");
 }
 
 @("TextColumn: the head of a group stands where the table placed it, by the group style of the column, in the ink of the groups, and measures what the table measured")
@@ -804,6 +807,7 @@ unittest
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) {}
         void popClip() {}

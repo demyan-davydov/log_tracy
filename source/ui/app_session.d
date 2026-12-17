@@ -5045,7 +5045,7 @@ version (unittest)
 
         string heldLogsJson()
         {
-            return `[{"id": 4, "path": "/logs/a.log"}]`;
+            return `[{"id": 4, "path": "/logs/a.log", "name": "a.log"}]`;
         }
 
         string journalJson()

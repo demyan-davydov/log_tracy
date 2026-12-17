@@ -5,19 +5,8 @@ module ui.log_table.log_look;
 
 import log_core.log_level : LogLevel;
 import ptable_text.columnstyle : ColorId, noColor;
-import ptable.ports : Color, FontId, Rect;
+import ptable.ports : Color, FontId;
 import ui.look : FontSpec, Look, TextLook;
-
-/// The height of the line of the color of a filter rule under a row, in dips (a trial): the line and the anchor column joining it
-enum double ruleLineHeight = 2;
-/// The room between that line and the bottom of its row, in dips (a trial)
-enum double ruleLineGap = 1;
-
-/// Where that line runs in `band`: a row, or a cell of it as high as the row
-Rect ruleLineOf(Rect band) pure nothrow @nogc @safe
-{
-    return Rect(band.x, band.y + band.h - ruleLineGap - ruleLineHeight, band.w, ruleLineHeight);
-}
 
 /// The fonts of the table (`FontId`s): the family and the size by role; a host turns them into its fonts
 enum LogFont : FontId
@@ -38,7 +27,7 @@ enum LogFont : FontId
 /// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
 /// monospace Payload, and the monospace one of the levels, of thicker strokes (the Settings dialog sets the word of the
 /// monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
-/// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Light for
+/// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Regular for
 /// the columns and Medium for the levels, Bold for both. After it, what the systems have; resources/table.css and
 /// settings.htm name the same
 /// `symbolFamily` is for the marks the monospace fonts lack or draw their own way: a few glyphs of DejaVu Sans Mono built in
@@ -66,7 +55,11 @@ immutable(FontSpec)[] logFonts = [
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
 immutable FontSpec monospacePayloadFont = FontSpec(monospaceFamily, 10, false, true);
 
-enum Color textInk = Color(0x33, 0x33, 0x33);
+enum Color textInk = Color(0x21, 0x21, 0x21);
+
+/// The width of the frame of the row the keys move from (LogPainter.paintRowOver), in device pixels: what sits in that row inside its
+/// frame (the bar of a filter rule, AnchorColumn) keeps clear of it
+enum double currentRowFrame = 1;
 
 /// The text of the log table for the Sciter layer: its fonts and ink
 TextLook logTextLook()
@@ -83,31 +76,34 @@ LogLook defaultLogLook()
 /// The colors, by default those of the light theme (resources/theme-light.css): the script gives the theme's
 struct LogPalette
 {
-    Color ink = Color(0x33, 0x33, 0x33), selectedInk = Color(0, 0, 0); // the text, and the text of a selected row
-    Color row = Color(255, 255, 255), selected = Color(0xc4, 0xdd, 0xfa); // every row one color: no stripes (ux.md 27)
-    Color found = Color(0xff, 0xf7, 0xe3), header = Color(0xff, 0xe4, 0xc4);
-    Color headerNote = Color(0x66, 0x66, 0x66); // the note at the right of the header (--text-table-header-note)
-    Color headerSortMark = Color(0xd9, 0xb1, 0x85); // the circle of a sort mark on a title (--bg-table-header-sort)
-    Color border = Color(0xd0, 0xd0, 0xd0), textSelected = Color(0x7f, 0xdc, 0x94);
-    Color hover = Color(0, 0, 0, 13); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
-    Color currentRow = Color(0x3b, 0x82, 0xd6); // the frame of the row the keys move from (--border-row-current)
-    Color currentRowInactive = Color(0x8a, 0xa4, 0xc2); // the same while the table has not the focus (--border-row-current-inactive)
-    Color fatalBg = Color(0xc2, 0x12, 0x3a), fatalText = Color(255, 255, 255), error = Color(255, 0, 0);
-    Color warn = Color(0xff, 0x8c, 0x00), info = Color(0, 0x80, 0), debug_ = Color(0x88, 0x88, 0x88);
+    Color ink = Color(0x21, 0x21, 0x21), selectedInk = Color(0x21, 0x21, 0x21); // the text, and the text of a selected row
+    Color auxInk = Color(0x50, 0x50, 0x50); // the muted text of the auxiliary cells: the Index, times, ids (--aux-text)
+    Color row = Color(255, 255, 255), selected = Color(0xdb, 0xe6, 0xf8); // every row one color: no stripes (ux.md 27)
+    Color selectedInactive = Color(0xe9, 0xe9, 0xe9); // a selected row while the table has not the focus (--row-selected-inactive)
+    Color found = Color(0xfc, 0xf4, 0xe1), header = Color(0xee, 0xee, 0xee);
+    Color headerNote = Color(0x61, 0x61, 0x61); // the note at the right of the header (--text-table-header-note)
+    Color headerSortMark = Color(0x8c, 0x8c, 0x8c); // the corner of a sort mark on a title (--bg-table-header-sort)
+    Color border = Color(0xdf, 0xdf, 0xdf), textSelected = Color(0x98, 0xbc, 0xf5);
+    Color hover = Color(20, 30, 45, 11); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
+    Color currentRow = Color(0x21, 0x60, 0xc4); // the frame of the row the keys move from (--border-row-current)
+    Color currentRowInactive = Color(0x97, 0xa3, 0xb4); // the same while the table has not the focus (--border-row-current-inactive)
+    Color fatalBg = Color(0xc4, 0x26, 0x2e), fatalText = Color(255, 255, 255), error = Color(0xa3, 0x0f, 0x1d);
+    Color warn = Color(0x9a, 0x52, 0x00), info = Color(0x1b, 0x6a, 0x42), debug_ = Color(0x55, 0x5c, 0x67);
+    Color verbose = Color(0x5d, 0x64, 0x70);
     // a group of rows (a day): the ground of its margin, its lines, the plate of its head and the plate's ink
-    Color groupBand = Color(255, 255, 255), groupLine = Color(0xd0, 0xd0, 0xd0);
-    Color groupPlate = Color(0xff, 0xe4, 0xc4), groupInk = Color(0x33, 0x33, 0x33);
-    // the circle of an anchor (--bg-anchor, --anchor-border-color)
-    Color anchorFill = Color(0xd6, 0xd6, 0xd6), anchorLine = Color(0xb0, 0xb0, 0xb0);
-    Color anchorFaint = Color(0xb0, 0xb0, 0xb0); // the anchor shown over a cell with none (--anchor-faint), no circle
-    Color anchorRefused = Color(0xc7, 0x5b, 0x5b); // the sign shown over a cell with none when no anchor can be set (--anchor-refused)
+    Color groupBand = Color(255, 255, 255), groupLine = Color(0xc7, 0xc7, 0xc7);
+    Color groupPlate = Color(0xe9, 0xe9, 0xe9), groupInk = Color(0x50, 0x50, 0x50);
+    // the disc of an anchor and its outline (--bg-anchor, --anchor-border-color), the glyph on it (--anchor-ink)
+    Color anchorFill = Color(0x50, 0x50, 0x50), anchorLine = Color(0x50, 0x50, 0x50), anchorInk = Color(255, 255, 255);
+    Color anchorFaint = Color(0x9f, 0x9f, 0x9f); // the anchor shown over a cell with none (--anchor-faint), no disc
+    Color anchorRefused = Color(0xc4, 0x26, 0x2e); // the sign shown over a cell with none when no anchor can be set (--anchor-refused)
     /// The colors of the search chips, by the color of a chip (--match-color-N, `matchColorCount` of them, a chip's color repeats them).
     /// Not in `LogColor`: a style never names one, the data of a fragment does (its `extra`)
     Color[matchColorCount] match = [
-        Color(0xff, 0xb2, 0xb2), Color(0xa4, 0xec, 0xd9), Color(0xff, 0xeb, 0x8c), Color(0xfb, 0xab, 0xd9), Color(0xac, 0xeb, 0xb8),
-        Color(0xff, 0xd0, 0xa2), Color(0xa2, 0xde, 0xfa), Color(0xab, 0xc2, 0xff), Color(0xc0, 0xaf, 0xfa), Color(0xe0, 0xb0, 0xf5),
-        Color(0xe2, 0xfa, 0x97), Color(0xf2, 0xc7, 0xa8), Color(0xd4, 0xe0, 0xb3), Color(0xb8, 0xdb, 0xe3), Color(0xd2, 0xc5, 0xe6),
-        Color(0xea, 0xd6, 0xb7)];
+        Color(0xf8, 0xb6, 0x9c), Color(0xa3, 0xef, 0xf7), Color(0xe7, 0xd5, 0xff), Color(0xef, 0xe0, 0xa7), Color(0x8a, 0xda, 0xc4),
+        Color(0xe2, 0xb5, 0xe9), Color(0xff, 0xcd, 0xc7), Color(0xc0, 0xd0, 0x91), Color(0xc1, 0xee, 0xc1), Color(0xf8, 0xb1, 0xc0),
+        Color(0xe7, 0xc1, 0x88), Color(0xff, 0xcc, 0xeb), Color(0xff, 0xd5, 0xae), Color(0x8a, 0xd3, 0xf2), Color(0xb7, 0xc4, 0xff),
+        Color(0xba, 0xe4, 0xff)];
 }
 
 /// How many colors the chips of a search have: resources/match-colors.js (`matchColorCount`) says the same, a test compares them
@@ -136,6 +132,7 @@ enum LogColor : ColorId
     groupLine,
     groupPlate,
     groupInk,
+    aux,
 }
 
 /// The color a style names by its `id`; `fallback` for none or an id that is not a `LogColor`
@@ -165,6 +162,7 @@ Color pick(ref const LogPalette palette, ColorId id, Color fallback)
     case LogColor.groupLine: return palette.groupLine;
     case LogColor.groupPlate: return palette.groupPlate;
     case LogColor.groupInk: return palette.groupInk;
+    case LogColor.aux: return palette.auxInk;
     }
 }
 
@@ -177,8 +175,8 @@ Color levelInkOf(ref const LogPalette palette, LogLevel level)
     case LogLevel.Error: return palette.error;
     case LogLevel.Warn: return palette.warn;
     case LogLevel.Info: return palette.info;
-    case LogLevel.Debug:
-    case LogLevel.Verbose: return palette.debug_;
+    case LogLevel.Debug: return palette.debug_;
+    case LogLevel.Verbose: return palette.verbose;
     case LogLevel.None: return palette.ink;
     }
 }
@@ -223,3 +221,11 @@ unittest
     assert(pick(palette, noColor, fallback) == fallback && pick(palette, 999, fallback) == fallback);
 }
 
+@("levelInkOf: Verbose has its own color, apart from Debug")
+unittest
+{
+    LogPalette palette;
+    palette.debug_ = Color(1, 0, 0);
+    palette.verbose = Color(2, 0, 0);
+    assert(levelInkOf(palette, LogLevel.Debug) == Color(1, 0, 0) && levelInkOf(palette, LogLevel.Verbose) == Color(2, 0, 0));
+}

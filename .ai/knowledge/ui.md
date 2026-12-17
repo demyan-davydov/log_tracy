@@ -79,12 +79,13 @@ behaviour: `.ai/knowledge/sciter.md`.
   "Close Investigation", a cross, `canClose` (a closed one's "Remove from the list", a bin); `backend.closeMcpInvestigation`: its programs stop and the model
   is told so), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
-  selected: of an investigation its goal, times, its logs, findings and calls; all the findings, each with whose it is
-  (`findingOwner`); the calls outside. A finding shows its number first (`findingNumber`, "5.": the id of the
-  server, which the user names to the AI). Of the item selected the calls are `selectable` (`.mcp-calls`, across calls),
-  not the whole item: a selectable element keeps the clicks of the findings in it; a finding is copied by its button
-  or Cmd+C (Ctrl+C) on it in focus (`findingCopy`, its number first), a check mark for a moment kept in the state of the page
-  (`copiedId`: a patch would take a class off). The arrows move the selection of the list, scrolled to it. The line
+  selected: of an investigation its head on a plate (goal, times, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
+  findings and calls; all the findings, each with whose it is (`findingOwner`); the calls outside. A finding shows
+  its number first (`findingNumber`, "5.": the id of the server, which the user names to the AI). Of the item
+  selected three parts are `selectable` each on its own (the head, `.mcp-findings`, `.mcp-calls`), not the whole
+  item; the findings are a numbered list copied as selected text, with nothing pressed but the links of their
+  ranges: a selectable element keeps the click, so a link is pressed and released in the sinking phase
+  (`linkClicked`, a drag selects text instead). The arrows move the selection of the list, scrolled to it. The line
   under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
   journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
   limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
@@ -258,12 +259,11 @@ behaviour: `.ai/knowledge/sciter.md`.
   for a table attached later. The panel of a document writes the numbers there (`view-counts.js` over `backend.viewCounts`, on
   every change of a view): the total, or what the filter shows of it and the percent; found (or anchored) of the main table's rows and the percent.
 - Sort marks on the titles (`LogTable.setSortMark(columnId, SortMark)`, `SortMark.none` for none): any number of columns, all drawn
-  alike: a circle on the middle of the bottom edge of the part of the title seen, its lower part over the rows (no further than
-  `sortMarkReach`); an ellipsis of squares there while a sort goes on (`SortMark.sorting`) (`--bg-table-header-sort`,
+  alike: a corner, a right triangle (`Canvas.fillPolygon`) in the top right corner of the part of the title seen, inside the header,
+  so the title is no wider; nothing while a sort goes on (`SortMark.sorting`, user, 2026-12-17) (`--bg-table-header-sort`,
   `LogPalette.headerSortMark`). The marks are the `LogTable`'s, by the ids of the columns: the columns ask them (`TextColumn.sortMarkOf`,
   given through `LogColumnLook`), so columns made anew show them. They are drawn over the titles (`TableColumn.drawOverTitle`) over all
-  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header and the room under
-  it a mark reaches (`Table.updateHeader(sortMarkReach)`). The table sets none itself: the behavior that builds it
+  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). The table sets none itself: the behavior that builds it
   (`ui/log_table_behavior`) gives the Index `sorted`, the order of the log, to the main table and the search's.
 
 ## Menu
@@ -331,7 +331,7 @@ behaviour: `.ai/knowledge/sciter.md`.
 - Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`, `mcp-settings.js` (its
   MCP section); the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable
-  slider drawn like a switch, with marks under it; its `RangeSlider` (two knobs) sets the
+  flat slider (a thin track, a white knob), with marks under it, a faint circle at the value it opened with (`initial`); its `RangeSlider` (two knobs) sets the
   levels of a rule (`rule-editor.htm`; the places to levels: `levelRange`, `levelsOfRange` of
   `rule-form.js`)
 - The MCP Server page of the bottom panel: `mcp-page.js` (one for the window, put into the

@@ -90,8 +90,8 @@ interface McpControl
     //!   `port` and `token` (as the Settings dialog shows them, saved or not)
     string connectJson(ushort port, string token);
 
-    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "investigations"
-    //!   (the names of those that hold it)}]; none while it doesn't serve
+    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "name" (as a tab names
+    //!   it: sourceDisplayName), "investigations" (the names of those that hold it)}]; none while it doesn't serve
     string heldLogsJson();
 
     //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"

@@ -21,7 +21,7 @@ import ptable.rowlayout : RowSlot;
 import ptable.rowstore : RowStore;
 import ptable.rowview : RowView;
 import ptable.rowranges : RowRanges;
-import ptable.selection : Position, TextRange;
+import ptable.selection : Part, Position, TextRange, cellPart;
 import ptable.tablespace : TableSpace;
 
 import std.algorithm.comparison : max, min;
@@ -383,7 +383,7 @@ final class FramePainter
             paintSelectedText(canvas, e, row, p, panes, picked.text, Pin.none, picked.tableHasFocus);
         foreach (c; p.columns)
             if (c.area == Pin.none)
-                paintCellOf(canvas, e, row, c, panes, picked);
+                paintCellOf(canvas, e, row, c, p, panes, picked);
         if (!pinned)
             return;
         canvas.popClip();
@@ -401,7 +401,7 @@ final class FramePainter
                 paintSelectedText(canvas, e, row, p, panes, picked.text, area, picked.tableHasFocus);
             foreach (c; p.columns)
                 if (c.area == area)
-                    paintCellOf(canvas, e, row, c, panes, picked);
+                    paintCellOf(canvas, e, row, c, p, panes, picked);
         }
     }
 
@@ -423,18 +423,19 @@ final class FramePainter
         }
     }
 
-    private void paintCellOf(Canvas canvas, Entry* e, ref const RowContext row, ref const Placement c, ref const Panes panes, ref const Picked picked)
+    private void paintCellOf(Canvas canvas, Entry* e, ref const RowContext row, ref const Placement c, ref const Placements p,
+        ref const Panes panes, ref const Picked picked)
     {
         paintCellAt(canvas, e, row, c.defIndex, cellIn(c, row.area), panes[c.area],
             row.state.hover && c.defIndex == picked.hoverColumn, cast(long) row.index == picked.pressedRow && c.defIndex == picked.pressedColumn,
-            picked.tableHasFocus);
+            picked.tableHasFocus, selectedPartOf(e, row, c, p, picked));
         if (c.lineAfter > 0 || c.lineBefore > 0)
             _painter.paintColumnLine(canvas, columnLineOf(c, row.area), _store.columns.column(c.defIndex), false);
     }
 
     // The cell `defIndex` of the row in `area`, seen in `pane`: its column draws it, the painter adds its border
     private void paintCellAt(Canvas canvas, Entry* e, ref const RowContext row, size_t defIndex, Rect area, Rect pane, bool hover, bool pressed,
-        bool tableHasFocus)
+        bool tableHasFocus, Part selected = Part.init)
     {
         auto ctx = _rows.cellContextAt(e, row, defIndex, area, pane);
         ctx.hover = hover;
@@ -442,10 +443,22 @@ final class FramePainter
         if (ctx.data !is null)
         {
             const cell = _rows.cellInputAt(e, row, defIndex);
-            const state = DrawState(area, ctx.clip, row.state, hover, pressed);
+            const state = DrawState(area, ctx.clip, row.state, hover, pressed, selected.any, cast(uint) selected.from, cast(uint) selected.to);
             ctx.column.draw(canvas, cell, state);
         }
         _painter.paintCell(canvas, ctx, tableHasFocus);
+    }
+
+    // The part of the text of the cell placed at `c` the text selected takes: a position counts the selectable cells as they stand (`Position.col`).
+    // Only a row the selection touches looks for it
+    private Part selectedPartOf(Entry* e, ref const RowContext row, ref const Placement c, ref const Placements p, ref const Picked picked)
+    {
+        if (!picked.hasText || row.index < picked.text.start.row || row.index > picked.text.end.row)
+            return Part.init;
+        foreach (col, ref s; _store.columns.selectable(p))
+            if (s.defIndex == c.defIndex)
+                return cellPart(picked.text, row.index, col, c.defIndex < e.data.cells.length ? e.data.cells[c.defIndex].text.length : 0);
+        return Part.init;
     }
 
     // The text selected in the cells of the row that stand in `area`
@@ -675,6 +688,58 @@ unittest
     assert(selected >= 1 && selected <= 2, "only row 1: its two cells at most");
 }
 
+@("FramePainter: a cell is told the part of its text the selection takes, a cell it does not take is told none")
+unittest
+{
+    import ptable.column : CellInput, DrawState, TableColumn;
+    import ptable.layout : ColumnDef;
+    import ptable.testing : BoxColumn;
+    import std.format : format;
+
+    // a column that writes down what it is told of the selection of a cell it draws
+    final class Told : BoxColumn
+    {
+        string[]* seen;
+        this(ColumnDef def, string[]* seen) { super(def); this.seen = seen; }
+        override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
+        {
+            *seen ~= format("%s,%s:%s", cell.row, cell.col, state.hasSelection ? format("%s-%s", state.selectionFrom, state.selectionTo) : "none");
+        }
+    }
+
+    final class Own : NumbersModel
+    {
+        TableColumn[] fixed;
+        this(size_t count, string[]* seen)
+        {
+            super(count);
+            fixed = [new Told(ColumnDef("n", "N"), seen), new Told(ColumnDef("text", "Text", 24, true), seen)];
+        }
+
+        override TableColumn[] columns() { return fixed; }
+    }
+
+    string[] seen;
+    auto f = frameOf(10);
+    f.store = new RowStore(new Own(10, &seen), new ColumnHost(f.layout), portsOf(f.painter));
+    bool widthChanged;
+    f.store.resize(400, 200, widthChanged);
+    f.store.ensure();
+    auto view = new RowView(RowEnv(f.store.columns, f.store.space));
+    f.painterOfFrame = new FramePainter(f.painter, f.store, view, f.store.space);
+    const slots = [RowSlot(0, 0, 16), RowSlot(1, 16, 16), RowSlot(2, 32, 16)];
+    const p = f.store.places();
+    Picked picked;
+    picked.hasText = true;
+    picked.text = TextRange(Position(0, 1, 1), Position(1, 0, 1)); // "row 0" from its second character, then "1" whole
+    f.painterOfFrame.paint(new RecordingCanvas, slots, p, picked);
+    assert(seen == ["0,0:none", "0,1:1-5", "1,0:0-1", "1,1:none", "2,0:none", "2,1:none"], seen.to!string);
+    seen = null;
+    const nothing = Picked.init;
+    f.painterOfFrame.paint(new RecordingCanvas, slots, p, nothing);
+    assert(seen == ["0,0:none", "0,1:none", "1,0:none", "1,1:none", "2,0:none", "2,1:none"], "no selection: " ~ seen.to!string);
+}
+
 version (unittest)
 {
     import ptable.ports : Color, FontId;
@@ -689,6 +754,7 @@ version (unittest)
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) { stack ~= area; }
         void popClip() { stack = stack[0 .. $ - 1]; }
@@ -811,6 +877,7 @@ version (unittest)
         void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
         void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
         void pushClip(Rect area) { stack ~= area; }
         void popClip() { stack = stack[0 .. $ - 1]; }
