@@ -32,6 +32,7 @@ run only:
   --budget <usd>      the most a run may cost (default: 5)
   --timeout <min>     the longest a run may take (default: 30)
   --out <folder>      where the runs are kept (default: build/mcp-eval/<date and time>)
+  --delegate          the agent may hand questions to investigators: agents of its own model with a context of their own
 
 check: every log has an answer and a name that tells nothing; its records and format, and the text of every record
 an answer marks, are as the server reads them; a server in the sandbox of a run opens the log of the run and neither
@@ -50,13 +51,15 @@ const commands = ["check", "run"];
 /// out }`
 export function parseEvalArgs(argv) {
     const options = { command: null, logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null,
-        help: false, model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null };
+        help: false, model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null,
+        delegate: false };
     const folders = { "--logs": "logs", "--answers": "answers", "--out": "out" };
     const words = { "--program": "program", "--model": "model", "--effort": "effort" };
     const numbers = { "--runs": "runs", "--budget": "budget", "--timeout": "timeout" };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === "--help") options.help = true;
+        else if (arg === "--delegate") options.delegate = true;
         else if (arg in folders || arg in words || arg in numbers || arg === "--only") {
             if (i + 1 >= argv.length)
                 throw new BuildError(`${arg} takes ${arg in folders ? "a folder" : arg in numbers ? "a number above 0" : "a value"}`);
@@ -201,11 +204,29 @@ export const reportSchema = {
     },
 };
 
+/// The one agent a run with `delegate` may hand a question to: the model of the run, a context of its own, the tools
+/// of the session (the server alone); it shares the server, so the logs and investigations the agent opened
+export const investigatorAgent = {
+    "log-investigator": {
+        description: "Отвечает на один узкий вопрос о логе, уже открытом в log-tracy (что упало и когда, что изменилось "
+            + "в такой-то программе, что было перед записью N), своими вызовами log-tracy в чистом контексте, и "
+            + "возвращает короткий вывод с номерами записей. Передай ему номер лога, имя расследования и вопрос.",
+        prompt: "Ты исследуешь лог инструментами log-tracy. Лог уже открыт: его номер и расследование — в задании, "
+            + "не открывай его заново. Ответь на вопрос задания и только на него. Верни короткий вывод: что нашел, "
+            + "номера записей (с 0) интервалами [от, до), насколько уверен и что осталось непроверенным. Не пересказывай "
+            + "вывод программ целиком.",
+        model: "inherit",
+    },
+};
+
 /// The command line of claude for a run: no tools of its own, the one server of `config`, no settings, memory or
-/// session kept, the report by reportSchema, everything it does as stream-json
-export function claudeArgs({ question, config, model, effort, budget }) {
-    return ["-p", "--tools", "", "--strict-mcp-config", "--mcp-config", config, "--setting-sources", "", "--restricted",
-        "--no-session-persistence", "--allowedTools", "mcp__log-tracy", "--json-schema", JSON.stringify(reportSchema),
+/// session kept, the report by reportSchema, everything it does as stream-json; with `delegate`, also the tool Agent
+/// and investigatorAgent
+export function claudeArgs({ question, config, model, effort, budget, delegate = false }) {
+    const agents = delegate ? ["--agents", JSON.stringify(investigatorAgent)] : [];
+    return ["-p", "--tools", delegate ? "Agent" : "", ...agents, "--strict-mcp-config", "--mcp-config", config,
+        "--setting-sources", "", "--restricted", "--no-session-persistence",
+        "--allowedTools", "mcp__log-tracy", ...(delegate ? ["Agent"] : []), "--json-schema", JSON.stringify(reportSchema),
         "--output-format", "stream-json", "--verbose", "--model", model, "--effort", effort, "--max-budget-usd",
         String(budget), question];
 }
@@ -219,10 +240,16 @@ export function serverConfig({ run, program }) {
 
 /// What the stream-json of a run says: the report, the logs the server opened ("Opened log N: <path>, ..."), the
 /// calls of each tool, the tool results that were errors, turns, cost, tokens, the time of the whole attempt and of it
-/// the time the model took to answer (apiMs); `failure` when there is no report
+/// the time the model took to answer (apiMs); `sides`: the agent (`main`) and its investigators (`sub`, the messages
+/// with a parent_tool_use_id) apart, each its calls, tool errors, requests of the model, the tokens it read (input,
+/// with the cache) and wrote, and the largest context of a request (peak), and how many investigators the agent
+/// called; `failure` when there is no report
 export function readStream(text) {
     const out = { report: null, opened: [], calls: {}, toolErrors: 0, turns: null, costUsd: null, durationMs: null,
         apiMs: null, tokens: null, byModel: null, failure: "the agent ended without a result" };
+    const side = () => ({ calls: 0, toolErrors: 0, requests: 0, input: 0, output: 0, peak: 0 });
+    const sides = { main: side(), sub: side(), agents: 0 };
+    const requests = new Set(); // a request comes as an event per block, each with the id and usage of the request
     for (const line of text.split("\n")) {
         let m;
         try {
@@ -231,12 +258,31 @@ export function readStream(text) {
             continue;
         }
         const content = m.message?.content;
+        const own = m.parent_tool_use_id ? sides.sub : sides.main;
+        const usage = m.message?.usage;
+        if (m.type === "assistant" && usage && m.message.id && !requests.has(m.message.id)) {
+            requests.add(m.message.id);
+            const read = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
+                + (usage.cache_creation_input_tokens ?? 0);
+            own.requests++;
+            own.input += read;
+            own.output += usage.output_tokens ?? 0;
+            own.peak = Math.max(own.peak, read);
+        }
         if (m.type === "assistant" && Array.isArray(content))
-            for (const c of content) if (c.type === "tool_use") out.calls[c.name] = (out.calls[c.name] ?? 0) + 1;
+            for (const c of content) {
+                if (c.type !== "tool_use") continue;
+                out.calls[c.name] = (out.calls[c.name] ?? 0) + 1;
+                own.calls++;
+                if (c.name === "Agent" && own === sides.main) sides.agents++;
+            }
         if (m.type === "user" && Array.isArray(content))
             for (const c of content) {
                 if (c.type !== "tool_result") continue;
-                if (c.is_error) out.toolErrors++;
+                if (c.is_error) {
+                    out.toolErrors++;
+                    own.toolErrors++;
+                }
                 const body = typeof c.content === "string" ? c.content
                     : (c.content ?? []).map((x) => x.text ?? "").join("\n");
                 for (const o of body.matchAll(/Opened log \d+: (.+?), [\d,]+ records/g)) out.opened.push(o[1]);
@@ -256,6 +302,7 @@ export function readStream(text) {
             out.failure = m.is_error ? m.subtype ?? "error" : out.report ? null : "the agent gave no report";
         }
     }
+    out.sides = sides;
     return out;
 }
 
@@ -263,16 +310,20 @@ const usageColumns = ["input", "output", "cacheRead", "cacheWrite", "thinking", 
 
 /// The table of the attempts of a series: a row of every model of every attempt (`{log, attempt, read}`, read as
 /// readStream gives it), its tokens and cost, and the time of the attempt, the same in every row of it: all of it, the
-/// model's, and the rest (the server, the client); an attempt the client told no usage of has a row of its failure alone
+/// model's, and the rest (the server, the client), and the agent and its investigators apart (readStream's `sides`);
+/// an attempt the client told no usage of has a row of its failure alone
 export function attemptRows(attempts) {
-    const rows = [["log", "attempt", "model", ...usageColumns, "durationMs", "apiMs", "outsideApiMs", "failure"]];
+    const rows = [["log", "attempt", "model", ...usageColumns, "durationMs", "apiMs", "outsideApiMs", "agents", "mainCalls",
+        "subCalls", "mainInput", "subInput", "mainPeak", "failure"]];
     for (const { log, attempt, read } of attempts) {
         const known = read.durationMs != null && read.apiMs != null;
-        const time = [read.durationMs ?? "", read.apiMs ?? "", known ? read.durationMs - read.apiMs : ""];
+        const s = read.sides;
+        const perAttempt = [read.durationMs ?? "", read.apiMs ?? "", known ? read.durationMs - read.apiMs : "",
+            ...(s ? [s.agents, s.main.calls, s.sub.calls, s.main.input, s.sub.input, s.main.peak] : ["", "", "", "", "", ""])];
         const models = Object.entries(read.byModel ?? {});
-        if (models.length === 0) rows.push([log, attempt, "", ...usageColumns.map(() => ""), ...time, read.failure ?? ""]);
+        if (models.length === 0) rows.push([log, attempt, "", ...usageColumns.map(() => ""), ...perAttempt, read.failure ?? ""]);
         for (const [model, u] of models)
-            rows.push([log, attempt, model, ...usageColumns.map((c) => u[c]), ...time, read.failure ?? ""]);
+            rows.push([log, attempt, model, ...usageColumns.map((c) => u[c]), ...perAttempt, read.failure ?? ""]);
     }
     return rows;
 }
@@ -408,7 +459,7 @@ async function runOne({ program, log, dir, options }) {
         const config = join(run, "mcp.json");
         writeFileSync(config, JSON.stringify(serverConfig({ run, program: copy })));
         const args = claudeArgs({ question: agentQuestion(ownLog), config, model: options.model, effort: options.effort,
-            budget: options.budget });
+            budget: options.budget, delegate: options.delegate });
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "command.json"), JSON.stringify({ args, run }, null, 1));
         const streamFile = join(dir, "stream.jsonl");
@@ -460,7 +511,7 @@ async function runAll(options) {
     mkdirSync(out, { recursive: true });
     const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
     writeFileSync(join(out, "meta.json"), JSON.stringify({
-        started: new Date().toISOString(), model: options.model, effort: options.effort, runs: options.runs,
+        started: new Date().toISOString(), model: options.model, effort: options.effort, delegate: options.delegate, runs: options.runs,
         budget: options.budget, timeout: options.timeout, claude: execFileSync("claude", ["--version"], { encoding: "utf8" }).trim(),
         commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain").length > 0, program,
         programSha256: sha256(program), question: agentQuestion("<log>"), schema: reportSchema,
@@ -482,7 +533,8 @@ async function runAll(options) {
             const tokens = Object.entries(r.byModel ?? {}).map(([m, u]) => `${m} in ${u.input + u.cacheRead + u.cacheWrite} `
                 + `(cached ${u.cacheRead}) out ${u.output}`).join("; ");
             console.log(`${log} #${k}: ${said}; ${calls} calls, ${r.turns ?? "?"} turns, $${(r.costUsd ?? 0).toFixed(2)}, `
-                + `${Math.round((r.durationMs ?? 0) / 1000)} s; tokens ${tokens || "?"}${r.stray.length > 0 ? `; NOT COUNTED, opened ${r.stray.join(", ")}` : ""}`);
+                + `${Math.round((r.durationMs ?? 0) / 1000)} s; tokens ${tokens || "?"}; agent ${r.sides.main.calls} calls, `
+                + `peak ${r.sides.main.peak}${r.sides.agents > 0 ? `; ${r.sides.agents} investigators, ${r.sides.sub.calls} calls` : ""}${r.stray.length > 0 ? `; NOT COUNTED, opened ${r.stray.join(", ")}` : ""}`);
         }
     console.log(`in all $${total.toFixed(2)}`);
     return true;
