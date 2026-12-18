@@ -482,8 +482,8 @@ ptable  ←  ptable_text  ←  ui
   A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
-  (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, `count` and `at`,
-  their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
+  (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
+  `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
   (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
   set and a table) and kept in a field of an investigation like every value. An option true or false of a

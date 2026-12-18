@@ -3,7 +3,7 @@
 //! windows or within spans of its log (within; spans: log_script/script_spans), the neighbours in time of the records of a set among those of a set of any
 //! log (precededBy, followedBy, notPrecededBy, notFollowedBy; {undecided: true}: those a growing
 //! log hasn't decided yet), the offsets of the clocks of the logs of two sets (clockOffsets); and
-//! the methods of windows (count, at).
+//! the methods of windows (count, at, slice).
 module log_script.script_times;
 
 import log_algebra.caveats : Caveated;
@@ -180,6 +180,25 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
     });
 }
 
+package Value windowsSliceMethod(Context context, ref JsWindows self, scope Value[] args)
+{
+    import log_algebra.time_windows : TimeWindows;
+    import log_script.script_kinds : windows;
+
+    return guarded(context, "slice", (ref ScriptRun run) {
+        import log_script.script_api : sliceEnds;
+
+        enum usage = "windows.slice(0, 10): the first 10 windows; windows.slice(-1): the last";
+        const all = self.windows.value.intervals;
+        const part = sliceEnds(args, usage).within(all.length);
+        const end = all.length - part.offset > part.limit ? part.offset + part.limit : all.length;
+        // made anew of the part with every log they were made by: an array of their own (a part kept holds no
+        // more), the clocks still checked by within
+        return windows(context, run, Caveated!TimeWindows(TimeWindows.of(all[part.offset .. end],
+            self.windows.value.sources), self.windows.caveats));
+    });
+}
+
 version (unittest)
 {
     import core.time : seconds;
@@ -229,6 +248,30 @@ version (unittest)
         const error = errorOf(runOver(stores, code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == op && error.hint.canFind(op ~ "("),
             code ~ ": " ~ error.where ~ ": " ~ error.message ~ " | " ~ error.hint);
+    }
+}
+
+@("windows.slice: the windows from a position to one before another, as an array's slice; below 0 from the end")
+unittest
+{
+    enum three = `const w = openLogById(1).records().around(2000, 1000); `;
+    const all = [[8 * second, 11 * second], [18 * second, 21 * second], [28 * second, 31 * second]];
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(1);`)) == all[1 .. $]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(0, 2);`)) == all[0 .. 2]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(-1);`)) == all[2 .. $]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(5);`)).length == 0);
+    refusedWithHint(twoLogs, three ~ `return w.slice("a");`, "slice");
+}
+
+@("windows.slice: a part keeps the clocks the windows were made by: within refuses it once the clock is set anew")
+unittest
+{
+    foreach (part; ["", ".slice(0, 2)"])
+    {
+        const code = `const w = openLogById(1).records().around(2000, 1000)` ~ part ~ `; openLogById(1).setTimeZone(120); `
+            ~ `return openLogById(2).records().within(w);`;
+        const error = errorOf(runOver(twoLogs, code));
+        assert(error.where == "within" && error.message.canFind("set anew"), part ~ ": " ~ error.message);
     }
 }
 

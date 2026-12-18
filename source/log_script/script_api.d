@@ -49,7 +49,8 @@ import log_script.script_stop : ScriptStop;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordValuesProperty,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
-    notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
+    notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
+    withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
     logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
@@ -209,7 +210,8 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON")
         .property!recordNumberProperty("record").property!recordValuesProperty("values").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
-        .method!windowsAtMethod("at").method!(refusedToJsonMethod!JsWindows)("toJSON").build();
+        .method!windowsAtMethod("at").method!windowsSliceMethod("slice").method!(refusedToJsonMethod!JsWindows)("toJSON")
+        .build();
     run.classes.spans = context.defineClass!JsSpans("SpanSet").method!spansCountMethod("count")
         .method!spansAtMethod("at").method!spansSliceMethod("slice").method!unclosedMethod("unclosed")
         .method!orphansMethod("orphans").method!overLimitMethod("overLimit").method!atDepthMethod("atDepth")
