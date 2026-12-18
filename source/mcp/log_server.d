@@ -76,7 +76,11 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab). The "
     ~ "investigations and the findings are shared by every client of the server (list_investigations and "
     ~ "list_findings say which client called last and when): keep the name of your investigation and run your "
-    ~ "programs in it.";
+    ~ "programs in it. To find what went wrong: errors that run at a steady rate through the whole log are "
+    ~ "mostly its background, and a message is no fault because of its level or its words. Look for what changes: a "
+    ~ "message or a program that starts, stops or grows at some point, a program that goes silent, a request with "
+    ~ "no answer, a value that drifts; then check the records after it for its consequences. A log may have no "
+    ~ "problem at all.";
 
 @("newLogServer: the name, version and instructions, the home folder and the zone of this machine")
 unittest

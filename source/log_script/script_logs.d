@@ -479,6 +479,20 @@ unittest
         assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
 }
 
+@("at, slice: a position below 0 over a log still loading says the log loads and to wait for it, as count() - 1 of none gives")
+unittest
+{
+    auto t = TestEvaluation(testStores());
+    auto asked = new AskedLogs;
+    foreach (code; [`const s = openLog("~/a.dlt").records(); return s.at(-1);`,
+        `const s = openLog("~/a.dlt").records(); return s.slice(-3, 3);`])
+    {
+        const error = errorOf(asked.run(t, code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("still loading")
+            && error.hint.canFind("waitLoaded()"), code ~ ": " ~ error.message ~ " / " ~ error.hint);
+    }
+}
+
 @("openLogById: the host takes the log of the id; a host that takes none refuses it")
 unittest
 {
