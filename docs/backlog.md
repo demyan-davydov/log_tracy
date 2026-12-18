@@ -518,6 +518,8 @@
 (`docs/stories/log-generator.md`). Не сделано:
 
 - Текстовые форматы: syslog (все варианты), logcat, dmesg, access log, candump, Vector ASC —
+  строки syslog (ISO rsyslog) и logcat (threadtime с годом) уже пишет `formats/generator/text_formats` для
+  тестовых логов MCP; в `gen-log` их нет. Остальное —
   по модулю-писателю на формат (`.ai/knowledge/formats.md`, «The Log Generator»). С ними:
   многострочные записи там, где формат их знает; порча времени — месяц 13 (ловушка
   `valid!"days"`), время назад.

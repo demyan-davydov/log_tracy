@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, build, targetPath } from "../build.mjs";
+import { McpClient } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 export const smokeUsage = `Checks the MCP adapter of a debug build over stdio, as a client would.
@@ -57,80 +58,6 @@ export function strayLines(text) {
             return true;
         }
     });
-}
-
-/// A client of the process over its stdio: ask() sends a request and waits for its answer
-class Client {
-    constructor(child) {
-        this.child = child;
-        this.stdout = "";
-        this.pending = new Map();
-        this.nextId = 0;
-        child.stdout.setEncoding("utf8");
-        let buffer = "";
-        child.stdout.on("data", (chunk) => {
-            this.stdout += chunk;
-            buffer += chunk;
-            let end;
-            while ((end = buffer.indexOf("\n")) >= 0) {
-                const line = buffer.slice(0, end);
-                buffer = buffer.slice(end + 1);
-                let message;
-                try {
-                    message = JSON.parse(line);
-                } catch {
-                    continue; // told by strayLines at the end
-                }
-                const waiting = this.pending.get(message.id);
-                if (waiting) {
-                    this.pending.delete(message.id);
-                    waiting(message);
-                }
-            }
-        });
-    }
-
-    notify(method, params = {}) {
-        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-    }
-
-    /// Fails every request still waiting: the process ended
-    failAll(reason) {
-        for (const waiting of this.pending.values()) waiting({ error: { message: reason } });
-        this.pending.clear();
-    }
-
-    ask(method, params = {}, timeoutMs = 30000) {
-        const id = this.nextId++;
-        return new Promise((done, fail) => {
-            const timer = setTimeout(() => fail(new Error(`no answer to ${method} in ${timeoutMs / 1000} s`)), timeoutMs);
-            this.pending.set(id, (message) => {
-                clearTimeout(timer);
-                if (message.error) fail(new Error(`${method}: ${message.error.message}`));
-                else done(message.result);
-            });
-            this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-        });
-    }
-
-    /// A request of revision 2026-07-28: no session, its version, capabilities and client in its _meta. `tasks`: the
-    /// client takes tasks of MCP; `timeoutMs`: how long to wait for the answer, that of ask() (30 s) if none
-    askStateless(method, params = {}, { tasks = false, timeoutMs } = {}) {
-        const capabilities = tasks ? { extensions: { [tasksExtension]: {} } } : {};
-        const _meta = {
-            "io.modelcontextprotocol/protocolVersion": statelessVersion,
-            "io.modelcontextprotocol/clientCapabilities": capabilities,
-            "io.modelcontextprotocol/clientInfo": { name: "mcp-smoke", version: "1" },
-        };
-        return this.ask(method, { ...params, _meta }, timeoutMs);
-    }
-
-    async call(name, args) {
-        const result = await this.ask("tools/call", { name, arguments: args });
-        const text = result.content.map((c) => c.text).join("\n");
-        if (result.isError) throw new Error(`${name}: ${text}`);
-        return { text, data: result.structuredContent };
-    }
 }
 
 /// Requests of revision 2026-07-28 to the same process while the investigation `investigation`, made by requests of
@@ -204,7 +131,7 @@ async function main(options) {
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    const client = new Client(child);
+    const client = new McpClient(child, { name: "mcp-smoke", throwOnError: true });
     const exited = new Promise((done) => {
         child.on("error", (e) => {
             client.failAll(`can't run ${program}: ${e.message}`);
@@ -217,11 +144,8 @@ async function main(options) {
     });
     child.stdin.on("error", () => {}); // a write after the process ended: told by its exit
     try {
-        const init = await client.ask("initialize", {
-            protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "mcp-smoke", version: "1" },
-        });
+        const init = await client.initialize();
         console.log(`initialize: ${init.serverInfo.name} ${init.serverInfo.version}, protocol ${init.protocolVersion}`);
-        client.notify("notifications/initialized");
         const tools = await client.ask("tools/list");
         console.log(`tools/list: ${tools.tools.map((t) => t.name).join(", ")}`);
 
