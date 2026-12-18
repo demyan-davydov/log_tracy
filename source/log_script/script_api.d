@@ -698,7 +698,17 @@ private auto predicateOf(ref ScriptRun run, scope Value[] args, string op)
         if (!found.isNull)
             return found;
     }
+    if (args.length >= 1 && args[0].isFunction)
+        throw functionAsPredicate(op);
     throw badArgument(op, "it takes a predicate", `col("tag").eq("net"), text(re("timeout"))`);
+}
+
+// The refusal of a function of JS given for a predicate: a model often writes where(r => ...)
+package imported!"log_algebra.core_error".CoreException functionAsPredicate(string op)
+{
+    return badArgument(op, "it takes a predicate of col() and text(), not a function of JavaScript: no record is "
+        ~ "read into JavaScript", `where(r => r.level === "fatal") is where(col("level").eq("fatal")); `
+        ~ `r.text.includes("x") is text(re("x")); && is .and(), || .or(), ! .not()`);
 }
 
 version (unittest)
@@ -760,6 +770,25 @@ unittest
     assert(pattern.kind == ScriptErrorKind.badArgument && pattern.where == "re"
         && pattern.message.canFind("surrogate"), pattern.message);
     assert(errorOf(run(`return re("a", "\uDC00");`)).kind == ScriptErrorKind.badArgument);
+}
+
+@("changes: a library function of every program, over a set and its parts")
+unittest
+{
+    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).records;`)) == 4);
+    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).records;`)) == 0);
+}
+
+@("where: a function of JS is refused as such, the hint showing the predicate that takes its place")
+unittest
+{
+    foreach (code; [`return openLogById(1).records().where(r => r.level === "fatal");`,
+            `return openLogById(1).records().first(function (r) { return true; });`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("function of JavaScript")
+            && error.hint.canFind(`col("level").eq("fatal")`), code ~ ": " ~ error.message ~ " | " ~ error.hint);
+    }
 }
 
 @("guarded: a wrong argument is an error the program may catch, with the operation and a hint")

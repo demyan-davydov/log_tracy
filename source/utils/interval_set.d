@@ -206,6 +206,9 @@ struct IntervalSet
 
         IntervalSet set;
         auto rest = text.strip;
+        // a model may quote the text once more, as a string of a string: "\"[5, 9)\""
+        if (rest.length >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[$ - 1] == rest[0])
+            rest = rest[1 .. $ - 1].strip;
         while (rest.length)
         {
             const(char)[] item;
@@ -423,6 +426,14 @@ unittest
     assert(IntervalSet.parse("[7, 7), 9").toString == "9", "an empty interval: no number");
     assert(IntervalSet.parse("").empty);
     assert(IntervalSet.parse("  ").empty);
+}
+
+@("IntervalSet.parse: a text in quotes of its own, as a model writes a string of a string, is read without them")
+unittest
+{
+    assert(IntervalSet.parse(`"[1960090, 1960091)"`).toString == "1960090");
+    assert(IntervalSet.parse(` "[3, 6), 9" `).toString == "[3, 6), 9");
+    assert(IntervalSet.parse(`'7'`).toString == "7");
 }
 
 @("IntervalSet.parse: anything else is refused with a reason, a range of another notation with it in [from, to)")
