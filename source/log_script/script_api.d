@@ -386,6 +386,32 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
     });
 }
 
+//! @returns the position of at(k) of a program, as an array's at: a whole number, below 0 from the end. Models
+//! wrote at(-1) for the last, as JS's, and were refused (docs/experiments/2026-12-18-mcp-assist.md, run 8)
+//! @throws CoreException badArgument for another value
+package long atPosition(ref Value v, string usage)
+{
+    import std.math : abs, floor;
+
+    if (v.isNumber)
+    {
+        const number = v.to!double;
+        if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
+            return cast(long) number;
+    }
+    throw badArgument("at", "a position is a whole number (below 0: from the end)", usage);
+}
+
+//! @returns the index of the position `k` of at(k) in `count` things, none before the first or past the last
+package imported!"std.typecons".Nullable!size_t atIndex(long k, size_t count)
+{
+    import std.typecons : Nullable;
+
+    if (k >= 0)
+        return cast(size_t) k < count ? Nullable!size_t(cast(size_t) k) : Nullable!size_t.init;
+    return cast(size_t) -k <= count ? Nullable!size_t(count - cast(size_t) -k) : Nullable!size_t.init;
+}
+
 //! The ends an array's slice(from, to) is given: whole numbers, below 0 counted from the end; `to` long.min when
 //! left out (to the end)
 package struct SliceEnds
@@ -475,12 +501,19 @@ package size_t position(ref Value v, string op, string what, string usage)
 // read before its log loaded is the usual way to it
 package size_t positionInSet(ref ScriptRun run, const RecordNode set, ref Value v, string op, string what, string usage)
 {
+    notBelowZeroWhileLoading(run, set, v, op, what);
+    return position(v, op, what, usage);
+}
+
+//! @throws CoreException badArgument for a position `v` below 0 (from the end) of a set of a log still loading: the
+//! set holds only the records loaded so far
+package void notBelowZeroWhileLoading(ref ScriptRun run, const RecordNode set, ref Value v, string op, string what)
+{
     import std.conv : text;
 
     if (v.isNumber && v.to!double < 0 && run.host.loading !is null && run.host.loading(set.log.log))
         throw badArgument(op, text(what, " is below 0, and log ", set.log.log.toInt, " is still loading: a set of it "
             ~ "holds only the records loaded so far, maybe none yet"), "log.waitLoaded() first, then count() and at()");
-    return position(v, op, what, usage);
 }
 
 // A plain number of JS for the program, its caveats kept by the run

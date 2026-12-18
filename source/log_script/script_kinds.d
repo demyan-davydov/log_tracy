@@ -59,11 +59,17 @@ package struct JsSpans
 package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "set.at(0): the first record of the set";
+        import log_script.script_api : atPosition, notBelowZeroWhileLoading;
+
+        enum usage = "set.at(0): the first record of the set; set.at(-1): the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        return record(context, run, recordAt(run, self.node, positionInSet(run, self.node, args[0], "at", "a position", usage),
-            "at"));
+        const k = atPosition(args[0], usage);
+        if (k >= 0)
+            return record(context, run, recordAt(run, self.node, cast(size_t) k, "at"));
+        notBelowZeroWhileLoading(run, self.node, args[0], "at", "a position");
+        // from the end: the last records, without the count of the set
+        return record(context, run, recordAt(run, RecordNode.slice(self.node, cast(size_t) (-k - 1), 1, true), 0, "at"));
     });
 }
 
@@ -625,13 +631,22 @@ unittest
     assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
 }
 
+@("at: below 0 from the end, as an array's at; null before the first")
+unittest
+{
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().at(-1);`)).record == 3);
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().at(-4);`)).record == 0);
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().where(col("tag").eq("Net")).at(-2);`)).record == 0);
+    assert(isNone(run(`return openLogById(1).records().at(-5);`)));
+}
+
 @("at: the record of a set at a position; null past its end")
 unittest
 {
     const record = scalarOf!RecordRef(run(`return openLogById(1).records().where(col("tag").eq("Disk")).at(1);`));
     assert(record.record == 3 && record.log.log == DocumentId(1));
     assert(isNone(run(`return openLogById(1).records().at(4);`)));
-    foreach (code; [`return openLogById(1).records().at();`, `return openLogById(1).records().at(-1);`, `return openLogById(1).records().at("a");`, `return openLogById(1).records().at(1.5);`])
+    foreach (code; [`return openLogById(1).records().at();`, `return openLogById(1).records().at("a");`, `return openLogById(1).records().at(1.5);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "at", code ~ ": " ~ error.message);

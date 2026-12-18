@@ -160,13 +160,17 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
     import log_algebra.time_windows : TimeWindows;
 
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "windows.at(0): the first window of time, {from, to}: [from, to), to excluded";
+        import log_script.script_api : atIndex, atPosition;
+
+        enum usage = "windows.at(0): the first window of time, {from, to}: [from, to), to excluded; windows.at(-1): "
+            ~ "the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        const k = position(args[0], "at", "a position", usage);
         const all = self.windows.value.intervals;
-        if (k >= all.length)
+        const index = atIndex(atPosition(args[0], usage), all.length);
+        if (index.isNull)
             return plainNull(context, run, self.windows.caveats);
+        const k = index.get;
         auto window = context.newObject();
         window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].from),
             self.windows.caveats)));
@@ -290,7 +294,9 @@ unittest
     assert(recordsOf(runOver(now, near ~ `return openLogById(1).records().timeRange(+w.at(0).from, +w.at(0).to);`)) == [0],
         "a time of these years to the microsecond as a number");
     assert(isNone(runOver(twoLogs, w ~ `return w.at(3);`)));
-    refusedWithHint(twoLogs, w ~ `return w.at(-1);`, "at");
+    assert(numberOf(runOver(twoLogs, w ~ `return +w.at(-1).from === +w.at(w.count() - 1).from ? 1 : 0;`)) == 1,
+        "below 0 from the end");
+    refusedWithHint(twoLogs, w ~ `return w.at("a");`, "at");
 }
 
 @("windows: the memory of their times counted in the values of the program")

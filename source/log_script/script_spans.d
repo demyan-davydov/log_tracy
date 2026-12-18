@@ -80,13 +80,17 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
     import std.conv : to;
 
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "spans.at(0): the first span, {first, length, start, duration, status, depth}";
+        import log_script.script_api : atIndex, atPosition;
+
+        enum usage = "spans.at(0): the first span, {first, length, start, duration, status, depth}; spans.at(-1): "
+            ~ "the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        const k = position(args[0], "at", "a position", usage);
         const all = self.spans.value.spans;
-        if (k >= all.length)
+        const index = atIndex(atPosition(args[0], usage), all.length);
+        if (index.isNull)
             return plainNull(context, run, self.spans.caveats);
+        const k = index.get;
         const span = all[k];
         auto found = context.newObject();
         found["first"] = context.make(cast(double) span.first);
@@ -452,7 +456,9 @@ unittest
         new DmesgFormat(DmesgFormat.Variant.Monotonic))];
     assert(numberOf(runOver(boot, `const b = openLogById(1).records().gapRuns(5000).at(0); return b.start == 1500 && b.duration == 750 `
         ~ `? 1 : 0;`)) == 1, "since boot: milliseconds since boot");
-    foreach (code; [`s.at()`, `s.at(-1)`, `s.slice()`, `s.count(1)`])
+    assert(numberOf(runOver(logs, blocks ~ `return s.at(-1).status == s.at(s.count() - 1).status && s.at(-9) === null`
+        ~ ` ? 1 : 0;`)) == 1, "below 0 from the end");
+    foreach (code; [`s.at()`, `s.at("a")`, `s.slice()`, `s.count(1)`])
         refusedWithHint(logs, blocks ~ `return ` ~ code ~ `;`, code[2 .. code.countUntil('(')]);
 }
 

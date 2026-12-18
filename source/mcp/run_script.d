@@ -230,7 +230,8 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "Write the zone of a Date of a string (Z or +02:00): one without is read in the zone of the machine\n"
         ~ "  set.timeRangeBootMs(from, to) the same in milliseconds since boot, [from, to), of a log whose time is "
         ~ "since boot (dmesg) or that has one (the timestamp of DLT)\n"
-        ~ "  set.at(k)                  the record at the position k of a set, or null\n"
+        ~ "  set.at(k)                  the record at the position k of a set (below 0 from the end: at(-1) the "
+        ~ "last), or null\n"
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
         ~ format!"(none named: all), a set of %s records at most: slice() a bigger one\n"(tableRows)
         ~ "  table.slice(from, to)      the rows of a table from the position `from` to the one before `to`, as set.slice\n"

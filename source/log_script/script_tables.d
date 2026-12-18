@@ -156,13 +156,17 @@ package Value tableCountMethod(Context context, ref JsTable self, scope Value[] 
 package Value tableAtMethod(Context context, ref JsTable self, scope Value[] args)
 {
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = `table.at(0): the first row of the table, an object of its fields: row["col.app"], row.count`;
+        import log_script.script_api : atIndex, atPosition;
+
+        enum usage = `table.at(0): the first row of the table, an object of its fields: row["col.app"], row.count; `
+            ~ `table.at(-1): the last`;
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        const k = position(args[0], "at", "a position", usage);
         const t = self.table;
-        if (k >= t.value.rowCount)
+        const index = atIndex(atPosition(args[0], usage), t.value.rowCount);
+        if (index.isNull)
             return plainNull(context, run, t.caveats);
+        const k = index.get;
         auto row = context.newObject();
         foreach (i, ref field; t.value.fields)
             row[field.name] = cellValue(context, run, t.value.cell(k, i), field.type, t.caveats);
@@ -544,6 +548,8 @@ unittest
     assert(recordsOf(run(tags ~ `return t.at(1).records;`)) == [2, 3], "a set of the group");
     assert(recordsOf(run(tags ~ `return t.at(1).records.first(text(re("id")));`)) == [2], "a set like any other");
     assert(isNone(run(tags ~ `return t.at(2);`)), "null past the end");
+    assert(recordsOf(run(tags ~ `return t.at(-1).records;`)) == [2, 3] && isNone(run(tags ~ `return t.at(-3);`)),
+        "below 0 from the end");
     assert(numberOf(run(`const t = openLogById(1).records().groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
         "null of no value");
     assert(numberOf(run(`const r = openLogById(1).records().materialize(["time"]).at(1);
@@ -562,10 +568,10 @@ unittest
     assert(set.ok && set.value.caveats.trimmed.length == 1);
 }
 
-@("table.at: a whole position from 0")
+@("table.at: a whole position, one")
 unittest
 {
-    foreach (args; [``, `-1`, `"0"`, `1.5`, `0, 1`])
+    foreach (args; [``, `"0"`, `1.5`, `0, 1`])
         refusedWithHint(`return openLogById(1).records().groupBy("tag").at(` ~ args ~ `);`, "at");
 }
 
