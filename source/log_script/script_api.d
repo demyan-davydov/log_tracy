@@ -568,20 +568,23 @@ private Value inMethod(Context context, ref JsColumn self, scope Value[] args)
         const listed = args.length >= 1 && args[0].isArray;
         if (args.length == 0 || (listed && args.length > 2))
             throw badArgument("in", "it takes an array of values and may take options", usage);
-        Value[] values;
-        if (listed)
-            foreach (k; 0 .. cast(size_t) args[0].length)
-                values ~= args[0][k];
-        else
-            values = args.dup;
-        if (values.length == 0)
-            throw badArgument("in", "it takes some values to be one of", usage);
         if (listed && args.length == 2)
             optionsOf(args[1], "{ignoreCase}", "in", usage);
         const ignoreCase = listed && args.length == 2 && args[1]["ignoreCase"].to!bool;
+        // each value read where it is, none kept in an array of D: the collector of D would move or free a value of
+        // JS behind its runtime's back (a crash of the server, docs/experiments/2026-12-18-mcp-assist.md)
         Predicate[] each;
-        foreach (ref v; values)
-            each ~= Predicate.condition(self.id, Check.Equals, valueOf(run, v, "in"), ignoreCase);
+        if (listed)
+            foreach (k; 0 .. cast(size_t) args[0].length)
+            {
+                auto v = args[0][k];
+                each ~= Predicate.condition(self.id, Check.Equals, valueOf(run, v, "in"), ignoreCase);
+            }
+        else
+            foreach (ref v; args)
+                each ~= Predicate.condition(self.id, Check.Equals, valueOf(run, v, "in"), ignoreCase);
+        if (each.length == 0)
+            throw badArgument("in", "it takes some values to be one of", usage);
         return predicate(context, run, JsPredicate(each.length == 1 ? each[0] : Predicate.anyOf(each),
             each.length + (each.length > 1), 1 + (each.length > 1)), "in");
     });
@@ -901,6 +904,21 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
+}
+
+@("in, toArray: no value of a program is left in the memory of D, whose collector would free it after its runtime")
+unittest
+{
+    import core.memory : GC;
+
+    enum code = `let n = 0; for (let i = 0; i < 200; ++i) n += openLogById(1).records()`
+        ~ `.where(col("tag").in(["Net", "Disk", "a", "b", "c"])).where(col("tag").in("Net", "Disk")).toArray().length;`
+        ~ ` return n;`;
+    foreach (k; 0 .. 20)
+    {
+        assert(numberOf(run(code)) == 800);
+        GC.collect();
+    }
 }
 
 @("where: a column one of some values (in), as an array or one by one, and neq for ne, as a model writes them")

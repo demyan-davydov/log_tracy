@@ -182,14 +182,14 @@ package Value recordValuesProperty(Context context, ref JsRecord self)
     return guarded(context, "values", (ref ScriptRun run) {
         const r = self.record;
         const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
-        auto values = valuesOfRows(context, run, force(run, one, "values"));
-        return values.length ? values[0] : context.newObject();
+        return valuesOfRows(context, run, force(run, one, "values"))[0];
     });
 }
 
-//! @returns the values of the columns of each record of `set` as an object of the program, by the ids of the
-//! columns, read at once (one materialize); an empty object for a record that can't be decoded
-package Value[] valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
+//! @returns an array of the program of the values of the columns of each record of `set`, an object by the ids of
+//! the columns, read at once (one materialize); an empty object for a record that can't be decoded. An array of JS,
+//! not of D: the collector of D would free a value of JS behind its runtime's back
+package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
 {
     import log_algebra.aggregates : materialize;
     import std.algorithm.searching : countUntil, startsWith;
@@ -198,7 +198,7 @@ package Value[] valuesOfRows(ref Context context, ref ScriptRun run, const Cavea
     const n = set.value.numbers.length;
     const t = materialize(run.host.logs, set, null, 0, n);
     const recordField = t.value.fields.countUntil!(f => f.name == "record");
-    auto rows = new Value[](n);
+    auto rows = context.newArray();
     size_t k = 0;
     foreach (row; 0 .. t.value.rowCount)
     {
@@ -214,8 +214,8 @@ package Value[] valuesOfRows(ref Context context, ref ScriptRun run, const Cavea
                     t.caveats);
         rows[k++] = values;
     }
-    foreach (ref rest; rows[k .. $])
-        rest = context.newObject();
+    foreach (rest; k .. n)
+        rows[rest] = context.newObject();
     return rows;
 }
 

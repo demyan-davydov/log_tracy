@@ -53,17 +53,13 @@ package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] a
         if (n > most)
             throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
                 most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
-        auto values = valuesOfRows(context, run, set);
-        auto records = context.newArray(), valuesArray = context.newArray();
+        auto records = context.newArray();
         foreach (k; 0 .. n)
-        {
             records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
                 Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
-            valuesArray[k] = values[k];
-        }
         auto pair = context.newArray();
         pair[0] = records;
-        pair[1] = valuesArray;
+        pair[1] = valuesOfRows(context, run, set);
         return pair;
     });
 }
