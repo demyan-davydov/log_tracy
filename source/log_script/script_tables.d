@@ -1,13 +1,13 @@
 //! The aggregates of a record set of a program, each a table: groupBy and distinct by a key,
 //! topMessages, extract, histogram; and the methods of a table: count, at (a row as an object of
-//! JS), sortBy, slice.
+//! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library).
 //! Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_tables;
 
 import log_algebra.core_error : badArgument;
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.grouping : Grouping;
-import log_algebra.table : Cell, CellType, NoValue;
+import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
 import log_script.script_api : force, clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
@@ -163,8 +163,28 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
         auto row = context.newObject();
         foreach (i, ref field; t.value.fields)
             row[field.name] = cellValue(context, run, t.value.cell(k, i), field.type, t.caveats);
+        addEnds(context, run, row, t, k);
         return row;
     });
+}
+
+// The numbers of the first and the last record of the set of row `k` of `t` as `first` and `last` of `row`, as a
+// model reads a row (row.records.first for row.first); none for a table without a field of sets or an empty set
+private void addEnds(ref Context context, ref ScriptRun run, ref Value row, const Caveated!Table t, size_t k)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import std.algorithm.searching : countUntil;
+    import std.sumtype : match;
+
+    const i = t.value.fields.countUntil!(f => f.type == CellType.records);
+    if (i < 0)
+        return;
+    t.value.cell(k, i).match!((ref const ComputedRecords set) {
+        if (set.numbers.empty)
+            return;
+        row["first"] = plain(context, run, set.numbers.at(0), t.caveats);
+        row["last"] = plain(context, run, set.numbers.at(set.numbers.length - 1), t.caveats);
+    }, (_) {});
 }
 
 // A cell of a table of the caveats `caveats` as a value of the program: a number, a string, a time,
@@ -500,6 +520,32 @@ unittest
 {
     foreach (args; [``, `-1`, `"0"`, `1.5`, `0, 1`])
         refusedWithHint(`return openLogById(1).records().groupBy("tag").at(` ~ args ~ `);`, "at");
+}
+
+@("table: its rows as an array a model writes: for...of, spread, map, filter, find, some, reduce, rows, length")
+unittest
+{
+    enum tags = `const t = openLogById(1).records().groupBy("tag");`;
+    assert(numberOf(run(tags ~ `let n = 0; for (const g of t) n += g.count; return n;`)) == 4, "for...of");
+    assert(numberOf(run(tags ~ `return [...t].length;`)) == 2, "spread");
+    assert(numberOf(run(tags ~ `return t.map(g => g.count).join() === "2,2" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(tags ~ `return t.filter(g => g["col.tag"] === "Disk").length;`)) == 1);
+    assert(numberOf(run(tags ~ `return t.find(g => g["col.tag"] === "Disk").count;`)) == 2);
+    assert(numberOf(run(tags ~ `return t.some(g => g.count > 1) && t.every(g => g.count === 2) ? 1 : 0;`)) == 1);
+    assert(numberOf(run(tags ~ `return t.reduce((n, g) => n + g.count, 0);`)) == 4);
+    assert(numberOf(run(tags ~ `let n = 0; t.forEach(g => n += g.count); return n;`)) == 4);
+    assert(numberOf(run(tags ~ `return t.rows.length + t.length + t.toArray().length;`)) == 6, "rows, length, toArray");
+    assert(recordsOf(run(tags ~ `return t.rows[1].records;`)) == [2, 3], "a row as at() gives it");
+}
+
+@("table.at: a row of record sets tells the first and the last record of its set as numbers, as a model reads them")
+unittest
+{
+    enum tags = `const t = openLogById(1).records().groupBy("tag");`;
+    assert(numberOf(run(tags ~ `const g = t.at(1); return g.first * 10 + g.last;`)) == 23);
+    assert(numberOf(run(`const r = openLogById(1).records().topMessages(1).at(0); return r.first <= r.last ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`const r = openLogById(1).records().materialize(["tag"]).at(0); return "first" in r ? 0 : 1;`)) == 1,
+        "a table without sets: none");
 }
 
 @("table.sortBy: the rows of a table by a field, ascending or descending, stable; no value last")

@@ -137,3 +137,21 @@ function changes(set, options) {
         silent: silent.slice(0, top), paused: paused.slice(0, top), restarted: restarted.slice(0, top)};
 }
 };
+
+//! The methods of an array on a table (its prototype the argument), as a model writes them over the rows of
+//! topMessages or groupBy: for...of, [...t], map, filter, find, some, every, reduce, forEach, rows, length, toArray().
+//! Each reads every row (at), its fields as at() gives them.
+enum string tableAsArray = q{
+(function (table) {
+    table.toArray = function () {
+        const rows = [];
+        for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
+        return rows;
+    };
+    table[Symbol.iterator] = function () { return this.toArray()[Symbol.iterator](); };
+    for (const name of ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"])
+        table[name] = function (...args) { return this.toArray()[name](...args); };
+    Object.defineProperty(table, "rows", {get() { return this.toArray(); }});
+    Object.defineProperty(table, "length", {get() { return this.count(); }});
+})
+};

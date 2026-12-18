@@ -216,6 +216,14 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
         .method!(refusedToJsonMethod!JsTable)("toJSON").build();
+    {
+        import log_script.script_library : tableAsArray;
+
+        // a run stopped before it starts stops this too: the library, then the program, say so
+        auto install = context.tryEval(tableAsArray, "library");
+        if (!install.isException)
+            cast(void) install.tryCall(run.classes.table.prototype);
+    }
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!neMethod("ne").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();

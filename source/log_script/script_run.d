@@ -563,6 +563,16 @@ unittest
         assert(errorOf(run(code)).message.canFind("set.where("), errorOf(run(code)).message);
 }
 
+@("runScript: a function returned is told to be called, as a method a model leaves uncalled: t.count for t.count()")
+unittest
+{
+    foreach (code; [`return {n: openLogById(1).records().count};`, `return [() => 1];`])
+    {
+        const message = errorOf(run(code)).message;
+        assert(message.canFind("is a function") && message.canFind("count()") && message.canFind("row.first"), message);
+    }
+}
+
 @("runScript: a structure that grows by sharing itself stops at the memory of the program")
 unittest
 {
