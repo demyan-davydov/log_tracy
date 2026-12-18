@@ -136,11 +136,11 @@ package Value tableSliceMethod(Context context, ref JsTable self, scope Value[] 
     import log_algebra.aggregates : slice;
 
     return guarded(context, "slice", (ref ScriptRun run) {
-        enum usage = "table.slice(20, 20): the rows from position 20, 20 of them";
-        if (args.length != 2)
-            throw badArgument("slice", "it takes an offset and a limit", usage);
-        return tableOfRows(context, run, slice(self.table, position(args[0], "slice", "an offset", usage),
-            position(args[1], "slice", "a limit", usage)));
+        import log_script.script_api : sliceEnds;
+
+        enum usage = "table.slice(20, 40): the rows from position 20 to 39; table.slice(-10): the last 10";
+        const window = sliceEnds(args, usage).within(self.table.value.rowCount);
+        return tableOfRows(context, run, slice(self.table, window.offset, window.limit));
     });
 }
 
@@ -480,7 +480,7 @@ unittest
     const fromFirst = tableOf(run(`return openLogById(1).records().histogram(3);`));
     assert(fieldsOf(fromFirst) == ["time", "count"] && fromFirst.rowCount == 2);
     assert(rowOf(fromFirst, 0) == [logcatTime(120).to!string, "3"] && rowOf(fromFirst, 1) == [logcatTime(123).to!string, "1"]);
-    foreach (origin; [`t + 1`, `new Date(t + 1)`, `openLogById(1).records().slice(1, 1).firstTimeUtc()`])
+    foreach (origin; [`t + 1`, `new Date(t + 1)`, `openLogById(1).records().slice(1, 2).firstTimeUtc()`])
     {
         const from = tableOf(run(t ~ `return openLogById(1).records().histogram(3, {origin: ` ~ origin ~ `});`));
         assert(from.rowCount == 2 && rowOf(from, 0) == [logcatTime(118).to!string, "1"]
@@ -522,10 +522,10 @@ unittest
 @("table.slice: its rows by position, fewer at its end")
 unittest
 {
-    const table = tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(2, 5);`));
+    const table = tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(2, 7);`));
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 2, _ => false));
-    assert(tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(9, 1);`)).rowCount == 0);
-    assert(errorOf(run(`return openLogById(1).records().materialize(["tag"]).slice(-1, 1);`)).where == "slice");
+    assert(tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(9, 10);`)).rowCount == 0);
+    assert(errorOf(run(`return openLogById(1).records().materialize(["tag"]).slice("a", 1);`)).where == "slice");
 }
 
 @("table.count: how many rows a table has")
@@ -547,7 +547,7 @@ unittest
     assert(numberOf(run(`const t = openLogById(1).records().groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
         "null of no value");
     assert(numberOf(run(`const r = openLogById(1).records().materialize(["time"]).at(1);
-        return r.record === 1 && +r["col.time"] === +openLogById(1).records().slice(1, 1).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
+        return r.record === 1 && +r["col.time"] === +openLogById(1).records().slice(1, 2).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
     assert(fractionOf(run(`return openLogById(3).records().histogram(1000).at(0).time;`)) == 1500, "a time since boot: milliseconds");
     assert(numberOf(run(tags ~ `let n = 0; for (let i = 0; i < t.count(); ++i) n += t.at(i).records.count();
         return n;`)) == 4, "the groups walked through");

@@ -413,7 +413,7 @@ ptable  ←  ptable_text  ←  ui
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
   number, a time and a table of values as they were, a table of sets rebound set by set; the sets and tables it gives count in `valueBytes`.
-  `set.slice(offset, limit)` pages a set. Stage 4: `set.at(k)`, `set.materialize(columns)` (a
+  `set.slice(from, to)` pages a set, as an array's slice (below 0 from the end). Stage 4: `set.at(k)`, `set.materialize(columns)` (a
   table, `tableRows` rows at most, the log's columns at most; a time since boot a duration:
   `cells.columnFields`), `set.firstTimeUtc()` / `lastTimeUtc()` (a time
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is

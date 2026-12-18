@@ -22,7 +22,7 @@ function changes(set, options) {
     const size = Math.ceil(total / parts), n = Math.ceil(total / size);
     const rows = new Map(), tables = [], floor = [], kept = 4000;
     for (let k = 0; k < n; ++k) {
-        const t = set.slice(k * size, size).topMessages(kept, per ? {per: per} : {});
+        const t = set.slice(k * size, (k + 1) * size).topMessages(kept, per ? {per: per} : {});
         tables.push(t);
         // a part keeps its `kept` most frequent messages: one not among them had at most as many as its last
         floor.push(t.count() < kept ? 0 : t.at(t.count() - 1).count);
@@ -138,14 +138,17 @@ function changes(set, options) {
 }
 };
 
-//! The methods of an array on a table and on a record set (their prototypes the arguments), as a model writes them
-//! over the rows of topMessages or groupBy, or the records of a small set: for...of, [...t], map, filter, find, some,
-//! every, reduce, forEach, length, toArray(); rows of a table too. A table reads every row (at), its fields as at()
-//! gives them; a set its records (toArray of the engine, a small set only: no more than a table has rows, their
-//! values read at once and kept by each record), its length is its count. A record (the third argument) keeps its
-//! values once read (r.values of the engine) and gives its row as an answer writes it (r.row: record, values).
-enum string tableAsArray = q{
-(function (table, set, record) {
+//! The forms of JS a model knows, given to the values of the engine (their prototypes the arguments), as a model
+//! writes them: programs a model wrote with them failed and took it more turns (docs/experiments/
+//! 2026-12-18-mcp-assist.md, runs 5 to 7; once only tables, tableAsArray). A table and a record set as arrays, over the rows of topMessages or groupBy, or the records of a
+//! small set: for...of, [...t], map, filter, find, some, every, reduce, forEach, length, toArray(); rows of a table
+//! too. A table reads every row (at), its fields as at() gives them; a set its records (toArray of the engine, a
+//! small set only: no more than a table has rows, their values read at once and kept by each record), its length is
+//! its count. A record keeps its values once read (r.values of the engine) and gives its row as an answer writes it
+//! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
+//! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf).
+enum string familiarForms = q{
+(function (table, set, record, time) {
     table.toArray = function () {
         const rows = [];
         for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
@@ -168,5 +171,9 @@ enum string tableAsArray = q{
             proto[name] = function (...args) { return this.toArray()[name](...args); };
         Object.defineProperty(proto, "length", {get() { return this.count(); }});
     }
+    for (const name of ["slice", "substring", "substr", "split", "replace", "replaceAll", "includes", "startsWith",
+            "endsWith", "indexOf", "match", "padStart", "padEnd", "localeCompare", "charAt", "at", "trim"])
+        time[name] = function (...args) { return this.toString()[name](...args); };
+    Object.defineProperty(time, "length", {get() { return this.toString().length; }});
 })
 };

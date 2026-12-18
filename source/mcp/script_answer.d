@@ -194,7 +194,7 @@ void noteRest(ref ToolResult result, string field)
         const shown = result.structured["shown"].integer;
         const kind = result.structured["kind"].str;
         const what = kind == "table" ? "table" : kind == "spans" ? "spans" : "set";
-        addNote(result, format!"The rest of the %s: investigation.%s.slice(%s, %s)"(what, field, shown, shown));
+        addNote(result, format!"The rest of the %s: investigation.%s.slice(%s, %s)"(what, field, shown, 2 * shown));
     }
 }
 
@@ -697,7 +697,7 @@ unittest
         logs.close();
     auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(2), stopNever);
     noteRest(answer, "errors");
-    assert(answer.text.canFind(`The rest of the set: investigation.errors.slice(2, 2)`), answer.text);
+    assert(answer.text.canFind(`The rest of the set: investigation.errors.slice(2, 4)`), answer.text);
     auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     noteRest(whole, "pair");
     assert(!whole.text.canFind("slice("), whole.text);
@@ -1020,5 +1020,5 @@ unittest
     auto answer = ToolResult("2 spans", JSONValue(["kind": JSONValue("spans"), "shown": JSONValue(1L),
         "more": JSONValue(1L)]));
     noteRest(answer, "sessions");
-    assert(answer.text.canFind(`The rest of the spans: investigation.sessions.slice(1, 1)`), answer.text);
+    assert(answer.text.canFind(`The rest of the spans: investigation.sessions.slice(1, 2)`), answer.text);
 }

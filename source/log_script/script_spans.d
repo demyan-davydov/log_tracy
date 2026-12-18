@@ -121,12 +121,11 @@ package Value spansSliceMethod(Context context, ref JsSpans self, scope Value[] 
     import log_algebra.span_operations : slice;
 
     return guarded(context, "slice", (ref ScriptRun run) {
-        enum usage = "spans.slice(0, 100): the first 100 spans";
-        if (args.length != 2)
-            throw badArgument("slice", "it takes an offset and a limit", usage);
-        const offset = position(args[0], "slice", "an offset", usage);
-        const limit = position(args[1], "slice", "a limit", usage);
-        return spans(context, run, slice(self.spans, offset, limit));
+        import log_script.script_api : sliceEnds;
+
+        enum usage = "spans.slice(0, 100): the first 100 spans; spans.slice(-10): the last 10";
+        const window = sliceEnds(args, usage).within(self.spans.value.spans.length);
+        return spans(context, run, slice(self.spans, window.offset, window.limit));
     });
 }
 
@@ -442,7 +441,7 @@ unittest
 {
     enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(numberOf(runOver(logs, blocks ~ `return s.count();`)) == 3);
-    assert(spansOf(runOver(logs, blocks ~ `return s.slice(1, 5);`)) == [Interval(1, 2), Interval(4, 4)]);
+    assert(spansOf(runOver(logs, blocks ~ `return s.slice(1, 6);`)) == [Interval(1, 2), Interval(4, 4)]);
     assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.first == 1 && b.length == 2 && b.last === undefined `
         ~ `&& b.duration == 1000 && b.status == "closed" && b.depth == 1 && b.start.valueOf() == 2000 ? 1 : 0;`)) == 1);
     assert(numberOf(runOver(logs, blocks ~ `return s.at(2).status == "orphanClose" && s.at(3) === null ? 1 : 0;`))
@@ -453,7 +452,7 @@ unittest
         new DmesgFormat(DmesgFormat.Variant.Monotonic))];
     assert(numberOf(runOver(boot, `const b = openLogById(1).records().gapRuns(5000).at(0); return b.start == 1500 && b.duration == 750 `
         ~ `? 1 : 0;`)) == 1, "since boot: milliseconds since boot");
-    foreach (code; [`s.at()`, `s.at(-1)`, `s.slice(1)`, `s.count(1)`])
+    foreach (code; [`s.at()`, `s.at(-1)`, `s.slice()`, `s.count(1)`])
         refusedWithHint(logs, blocks ~ `return ` ~ code ~ `;`, code[2 .. code.countUntil('(')]);
 }
 

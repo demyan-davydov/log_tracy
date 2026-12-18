@@ -265,9 +265,9 @@ unittest
     assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(timeWindow(10000, 20000));`)) == [0], "to excluded");
     assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(0, 1).around(0, 10000));`))
         == [0], "a record as far as after: past the window");
-    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(1, 1).around(10000, 1));`))
+    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(1, 2).around(10000, 1));`))
         == [0, 1], "a record as far as before: in it");
-    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().slice(1, 2).within(openLogById(2).records().around(0, 2000));`))
+    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().slice(1, 3).within(openLogById(2).records().around(0, 2000));`))
         == [1]);
     foreach (args; [``, `1`, `openLogById(2).records()`, `openLogById(2).records().around(1, 1), 1`])
         refusedWithHint(twoLogs, `return openLogById(1).records().within(` ~ args ~ `);`, "within");

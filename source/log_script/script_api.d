@@ -205,7 +205,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         log.method!(notOfLogMethod!op)(op);
     run.classes.log = log.build();
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
-        .method!timeToJsonMethod("toJSON").build();
+        .method!timeToJsonMethod("toJSON").method!timeToJsonMethod("toString").build();
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON")
         .property!recordNumberProperty("record").property!recordValuesProperty("values").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
@@ -220,17 +220,18 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
         .method!(refusedToJsonMethod!JsTable)("toJSON").build();
     {
-        import log_script.script_library : tableAsArray;
+        import log_script.script_library : familiarForms;
 
         // a run stopped before it starts stops this too: the library, then the program, say so
-        auto install = context.tryEval(tableAsArray, "library");
+        auto install = context.tryEval(familiarForms, "library");
         if (!install.isException)
             cast(void) install.tryCall(run.classes.table.prototype, run.classes.records.prototype,
-                run.classes.record.prototype);
+                run.classes.record.prototype, run.classes.moment.prototype);
     }
     run.classes.column = context.defineClass!JsColumn("Column")
-        .method!eqMethod("eq").method!neMethod("ne").method!containsMethod("contains").method!rangeMethod("range")
-        .method!matchesMethod("matches").build();
+        // neq and in: models write them (docs/experiments/2026-12-18-mcp-assist.md, runs 6 and 7)
+        .method!eqMethod("eq").method!neMethod("ne").method!neMethod("neq").method!inMethod("in")
+        .method!containsMethod("contains").method!rangeMethod("range").method!matchesMethod("matches").build();
     run.classes.regex = context.defineClass!JsRegex("Regex").build();
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
@@ -359,15 +360,82 @@ private Value textFunction(Context context, Value, scope Value[] args)
     });
 }
 
+// set.slice(from, to): as an array's slice; below 0 from the end, which a set reaches without its count. It was
+// slice(offset, limit): models wrote it as JS's (slice(274055, 274066) for 11 records) and were refused or got far
+// more than they meant (docs/experiments/2026-12-18-mcp-assist.md, runs 6 and 7); spans and tables slice alike
 private Value sliceMethod(Context context, ref JsRecords self, scope Value[] args)
 {
+    import std.conv : text;
+
     return guarded(context, "slice", (ref ScriptRun run) {
-        enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
-        if (args.length != 2)
-            throw badArgument("slice", "it takes an offset and a limit", usage);
-        return records(context, run, RecordNode.slice(self.node, positionInSet(run, self.node, args[0], "slice",
-            "an offset", usage), position(args[1], "slice", "a limit", usage)));
+        enum usage = "set.slice(20, 40): the records from position 20 to 39; set.slice(-10): the last 10";
+        const ends = sliceEnds(args, usage);
+        if ((ends.from < 0 || ends.to < 0) && run.host.loading !is null && run.host.loading(self.node.log.log))
+            throw badArgument("slice", text("a position below 0 counts from the end, and log ", self.node.log.log.toInt,
+                " is still loading: a set of it holds only the records loaded so far, maybe none yet"),
+                "log.waitLoaded() first, then slice()");
+        if (ends.from < 0 && ends.to <= 0) // from the end: the last records, without the count of the set
+        {
+            const skipped = ends.to == long.min ? 0 : cast(size_t) -ends.to;
+            const taken = cast(size_t) -ends.from > skipped ? cast(size_t) -ends.from - skipped : 0;
+            return records(context, run, RecordNode.slice(self.node, skipped, taken, true));
+        }
+        const window = ends.within(ends.from < 0 || ends.to < 0 ? force(run, self.node, "slice").value.numbers.length
+            : size_t.max);
+        return records(context, run, RecordNode.slice(self.node, window.offset, window.limit));
     });
+}
+
+//! The ends an array's slice(from, to) is given: whole numbers, below 0 counted from the end; `to` long.min when
+//! left out (to the end)
+package struct SliceEnds
+{
+    long from, to;
+
+    //! @returns the window of these ends in `count` things (size_t.max: not known, the ends are 0 or more) as an
+    //! offset and a limit
+    auto within(size_t count) const
+    {
+        import std.typecons : tuple;
+
+        static size_t at(long end, size_t count)
+        {
+            if (end >= 0)
+                return count == size_t.max || cast(size_t) end < count ? cast(size_t) end : count;
+            return cast(size_t) -end < count ? count - cast(size_t) -end : 0;
+        }
+
+        const offset = at(from, count);
+        if (to == long.min)
+            return tuple!("offset", "limit")(offset, size_t.max);
+        const end = at(to, count);
+        return tuple!("offset", "limit")(offset, end > offset ? end - offset : 0);
+    }
+}
+
+//! @returns the ends of slice(from[, to]) of a program, as an array's slice
+//! @throws CoreException badArgument for no ends, more than two, or one that is not a whole number
+package SliceEnds sliceEnds(scope Value[] args, string usage)
+{
+    import std.math : abs, floor;
+
+    static long whole(ref Value v, string what, string usage)
+    {
+        if (v.isNumber)
+        {
+            const number = v.to!double;
+            if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
+                return cast(long) number;
+        }
+        throw badArgument("slice", what ~ " is a whole number (below 0: from the end)", usage);
+    }
+
+    if (args.length < 1 || args.length > 2)
+        throw badArgument("slice", "it takes the position to start at and may take one to end before, as an "
+            ~ "array's slice", usage);
+    const from = whole(args[0], "the start", usage);
+    const to = args.length == 2 && !args[1].isUndefined ? whole(args[1], "the end", usage) : long.min;
+    return SliceEnds(from, to);
 }
 
 // The options `v` of a call of `op`, an object (not an array) of the fields `names` ("{column}")
@@ -456,6 +524,34 @@ private Value neMethod(Context context, ref JsColumn self, scope Value[] args)
 {
     return guarded(context, "ne", (ref ScriptRun run) => predicate(context, run,
         JsPredicate(Predicate.not(conditionOf(run, self.id, Check.Equals, args, "ne")), 2, 2), "ne"));
+}
+
+// col(x).in(["a", "b"], {ignoreCase}): x one of the values, eq of each joined by or; the values one by one too
+// (col(x).in("a", "b")), as a model writes them
+private Value inMethod(Context context, ref JsColumn self, scope Value[] args)
+{
+    return guarded(context, "in", (ref ScriptRun run) {
+        enum usage = `col("level").in(["error", "fatal"], {ignoreCase: true})`;
+        const listed = args.length >= 1 && args[0].isArray;
+        if (args.length == 0 || (listed && args.length > 2))
+            throw badArgument("in", "it takes an array of values and may take options", usage);
+        Value[] values;
+        if (listed)
+            foreach (k; 0 .. cast(size_t) args[0].length)
+                values ~= args[0][k];
+        else
+            values = args.dup;
+        if (values.length == 0)
+            throw badArgument("in", "it takes some values to be one of", usage);
+        if (listed && args.length == 2)
+            optionsOf(args[1], "{ignoreCase}", "in", usage);
+        const ignoreCase = listed && args.length == 2 && args[1]["ignoreCase"].to!bool;
+        Predicate[] each;
+        foreach (ref v; values)
+            each ~= Predicate.condition(self.id, Check.Equals, valueOf(run, v, "in"), ignoreCase);
+        return predicate(context, run, JsPredicate(each.length == 1 ? each[0] : Predicate.anyOf(each),
+            each.length + (each.length > 1), 1 + (each.length > 1)), "in");
+    });
 }
 
 private Value containsMethod(Context context, ref JsColumn self, scope Value[] args)
@@ -774,6 +870,23 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
 }
 
+@("where: a column one of some values (in), as an array or one by one, and neq for ne, as a model writes them")
+unittest
+{
+    import log_script.script_error : ScriptErrorKind;
+
+    enum all = `return openLogById(1).records()`;
+    assert(recordsOf(run(all ~ `.where(col("tag").in(["Net", "Nope"]));`)) == [0, 1]);
+    assert(recordsOf(run(all ~ `.where(col("tag").in(["net", "disk"], {ignoreCase: true}));`)) == [0, 1, 2, 3]);
+    assert(recordsOf(run(all ~ `.where(col("tag").in("Disk", "Net"));`)) == [0, 1, 2, 3], "one by one");
+    assert(recordsOf(run(all ~ `.where(col("tag").neq("Net"));`)) == [2, 3]);
+    foreach (code; [all ~ `.where(col("tag").in([]));`, all ~ `.where(col("tag").in());`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "in" && error.hint.canFind("in(["), code);
+    }
+}
+
 @("where: regular expressions of a column or of the text of a record")
 unittest
 {
@@ -975,24 +1088,36 @@ unittest
     }
 }
 
-@("slice: a window of a set by position, fewer at its end, none past it")
+@("slice: the records of a set from a position to one before another, as an array's slice; fewer at its end")
 unittest
 {
-    assert(recordsOf(run(`return openLogById(1).records().slice(1, 2);`)) == [1, 2]);
-    assert(recordsOf(run(`return openLogById(1).records().slice(3, 10);`)) == [3], "fewer at the end");
-    assert(recordsOf(run(`return openLogById(1).records().slice(4, 1);`)) == [] && recordsOf(run(`return openLogById(1).records().slice(9, 1);`)) == []);
-    assert(recordsOf(run(`return openLogById(1).records().slice(0, 0);`)) == [], "a limit of none");
-    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).slice(1, 1);`)) == [3], "of a set, by its positions");
-    assert(numberOf(run(`return openLogById(1).records().slice(1, 3).count();`)) == 3);
-    assert(recordsOf(run(`return openLogById(1).records().slice(1, 3).slice(1, 1);`)) == [2]);
+    enum all = `return openLogById(1).records()`;
+    assert(recordsOf(run(all ~ `.slice(1, 3);`)) == [1, 2]);
+    assert(recordsOf(run(all ~ `.slice(3, 10);`)) == [3], "fewer at the end");
+    assert(recordsOf(run(all ~ `.slice(4, 5);`)) == [] && recordsOf(run(all ~ `.slice(9, 10);`)) == []);
+    assert(recordsOf(run(all ~ `.slice(1, 1);`)) == [] && recordsOf(run(all ~ `.slice(3, 1);`)) == [], "none");
+    assert(recordsOf(run(all ~ `.where(col("tag").eq("Disk")).slice(1, 2);`)) == [3], "of a set, by its positions");
+    assert(numberOf(run(all ~ `.slice(1, 4).count();`)) == 3);
+    assert(recordsOf(run(all ~ `.slice(1, 4).slice(1, 2);`)) == [2]);
 }
 
-@("slice: whole non-negative offset and limit only")
+@("slice: to the end without an end; below 0 counted from the end, as an array's slice")
 unittest
 {
-    foreach (code; [`return openLogById(1).records().slice(1);`, `return openLogById(1).records().slice();`, `return openLogById(1).records().slice(-1, 2);`,
-            `return openLogById(1).records().slice(1, -2);`, `return openLogById(1).records().slice("a", 1);`, `return openLogById(1).records().slice(1.5, 1);`,
-            `return openLogById(1).records().slice(1, 2, 3);`, `return openLogById(1).records().slice(0, 1e300);`, `return openLogById(1).records().slice(NaN, 1);`])
+    enum all = `return openLogById(1).records()`;
+    assert(recordsOf(run(all ~ `.slice(2);`)) == [2, 3]);
+    assert(recordsOf(run(all ~ `.slice(-1);`)) == [3] && recordsOf(run(all ~ `.slice(-9);`)) == [0, 1, 2, 3]);
+    assert(recordsOf(run(all ~ `.slice(-3, -1);`)) == [1, 2]);
+    assert(recordsOf(run(all ~ `.slice(1, -1);`)) == [1, 2] && recordsOf(run(all ~ `.slice(-2, 4);`)) == [2, 3]);
+    assert(recordsOf(run(all ~ `.where(col("tag").eq("Net")).slice(-1);`)) == [1]);
+}
+
+@("slice: whole positions only, one or two")
+unittest
+{
+    foreach (code; [`return openLogById(1).records().slice();`, `return openLogById(1).records().slice("a", 1);`,
+            `return openLogById(1).records().slice(1.5, 1);`, `return openLogById(1).records().slice(1, 2, 3);`,
+            `return openLogById(1).records().slice(0, 1e300);`, `return openLogById(1).records().slice(NaN, 1);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "slice" && error.hint.canFind("slice("),
@@ -1026,7 +1151,7 @@ unittest
 unittest
 {
     assert(numberOf(run(`return isTimeComparable(1, 1) ? 1 : 0;`)) == 1, "one log");
-    assert(numberOf(run(`return isTimeComparable(openLogById(1).records(), openLogById(1).records().slice(1, 1)) ? 1 : 0;`)) == 1, "one log, by sets");
+    assert(numberOf(run(`return isTimeComparable(openLogById(1).records(), openLogById(1).records().slice(1, 2)) ? 1 : 0;`)) == 1, "one log, by sets");
     assert(numberOf(run(`return isTimeComparable(3, openLogById(3).records()) ? 1 : 0;`)) == 1, "since boot, of one log");
     assert(numberOf(run(`return isTimeComparable(1, 2) ? 1 : 0;`)) == 0, "a local time and UTC");
     assert(numberOf(run(`return isTimeComparable(openLogById(2).records(), 3) ? 1 : 0;`)) == 0, "UTC and since boot");

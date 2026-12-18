@@ -446,7 +446,7 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
         if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))
             break;
     }
-    return rows.answer(head, data, "spans", all.length, "spans.slice(offset, limit) or spans.at(k) reads them");
+    return rows.answer(head, data, "spans", all.length, "spans.slice(from, to) or spans.at(k) reads them");
 }
 
 // `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)

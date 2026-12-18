@@ -600,12 +600,12 @@ unittest
     const global = errorOf(run(`return timeWindow(new Date(2), new Date(1));`));
     assert(global.where == "timeWindow" && global.line == 1 && global.column == 8,
         format!"%s:%s"(global.line, global.column));
-    const method = errorOf(run("const s = openLogById(1).records();\nreturn s.slice(s.count(), -1);"));
+    const method = errorOf(run("const s = openLogById(1).records();\nreturn s.slice(s.count(), \"x\");"));
     assert(method.where == "slice" && method.line == 2 && method.column == 10,
         format!"%s:%s"(method.line, method.column));
     const lines = errorOf(run("return timeWindow(\n  new Date(2),\n  new Date(1));"));
     assert(lines.line == 1 && lines.column == 8, format!"%s:%s"(lines.line, lines.column));
-    const nested = errorOf(run(`return openLogById(1).records().slice(openLogById(1).records().slice(0, 1).count(), -1);`));
+    const nested = errorOf(run(`return openLogById(1).records().slice(openLogById(1).records().slice(0, 1).count(), "x");`));
     assert(nested.line == 1 && nested.column == 33, format!"the outer one: %s:%s"(nested.line, nested.column));
 }
 

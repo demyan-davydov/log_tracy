@@ -672,7 +672,7 @@ unittest
 unittest
 {
     assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).log().id();`)) == 1);
-    assert(numberOf(run(`return openLogById(3).records().slice(1, 1).log().timeKind() === "sinceboot" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`return openLogById(3).records().slice(1, 2).log().timeKind() === "sinceboot" ? 1 : 0;`)) == 1);
     assert(errorOf(run(`return openLogById(1).records().log(1);`)).where == "log");
 }
 

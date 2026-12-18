@@ -134,9 +134,10 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "not read again. A program opens 8 at most; the answer names them with their ids. A log loads after "
         ~ "openLog returns: its sets hold the records loaded so far, none at first; investigation.log.waitLoaded() "
         ~ "before reading all of it\n"
-        ~ "A record set has no index: count() it (length too), narrow it with where(), page it with slice(offset, "
-        ~ "limit) (a count, not an end); a small one is walked as an array: for (const r of set.slice(0, 50)) "
-        ~ "r.record, r.values.payload (the values by the ids of the columns). The "
+        ~ "A record set has no index: count() it (length too), narrow it with where(), page it with slice(from, to) "
+        ~ "as an array's (slice(-10): the last 10); a small one is walked as an array: for (const r of set.slice(0, 50)) "
+        ~ "r.record, r.values.payload (the values by the ids of the columns; a time reads as its ISO text, t.slice(11, "
+        ~ "19), and counts as milliseconds, t2 - t1). The "
         ~ "answer of a set is its count, its first and last records, its records as intervals (for add_finding) and the "
         ~ "first `limit` of them, a long text cut at `max_chars` (300): read one record whole with a larger one. "
         ~ "An answer is JSON of its own form (kind, parts, notes, records): in JS the value is as the program made "
@@ -162,7 +163,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "    return investigation.log.records().where(text(re(\"timed out\"))).histogram(60000);\n"
         ~ "  the requests with no answer: requests.notFollowedBy(answers, 5000), keyed as blocks() takes it\n"
         ~ "The fields of the investigation: investigation.errors = set keeps a value for the later programs of the investigation, read as "
-        ~ "investigation.errors (`return investigation.errors.slice(20, 20);`, investigation.errors.where(...)); return investigation.errors = set to "
+        ~ "investigation.errors (`return investigation.errors.slice(20, 40);`, investigation.errors.where(...)); return investigation.errors = set to "
         ~ "see it too. The fields are saved as the program ends, all at once, only if it ended well and its "
         ~ "answer is no error; else none is. A field assigned before it is read is saved; one read is saved if it "
         ~ "changed, in place too (investigation.list.push(x)); delete investigation.x or investigation.x = undefined deletes it; null is a "
@@ -203,12 +204,14 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "  set.where(predicate)       the records of a set a predicate matches\n"
         ~ "  set.count()                how many records a set has: a plain number\n"
         ~ "  col(\"id\")                  a column (log.columns() tells the ids), with\n"
-        ~ "    .eq(v, {ignoreCase}), .ne(v, {ignoreCase}), .contains(v, {ignoreCase}), .range(min, max), "
+        ~ "    .eq(v, {ignoreCase}), .ne(v, {ignoreCase}), .in([v, w], {ignoreCase}), .contains(v, {ignoreCase}), "
+        ~ ".range(min, max), "
         ~ ".matches(re(...))\n"
         ~ "  text(re(...))              a regular expression in the text of the record\n"
         ~ "  re(\"pattern\", \"flags\")     a regular expression of the portable dialect; flags i, s, m\n"
         ~ "  p.and(q), p.or(q), p.not() predicates joined\n"
-        ~ "  set.slice(offset, limit)   `limit` records of a set from the position `offset`: to page through it\n"
+        ~ "  set.slice(from, to)        the records of a set from the position `from` to the one before `to`, as an "
+        ~ "array's slice: to page through it; to left out: to the end; below 0: from the end (slice(-10) the last 10)\n"
         ~ "  set.snapshot()             the records of a set read now, as a set of its own, a list of those records: "
         ~ "it grows no more; a set built of very many steps (a loop that grows it) has to be fixed on the way\n"
         ~ "  set.first(p, n), set.last(p, n) the first / last n (1 if left out) records of a set p matches; the "
@@ -230,7 +233,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "  set.at(k)                  the record at the position k of a set, or null\n"
         ~ "  set.materialize([\"id\", …]) a table of the record and the values of these columns of each record "
         ~ format!"(none named: all), a set of %s records at most: slice() a bigger one\n"(tableRows)
-        ~ "  table.slice(offset, limit) `limit` rows of a table from the position `offset`\n"
+        ~ "  table.slice(from, to)      the rows of a table from the position `from` to the one before `to`, as set.slice\n"
         ~ "  set.groupBy(key)           a table: a row a value of the key, in the order of their first records: its "
         ~ "fields (col.<id> of a column, value of a regular expression), count, records (the records of the group); "
         ~ "the records without the key a last row of none. A key: a column \"app\", columns [\"ecu\", \"app\"], or a "
@@ -303,7 +306,7 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
         ~ "maxSpanMs: 2000}).overLimit() the requests answered after 2 s\n"
         ~ "  set.gapRuns(gapMs, {key, group, column}) spans: the runs of records of a set with at most gapMs between "
         ~ "neighbours (with a key, of each value apart)\n"
-        ~ "  spans.count(), spans.at(k), spans.slice(offset, limit) how many; the span k, {first, length, start, "
+        ~ "  spans.count(), spans.at(k), spans.slice(from, to) how many; the span k, {first, length, start, "
         ~ "duration, status, depth} (its first record and how many it reaches over: [first, first + length), a time or milliseconds since boot, milliseconds, closed / "
         ~ "unclosed / orphanClose / overLimit, how deep it is nested), or null; a part of them\n"
         ~ "  spans.unclosed(), spans.orphans(), spans.overLimit() the blocks not closed to the end of the log; the "
@@ -1515,17 +1518,17 @@ unittest
     const first = f.call(Fixture.program(`return investigation.tens = openLogById(` ~ id ~ `).records().where(text(re("line [1-4]. ")));`, `"limit": 2`));
     assert(!first.isError && first.structured["saved"]["fields"].array[0].str == "tens"
         && first.structured["saved"]["investigation"].str == "t" && first.text.canFind(`Saved in investigation "t": tens`), first.text);
-    assert(first.text.canFind(`investigation.tens.slice(2, 2)`), "how to read the rest: " ~ first.text);
+    assert(first.text.canFind(`investigation.tens.slice(2, 4)`), "how to read the rest: " ~ first.text);
     assert(f.fieldsOf == ["tens"]);
 
     const count = f.call(Fixture.program(`return investigation.tens.count();`));
     assert(valueLine(count) == "40" && count.structured["kind"].str == "number" && "saved" !in count.structured.object
         && !count.text.canFind("Saved"), "a run that only reads saves nothing: " ~ count.text);
-    const page = f.call(Fixture.program(`return investigation.tens.slice(2, 2);`));
+    const page = f.call(Fixture.program(`return investigation.tens.slice(2, 4);`));
     assert(page.text.canFind("\n#12 | line 12 of the test log") && page.structured["count"].integer == 2
         && page.structured["first"].integer == 12, page.text);
     const rest = f.call(Fixture.program(`return investigation.tens;`, `"limit": 5`));
-    assert(rest.text.canFind(`The rest of the set: investigation.tens.slice(5, 5)`) && !rest.text.canFind("Saved"), rest.text);
+    assert(rest.text.canFind(`The rest of the set: investigation.tens.slice(5, 10)`) && !rest.text.canFind("Saved"), rest.text);
     const narrower = f.call(Fixture.program(`return investigation.twenties = investigation.tens.where(text(re("line 2.")));`));
     assert(narrower.structured["count"].integer == 10 && f.fieldsOf == ["tens", "twenties"], narrower.text);
     const again = f.call(Fixture.program(`return investigation.tens = openLogById(` ~ id ~ `).records().where(text(re("line 5. ")));`));
@@ -1894,11 +1897,11 @@ unittest
         && record.text.canFind(`Saved in investigation "t": seventh`), record.text);
     assert(f.call(Fixture.program(`return investigation.seventh;`)).structured["record"].integer == 7);
 
-    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 5).materialize();`,
+    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 15).materialize();`,
         `"limit": 2`));
     assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
-        && table.text.canFind(`investigation.rows.slice(2, 2)`), table.text);
-    const page = f.call(Fixture.program(`return investigation.rows.slice(2, 2);`));
+        && table.text.canFind(`investigation.rows.slice(2, 4)`), table.text);
+    const page = f.call(Fixture.program(`return investigation.rows.slice(2, 4);`));
     assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["record"].integer == 12, page.text);
 
     const ratio = f.call(Fixture.program(`return investigation.ratio = openLogById(` ~ id ~ `).count() / 8;`));
