@@ -34,12 +34,14 @@ package Value lastMethod(Context context, ref JsRecords self, scope Value[] args
     });
 }
 
-// set.toArray(): the records of a small set as an array of records of the program (r.record, r.values), as a model
-// walks a set (for...of, map, filter: log_script.script_library); no more than a table has rows
+// set.toArray() of the engine: [the records of a small set as records of the program, the values of each], read at
+// once; log_script.script_library gives each record its values and the array of records to the program, as a model
+// walks a set (for...of, map, filter); no more than a table has rows
 package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.value : RecordRef;
     import log_script.script_kinds : record;
+    import log_script.script_tables : valuesOfRows;
     import std.format : format;
     import std.typecons : Nullable;
 
@@ -51,11 +53,18 @@ package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] a
         if (n > most)
             throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
                 most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
-        auto array = context.newArray();
+        auto values = valuesOfRows(context, run, set);
+        auto records = context.newArray(), valuesArray = context.newArray();
         foreach (k; 0 .. n)
-            array[k] = record(context, run, Caveated!(Nullable!RecordRef)(
+        {
+            records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
                 Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
-        return array;
+            valuesArray[k] = values[k];
+        }
+        auto pair = context.newArray();
+        pair[0] = records;
+        pair[1] = valuesArray;
+        return pair;
     });
 }
 
@@ -395,6 +404,22 @@ unittest
     assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("4 records") && error.hint.canFind("slice("),
         error.message ~ " / " ~ error.hint);
     assert(numberOf(run(`return openLogById(1).records().length;`, limits)) == 4, "its length is its count, whatever it is");
+}
+
+@("a set as an array: the values of its records read at once, a record's read once however often it is asked")
+unittest
+{
+    // a read of the values of one record (r.values) is told by the log's reads: toArray reads them all at once
+    const walk = `const a = openLogById(1).records().toArray(); let n = 0;`
+        ~ ` for (const r of a) n += r.values.payload.length + r.values.tag.length + r.row.values.tag.length;`
+        ~ ` for (const r of a) n += r.values.tag.length; return n > 0 ? 1 : 0;`;
+    assert(numberOf(run(walk)) == 1);
+    assert(numberOf(run(`const r = openLogById(1).records().at(2); return r.values.tag + r.values.payload.length`
+        ~ ` + r.row.values.tag === "Disk" + r.values.payload.length + "Disk" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`const r = openLogById(1).records().at(2); return r.values === r.values`
+        ~ ` && r.row.values === r.values ? 1 : 0;`)) == 1, "the values kept: the same object every time");
+    assert(numberOf(run(`const a = openLogById(1).records().toArray(); return a[1].values === a[1].values`
+        ~ ` && Object.keys(a[1].values).includes("payload") ? 1 : 0;`)) == 1, "the values of toArray kept");
 }
 
 version (unittest)

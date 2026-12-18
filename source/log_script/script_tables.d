@@ -1,12 +1,13 @@
 //! The aggregates of a record set of a program, each a table: groupBy and distinct by a key,
 //! topMessages, extract, histogram; and the methods of a table: count, at (a row as an object of
 //! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library);
-//! the values of a record (r.values, r.row) as one row of materialize.
+//! the values of records (r.values, set.toArray()) as rows of materialize.
 //! Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_tables;
 
 import log_algebra.core_error : badArgument;
 import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.computed_records : ComputedRecords;
 import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
@@ -171,39 +172,47 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
 }
 
 // r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
-// asked, one record
+// asked, one record (the record keeps them: log_script.script_library; r.row there too)
 package Value recordValuesProperty(Context context, ref JsRecord self)
 {
-    return guarded(context, "values", (ref ScriptRun run) => valuesOf(context, run, self.record));
-}
-
-// r.row of a record: {record, values}, as an answer writes a record, for a model that reads it so
-package Value recordRowProperty(Context context, ref JsRecord self)
-{
-    return guarded(context, "row", (ref ScriptRun run) {
-        auto row = context.newObject();
-        row["record"] = plain(context, run, cast(double) self.record.value.record, self.record.caveats);
-        row["values"] = valuesOf(context, run, self.record);
-        return row;
+    return guarded(context, "values", (ref ScriptRun run) {
+        const r = self.record;
+        const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
+        auto values = valuesOfRows(context, run, force(run, one, "values"));
+        return values.length ? values[0] : context.newObject();
     });
 }
 
-// The values of the columns of the record `r` as an object of the program, by the ids of the columns; none of a
-// record that can't be decoded
-private Value valuesOf(ref Context context, ref ScriptRun run, const Caveated!RecordRef r)
+//! @returns the values of the columns of each record of `set` as an object of the program, by the ids of the
+//! columns, read at once (one materialize); an empty object for a record that can't be decoded
+package Value[] valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
 {
     import log_algebra.aggregates : materialize;
-    import std.algorithm.searching : startsWith;
+    import std.algorithm.searching : countUntil, startsWith;
+    import std.sumtype : match;
 
-    const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
-    const t = materialize(run.host.logs, force(run, one, "values"), null, 0, 1);
-    auto values = context.newObject();
-    if (t.value.rowCount == 0)
-        return values;
-    foreach (i, ref field; t.value.fields)
-        if (field.name.startsWith("col."))
-            values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(0, i), field.type, t.caveats);
-    return values;
+    const n = set.value.numbers.length;
+    const t = materialize(run.host.logs, set, null, 0, n);
+    const recordField = t.value.fields.countUntil!(f => f.name == "record");
+    auto rows = new Value[](n);
+    size_t k = 0;
+    foreach (row; 0 .. t.value.rowCount)
+    {
+        const number = t.value.cell(row, recordField).match!((long x) => cast(ulong) x, (ref const _) => ulong.max);
+        while (k < n && set.value.numbers.at(k) < number) // the records without a row: not decoded
+            rows[k++] = context.newObject();
+        if (k == n)
+            break;
+        auto values = context.newObject();
+        foreach (i, ref field; t.value.fields)
+            if (field.name.startsWith("col."))
+                values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(row, i), field.type,
+                    t.caveats);
+        rows[k++] = values;
+    }
+    foreach (ref rest; rows[k .. $])
+        rest = context.newObject();
+    return rows;
 }
 
 // The numbers of the first and the last record of the set of row `k` of `t` as `first` and `last` of `row`, as a

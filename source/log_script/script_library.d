@@ -141,16 +141,27 @@ function changes(set, options) {
 //! The methods of an array on a table and on a record set (their prototypes the arguments), as a model writes them
 //! over the rows of topMessages or groupBy, or the records of a small set: for...of, [...t], map, filter, find, some,
 //! every, reduce, forEach, length, toArray(); rows of a table too. A table reads every row (at), its fields as at()
-//! gives them; a set its records (toArray of the engine, a small set only: no more than a table has rows), its
-//! length is its count.
+//! gives them; a set its records (toArray of the engine, a small set only: no more than a table has rows, their
+//! values read at once and kept by each record), its length is its count. A record (the third argument) keeps its
+//! values once read (r.values of the engine) and gives its row as an answer writes it (r.row: record, values).
 enum string tableAsArray = q{
-(function (table, set) {
+(function (table, set, record) {
     table.toArray = function () {
         const rows = [];
         for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
         return rows;
     };
     Object.defineProperty(table, "rows", {get() { return this.toArray(); }});
+    const keep = (r, values) => Object.defineProperty(r, "values", {value: values});
+    const readValues = Object.getOwnPropertyDescriptor(record, "values").get;
+    Object.defineProperty(record, "values", {get() { const v = readValues.call(this); keep(this, v); return v; }});
+    Object.defineProperty(record, "row", {get() { return {record: this.record, values: this.values}; }});
+    const engineToArray = set.toArray;
+    set.toArray = function () {
+        const [records, values] = engineToArray.call(this);
+        records.forEach((r, k) => keep(r, values[k]));
+        return records;
+    };
     for (const proto of [table, set]) {
         proto[Symbol.iterator] = function () { return this.toArray()[Symbol.iterator](); };
         for (const name of ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"])

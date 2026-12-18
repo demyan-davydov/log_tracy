@@ -46,8 +46,8 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
-import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordRowProperty,
-    recordValuesProperty, sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
+import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordValuesProperty,
+    sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, withinMethod;
 import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
@@ -207,8 +207,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
         .method!timeToJsonMethod("toJSON").build();
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON")
-        .property!recordNumberProperty("record").property!recordValuesProperty("values")
-        .property!recordRowProperty("row").build();
+        .property!recordNumberProperty("record").property!recordValuesProperty("values").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
         .method!windowsAtMethod("at").method!(refusedToJsonMethod!JsWindows)("toJSON").build();
     run.classes.spans = context.defineClass!JsSpans("SpanSet").method!spansCountMethod("count")
@@ -226,7 +225,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         // a run stopped before it starts stops this too: the library, then the program, say so
         auto install = context.tryEval(tableAsArray, "library");
         if (!install.isException)
-            cast(void) install.tryCall(run.classes.table.prototype, run.classes.records.prototype);
+            cast(void) install.tryCall(run.classes.table.prototype, run.classes.records.prototype,
+                run.classes.record.prototype);
     }
     run.classes.column = context.defineClass!JsColumn("Column")
         .method!eqMethod("eq").method!neMethod("ne").method!containsMethod("contains").method!rangeMethod("range")
