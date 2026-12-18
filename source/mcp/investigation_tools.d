@@ -9,6 +9,7 @@ module mcp.investigation_tools;
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
+import mcp.tool_texts : toolText;
 import mcp.logs : InvestigationLogs;
 import mcp.script_answer : cutText;
 import mcp.time_text : wallTimeText;
@@ -34,13 +35,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 
     Tool create = {
         name: "create_investigation", title: "Create an investigation",
-        description: "Create an investigation: a scope of its own for one question about the logs, with a "
-            ~ "goal you state in one sentence. Every run_script runs in an investigation (its `investigation` argument) and keeps "
-            ~ "what it needs later in fields of the investigation: `investigation.errors = ...` in one program, `investigation.errors` in the "
-            ~ "next. Fields of one investigation are not seen by another. Create a new investigation for a new question rather than "
-            ~ "stretching the goal of an old one; list_investigations tells the investigations by their goals when the conversation "
-            ~ "has lost them. The investigations are shared by every client of the server: keep the name of yours. One "
-            ~ "left without calls long is closed; a call that names it then says so.",
+        description: toolText!"create_investigation",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "name": ` ~ investigationNameSchema("A short name: " ~ investigationNameChars) ~ `,
             "goal": {"type": "string", "maxLength": 300,
@@ -56,16 +51,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
     };
     Tool list = {
         name: "list_investigations", title: "List the investigations",
-        description: "List the investigations of every client of the server: the name, the goal, when it was created and last run, its logs "
-            ~ "(those its programs opened or took, with their ids: openLogById(id) reads one), the client of its last call and when, and its "
-            ~ "fields: the name, what it is (a record set or a record of a log, spans of a log, a number, a time, a "
-            ~ "table, windows of time, a string, an array or an object of such values), its size, whether a set "
-            ~ "goes on with its log (it was written as found, not by snapshot(): reading it gives the records "
-            ~ "written since too), and whether a set, a record, spans or a table of sets is stale: its log was "
-            ~ "closed or read anew, so reading the field fails, as it does for an array or an object that holds "
-            ~ "one. Numbers, times, strings, tables of values and windows of time are never stale. Also the weight "
-            ~ "of all fields of the server, those of other clients too, and the room there is. The values themselves are read by a program: "
-            ~ "`return investigation.errors`.",
+        description: toolText!"list_investigations",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
@@ -88,10 +74,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
     };
     Tool close = {
         name: "close_investigation", title: "Close an investigation",
-        description: "Close an investigation you are done with: its fields and its logs are let go, which frees their room (the "
-            ~ "fields of all investigations of the server share one limit, those of other clients too; a log another investigation holds stays its). A program of "
-            ~ "it still running keeps nothing, its logs let go once it ends. A name no investigation has is closed already, "
-            ~ "not an error.",
+        description: toolText!"close_investigation",
         inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
             "description": "The name of the investigation"}}, "required": ["name"]}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"closed": {"type": "boolean"},
@@ -104,11 +87,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
     };
     Tool closeOne = {
         name: "close_log", title: "Close a log of an investigation",
-        description: "Let one log of an investigation go, the investigation kept: when its program no longer needs it (a big log, a port "
-            ~ "of a device), which frees its room. Only the investigation's hold goes: a log another investigation holds, or a tab of "
-            ~ "the user, stays theirs. A program of the investigation still running reads it until it ends. Fields of the "
-            ~ "investigation that hold sets or records of the log go stale once no investigation holds it (list_investigations says which). "
-            ~ "close_investigation lets all the logs of an investigation go.",
+        description: toolText!"close_log",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "investigation": {"type": "string", "description": "The name of the investigation"},
             "logId": {"type": "integer", "description": "Id of the log (log.id() of a program, list_investigations)"}},

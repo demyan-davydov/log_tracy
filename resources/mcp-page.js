@@ -27,7 +27,7 @@ import { isMac, markTokens } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
-    investigationLine, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
+    investigationLine, investigationCost, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
     linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
 
 // The link of a range of a finding a press or release `evt` is on (null: none) and where, as linkClicked takes them
@@ -324,6 +324,7 @@ export class McpPage {
         const logs = logsOf(this.data.logs, item);
         // The head, a plate of selectable text: the goal, the times, the logs by the names of their files, each its
         // path in its title (user, 2026-12-17)
+        const cost = investigationCost(item); // its hint on it alone
         const names = [];
         logs.forEach((log, i) => {
             if (i) names.push(", "); // text, not a span: Sciter drops the space at the end of a span
@@ -332,7 +333,7 @@ export class McpPage {
         return [
             <div class="mcp-detail-head">
                 <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>
-                <div class="mcp-detail-line">{investigationLine(item)}</div>
+                <div class="mcp-detail-line">{investigationLine(item)}{cost ? [", ", <span title={cost.title}>{cost.text}</span>] : []}</div>
                 <div class="mcp-detail-line">{logs.length ? [tr("Logs:") + " ", ...names] : tr("Logs: none")}</div>
             </div>,
             <div class="mcp-label">{tr("Findings")}</div>,

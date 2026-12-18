@@ -1,0 +1,1 @@
+Close an investigation you are done with: its fields and its logs are let go, which frees their room (the fields of all investigations of the server share one limit, those of other clients too; a log another investigation holds stays its). A program of it still running keeps nothing, its logs let go once it ends. A name no investigation has is closed already, not an error.

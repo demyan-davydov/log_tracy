@@ -63,7 +63,7 @@
     "Copy Path": "Копировать путь",
     "Copy Row": "Копировать строку",
     "Could not check for updates": "Не удалось проверить обновления",
-    "Created {created} · last call by {client} at {time}": "Создано в {created} · последний вызов {client} в {time}",
+    "Created {created}, last call by {client} at {time}": "Создано в {created}, последний вызов {client} в {time}",
     "Customize Table...": "Настроить таблицу...",
     "Cut": "Вырезать",
     "DLT Files": "Файлы DLT",
@@ -280,6 +280,7 @@
     "The stream has ended, what came is kept": "Поток закончен, принятое сохранено",
     "The stream is no longer available": "Поток больше недоступен",
     "The stream was closed or reopened": "Поток закрыт или переоткрыт",
+    "The time from the first call to the end of the latest, pauses included; in brackets, the work of the server. Tokens: estimated by the characters of the arguments and results of the tools, the model spends more": "Время от первого вызова до конца последнего, с паузами; в скобках — работа сервера. Токены оценены по символам аргументов и результатов инструментов, модель тратит больше",
     "Theme": "Тема",
     "Third-party components": "Сторонние компоненты",
     "This Application uses Sciter Engine": "Приложение использует Sciter Engine",
@@ -417,6 +418,7 @@
     "too many files are open at once: close some of the logs": "открыто слишком много файлов: закройте часть логов",
     "to|range": "до",
     "transfer failed": "ошибка передачи",
+    "under 1s": "меньше 1с",
     "unknown log format \"{format}\"": "неизвестный формат журнала «{format}»",
     "unknown {key} \"{value}\"": "неизвестное значение {key}: «{value}»",
     "unnamed client": "клиент без имени",
@@ -460,6 +462,10 @@
       "few": "{count} записи"
     },
     "{count} s": "{count} с",
+    "{count}d": "{count}д",
+    "{count}h": "{count}ч",
+    "{count}min": "{count}мин",
+    "{count}s": "{count}с",
     "{day} {month} {year}, {time}": "{day} {month} {year}, {time}",
     "{day} {month}, {time}": "{day} {month}, {time}",
     "{file} is loaded already: remove it to load it again": "{file} уже загружен: удалите его, чтобы загрузить снова",
@@ -507,7 +513,13 @@
     "{size} GB": "{size} ГБ",
     "{size} KB": "{size} КБ",
     "{size} MB": "{size} МБ",
-    "{size} TB": "{size} ТБ"
+    "{size} TB": "{size} ТБ",
+    "{spent} (server: {busy})": "{spent} (сервер: {busy})",
+    "≈ {tokens} token (estimate)": {
+      "one": "≈ {tokens} токен (оценка)",
+      "few": "≈ {tokens} токена (оценка)",
+      "many": "≈ {tokens} токенов (оценка)"
+    }
   },
   "obsolete": {
     ", copyright Terra Informatica Software, Inc.": ", © Terra Informatica Software, Inc.",

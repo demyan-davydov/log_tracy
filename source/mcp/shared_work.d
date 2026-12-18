@@ -1,6 +1,7 @@
 //! SharedWork: what the sessions of one start of an MCP server share (docs/stories/mcp-stateless.md, stage 5): the
 //! investigations with their fields, the logs they hold (with the tabs of the user and the history of the ids of logs),
-//! the files sent in logs opened as logs, the journal of the calls of every client (mcp/work_journal). Made once by whoever starts the server (ui/mcp_window's WindowMcp,
+//! the files sent in logs opened as logs, the journal of the calls of every client (mcp/work_journal), what the calls of
+//! each investigation came to (mcp/investigation_costs). Made once by whoever starts the server (ui/mcp_window's WindowMcp,
 //! mcp/headless) beside LogServer and given to each session (mcp/log_session); it ends with the server, once, in the
 //! order of docs/stories/mcp.md («Потоки: правила»): end. What the user sees of the logs held is kept here under a leaf
 //! lock (heldLogs), for the window to read: the locks of the logs may be held while a call waits for the window's
@@ -12,6 +13,7 @@ import mcp.investigations : Investigations;
 import mcp.log_server : LogServer;
 import mcp.logs : InvestigationLogs;
 import mcp.logs : HeldLog;
+import mcp.investigation_costs : InvestigationCosts;
 import mcp.work_journal : WorkJournal;
 
 //! @brief The work of the sessions of a server: made with it, ended with it (end)
@@ -22,6 +24,7 @@ final class SharedWork
     private InvestigationLogs _logs;
     private Investigations _investigations;
     private WorkJournal _journal;
+    private InvestigationCosts _costs;
     private Mutex _seen; // over _held: a leaf
     private const(HeldLog)[] _held;
     private void delegate() nothrow _changed;
@@ -52,6 +55,7 @@ final class SharedWork
         // Investigations closes the investigations and lets their logs go by InvestigationLogs.release, one of them
         // (close_log) by InvestigationLogs.releaseOne
         _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
+        _costs = new InvestigationCosts(&_investigations.openId);
         _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
         _logs.onChanged = &held; // under the lock of the logs: only a leaf here
     }
@@ -72,6 +76,12 @@ final class SharedWork
     WorkJournal journal() pure nothrow @nogc
     {
         return _journal;
+    }
+
+    //! @returns what the calls of each investigation came to
+    InvestigationCosts costs() pure nothrow @nogc
+    {
+        return _costs;
     }
 
     //! @returns the logs held now, as the user sees them. Any thread, the window's too

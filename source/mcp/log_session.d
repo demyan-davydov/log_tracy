@@ -56,7 +56,7 @@ final class LogSession
             ~ investigationTools(logs, investigations);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
-            new JournalCalls(work.journal, tools)), _key);
+            new JournalCalls(work.journal, work.costs, tools)), _key);
     }
 
     //! @brief Handles one message received; on one thread, in order
@@ -71,9 +71,12 @@ final class LogSession
         return _session.keepsWork(now);
     }
 
-    // The calls of the session to the journal of the server: the text of the arguments is made on the thread of the call
+    // The calls of the session to the journal of the server and, those of an investigation, to its costs: the text of
+    // the arguments and their characters are made on the thread of the call
     private static final class JournalCalls : CallObserver
     {
+        import mcp.investigation_costs : InvestigationCosts;
+
         import mcp.call_journal : CallState, InvestigationStep;
         import mcp.session : Tool;
 
@@ -85,12 +88,14 @@ final class LogSession
         }
 
         private WorkJournal _journal;
+        private InvestigationCosts _costs;
         private InvestigationOfCalls[string] _investigations; // by the name of the tool: those of an investigation only
         private string[string] _codeArguments; // Tool.codeArgument by the name of the tool: those that run code only
 
-        this(WorkJournal journal, const Tool[] tools)
+        this(WorkJournal journal, InvestigationCosts costs, const Tool[] tools)
         {
             _journal = journal;
+            _costs = costs;
             foreach (ref tool; tools)
             {
                 if (tool.investigationArgument.length)
@@ -103,16 +108,26 @@ final class LogSession
         void callStarted(string key, string tool, string client, const JSONValue arguments)
         {
             import mcp.call_journal : callArguments;
+            import mcp.call_size : argumentCharacters;
+            import std.datetime.systime : Clock;
 
             const investigation = tool in _investigations; // what the tool says of its investigation (Tool.investigationArgument, investigationStep)
             const codeArgument = tool in _codeArguments;
-            _journal.started(key, tool, client, callArguments(arguments, investigation !is null
-                    ? investigation.argument : null, codeArgument !is null ? *codeArgument : null),
-                investigation !is null ? investigation.step : InvestigationStep.none);
+            const kept = callArguments(arguments, investigation !is null ? investigation.argument : null,
+                codeArgument !is null ? *codeArgument : null);
+            _journal.started(key, tool, client, kept, investigation !is null ? investigation.step : InvestigationStep.none);
+            if (kept.investigation.length)
+                _costs.started(key, kept.investigation, argumentCharacters(arguments), Clock.currTime);
         }
 
-        void callEnded(string key, CallState state, string error)
+        void callEnded(string key, CallState state, string error, const JSONValue result)
         {
+            import mcp.call_size : resultCharacters;
+            import std.datetime.systime : Clock;
+
+            // Before the journal: its change tells the window to read both. A call cancelled was not answered: the model
+            // read none of it. One of no investigation was not told
+            _costs.ended(key, state == CallState.cancelled ? 0 : resultCharacters(result), Clock.currTime);
             _journal.ended(key, state, error);
         }
 

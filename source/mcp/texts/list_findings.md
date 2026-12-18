@@ -1,0 +1,1 @@
+List the findings (add_finding) of every client of the server, all of them or those of one log, in the order they were added: their ids, records, comments, investigations, and the client that added each and when. The user names a finding by its id, the number the app shows: id gives that one. The ids start again when Log Tracy is restarted.
