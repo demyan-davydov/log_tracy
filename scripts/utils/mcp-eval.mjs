@@ -242,12 +242,12 @@ export function serverConfig({ run, program }) {
 /// calls of each tool, the tool results that were errors, turns, cost, tokens, the time of the whole attempt and of it
 /// the time the model took to answer (apiMs); `sides`: the agent (`main`) and its investigators (`sub`, the messages
 /// with a parent_tool_use_id) apart, each its calls, tool errors, requests of the model, the tokens it read (input,
-/// with the cache) and wrote, and the largest context of a request (peak), and how many investigators the agent
-/// called; `failure` when there is no report
+/// with the cache; the output of a request is not told whole until `result`) and the largest context of a request
+/// (peak), and how many investigators the agent called (the tool Agent, Task in stream-json); `failure` when there is no report
 export function readStream(text) {
     const out = { report: null, opened: [], calls: {}, toolErrors: 0, turns: null, costUsd: null, durationMs: null,
         apiMs: null, tokens: null, byModel: null, failure: "the agent ended without a result" };
-    const side = () => ({ calls: 0, toolErrors: 0, requests: 0, input: 0, output: 0, peak: 0 });
+    const side = () => ({ calls: 0, toolErrors: 0, requests: 0, input: 0, peak: 0 });
     const sides = { main: side(), sub: side(), agents: 0 };
     const requests = new Set(); // a request comes as an event per block, each with the id and usage of the request
     for (const line of text.split("\n")) {
@@ -266,7 +266,6 @@ export function readStream(text) {
                 + (usage.cache_creation_input_tokens ?? 0);
             own.requests++;
             own.input += read;
-            own.output += usage.output_tokens ?? 0;
             own.peak = Math.max(own.peak, read);
         }
         if (m.type === "assistant" && Array.isArray(content))
@@ -274,7 +273,7 @@ export function readStream(text) {
                 if (c.type !== "tool_use") continue;
                 out.calls[c.name] = (out.calls[c.name] ?? 0) + 1;
                 own.calls++;
-                if (c.name === "Agent" && own === sides.main) sides.agents++;
+                if ((c.name === "Agent" || c.name === "Task") && own === sides.main) sides.agents++;
             }
         if (m.type === "user" && Array.isArray(content))
             for (const c of content) {

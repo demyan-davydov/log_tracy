@@ -200,8 +200,8 @@ test("readStream: the report, the logs opened, the calls of each tool, the error
             m: { input: 8, output: 15, cacheRead: 30, cacheWrite: 40, thinking: 5, costUsd: 0.2 },
             h: { input: 2, output: 5, cacheRead: 0, cacheWrite: 0, thinking: 0, costUsd: 0.05 },
         },
-        sides: { main: { calls: 2, toolErrors: 1, requests: 0, input: 0, output: 0, peak: 0 },
-            sub: { calls: 0, toolErrors: 0, requests: 0, input: 0, output: 0, peak: 0 }, agents: 0 },
+        sides: { main: { calls: 2, toolErrors: 1, requests: 0, input: 0, peak: 0 },
+            sub: { calls: 0, toolErrors: 0, requests: 0, input: 0, peak: 0 }, agents: 0 },
         failure: null,
     });
     const cut = stream.slice(0, 3).map((l) => JSON.stringify(l)).join("\n");
@@ -219,7 +219,7 @@ const delegated = [
         cache_creation_input_tokens: 5, output_tokens: 7 }, content: [{ type: "tool_use", id: "t1", name: "mcp__log-tracy__run_script" }] } },
     { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
     { type: "assistant", parent_tool_use_id: null, message: { id: "a2", usage: { input_tokens: 10, cache_read_input_tokens: 100,
-        cache_creation_input_tokens: 0, output_tokens: 3 }, content: [{ type: "tool_use", id: "g1", name: "Agent" }] } },
+        cache_creation_input_tokens: 0, output_tokens: 3 }, content: [{ type: "tool_use", id: "g1", name: "Task" }] } },
     { type: "assistant", parent_tool_use_id: "g1", message: { id: "s1", usage: { input_tokens: 20, cache_read_input_tokens: 0,
         cache_creation_input_tokens: 30, output_tokens: 4 }, content: [{ type: "tool_use", id: "t2", name: "mcp__log-tracy__run_script" }] } },
     { type: "user", parent_tool_use_id: "g1", message: { content: [{ type: "tool_result", tool_use_id: "t2", is_error: true, content: "no" }] } },
@@ -231,8 +231,8 @@ const delegated = [
 test("readStream: the calls, errors, requests and tokens of the agent and of its investigators apart", () => {
     const sides = readStream(delegated.map((l) => JSON.stringify(l)).join("\n")).sides;
     assert.deepEqual(sides, {
-        main: { calls: 2, toolErrors: 0, requests: 2, input: 210, output: 10, peak: 110 },
-        sub: { calls: 1, toolErrors: 1, requests: 2, input: 110, output: 10, peak: 60 },
+        main: { calls: 2, toolErrors: 0, requests: 2, input: 210, peak: 110 },
+        sub: { calls: 1, toolErrors: 1, requests: 2, input: 110, peak: 60 },
         agents: 1,
     });
 });
