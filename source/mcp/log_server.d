@@ -76,10 +76,7 @@ enum string serverInstructions = "Log Tracy reads log files of any size (DLT, lo
     ~ "filters, search, the records selected and anchored; a program takes one by its id (openLogById, tab). The "
     ~ "investigations and the findings are shared by every client of the server (list_investigations and "
     ~ "list_findings say which client called last and when): keep the name of your investigation and run your "
-    ~ "programs in it. A program's answer stays in the conversation and is read again at every later step: if your "
-    ~ "client can start subagents, hand the questions of a long investigation to them, one question each with the "
-    ~ "name of the investigation and the log's number (they share this server: the log is open for them too), and "
-    ~ "keep their conclusions and add_finding to yourself. To find what went wrong: errors that run at a steady rate through the whole log are "
+    ~ "programs in it. To find what went wrong: errors that run at a steady rate through the whole log are "
     ~ "mostly its background, and a message is no fault because of its level or its words. Look for what changes: a "
     ~ "message or a program that starts, stops or grows at some point, a program that goes silent, a request with "
     ~ "no answer, a value that drifts; then check the records after it for its consequences. A log may have no "
@@ -105,8 +102,6 @@ unittest
         && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
         && server.info.instructions.canFind("create_investigation"));
     assert(server.info.instructions.canFind("shared by every client of the server"), "said once for all the tools");
-    assert(server.info.instructions.canFind("subagents"), "a long investigation handed out in questions: the "
-        ~ "context of the conversation grows by conclusions, not by every answer");
     assert(!server.info.instructions.canFind("session"), "the investigations, not a session, keep the work: a client "
         ~ "of revision 2026-07-28 has none");
     foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
