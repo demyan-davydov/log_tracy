@@ -8,6 +8,7 @@
 // The state, settings, logs and investigations are those of backend.mcpState(); the findings of
 // backend.mcpFindings(), the journal of backend.mcpJournal().
 import { tr, trn } from "./i18n/i18n.js";
+import { durationParts } from "./file-info.js";
 
 // The summary line: { text, failed (said in the error color) }. Whole texts
 // joined by "·", each translated as it is. Not whether the app state is shared:
@@ -135,14 +136,61 @@ export function itemLine(item, waiting, now) {
     return `${clientName(info.lastCallBy)} · ${clockText(info.lastCallAt)}`;
 }
 
+// The characters of the calls (backend totals.characters: what the model wrote and read) to one token, the same for
+// every model: an estimate of the tokens MCP gave the model, not of all it spent (a trial value; docs/stories/mcp.md,
+// «Время и токены расследования»)
+const charactersPerToken = 3.5;
+
+// The estimate `n` of tokens shortly: the number up to a thousand, "4.2K" below ten thousands, "42K", from a million
+// "1.3M"; ".0" left out
+export function tokensText(n) {
+    const short = (value, unit) => `${Number(value.toFixed(1))}${unit}`;
+    if (n < 1000) return String(n);
+    if (n < 10_000) return short(Math.round(n / 100) / 10, "K");
+    const thousands = Math.round(n / 1000);
+    if (thousands < 1000) return `${thousands}K`;
+    return short(Math.round(n / 100_000) / 10, "M");
+}
+
+// A duration of `ms` for the line of an investigation: its units next to their numbers, the parts kept on one
+// line ("17min 3s", durationParts); "under 1s" if less than a second
+function shortDurationText(ms) {
+    // Each a literal for scripts/utils/i18n-extract
+    const texts = {
+        d: (count) => tr("{count}d", { count }),
+        h: (count) => tr("{count}h", { count }),
+        min: (count) => tr("{count}min", { count }),
+        s: (count) => tr("{count}s", { count }),
+    };
+    const parts = durationParts(ms);
+    return parts.length ? parts.map(p => texts[p.unit](p.count)).join("\u00a0") : tr("under 1s");
+}
+
+// What the calls of the investigation of `item` came to (backend totals, of info or of closed): { text (the time from
+// its first call to the end of its latest, the time of the server in brackets, the estimate of tokens), title (what
+// they are) }; null if no call of it ended. The form of the word of tokens is of the number shown: "1K" and "4.2K"
+// say a thousand
+export function investigationCost({ info, closed }) {
+    const totals = (info ?? closed)?.totals;
+    if (!totals) return null;
+    const tokens = Math.round(totals.characters / charactersPerToken);
+    const time = tr("{spent} (server: {busy})", { spent: shortDurationText(totals.spent), busy: shortDurationText(totals.busy) });
+    const estimate = trn("≈\u00a0{tokens} token (estimate)", "≈\u00a0{tokens} tokens (estimate)", tokens < 1000 ? tokens : 1000,
+        { tokens: tokensText(tokens) });
+    return {
+        text: `${time}, ${estimate}`,
+        title: tr("The time from the first call to the end of the latest, pauses included; in brackets, the work of the server. Tokens: estimated by the characters of the arguments and results of the tools, the model spends more"),
+    };
+}
+
 // The line of the investigation selected under its goal: when it was made and its last call, when and why it was
-// closed
+// closed; what its calls came to follows it (investigationCost)
 export function investigationLine({ info, closed }) {
     const parts = [];
-    if (info) parts.push(tr("Created {created} · last call by {client} at {time}", { created: clockText(info.created),
+    if (info) parts.push(tr("Created {created}, last call by {client} at {time}", { created: clockText(info.created),
         client: clientName(info.lastCallBy), time: clockText(info.lastCallAt) }));
     if (closed) parts.push(closedAtText(closed.by, clockText(closed.when)));
-    return parts.join(" · ");
+    return parts.join(", ");
 }
 
 // Whether the user may close the investigation of `item` ("Close Investigation"): one open, not closing

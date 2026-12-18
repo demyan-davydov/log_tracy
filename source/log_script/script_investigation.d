@@ -112,7 +112,10 @@ package InvestigationWrites investigationWrites(ref Context context, ref ScriptR
     foreach (i, name; investigation.names)
         started[name] = i;
     InvestigationWrites done;
-    Value[] values; // of done.writes not deleted, in their order
+    // of done.writes not deleted, in their order: an array of JS, not of D, whose collector would free a value of JS a
+    // second time once the array grew and moved it
+    auto values = context.newArray();
+    size_t written;
     bool[string] present;
     eachProperty(context, run, (string name, ref Value value, ref Value getter) {
         hold(run, ScriptResult.sizeof + name.length);
@@ -137,7 +140,7 @@ package InvestigationWrites investigationWrites(ref Context context, ref ScriptR
         if (at !is null && investigation._states[*at] == FieldState.read && unchanged(context, run, investigation._snapshots[*at], value))
             return true;
         done.writes ~= InvestigationWrite(name, false);
-        values ~= value;
+        values[written++] = value;
         return true;
     });
     foreach (name; investigation.names)
@@ -150,7 +153,10 @@ package InvestigationWrites investigationWrites(ref Context context, ref ScriptR
         if (!write.deleted)
         {
             try
-                write.value = fieldResult(context, run, values[next++], "investigation." ~ write.name);
+            {
+                auto value = values[next++];
+                write.value = fieldResult(context, run, value, "investigation." ~ write.name);
+            }
             catch (ReturnRefused refused)
             {
                 if (run.faults.failed || run.host.stop.requested)
@@ -389,6 +395,20 @@ version (unittest)
     {
         return write.value.value.value.match!((const Scalar s) => s.match!((const Number n) => n.value, _ => -1L),
             _ => -1L);
+    }
+}
+
+@("investigation: the values of many fields written are not left in the memory of D, whose collector would free them twice")
+unittest
+{
+    import core.memory : GC;
+
+    foreach (k; 0 .. 20)
+    {
+        auto c = counted();
+        const outcome = c.run(`for (let i = 0; i < 40; ++i) investigation["f" + i] = {i, s: "x".repeat(i)}; return 1;`);
+        assert(numberOf(outcome) == 1 && outcome.writes.writes.length >= 40);
+        GC.collect();
     }
 }
 

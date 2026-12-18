@@ -4,6 +4,7 @@
 module mcp.closed_names;
 
 import core.time : Duration;
+import mcp.investigation_id : InvestigationId;
 import std.datetime.systime : SysTime;
 
 //! Why an investigation was closed
@@ -23,6 +24,7 @@ struct ClosedName
     ClosedBy by;
     SysTime when;
     Duration idle; //!< the limit it went past, for ClosedBy.idle
+    InvestigationId id; //!< of the investigation closed
 }
 
 //! The most names closed ClosedNames remembers: the oldest go first
