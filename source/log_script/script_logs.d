@@ -38,7 +38,7 @@ package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
     "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
-    "waitFirst"];
+    "waitFirst", "toArray", "map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"];
 
 package Value openLogFunction(Context context, Value, scope Value[] args)
 {
@@ -597,7 +597,8 @@ unittest
 unittest
 {
     // A method added to RecordSet and not to setOnlyMethods would be a bare TypeError on a log
-    const code = `const ofLog = new Set(["count", "log", "records", "toJSON", "constructor"]);`
+    // length: a property of a set (its count), not a method
+    const code = `const ofLog = new Set(["count", "log", "records", "toJSON", "constructor", "length"]);`
         ~ ` const names = Object.getOwnPropertyNames(Object.getPrototypeOf(openLogById(1).records()))`
         ~ `.filter(n => !ofLog.has(n));`
         ~ ` const refused = names.filter(n => { try { openLogById(1)[n](); return false; }`

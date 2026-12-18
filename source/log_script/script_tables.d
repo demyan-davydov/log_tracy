@@ -1,6 +1,7 @@
 //! The aggregates of a record set of a program, each a table: groupBy and distinct by a key,
 //! topMessages, extract, histogram; and the methods of a table: count, at (a row as an object of
-//! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library).
+//! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library);
+//! the values of a record (r.values, r.row) as one row of materialize.
 //! Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_tables;
 
@@ -9,9 +10,10 @@ import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
+import log_algebra.value : RecordRef;
 import log_script.script_api : force, clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
-import log_script.script_kinds : bootNsOf, columnsOf, keyOf, regexKeyOf, JsMoment, JsTable, momentOf, nsOf, table, tableOfRows,
+import log_script.script_kinds : bootNsOf, columnsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
 import quickjs_ng;
 
@@ -166,6 +168,42 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
         addEnds(context, run, row, t, k);
         return row;
     });
+}
+
+// r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
+// asked, one record
+package Value recordValuesProperty(Context context, ref JsRecord self)
+{
+    return guarded(context, "values", (ref ScriptRun run) => valuesOf(context, run, self.record));
+}
+
+// r.row of a record: {record, values}, as an answer writes a record, for a model that reads it so
+package Value recordRowProperty(Context context, ref JsRecord self)
+{
+    return guarded(context, "row", (ref ScriptRun run) {
+        auto row = context.newObject();
+        row["record"] = plain(context, run, cast(double) self.record.value.record, self.record.caveats);
+        row["values"] = valuesOf(context, run, self.record);
+        return row;
+    });
+}
+
+// The values of the columns of the record `r` as an object of the program, by the ids of the columns; none of a
+// record that can't be decoded
+private Value valuesOf(ref Context context, ref ScriptRun run, const Caveated!RecordRef r)
+{
+    import log_algebra.aggregates : materialize;
+    import std.algorithm.searching : startsWith;
+
+    const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
+    const t = materialize(run.host.logs, force(run, one, "values"), null, 0, 1);
+    auto values = context.newObject();
+    if (t.value.rowCount == 0)
+        return values;
+    foreach (i, ref field; t.value.fields)
+        if (field.name.startsWith("col."))
+            values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(0, i), field.type, t.caveats);
+    return values;
 }
 
 // The numbers of the first and the last record of the set of row `k` of `t` as `first` and `last` of `row`, as a

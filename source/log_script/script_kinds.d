@@ -307,6 +307,13 @@ package Value timeToJsonMethod(Context context, ref JsMoment self, scope Value[]
     });
 }
 
+// r.record of a record (set.at(k)): its number in its log, as an answer shows it
+package Value recordNumberProperty(Context context, ref JsRecord self)
+{
+    return guarded(context, "record", (ref ScriptRun run) => plain(context, run, cast(double) self.record.value.record,
+        self.record.caveats));
+}
+
 // A record written out by JSON.stringify: its log and its number; its caveats kept by the run
 package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value[] args)
 {
@@ -627,6 +634,16 @@ unittest
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "at", code ~ ": " ~ error.message);
     }
+}
+
+@("a record: its number, the values of its columns, and its row as an answer writes it, as a model reads them")
+unittest
+{
+    enum one = `const r = openLogById(1).records().at(1);`;
+    assert(numberOf(run(one ~ `return r.record;`)) == 1);
+    assert(numberOf(run(one ~ `return r.values.tag === "Net" && r.row.values.tag === "Net" && r.row.record === 1 ? 1 : 0;`)) == 1);
+    assert(numberOf(run(one ~ `return Object.keys(r.values).includes("payload") ? 1 : 0;`)) == 1, "the ids of the columns");
+    assert(numberOf(run(one ~ `return typeof r.values.time === "string" ? 0 : 1;`)) == 1, "a time an object of time");
 }
 
 @("materialize: the record and the values of the columns named of each record of a set; all, none named")

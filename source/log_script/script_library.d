@@ -138,20 +138,24 @@ function changes(set, options) {
 }
 };
 
-//! The methods of an array on a table (its prototype the argument), as a model writes them over the rows of
-//! topMessages or groupBy: for...of, [...t], map, filter, find, some, every, reduce, forEach, rows, length, toArray().
-//! Each reads every row (at), its fields as at() gives them.
+//! The methods of an array on a table and on a record set (their prototypes the arguments), as a model writes them
+//! over the rows of topMessages or groupBy, or the records of a small set: for...of, [...t], map, filter, find, some,
+//! every, reduce, forEach, length, toArray(); rows of a table too. A table reads every row (at), its fields as at()
+//! gives them; a set its records (toArray of the engine, a small set only: no more than a table has rows), its
+//! length is its count.
 enum string tableAsArray = q{
-(function (table) {
+(function (table, set) {
     table.toArray = function () {
         const rows = [];
         for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
         return rows;
     };
-    table[Symbol.iterator] = function () { return this.toArray()[Symbol.iterator](); };
-    for (const name of ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"])
-        table[name] = function (...args) { return this.toArray()[name](...args); };
     Object.defineProperty(table, "rows", {get() { return this.toArray(); }});
-    Object.defineProperty(table, "length", {get() { return this.count(); }});
+    for (const proto of [table, set]) {
+        proto[Symbol.iterator] = function () { return this.toArray()[Symbol.iterator](); };
+        for (const name of ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"])
+            proto[name] = function (...args) { return this.toArray()[name](...args); };
+        Object.defineProperty(proto, "length", {get() { return this.count(); }});
+    }
 })
 };
