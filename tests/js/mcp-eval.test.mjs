@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
-    readStream, reportSchema, sandboxProfile, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
+    readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
 const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
-    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false };
+    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, series: [], entries: false };
 
 test("parseEvalArgs: check with the folders and the program; help; anything else refused", () => {
     assert.deepEqual(parseEvalArgs(["check"]), { ...defaults, command: "check" });
@@ -106,6 +106,13 @@ test("parseEvalArgs: run with its model, effort, runs, logs, budget, time and fo
     assert.equal(parseEvalArgs(["run", "--delegate"]).delegate, true);
     assert.throws(() => parseEvalArgs(["run", "--runs", "0"]), /--runs takes a number above 0/);
     assert.throws(() => parseEvalArgs(["run", "--budget", "x"]), /--budget takes a number above 0/);
+});
+
+test("parseEvalArgs: score with the folders of series, its entries by id on asking; a folder of another command refused", () => {
+    assert.deepEqual(parseEvalArgs(["score", "build/a", "build/b", "--entries"]),
+        { ...defaults, command: "score", series: ["build/a", "build/b"], entries: true });
+    assert.throws(() => parseEvalArgs(["score"]), /score takes the folders of series/);
+    assert.throws(() => parseEvalArgs(["run", "build/a"]), /one command at a time: build\/a/);
 });
 
 test("agentQuestion: the same question for every log, the path of the log, records numbered from 0", () => {
@@ -257,4 +264,50 @@ test("attemptRows: a row of every model of every attempt, its tokens, cost and t
         ["kestrel.dlt", 1, "m", 8, 15, 30, 40, 5, 0.2, 60000, 52000, 8000, 1, 2, 1, 210, 110, 110, ""],
         ["smew.log", 2, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "timed out after 30 min"],
     ]);
+});
+
+const scored = {
+    records: 1000, entries: [
+        { id: "p1", kind: "problem", runs: [[10, 12], [500, 501]] },
+        { id: "p2", kind: "problem", runs: [[700, 710]] },
+        { id: "d1", kind: "decoy", runs: [[300, 301]] },
+        { id: "bg", kind: "decoy", background: true, runs: [[400, 401]] },
+    ],
+};
+
+test("scoreReport: a problem found by records of it, missed, called harmless; a false alarm on a decoy or on nothing", () => {
+    const report = { hasProblems: true,
+        problems: [{ records: [[11, 12]] }, { records: [[300, 301], [305, 306]] }, { records: [[900, 901]] }],
+        harmless: [{ records: [[705, 706]] }, { records: [[400, 401]] }] };
+    assert.deepEqual(scoreReport(report, scored), { problems: 2, found: ["p1"], missed: ["p2"],
+        calledHarmless: ["p2"], alarms: 2, broad: 0, alarmsOnDecoys: ["d1"], decoysHarmless: ["bg"], hasProblemsRight: true });
+});
+
+test("scoreReport: an interval over a tenth of the log aims at nothing: it finds and calls harmless nothing, is broad", () => {
+    const report = { hasProblems: true, problems: [{ records: [[0, 600]] }, { records: [[5, 6], [10, 900]] }],
+        harmless: [{ records: [[0, 1000]] }] };
+    const s = scoreReport(report, scored);
+    assert.deepEqual([s.found, s.broad, s.missed, s.calledHarmless, s.alarms, s.decoysHarmless],
+        [[], 2, ["p1", "p2"], [], 0, []]);
+});
+
+test("scoreReport: a log with no problem: right when the report says none; any problem named is a false alarm", () => {
+    const calm = { records: 100, entries: [{ id: "d1", kind: "decoy", runs: [[5, 6]] }] };
+    assert.deepEqual(scoreReport({ hasProblems: false, problems: [], harmless: [{ records: [[5, 6]] }] }, calm),
+        { problems: 0, found: [], missed: [], calledHarmless: [], alarms: 0, broad: 0, alarmsOnDecoys: [],
+            decoysHarmless: ["d1"], hasProblemsRight: true });
+    const s = scoreReport({ hasProblems: true, problems: [{ records: [[5, 6]] }], harmless: [] }, calm);
+    assert.deepEqual([s.alarms, s.alarmsOnDecoys, s.hasProblemsRight], [1, ["d1"], false]);
+});
+
+test("scoreReport: a wide interval holding a record of a problem by chance, among many others, doesn't find it", () => {
+    const runs = Array.from({ length: 20 }, (_, k) => [k * 1000, k * 1000 + 1]);
+    const spread = { records: 100000, entries: [{ id: "p", kind: "problem", runs }] };
+    const s = scoreReport({ hasProblems: true, problems: [{ records: [[4500, 5500]] }], harmless: [{ records: [[8500, 9500]] }] }, spread);
+    assert.deepEqual([s.found, s.calledHarmless, s.alarms], [[], [], 1]);
+    assert.deepEqual(scoreReport({ hasProblems: true, problems: [{ records: [[0, 9001]] }], harmless: [] }, spread).found, ["p"],
+        "a fair part of it, among others: found");
+    const few = { records: 100000, entries: [{ id: "c", kind: "problem", runs: [[10, 11], [600, 603], [900, 901]] }] };
+    assert.deepEqual(scoreReport({ hasProblems: false, problems: [], harmless: [{ records: [[10, 601]] }] }, few).calledHarmless,
+        ["c"], "a span from the first record of a problem to a later one: a fair part of it");
 });

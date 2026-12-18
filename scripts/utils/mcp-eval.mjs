@@ -19,6 +19,7 @@ export const evalUsage = `Checks MCP on the test logs and their answers (docs/st
 
   node scripts/utils/mcp-eval.mjs check [options]
   node scripts/utils/mcp-eval.mjs run [options]
+  node scripts/utils/mcp-eval.mjs score <folder of a series>... [--entries]
 
   --logs <folder>     the logs (default: test_data/mcp/logs)
   --answers <folder>  their answers (default: test_data/mcp-answers)
@@ -33,6 +34,8 @@ run only:
   --timeout <min>     the longest a run may take (default: 30)
   --out <folder>      where the runs are kept (default: build/mcp-eval/<date and time>)
   --delegate          the agent may hand questions to investigators: agents of its own model with a context of their own
+score only:
+  --entries           the entries found, missed and alarmed on by their ids (they tell the answers)
 
 check: every log has an answer and a name that tells nothing; its records and format, and the text of every record
 an answer marks, are as the server reads them; a server in the sandbox of a run opens the log of the run and neither
@@ -43,16 +46,20 @@ the log, the server in its sandbox, and claude -p with that server alone, no set
 the same question for every log and the report by a schema. Kept for each run: the stream of the agent, its report,
 what it cost; for the series, attempts.tsv: the tokens and the cost of every model of every attempt and its time (all of it,
 the model's, the rest). A run that opened
-another file than its log is told and not counted. Costs money: every run is a session of the agent.`;
+another file than its log is told and not counted. Costs money: every run is a session of the agent.
 
-const commands = ["check", "run"];
+score: the reports kept by run, against the answers, by records (scoreReport): for each run and for each series the
+problems found, missed, called harmless, the false alarms, the problems named over a tenth of the log (broad: they
+count for nothing), the decoys called harmless, whether "has problems" is right, the calls and the cost. Runs nothing.`;
+
+const commands = ["check", "run", "score"];
 
 /// What the command line asks: `{ command, logs, answers, program, help, model, effort, runs, only, budget, timeout,
-/// out }`
+/// out, delegate, series, entries }`
 export function parseEvalArgs(argv) {
     const options = { command: null, logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null,
         help: false, model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null,
-        delegate: false };
+        delegate: false, series: [], entries: false };
     const folders = { "--logs": "logs", "--answers": "answers", "--out": "out" };
     const words = { "--program": "program", "--model": "model", "--effort": "effort" };
     const numbers = { "--runs": "runs", "--budget": "budget", "--timeout": "timeout" };
@@ -60,6 +67,7 @@ export function parseEvalArgs(argv) {
         const arg = argv[i];
         if (arg === "--help") options.help = true;
         else if (arg === "--delegate") options.delegate = true;
+        else if (arg === "--entries") options.entries = true;
         else if (arg in folders || arg in words || arg in numbers || arg === "--only") {
             if (i + 1 >= argv.length)
                 throw new BuildError(`${arg} takes ${arg in folders ? "a folder" : arg in numbers ? "a number above 0" : "a value"}`);
@@ -74,9 +82,12 @@ export function parseEvalArgs(argv) {
         else if (options.command === null) {
             if (!commands.includes(arg)) throw new BuildError(`unknown command ${arg}: see --help`);
             options.command = arg;
-        } else throw new BuildError(`one command at a time: ${arg}`);
+        } else if (options.command === "score") options.series.push(arg);
+        else throw new BuildError(`one command at a time: ${arg}`);
     }
     if (options.command === null) options.help = true;
+    if (options.command === "score" && options.series.length === 0 && !options.help)
+        throw new BuildError("score takes the folders of series (a folder run --out made)");
     return options;
 }
 
@@ -159,6 +170,46 @@ export function marksVerdict(answer, data) {
             problems.push(`record ${m.record} is ${JSON.stringify(read.get(m.record) ?? null)}, the answer says ${JSON.stringify(m.text)}`);
         }
     return problems;
+}
+
+/// How the report of an agent stands against the answer of its log, by records alone (the windows of time of an
+/// answer are wider than a problem: not counted): a problem is found when records the agent named as a problem are
+/// records of it (mostly its records, or a fair part of its records); a problem it named that has no records of any problem is a false alarm, on a decoy or on nothing; a
+/// problem missed is called harmless when it is in what the agent called harmless. A problem or a harmless thing
+/// named with an interval over a tenth of the log aims at nothing (the errors of all the log in one): it finds
+/// nothing and calls nothing harmless; such problems are counted as broad. Entries by their ids, in the order of the
+/// answer
+export function scoreReport(report, answer) {
+    const broadOver = answer.records / 10;
+    // records named meet an entry when they are mostly its records or hold a fair part of them: a record of an entry
+    // spread over the log that falls by chance into a long interval named for something else doesn't
+    const size = (intervals) => intervals.reduce((n, [a, b]) => n + b - a, 0);
+    const common = (x, y) => x.reduce((n, [a, b]) => n + y.reduce((m, [c, d]) => m + Math.max(0, Math.min(b, d) - Math.max(a, c)), 0), 0);
+    const meets = (intervals, runs) => {
+        const both = common(intervals, runs);
+        return both > 0 && (both * 2 >= size(intervals) || both * 4 >= size(runs));
+    };
+    const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver);
+    const problems = answer.entries.filter((e) => e.kind === "problem");
+    const decoys = answer.entries.filter((e) => e.kind !== "problem");
+    const found = [], missed = [], calledHarmless = [];
+    const harmless = report.harmless.map((h) => h.records).filter((r) => !isBroad(r));
+    const named = report.problems.map((n) => n.records).filter((r) => !isBroad(r));
+    for (const p of problems) {
+        if (named.some((n) => meets(n, p.runs))) found.push(p.id);
+        else {
+            missed.push(p.id);
+            if (harmless.some((h) => meets(h, p.runs))) calledHarmless.push(p.id);
+        }
+    }
+    const alarms = named.filter((n) => !problems.some((p) => meets(n, p.runs)));
+    return {
+        problems: problems.length, found, missed, calledHarmless, alarms: alarms.length,
+        broad: report.problems.length - named.length,
+        alarmsOnDecoys: decoys.filter((d) => alarms.some((n) => meets(n, d.runs))).map((d) => d.id),
+        decoysHarmless: decoys.filter((d) => harmless.some((h) => meets(h, d.runs))).map((d) => d.id),
+        hasProblemsRight: report.hasProblems === problems.length > 0,
+    };
 }
 
 /// The profile of sandbox-exec of a run in `dir` (a real path: /private/tmp, not /tmp): the folders of the user, the
@@ -539,6 +590,54 @@ async function runAll(options) {
     return true;
 }
 
+/// The runs of the series in `options.series` scored against the answers: a line by run, one by series
+function score(options) {
+    const answers = resolve(options.answers);
+    const ids = (list) => (options.entries && list.length > 0 ? ` (${list.join(", ")})` : "");
+    let ok = true;
+    for (const folder of options.series) {
+        const meta = JSON.parse(readFileSync(join(folder, "meta.json"), "utf8"));
+        const runs = readdirSync(folder).filter((d) => /\.(dlt|log)-\d+$/.test(d)).sort();
+        const sum = { runs: 0, problems: 0, found: 0, calledHarmless: 0, alarms: 0, broad: 0, right: 0, calls: 0, cost: 0,
+            failed: 0 };
+        console.log(`${folder}: ${meta.model}`);
+        for (const run of runs) {
+            const read = JSON.parse(readFileSync(join(folder, run, "result.json"), "utf8"));
+            const log = run.replace(/-\d+$/, "");
+            const calls = Object.values(read.calls ?? {}).reduce((a, b) => a + b, 0);
+            sum.runs++;
+            sum.calls += calls;
+            sum.cost += read.costUsd ?? 0;
+            if (!read.report || read.stray?.length > 0) {
+                sum.failed++;
+                console.log(`  ${run}: not counted: ${read.report ? `opened ${read.stray.join(", ")}` : read.failure}`);
+                continue;
+            }
+            const answer = JSON.parse(readFileSync(join(answers, log.replace(/\.(dlt|log)$/, ".json")), "utf8"));
+            const s = scoreReport(read.report, answer);
+            sum.problems += s.problems;
+            sum.found += s.found.length;
+            sum.broad += s.broad;
+            sum.calledHarmless += s.calledHarmless.length;
+            sum.alarms += s.alarms;
+            sum.right += s.hasProblemsRight ? 1 : 0;
+            console.log(`  ${run}: found ${s.found.length}/${s.problems}${ids(s.found)}`
+                + `${s.calledHarmless.length > 0 ? `, called harmless ${s.calledHarmless.length}${ids(s.calledHarmless)}` : ""}`
+                + `; false alarms ${s.alarms}`
+                + `${s.alarmsOnDecoys.length > 0 ? `, on decoys ${s.alarmsOnDecoys.length}${ids(s.alarmsOnDecoys)}` : ""}`
+                + `${s.broad > 0 ? `; broad ${s.broad}` : ""}; decoys harmless ${s.decoysHarmless.length}; has problems ${s.hasProblemsRight ? "right" : "WRONG"}`
+                + `; ${calls} calls, $${(read.costUsd ?? 0).toFixed(3)}`);
+        }
+        const counted = sum.runs - sum.failed;
+        console.log(`  in all: ${sum.runs} runs${sum.failed > 0 ? ` (${sum.failed} not counted)` : ""}; found `
+            + `${sum.found}/${sum.problems}, called harmless ${sum.calledHarmless}; false alarms ${sum.alarms}; broad `
+            + `${sum.broad}; has problems right ${sum.right}/${counted}; `
+            + `${(sum.calls / Math.max(sum.runs, 1)).toFixed(1)} calls and $${(sum.cost / Math.max(sum.runs, 1)).toFixed(3)} a run`);
+        if (sum.failed > 0) ok = false;
+    }
+    return ok;
+}
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
     try {
@@ -546,7 +645,8 @@ if (isMain) {
         if (options.help) console.log(evalUsage);
         else {
             process.chdir(resolve(fileURLToPath(import.meta.url), "../../.."));
-            process.exitCode = (await (options.command === "run" ? runAll(options) : check(options))) ? 0 : 1;
+            const byName = { run: runAll, check, score };
+            process.exitCode = (await byName[options.command](options)) ? 0 : 1;
         }
     } catch (e) {
         console.error(e instanceof BuildError ? e.message : e.stack);
