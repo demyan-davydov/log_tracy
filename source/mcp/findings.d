@@ -13,6 +13,7 @@ module mcp.findings;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.record_range : rangesData, recordsText;
+import mcp.tool_texts : toolText;
 import mcp.session : ClientInfo, clientText, notedResult, Tool, ToolError, ToolResult;
 import mcp.time_text : wallTimeText;
 import std.datetime.systime : SysTime;
@@ -182,11 +183,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
 
     Tool add = {
         name: "add_finding", title: "Note records of a log",
-        description: "Note what you found: records of a log with a comment. The user sees the findings in the app "
-            ~ "and goes to the records with a click; list_findings lists them again later, when the conversation has "
-            ~ "lost the details. The findings are shared by every client of the server. Returns the id of the finding: "
-            ~ "the user sees it in the app as the number of the finding and may name it to you; list_findings with id "
-            ~ "gives that one.",
+        description: toolText!"add_finding",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "investigation": ` ~ investigationNameSchema("Name of the investigation the finding is of, if any")
             ~ `,
@@ -208,10 +205,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
     };
     Tool list = {
         name: "list_findings", title: "List the findings",
-        description: "List the findings (add_finding) of every client of the server, all of them or those of one "
-            ~ "log, in the order they were added: their ids, records, comments, investigations, and the client that "
-            ~ "added each and when. The user names a finding by its id, the number the app shows: id gives that "
-            ~ "one. The ids start again when Log Tracy is restarted.",
+        description: toolText!"list_findings",
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "id": {"type": "integer", "minimum": 1, "description": "Only this finding: its id, as the user names it. Alone: not with logId, nor with after (0 aside)"},
             "logId": {"type": "integer", "description": "Only the findings of this log"},
@@ -231,7 +225,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
     };
     Tool remove = {
         name: "remove_finding", title: "Remove a finding",
-        description: "Remove a finding that turned out wrong; the findings are shared by every client of the server.",
+        description: toolText!"remove_finding",
         inputSchema: parseJSON(`{"type": "object", "properties": {"id": {"type": "integer",
             "description": "Id of the finding"}}, "required": ["id"]}`),
         annotations: ToolAnnotations(false, false, true),

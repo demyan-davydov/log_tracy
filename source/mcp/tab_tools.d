@@ -7,6 +7,7 @@ module mcp.tab_tools;
 
 import mcp.log_texts : grouped, logData, logSchema, summaryText;
 import mcp.logs : InvestigationLogs;
+import mcp.tool_texts : toolText;
 import mcp.user_tabs : UserTabs, TabInfo;
 import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
@@ -25,13 +26,7 @@ Tool[] tabTools(InvestigationLogs logs)
 
     Tool listTabs = {
         name: "list_tabs", title: "List the user's tabs",
-        description: "List the tabs the user has open in Log Tracy, while the user shares the state of the app: "
-            ~ "the log of each with its id and summary (format, how far it loaded, its columns), its filters, "
-            ~ "markers and search in words, the records the user selected and anchored. A program takes the log of "
-            ~ "a tab by the id list_tabs gives it, not by the place of the tab among the user's: openLogById(7); tab(7).filter() is the condition of "
-            ~ "the tab's filter, tab(7).selectedIndexes() and tab(7).anchorIndexes() the intervals of the records "
-            ~ "selected and anchored, tab(7).activeIndex() the record picked last, openLogById(7).recordsAt(intervals) "
-            ~ "their records. Reading the tabs takes no log.",
+        description: toolText!"list_tabs",
         inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
         outputSchema: listSchema,
         annotations: ToolAnnotations(true, false, true),

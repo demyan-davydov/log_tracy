@@ -731,7 +731,9 @@ ptable  ←  ptable_text  ←  ui
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
   lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
-  server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). The texts the server gives the model
+  (its instructions, the description of each tool) are files of `source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;
+  `filled` puts a number of the settings in place of a `{{name}}`): edit them as text, a rebuild takes them in. Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
   dispatches the events of the documents; one session over lines of JSON
   (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of
