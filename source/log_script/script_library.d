@@ -21,7 +21,8 @@ module log_script.script_library;
 //! (a column pid). A row of started or stopped: the value of `per`, its level, template, count, the numbers of its
 //! first and last records, how many messages of the program start (stop) with it, how many a word apart from it
 //! (`similar`: four hosts that stop answering are one row, its count and records theirs all; redstart, wheatear of
-//! mcp-eval); one of changed: its counts by
+//! mcp-eval), the first record of its program (started: `programFirst`) or the last (stopped: `programLast`); one of
+//! changed: its counts by
 //! part and its first and last records, how many are alike (in the same parts: a burst writes many, shown as
 //! one). The `top` strongest of each kind, strongest first.
 enum string scriptLibrary = q{
@@ -43,8 +44,9 @@ function startsAndStops(set, per, total, top) {
         // its own pace: the mean gap of its records, as a part of the set; every margin below is `pace` gaps
         row.margin = pace * (row.f1 - row.f0) / (row.count - 1);
         rows.push(row);
-        const p = programs.get(row.who) || {f0: 1, f1: 0, rows: []};
+        const p = programs.get(row.who) || {f0: 1, f1: 0, first: r.first, last: r.last, rows: []};
         p.f0 = Math.min(p.f0, row.f0); p.f1 = Math.max(p.f1, row.f1); p.rows.push(row);
+        p.first = Math.min(p.first, r.first); p.last = Math.max(p.last, r.last);
         programs.set(row.who, p);
     }
     // a template a word apart from another (a host, a name, a plural) is the same message again: it is no other
@@ -94,6 +96,10 @@ function startsAndStops(set, per, total, top) {
         // the first and last records by their numbers, the template says what they are: twenty leads stay short
         out.first = x.first;
         out.last = x.last;
+        // what makes it news: the program wrote long before a start, writes on long after a stop (redstart,
+        // wheatear of mcp-eval: a stop with no such record was passed over as the background)
+        if (end === "f0") out.programFirst = programs.get(x.who).first;
+        else out.programLast = programs.get(x.who).last;
         return out;
     });
     return {started: show(started, "f0"), stopped: show(stopped, "f1")};
@@ -352,4 +358,6 @@ unittest
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
     assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 28, "the replies of all four hosts, 7 each");
+    assert(numberOf(runOverNews(ch ~ `return dns[0].programLast - dns[0].last;`)) > 1000,
+        "the program writes on long after: its queries go on to the end");
 }
