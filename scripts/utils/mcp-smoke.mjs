@@ -173,7 +173,7 @@ async function main(options) {
         if (!named.data.saved?.fields.includes("errors")) throw new Error(`run_script kept no field errors: ${named.text}`);
         const again = await script({ script: `return investigation.errors.count();` });
         if (again.data.kind !== "number" || again.data.value !== set.data.count) throw new Error(`investigation.errors.count() is ${again.text}, expected ${set.data.count}`);
-        const page = await script({ script: `return investigation.errors.slice(1, 1);`, limit: 1 });
+        const page = await script({ script: `return investigation.errors.slice(1, 2);`, limit: 1 });
         if (page.data.kind !== "records" || page.data.count !== Math.min(1, set.data.count - 1)) throw new Error(`the page of investigation.errors is wrong: ${page.text}`);
         console.log(`run_script, saved: ${again.text.split("\n")[0]} records, a page of ${page.data.count}`);
         const start = await script({ script: `return investigation.start = openLogById(${id}).records().firstTimeUtc();` });
@@ -182,7 +182,7 @@ async function main(options) {
         if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - investigation.start is ${span.text}`);
         const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).materialize(["level"]);`, limit: 2 });
         if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`materialize kept no table: ${rows.text}`);
-        const rest = await script({ script: `return investigation.rows.slice(2, 3);` });
+        const rest = await script({ script: `return investigation.rows.slice(2, 5);` });
         if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of investigation.rows is wrong: ${rest.text}`);
         console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);
         const zoned = await script({ script: `openLogById(${id}).setTimeZone(-60); return openLogById(${id}).records().firstTimeUtc() - investigation.start;` });
