@@ -180,8 +180,9 @@ export function marksVerdict(answer, data) {
 /// quarters of the log at most (turnstone's focus takes 61 %; one over all the log has no span to aim at);
 /// a problem it named that has no records of any problem is a false alarm, on a decoy or on nothing; a problem
 /// missed is called harmless when it is in what the agent called harmless. A problem or a harmless thing named with
-/// an interval over a tenth of the log, not mostly in the span of such a problem (the span of a hang, from its start
-/// to the end: turnstone, garganey of assist16), aims at nothing (the errors of all
+/// an interval over a tenth of the log, not about the span of such a problem (3/4 of it in the span, 3/4 of the
+/// span in it: the span of a hang, from its start to the end; turnstone, garganey of assist16; a long interval of
+/// something else inside a span is still broad: kestrel of assist23), aims at nothing (the errors of all
 /// the log in one): it finds nothing and calls nothing harmless; such problems are counted as broad. Entries by
 /// their ids, in the order of the answer
 export function scoreReport(report, answer) {
@@ -207,8 +208,10 @@ export function scoreReport(report, answer) {
         return both > 0 && (both * 2 >= size(intervals) || both * 4 >= size(runs) || aimed(intervals, runs, both));
     };
     const problems = answer.entries.filter((e) => e.kind === "problem");
+    const sameSpan = (intervals, runs) => inSpan(intervals, runs)
+        && common(intervals, span(runs)) * 4 >= size(span(runs)) * 3;
     const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver)
-        && !problems.some((p) => inSpan(intervals, p.runs));
+        && !problems.some((p) => sameSpan(intervals, p.runs));
     const decoys = answer.entries.filter((e) => e.kind !== "problem");
     const found = [], missed = [], calledHarmless = [];
     const harmless = report.harmless.map((h) => h.records).filter((r) => !isBroad(r));
