@@ -7,8 +7,8 @@ module ui.sciter_table.sciter_host;
 
 import ptable.ports : Canvas, Rect;
 import ptable_text.measurer : TextMeasurer;
-import sciter.api : sciterApi;
-import sciter.capi.api;
+import sciter.element;
+import sciter.events;
 import sciter.graphics : GfxCanvas = Canvas;
 import ui.look : TextLook;
 import ui.sciter_table.host : SciterCanvas, SciterMeasurer, SciterTextCache;
@@ -57,44 +57,31 @@ final class SciterHost
     /// The element is to be drawn again
     void repaint()
     {
-        RECT area;
-        if (sciterApi().SciterGetElementLocation(_he, &area, ELEMENT_AREAS.ROOT_RELATIVE | ELEMENT_AREAS.BORDER_BOX) == SCDOM_OK)
-            sciterApi().SciterRefreshElementArea(_he, area);
+        refreshElement(_he);
     }
 
     /// Only `area` of the element (the table's coordinates) is to be drawn again
     void repaintArea(Rect area)
     {
-        RECT box;
-        if (sciterApi().SciterGetElementLocation(_he, &box, ELEMENT_AREAS.ROOT_RELATIVE | ELEMENT_AREAS.BORDER_BOX) != SCDOM_OK)
-            return;
-        RECT part;
-        part.left = box.left + cast(int) area.x;
-        part.top = box.top + cast(int) area.y;
-        part.right = box.left + cast(int)(area.x + area.w + 1);
-        part.bottom = box.top + cast(int)(area.y + area.h + 1);
-        sciterApi().SciterRefreshElementArea(_he, part);
+        refreshElementPart(_he, area.x, area.y, area.w, area.h);
     }
 
     /// The element takes the mouse even outside it (`on`) or lets it go
     void capture(bool on)
     {
-        if (on)
-            sciterApi().SciterSetCapture(_he);
-        else
-            sciterApi().SciterReleaseCapture(_he);
+        captureMouse(_he, on);
     }
 
     /// The element is drawn at once, not at the next frame
     void updateNow()
     {
-        sciterApi().SciterUpdateElement(_he, true);
+        updateElementNow(_he);
     }
 
     /// Sciter sends the element `eventCode` at its next animation frame
     void requestFrame(uint eventCode)
     {
-        sciterApi().SciterRequestAnimationFrameEvent(_he, eventCode, 0);
+        requestFrameEvent(_he, eventCode);
     }
 
     // ---- for the checks of the script ----

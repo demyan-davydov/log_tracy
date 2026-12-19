@@ -9,6 +9,8 @@ docs/experiments/*
 !docs/experiments/*.md
 .dub
 /build/
+# the static library dub leaves in a subpackage's folder
+/sciter-capi/*.a
 .DS_Store
 # the Sciter libraries unpacked from their archives of libs/ by scripts/build.mjs
 /libs/**/*.dylib

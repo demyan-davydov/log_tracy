@@ -10,8 +10,21 @@ import sciter.capi.behavior;
 import sciter.capi.def;
 
 import std.algorithm : map;
-import std.utf : toUTF16z, toUTF16;
+import std.utf : toUTF16;
 import std.array : array;
+
+/// Sets an option of Sciter (SciterSetOption): of the window `hwnd`, or of the library when it is null
+bool setSciterOption(HWINDOW hwnd, SCITER_RT_OPTIONS option, UINT_PTR value) @nogc
+{
+    return sciterApi().SciterSetOption(hwnd, option, value) != 0;
+}
+
+/// Sets the media type of the styles (`media` of CSS, SciterSetMediaType): of the window `hwnd`, or of the library when it is null.
+/// Any slice: the zero Sciter's C string needs is added here
+bool setSciterMediaType(HWINDOW hwnd, const(wchar)[] mediaType)
+{
+    return sciterApi().SciterSetMediaType(hwnd, (mediaType ~ '\0').ptr) != 0;
+}
 
 private __gshared SciterApplication _instance;
 

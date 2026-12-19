@@ -414,7 +414,7 @@ alias URL_DATA_RECEIVER = extern (C) void function(const URL_DATA* pUrlData, voi
 
 //SBOOL SCAPI SciterEnumUrlData(HWINDOW hWndSciter, URL_DATA_RECEIVER* receiver, void* param, LPCSTR url);
 
-version (windows)
+version (Windows)
 {
 
     /**Creates instance of Sciter Engine on window controlled by DirectX
@@ -579,24 +579,18 @@ alias DEBUG_OUTPUT_PROC = extern (C) void function(void* param, uint subsystem /
 //                DEBUG_OUTPUT_PROC     pfOutput   // output function, output stream alike thing.
 //                );
 
-@("SCITER_WINDOW_STATE: the values of sciter-x-def.h (6.0.5.5)")
-unittest
-{
-    // Not of the window commands' order: HIDDEN is 1, SHOWN 2. A wrong value hid the window
-    // that expand() meant to show (Windows showed none)
-    with (SCITER_WINDOW_STATE)
-    {
-        assert(SCITER_WINDOW_STATE_CLOSED == 0);
-        assert(SCITER_WINDOW_STATE_HIDDEN == 1);
-        assert(SCITER_WINDOW_STATE_SHOWN == 2);
-        assert(SCITER_WINDOW_STATE_MINIMIZED == 3);
-        assert(SCITER_WINDOW_STATE_MAXIMIZED == 4);
-        assert(SCITER_WINDOW_STATE_FULL_SCREEN == 5);
-    }
-}
+// The checks of the binding are static asserts, in every build of the package (no unittests: the
+// runner of the program takes the modules of its own package only).
 
-@("SCITER_RT_OPTIONS: the sleep option of sciter-x-def.h (6.0.5.6)")
-unittest
-{
-    assert(SCITER_RT_OPTIONS.SCITER_ALLOW_DISPLAY_SLEEP_FULLSCREEN == 22);
-}
+// SCITER_WINDOW_STATE: the values of sciter-x-def.h (6.0.5.5). Not of the window commands'
+// order: HIDDEN is 1, SHOWN 2. A wrong value hid the window that expand() meant to show
+// (Windows showed none)
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_CLOSED == 0);
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_HIDDEN == 1);
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_SHOWN == 2);
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_MINIMIZED == 3);
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_MAXIMIZED == 4);
+static assert(SCITER_WINDOW_STATE.SCITER_WINDOW_STATE_FULL_SCREEN == 5);
+
+// SCITER_RT_OPTIONS: the sleep option of sciter-x-def.h (6.0.5.6)
+static assert(SCITER_RT_OPTIONS.SCITER_ALLOW_DISPLAY_SLEEP_FULLSCREEN == 22);

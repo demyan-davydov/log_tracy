@@ -7,8 +7,8 @@ import utils.date_order : dateOrderOf, systemDateOrder;
 import sciter.event_handler : SciterEventHandler;
 import sciter.window;
 import sciter.value;
-import sciter.capi.types;
-import sciter.capi.behavior;
+import sciter.application : setSciterOption;
+import sciter.events;
 
 import domain.document_id : DocumentId;
 import ui.app_menu : MenuItem, MenuPlatform;
@@ -101,8 +101,6 @@ class MainWindow : SciterWindow
         _session.useTranslations(builtInCatalogs());
         _session.setRowsSelected(&_tables.pickedIn);
 
-        import sciter.capi.def;
-
         enum uint creationFlags =
             SCITER_CREATE_WINDOW_FLAGS.SW_MAIN
             | SCITER_CREATE_WINDOW_FLAGS.SW_TITLEBAR
@@ -117,13 +115,13 @@ class MainWindow : SciterWindow
         super(creationFlags, frame);
 
         // Disable extended touchpad support on Mac to prevent gesture-related crashes
-        _api.SciterSetOption(hwnd, SCITER_RT_OPTIONS.SCITER_EXTENDED_TOUCHPAD_SUPPORT, 0);
+        setSciterOption(hwnd, SCITER_RT_OPTIONS.SCITER_EXTENDED_TOUCHPAD_SUPPORT, 0);
 
         if (sciterDebugMode)
         {
             import std.stdio : writeln;
 
-            const on = _api.SciterSetOption(hwnd, SCITER_RT_OPTIONS.SCITER_SET_DEBUG_MODE, 1);
+            const on = setSciterOption(hwnd, SCITER_RT_OPTIONS.SCITER_SET_DEBUG_MODE, 1);
             writeln(on ? "Sciter debug mode on: Ctrl+Shift+I connects to the inspector"
                 : "Can't turn the debug mode of Sciter on");
         }
