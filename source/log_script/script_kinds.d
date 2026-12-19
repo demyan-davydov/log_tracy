@@ -21,7 +21,7 @@ import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
 import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position,
-    ScriptRun, textOf;
+    positionInSet, ScriptRun, textOf;
 import quickjs_ng;
 import std.typecons : Nullable;
 import utils.portable_regex : PortableRegex;
@@ -62,7 +62,8 @@ package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
         enum usage = "set.at(0): the first record of the set";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        return record(context, run, recordAt(run, self.node, position(args[0], "at", "a position", usage), "at"));
+        return record(context, run, recordAt(run, self.node, positionInSet(run, self.node, args[0], "at", "a position", usage),
+            "at"));
     });
 }
 

@@ -221,7 +221,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   UDP and TCP (a record of the generator is a message, `GenStats.frames` the records of the capture;
   IP fragments, SOME/IP-TP segments, segments of the MSS, retransmissions, frames overtaken and
   ACKs as the options ask; no corruptions), `generator.generateLog` drives them and breaks records,
-  `command_line` is the tool's options. The tool: `scripts/utils/gen_log.d`, built and run by
+  `command_line` is the tool's options; `text_formats` writes lines of syslog (rsyslog's ISO) and logcat (threadtime
+  with a year) from what a record holds, for makers of logs that simulate a system (the test logs of MCP,
+  `docs/stories/mcp-eval.md`). The tool: `scripts/utils/gen_log.d`, built and run by
   `node scripts/build.mjs gen-log`.
 - Its modules and the builders they use (`formats/dlt/testing_utils`, `formats/net/testing_utils`,
   `formats/pcap/testing_utils`, `formats/someip/testing_utils`) are under `version (unittest)` or

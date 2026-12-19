@@ -196,16 +196,27 @@ struct IntervalSet
     //! @brief Reads a set from text: numbers and intervals `[from, to)` (to excluded) separated by
     //! commas, spaces around them ignored; an empty interval `[5, 5)` adds no number. Also takes
     //! a `#` before a number, as a model may copy it from a text of records. They may overlap and
-    //! come in any order.
+    //! come in any order. A JSON array of pairs `[[5, 9], [12, 14]]` is read as intervals [from, to).
     //! @throws IntervalTextException if the text is anything else (a range with a dash or both
     //!   ends in, `[a, b]`, told in [from, to)), an interval is reversed or a number doesn't fit
     static IntervalSet parse(const(char)[] text)
     {
         import std.format : format;
+        import std.algorithm.searching : startsWith;
         import std.string : indexOf, indexOfAny, strip;
 
         IntervalSet set;
         auto rest = text.strip;
+        // a model may quote the text once more, as a string of a string: "\"[5, 9)\""
+        if (rest.length >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[$ - 1] == rest[0])
+            rest = rest[1 .. $ - 1].strip;
+        // a model may write intervals as a JSON array of pairs: "[[5, 9], [12, 14]]", each [from, to)
+        if (rest.length >= 2 && rest[0] == '[' && rest[$ - 1] == ']' && rest[1 .. $].strip.startsWith("["))
+        {
+            import std.array : replace;
+
+            rest = rest[1 .. $ - 1].strip.replace("]", ")");
+        }
         while (rest.length)
         {
             const(char)[] item;
@@ -423,6 +434,22 @@ unittest
     assert(IntervalSet.parse("[7, 7), 9").toString == "9", "an empty interval: no number");
     assert(IntervalSet.parse("").empty);
     assert(IntervalSet.parse("  ").empty);
+}
+
+@("IntervalSet.parse: a text in quotes of its own, as a model writes a string of a string, is read without them")
+unittest
+{
+    assert(IntervalSet.parse(`"[1960090, 1960091)"`).toString == "1960090");
+    assert(IntervalSet.parse(` "[3, 6), 9" `).toString == "[3, 6), 9");
+    assert(IntervalSet.parse(`'7'`).toString == "7");
+}
+
+@("IntervalSet.parse: a JSON array of pairs, as a model writes intervals, is read as intervals [from, to)")
+unittest
+{
+    assert(IntervalSet.parse("[[597037, 597038]]").toString == "597037");
+    assert(IntervalSet.parse(" [ [3, 6], [8,10] ] ").toString == "[3, 6), [8, 10)");
+    assert(IntervalSet.parse(`"[[0, 4]]"`).toString == "[0, 4)");
 }
 
 @("IntervalSet.parse: anything else is refused with a reason, a range of another notation with it in [from, to)")

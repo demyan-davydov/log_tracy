@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, targetPath } from "../build.mjs";
+import { McpClient } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 const usage = `Measures the memory of the passes of run_script programs on big logs (macOS).
@@ -61,64 +62,6 @@ const scenarios = [
         what: "blocks by a key" },
 ];
 
-/// A client of the process over its stdio
-class Client {
-    constructor(child) {
-        this.child = child;
-        this.pending = new Map();
-        this.nextId = 0;
-        child.stdout.setEncoding("utf8");
-        let buffer = "";
-        child.stdout.on("data", (chunk) => {
-            buffer += chunk;
-            let end;
-            while ((end = buffer.indexOf("\n")) >= 0) {
-                const line = buffer.slice(0, end);
-                buffer = buffer.slice(end + 1);
-                let message;
-                try {
-                    message = JSON.parse(line);
-                } catch {
-                    continue;
-                }
-                const waiting = this.pending.get(message.id);
-                if (waiting) {
-                    this.pending.delete(message.id);
-                    waiting(message);
-                }
-            }
-        });
-    }
-
-    notify(method, params = {}) {
-        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-    }
-
-    failAll(reason) {
-        for (const waiting of this.pending.values()) waiting({ error: { message: reason } });
-        this.pending.clear();
-    }
-
-    ask(method, params = {}, timeoutMs = 15 * 60000) {
-        const id = this.nextId++;
-        return new Promise((done, fail) => {
-            const timer = setTimeout(() => fail(new Error(`no answer to ${method} in ${timeoutMs / 1000} s`)), timeoutMs);
-            this.pending.set(id, (message) => {
-                clearTimeout(timer);
-                if (message.error) fail(new Error(`${method}: ${message.error.message}`));
-                else done(message.result);
-            });
-            this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-        });
-    }
-
-    /// The answer of a tool: its text, its data, whether it is an error (not thrown: a refusal is a result)
-    async call(name, args) {
-        const result = await this.ask("tools/call", { name, arguments: args });
-        return { text: result.content.map((c) => c.text).join("\n"), data: result.structuredContent, error: !!result.isError };
-    }
-}
-
 /// The phys_footprint of the process `pid` in bytes, or null if it is gone
 function footprint(pid) {
     try {
@@ -138,16 +81,14 @@ async function measure(program, scenario, paths, logStream) {
     const child = spawn(program, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => logStream.push(`[${scenario.id}] ${chunk}`));
-    const client = new Client(child);
+    const client = new McpClient(child, { name: "script-passes", timeoutMs: 15 * 60000 });
     const ended = new Promise((done) => child.on("exit", (code, signal) => {
         client.failAll(`the process ended ${signal ? `by ${signal}` : `with ${code}`}`);
         done();
     }));
     child.stdin.on("error", () => {});
     try {
-        await client.ask("initialize", { protocolVersion: "2025-06-18", capabilities: {},
-            clientInfo: { name: "script-passes", version: "1" } });
-        client.notify("notifications/initialized");
+        await client.initialize();
         // A program runs in an investigation, or a task before the rename of docs/stories/mcp-stateless.md (stage 3), of a
         // build that has them: `object` is the program's name of it
         const tools = await client.ask("tools/list", {});

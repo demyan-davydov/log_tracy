@@ -10,7 +10,7 @@ import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, clockNow, force, guarded, JsRecords, keepNumbers, plain,
+import log_script.script_api : checkPredicate, clockNow, force, functionAsPredicate, guarded, JsRecords, keepNumbers, plain,
     plainNull, position, records, ScriptRun;
 import log_script.script_kinds : bootColumnOf, bootNsOf, bootRange, momentOf;
 import quickjs_ng;
@@ -258,6 +258,8 @@ private auto matching(ref ScriptRun run, scope Value[] args, string op, string u
             return tuple!("predicate", "count")(cast(Predicate) found.get.predicate, count);
         }
     }
+    if (args.length >= 1 && args[0].isFunction)
+        throw functionAsPredicate(op);
     throw badArgument(op, "it takes a predicate and may take a count", usage);
 }
 

@@ -58,6 +58,9 @@ node scripts/utils/stream-server.mjs [log]      # a TCP server sending a log lin
 node scripts/utils/screenshot.mjs --open <log>  # the app's window with a log → build/screenshot.png (--help)
 node scripts/utils/app.mjs start --open <log>   # a running copy (debug; --release too) to drive: eval, wait, shot, run, stop (--help)
 node scripts/utils/mcp-smoke.mjs                # the MCP server of a debug build without a window (--mcp --headless) checked over stdio
+node scripts/utils/mcp-eval.mjs check          # the test logs of MCP against their answers, and the sandbox of a run (docs/stories/mcp-eval.md)
+node scripts/utils/mcp-eval.mjs run --program build/osx-aarch64-plain/log_tracy  # an isolated agent on each test log (costs money; --help)
+node scripts/utils/mcp-eval.mjs score build/mcp-eval/<series>  # the kept reports against the answers: found, missed, false alarms
 node scripts/utils/mcp-recorder.mjs http 18765 build/mcp-rec.log  # a stub MCP server writing down what a client sends (--help)
 build/osx-aarch64-debug/log_tracy --mcp-http=8765     # the same tools over Streamable HTTP (docs/mcp-debug.md)
 node scripts/build.mjs gen-log <file> --format dlt|dlt-v2|text|pcap|pcapng --size 1G  # a test log, same bytes per seed (--help)

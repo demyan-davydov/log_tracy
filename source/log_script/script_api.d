@@ -217,7 +217,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
         .method!(refusedToJsonMethod!JsTable)("toJSON").build();
     run.classes.column = context.defineClass!JsColumn("Column")
-        .method!eqMethod("eq").method!containsMethod("contains").method!rangeMethod("range")
+        .method!eqMethod("eq").method!neMethod("ne").method!containsMethod("contains").method!rangeMethod("range")
         .method!matchesMethod("matches").build();
     run.classes.regex = context.defineClass!JsRegex("Regex").build();
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
@@ -353,8 +353,8 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
         enum usage = "set.slice(20, 20): the records from position 20, 20 of them";
         if (args.length != 2)
             throw badArgument("slice", "it takes an offset and a limit", usage);
-        return records(context, run, RecordNode.slice(self.node, position(args[0], "slice", "an offset", usage),
-            position(args[1], "slice", "a limit", usage)));
+        return records(context, run, RecordNode.slice(self.node, positionInSet(run, self.node, args[0], "slice",
+            "an offset", usage), position(args[1], "slice", "a limit", usage)));
     });
 }
 
@@ -391,6 +391,18 @@ package size_t position(ref Value v, string op, string what, string usage)
     throw badArgument(op, what ~ " is a whole number from 0", usage);
 }
 
+// A position of an argument in `set`, as position(); below 0 over a log still loading it says so: count() - 1 of a set
+// read before its log loaded is the usual way to it
+package size_t positionInSet(ref ScriptRun run, const RecordNode set, ref Value v, string op, string what, string usage)
+{
+    import std.conv : text;
+
+    if (v.isNumber && v.to!double < 0 && run.host.loading !is null && run.host.loading(set.log.log))
+        throw badArgument(op, text(what, " is below 0, and log ", set.log.log.toInt, " is still loading: a set of it "
+            ~ "holds only the records loaded so far, maybe none yet"), "log.waitLoaded() first, then count() and at()");
+    return position(v, op, what, usage);
+}
+
 // A plain number of JS for the program, its caveats kept by the run
 package Value plain(ref Context context, ref ScriptRun run, double number, const Caveats caveats)
 {
@@ -425,6 +437,13 @@ private Value countMethod(Context context, ref JsRecords self, scope Value[] arg
 private Value eqMethod(Context context, ref JsColumn self, scope Value[] args)
 {
     return guarded(context, "eq", (ref ScriptRun run) => checked(context, run, self.id, Check.Equals, args, "eq"));
+}
+
+// col(x).ne(v): eq(v).not(), as a model writes it
+private Value neMethod(Context context, ref JsColumn self, scope Value[] args)
+{
+    return guarded(context, "ne", (ref ScriptRun run) => predicate(context, run,
+        JsPredicate(Predicate.not(conditionOf(run, self.id, Check.Equals, args, "ne")), 2, 2), "ne"));
 }
 
 private Value containsMethod(Context context, ref JsColumn self, scope Value[] args)
@@ -631,14 +650,19 @@ private Value joined(alias join)(ref Context context, ref ScriptRun run, ref JsP
 private Value checked(ref Context context, ref ScriptRun run, string column, Check check, scope Value[] args,
     string op)
 {
+    return predicate(context, run, JsPredicate(conditionOf(run, column, check, args, op), 1, 1), op);
+}
+
+// The condition `check` on `column` of the arguments of `op`: a value, maybe options {ignoreCase}
+private Predicate conditionOf(ref ScriptRun run, string column, Check check, scope Value[] args, string op)
+{
     const usage = `col("tag").` ~ op ~ `("net", {ignoreCase: true})`;
     if (args.length < 1 || args.length > 2)
         throw badArgument(op, "it takes a value and may take options", usage);
     if (args.length == 2)
         optionsOf(args[1], "{ignoreCase}", op, usage);
     const ignoreCase = args.length == 2 && args[1]["ignoreCase"].to!bool;
-    const p = Predicate.condition(column, check, valueOf(run, args[0], op), ignoreCase);
-    return predicate(context, run, JsPredicate(p, 1, 1), op);
+    return Predicate.condition(column, check, valueOf(run, args[0], op), ignoreCase);
 }
 
 // A value of a condition as a model writes it
@@ -698,7 +722,17 @@ private auto predicateOf(ref ScriptRun run, scope Value[] args, string op)
         if (!found.isNull)
             return found;
     }
+    if (args.length >= 1 && args[0].isFunction)
+        throw functionAsPredicate(op);
     throw badArgument(op, "it takes a predicate", `col("tag").eq("net"), text(re("timeout"))`);
+}
+
+// The refusal of a function of JS given for a predicate: a model often writes where(r => ...)
+package imported!"log_algebra.core_error".CoreException functionAsPredicate(string op)
+{
+    return badArgument(op, "it takes a predicate of col() and text(), not a function of JavaScript: no record is "
+        ~ "read into JavaScript", `where(r => r.level === "fatal") is where(col("level").eq("fatal")); `
+        ~ `r.text.includes("x") is text(re("x")); && is .and(), || .or(), ! .not()`);
 }
 
 version (unittest)
@@ -722,6 +756,7 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net"));`)) == [0, 1]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("net"));`)) == []);
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").ne("net", {ignoreCase: true}));`)) == [2, 3]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
@@ -760,6 +795,25 @@ unittest
     assert(pattern.kind == ScriptErrorKind.badArgument && pattern.where == "re"
         && pattern.message.canFind("surrogate"), pattern.message);
     assert(errorOf(run(`return re("a", "\uDC00");`)).kind == ScriptErrorKind.badArgument);
+}
+
+@("changes: a library function of every program, over a set and its parts")
+unittest
+{
+    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).records;`)) == 4);
+    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).records;`)) == 0);
+}
+
+@("where: a function of JS is refused as such, the hint showing the predicate that takes its place")
+unittest
+{
+    foreach (code; [`return openLogById(1).records().where(r => r.level === "fatal");`,
+            `return openLogById(1).records().first(function (r) { return true; });`])
+    {
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("function of JavaScript")
+            && error.hint.canFind(`col("level").eq("fatal")`), code ~ ": " ~ error.message ~ " | " ~ error.hint);
+    }
 }
 
 @("guarded: a wrong argument is an error the program may catch, with the operation and a hint")

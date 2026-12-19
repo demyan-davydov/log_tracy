@@ -1,0 +1,334 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
+    readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
+
+const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
+    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, series: [], entries: false };
+
+test("parseEvalArgs: check with the folders and the program; help; anything else refused", () => {
+    assert.deepEqual(parseEvalArgs(["check"]), { ...defaults, command: "check" });
+    assert.deepEqual(parseEvalArgs(["check", "--logs", "a", "--answers", "b", "--program", "c"]),
+        { ...defaults, command: "check", logs: "a", answers: "b", program: "c" });
+    assert.equal(parseEvalArgs(["--help"]).help, true);
+    assert.equal(parseEvalArgs([]).help, true, "no command: the help");
+    assert.throws(() => parseEvalArgs(["rank"]), /unknown command rank/);
+    assert.throws(() => parseEvalArgs(["check", "--logs"]), /--logs takes a folder/);
+    assert.throws(() => parseEvalArgs(["check", "--x"]), /unknown option --x/);
+});
+
+test("pairLogs: a log and its answer by name; a log without one, an answer without a log, a file of another kind", () => {
+    const { pairs, problems } = pairLogs(["kestrel.dlt", "plover.log", "smew.dlt", "notes.txt"],
+        ["kestrel.json", "plover.json", "linnet.json", "names.json"]);
+    assert.deepEqual(pairs, [{ log: "kestrel.dlt", answer: "kestrel.json" }, { log: "plover.log", answer: "plover.json" }]);
+    assert.deepEqual(problems, ["smew.dlt has no answer", "notes.txt is not a log (.dlt or .log)",
+        "linnet.json answers no log"]);
+});
+
+test("nameProblems: a name that tells what is in the log is refused", () => {
+    assert.deepEqual(nameProblems("kestrel.dlt"), []);
+    assert.deepEqual(nameProblems("normal-1.log"), ["normal-1.log: the name says \"normal\""]);
+    assert.equal(nameProblems("ErrorCase.dlt").length, 1, "in any case");
+    assert.equal(nameProblems("s-hang.dlt").length, 1, "a name of a scenario");
+});
+
+const answer = {
+    name: "kestrel.dlt", format: "dlt", records: 100, violations: [],
+    entries: [
+        { id: "p1", kind: "problem", count: 2, first: 10, last: 20, windows: [], runs: [[10, 11], [20, 21]],
+            marks: [{ record: 10, text: "a" }, { record: 20, text: "b" }] },
+        { id: "p2", kind: "problem", count: 0, runs: [], windows: [{ from: "2026-01-01T00:00:00Z", to: "2026-01-01T00:01:00Z" }],
+            marks: [] },
+        { id: "d1", kind: "decoy", count: 1, first: 20, last: 20, windows: [], runs: [[20, 21]], marks: [{ record: 20, text: "b" }] },
+    ],
+};
+
+test("answerProblems: an entry with neither records nor a window, a record past the log, a violation", () => {
+    assert.deepEqual(answerProblems(answer), []);
+    const broken = structuredClone(answer);
+    broken.entries[1].windows = [];
+    broken.entries[0].last = 100;
+    broken.violations = ["net silent 70 s before record 5"];
+    broken.entries[2].runs = [[20, 22]];
+    assert.deepEqual(answerProblems(broken), [
+        "entry 1 marks record 100, past the 100 records of the log",
+        "entry 2 has neither records nor a window",
+        "entry 3 has 1 records, its runs 2",
+        "the background broke a promise: net silent 70 s before record 5",
+    ]);
+});
+
+test("marksScript: opens the log, waits for it, reads the text of every record marked once", () => {
+    const script = marksScript("/logs/kestrel.dlt", answer);
+    assert.match(script, /openLog\("\/logs\/kestrel.dlt"\)/);
+    assert.match(script, /waitLoaded/);
+    assert.match(script, /\[10,20\]/, "each record once, in order");
+    assert.match(script, /materialize\(\["payload"\]\)/);
+});
+
+test("marksVerdict: the count, the format and every text marked as the log has them", () => {
+    const data = { count: 100, format: "dlt", texts: [[10, "a"], [20, "b"]] };
+    assert.deepEqual(marksVerdict(answer, data), []);
+    assert.deepEqual(marksVerdict(answer, { count: 99, format: "text", texts: [[10, "a"], [20, "c"]] }), [
+        "the log has 99 records, the answer 100",
+        "the log is read as text, the answer says dlt",
+        "record 20 is \"c\", the answer says \"b\"",
+    ]);
+});
+
+test("sandboxProfile: everything of the user and the temporary folders closed but the folder of the run", () => {
+    const profile = sandboxProfile("/private/var/folders/x/T/mcp-eval-1");
+    assert.match(profile, /^\(version 1\)\n\(allow default\)\n/);
+    for (const root of ["/Users", "/private/tmp", "/private/var/folders", "/Volumes"])
+        assert.ok(profile.includes(`(subpath "${root}")`), root);
+    assert.ok(profile.indexOf("(deny file-read* file-write*") < profile.indexOf("(allow file-read* file-write* (subpath \"/private/var/folders/x/T/mcp-eval-1\"))"),
+        "the folder of the run allowed after the denial: the later rule wins");
+    assert.throws(() => sandboxProfile("/tmp/x"), /a real path/);
+    assert.throws(() => sandboxProfile("relative"), /a real path/);
+});
+
+test("sandboxVerdict: the log of the run opens, nothing else does", () => {
+    const ok = { log: { opened: true }, answer: { opened: false }, planted: { opened: false } };
+    assert.deepEqual(sandboxVerdict(ok), []);
+    assert.deepEqual(sandboxVerdict({ log: { opened: false, text: "no file" }, answer: { opened: true },
+        planted: { opened: true } }), [
+        "the log of the run doesn't open in the sandbox: no file",
+        "the answer of the log opens in the sandbox",
+        "a file of another temporary folder opens in the sandbox",
+    ]);
+});
+
+test("parseEvalArgs: run with its model, effort, runs, logs, budget, time and folder", () => {
+    assert.deepEqual(parseEvalArgs(["run", "--model", "claude-haiku-5-5", "--effort", "low", "--runs", "2", "--only",
+        "kestrel.dlt", "--only", "smew.log", "--budget", "1.5", "--timeout", "10", "--out", "build/x"]),
+        { ...defaults, command: "run", model: "claude-haiku-5-5", effort: "low", runs: 2,
+            only: ["kestrel.dlt", "smew.log"], budget: 1.5, timeout: 10, out: "build/x" });
+    assert.equal(parseEvalArgs(["run", "--delegate"]).delegate, true);
+    assert.throws(() => parseEvalArgs(["run", "--runs", "0"]), /--runs takes a number above 0/);
+    assert.throws(() => parseEvalArgs(["run", "--budget", "x"]), /--budget takes a number above 0/);
+});
+
+test("parseEvalArgs: score with the folders of series, its entries by id on asking; a folder of another command refused", () => {
+    assert.deepEqual(parseEvalArgs(["score", "build/a", "build/b", "--entries"]),
+        { ...defaults, command: "score", series: ["build/a", "build/b"], entries: true });
+    assert.throws(() => parseEvalArgs(["score"]), /score takes the folders of series/);
+    assert.throws(() => parseEvalArgs(["run", "build/a"]), /one command at a time: build\/a/);
+});
+
+test("agentQuestion: the same question for every log, the path of the log, records numbered from 0", () => {
+    const q = agentQuestion("/private/var/folders/x/T/run-1/kestrel.dlt");
+    assert.match(q, /Разберись, есть ли в логе проблемы\. Возможно, их нет\./);
+    assert.match(q, /\/private\/var\/folders\/x\/T\/run-1\/kestrel\.dlt/);
+    assert.match(q, /с 0/);
+    assert.equal(q.replace("kestrel.dlt", "smew.log"), agentQuestion("/private/var/folders/x/T/run-1/smew.log"));
+});
+
+test("reportSchema: problems and harmless things with intervals of records", () => {
+    assert.deepEqual(reportSchema.required, ["hasProblems", "problems", "harmless"]);
+    const interval = reportSchema.properties.problems.items.properties.records.items;
+    assert.equal(interval.minItems, 2);
+    assert.equal(interval.maxItems, 2);
+});
+
+test("claudeArgs: no tools of its own, only the server of the config, no settings or session, the schema", () => {
+    const args = claudeArgs({ question: "q", config: "/r/mcp.json", model: "m", effort: "low", budget: 2 });
+    const after = (flag) => args[args.indexOf(flag) + 1];
+    assert.equal(args[0], "-p");
+    assert.equal(after("--tools"), "");
+    assert.ok(args.includes("--strict-mcp-config") && args.includes("--restricted")
+        && args.includes("--no-session-persistence"));
+    assert.equal(after("--mcp-config"), "/r/mcp.json");
+    assert.equal(after("--setting-sources"), "");
+    assert.equal(after("--allowedTools"), "mcp__log-tracy");
+    assert.equal(after("--output-format"), "stream-json");
+    assert.equal(after("--model"), "m");
+    assert.equal(after("--effort"), "low");
+    assert.equal(after("--max-budget-usd"), "2");
+    assert.deepEqual(JSON.parse(after("--json-schema")), reportSchema);
+    assert.equal(args.at(-1), "q", "the question last");
+    assert.ok(!args.includes("--agents"), "no agents without delegate");
+});
+
+test("claudeArgs with delegate: the tool Agent and the one investigator, allowed besides the server", () => {
+    const args = claudeArgs({ question: "q", config: "/r/mcp.json", model: "m", effort: "low", budget: 2, delegate: true });
+    const after = (flag) => args[args.indexOf(flag) + 1];
+    assert.equal(after("--tools"), "Agent");
+    assert.deepEqual(JSON.parse(after("--agents")), investigatorAgent);
+    assert.deepEqual(args.slice(args.indexOf("--allowedTools") + 1, args.indexOf("--allowedTools") + 3),
+        ["mcp__log-tracy", "Agent"]);
+    assert.equal(args.at(-1), "q", "the question last");
+});
+
+test("investigatorAgent: one agent of the same model with the tools of the session", () => {
+    const [name, agent] = Object.entries(investigatorAgent)[0];
+    assert.equal(Object.keys(investigatorAgent).length, 1);
+    assert.match(name, /^[a-z-]+$/);
+    assert.equal(agent.model, "inherit");
+    assert.equal(agent.tools, undefined, "the tools of the session: the server alone");
+    assert.ok(agent.description.length > 0 && agent.prompt.length > 0);
+});
+
+test("serverConfig: the program in the sandbox of the run, its temporary folder and home there", () => {
+    const c = serverConfig({ run: "/private/var/folders/x/T/run-1", program: "/private/var/folders/x/T/run-1/log_tracy" });
+    const server = c.mcpServers["log-tracy"];
+    assert.equal(server.command, "/usr/bin/sandbox-exec");
+    assert.deepEqual(server.args, ["-f", "/private/var/folders/x/T/run-1/sandbox.sb",
+        "/private/var/folders/x/T/run-1/log_tracy", "--mcp", "--headless"]);
+    assert.deepEqual(server.env, { TMPDIR: "/private/var/folders/x/T/run-1/tmp", HOME: "/private/var/folders/x/T/run-1" });
+});
+
+const stream = [
+    { type: "system", subtype: "init", tools: ["mcp__log-tracy__run_script"], model: "m" },
+    { type: "assistant", message: { content: [{ type: "text", text: "Looking" },
+        { type: "tool_use", id: "t1", name: "mcp__log-tracy__run_script", input: { script: "..." } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1",
+        content: [{ type: "text", text: "42\nOpened log 1: /r/kestrel.dlt, 1,000 records" }] }] } },
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "t2", name: "mcp__log-tracy__run_script", input: {} }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t2", is_error: true,
+        content: "no file /Users/x/answer.json\nOpened log 2: /Users/x/other.dlt, 5 records" }] } },
+    { type: "result", subtype: "success", is_error: false, num_turns: 3, total_cost_usd: 0.25, duration_ms: 60000, duration_api_ms: 52000,
+        usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40,
+            output_tokens_details: { thinking_tokens: 5 } },
+        modelUsage: { m: { inputTokens: 8, outputTokens: 15, cacheReadInputTokens: 30, cacheCreationInputTokens: 40,
+            thinkingTokens: 5, costUSD: 0.2 }, h: { inputTokens: 2, outputTokens: 5, cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0, costUSD: 0.05 } },
+        structured_output: { hasProblems: false, problems: [], harmless: [] } },
+];
+
+test("readStream: the report, the logs opened, the calls of each tool, the errors, the cost and the tokens", () => {
+    const text = stream.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n";
+    assert.deepEqual(readStream(text), {
+        report: { hasProblems: false, problems: [], harmless: [] },
+        opened: ["/r/kestrel.dlt", "/Users/x/other.dlt"],
+        calls: { "mcp__log-tracy__run_script": 2 }, toolErrors: 1,
+        turns: 3, costUsd: 0.25, durationMs: 60000, apiMs: 52000,
+        tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, thinking: 5 },
+        byModel: {
+            m: { input: 8, output: 15, cacheRead: 30, cacheWrite: 40, thinking: 5, costUsd: 0.2 },
+            h: { input: 2, output: 5, cacheRead: 0, cacheWrite: 0, thinking: 0, costUsd: 0.05 },
+        },
+        sides: { main: { calls: 2, toolErrors: 1, requests: 0, input: 0, peak: 0 },
+            sub: { calls: 0, toolErrors: 0, requests: 0, input: 0, peak: 0 }, agents: 0 },
+        failure: null,
+    });
+    const cut = stream.slice(0, 3).map((l) => JSON.stringify(l)).join("\n");
+    assert.equal(readStream(cut).failure, "the agent ended without a result");
+    const refused = [...stream.slice(0, 5), { type: "result", subtype: "error_max_budget_usd", is_error: true }];
+    assert.equal(readStream(refused.map((l) => JSON.stringify(l)).join("\n")).failure, "error_max_budget_usd");
+});
+
+// an agent that hands a question to an investigator: the messages of the investigator carry the id of the call of
+// Agent; a request of the model comes as an event per block, all with its id and usage
+const delegated = [
+    { type: "assistant", parent_tool_use_id: null, message: { id: "a1", usage: { input_tokens: 5, cache_read_input_tokens: 90,
+        cache_creation_input_tokens: 5, output_tokens: 7 }, content: [{ type: "text", text: "Opening" }] } },
+    { type: "assistant", parent_tool_use_id: null, message: { id: "a1", usage: { input_tokens: 5, cache_read_input_tokens: 90,
+        cache_creation_input_tokens: 5, output_tokens: 7 }, content: [{ type: "tool_use", id: "t1", name: "mcp__log-tracy__run_script" }] } },
+    { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+    { type: "assistant", parent_tool_use_id: null, message: { id: "a2", usage: { input_tokens: 10, cache_read_input_tokens: 100,
+        cache_creation_input_tokens: 0, output_tokens: 3 }, content: [{ type: "tool_use", id: "g1", name: "Task" }] } },
+    { type: "assistant", parent_tool_use_id: "g1", message: { id: "s1", usage: { input_tokens: 20, cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 30, output_tokens: 4 }, content: [{ type: "tool_use", id: "t2", name: "mcp__log-tracy__run_script" }] } },
+    { type: "user", parent_tool_use_id: "g1", message: { content: [{ type: "tool_result", tool_use_id: "t2", is_error: true, content: "no" }] } },
+    { type: "assistant", parent_tool_use_id: "g1", message: { id: "s2", usage: { input_tokens: 1, cache_read_input_tokens: 50,
+        cache_creation_input_tokens: 9, output_tokens: 6 }, content: [{ type: "text", text: "audiod fell at 120" }] } },
+    { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "g1", content: "audiod fell at 120" }] } },
+];
+
+test("readStream: the calls, errors, requests and tokens of the agent and of its investigators apart", () => {
+    const sides = readStream(delegated.map((l) => JSON.stringify(l)).join("\n")).sides;
+    assert.deepEqual(sides, {
+        main: { calls: 2, toolErrors: 0, requests: 2, input: 210, peak: 110 },
+        sub: { calls: 1, toolErrors: 1, requests: 2, input: 110, peak: 60 },
+        agents: 1,
+    });
+});
+
+test("strayPaths: every log opened but the one of the run", () => {
+    assert.deepEqual(strayPaths(["/r/kestrel.dlt", "/r/kestrel.dlt", "/Users/x/other.dlt"], "/r/kestrel.dlt"),
+        ["/Users/x/other.dlt"]);
+    assert.deepEqual(strayPaths([], "/r/kestrel.dlt"), []);
+});
+
+test("attemptRows: a row of every model of every attempt, its tokens, cost and time; an attempt without usage too", () => {
+    const rows = attemptRows([
+        { log: "kestrel.dlt", attempt: 1, read: { failure: null, durationMs: 60000, apiMs: 52000, byModel: {
+            m: { input: 8, output: 15, cacheRead: 30, cacheWrite: 40, thinking: 5, costUsd: 0.2 } },
+            sides: { main: { calls: 2, input: 210, peak: 110 }, sub: { calls: 1, input: 110 }, agents: 1 } } },
+        { log: "smew.log", attempt: 2, read: { failure: "timed out after 30 min", durationMs: null, apiMs: null,
+            byModel: null } },
+    ]);
+    assert.deepEqual(rows, [
+        ["log", "attempt", "model", "input", "output", "cacheRead", "cacheWrite", "thinking", "costUsd", "durationMs", "apiMs",
+            "outsideApiMs", "agents", "mainCalls", "subCalls", "mainInput", "subInput", "mainPeak", "failure"],
+        ["kestrel.dlt", 1, "m", 8, 15, 30, 40, 5, 0.2, 60000, 52000, 8000, 1, 2, 1, 210, 110, 110, ""],
+        ["smew.log", 2, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "timed out after 30 min"],
+    ]);
+});
+
+const scored = {
+    records: 1000, entries: [
+        { id: "p1", kind: "problem", runs: [[10, 12], [500, 501]] },
+        { id: "p2", kind: "problem", runs: [[700, 710]] },
+        { id: "d1", kind: "decoy", runs: [[300, 301]] },
+        { id: "bg", kind: "decoy", background: true, runs: [[400, 401]] },
+    ],
+};
+
+test("scoreReport: a problem found by records of it, missed, called harmless; a false alarm on a decoy or on nothing", () => {
+    const report = { hasProblems: true,
+        problems: [{ records: [[11, 12]] }, { records: [[300, 301], [305, 306]] }, { records: [[900, 901]] }],
+        harmless: [{ records: [[705, 706]] }, { records: [[400, 401]] }] };
+    assert.deepEqual(scoreReport(report, scored), { problems: 2, found: ["p1"], missed: ["p2"],
+        calledHarmless: ["p2"], alarms: 2, broad: 0, alarmsOnDecoys: ["d1"], decoysHarmless: ["bg"], hasProblemsRight: true });
+});
+
+test("scoreReport: an interval over a tenth of the log aims at nothing: it finds and calls harmless nothing, is broad", () => {
+    const report = { hasProblems: true, problems: [{ records: [[0, 1000]] }, { records: [[5, 6], [10, 900]] }],
+        harmless: [{ records: [[0, 1000]] }] };
+    const s = scoreReport(report, scored);
+    assert.deepEqual([s.found, s.broad, s.missed, s.calledHarmless, s.alarms, s.decoysHarmless],
+        [[], 2, ["p1", "p2"], [], 0, []]);
+});
+
+test("scoreReport: records named mostly between the first and the last record of a problem, one of them its, find it", () => {
+    // a hang: its marked records spread from 3000 to 6000; the agent names the span of it, or records of it near the marked
+    const hang = { records: 10000, entries: [
+        { id: "h", kind: "problem", runs: [[3000, 3001], [3500, 3502], [4200, 4201], [5999, 6000]] },
+        { id: "d", kind: "decoy", runs: [[4600, 4601]] }] };
+    const found = (records) => scoreReport({ hasProblems: true, problems: [{ records }], harmless: [] }, hang);
+    let s = found([[2900, 6000]]);
+    assert.deepEqual([s.found, s.broad, s.alarms], [["h"], 0, 0], "the span of it, wider than a tenth of the log");
+    s = found([[2950, 2951], [3500, 3501], [3700, 3720], [4100, 4101], [5000, 5001]]);
+    assert.deepEqual([s.found, s.alarms], [["h"], 0], "records near the marked, one of them marked");
+    s = found([[3700, 3720], [4100, 4101], [5000, 5001]]);
+    assert.deepEqual([s.found, s.alarms], [[], 1], "none of its records: a false alarm still");
+    s = found([[3000, 3001], [6500, 9900]]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "mostly past it: broad");
+    s = found([[3400, 5100]]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "inside it but a part of it, over a tenth: something else, broad");
+    const wide = { records: 10000, entries: [{ id: "w", kind: "problem", runs: [[100, 101], [5000, 5001], [9800, 9801]] }] };
+    s = scoreReport({ hasProblems: true, problems: [{ records: [[0, 9900]] }], harmless: [] }, wide);
+    assert.deepEqual([s.found, s.broad], [[], 1], "a problem over three quarters of the log: its span is all of it, no aim");
+});
+
+test("scoreReport: a log with no problem: right when the report says none; any problem named is a false alarm", () => {
+    const calm = { records: 100, entries: [{ id: "d1", kind: "decoy", runs: [[5, 6]] }] };
+    assert.deepEqual(scoreReport({ hasProblems: false, problems: [], harmless: [{ records: [[5, 6]] }] }, calm),
+        { problems: 0, found: [], missed: [], calledHarmless: [], alarms: 0, broad: 0, alarmsOnDecoys: [],
+            decoysHarmless: ["d1"], hasProblemsRight: true });
+    const s = scoreReport({ hasProblems: true, problems: [{ records: [[5, 6]] }], harmless: [] }, calm);
+    assert.deepEqual([s.alarms, s.alarmsOnDecoys, s.hasProblemsRight], [1, ["d1"], false]);
+});
+
+test("scoreReport: a wide interval holding a record of a problem by chance, among many others, doesn't find it", () => {
+    const runs = Array.from({ length: 20 }, (_, k) => [k * 1000, k * 1000 + 1]);
+    const spread = { records: 100000, entries: [{ id: "p", kind: "problem", runs }] };
+    const s = scoreReport({ hasProblems: true, problems: [{ records: [[4500, 5500]] }], harmless: [{ records: [[8500, 9500]] }] }, spread);
+    assert.deepEqual([s.found, s.calledHarmless, s.alarms], [[], [], 1]);
+    assert.deepEqual(scoreReport({ hasProblems: true, problems: [{ records: [[0, 9001]] }], harmless: [] }, spread).found, ["p"],
+        "a fair part of it, among others: found");
+    const few = { records: 100000, entries: [{ id: "c", kind: "problem", runs: [[10, 11], [600, 603], [900, 901]] }] };
+    assert.deepEqual(scoreReport({ hasProblems: false, problems: [], harmless: [{ records: [[10, 601]] }] }, few).calledHarmless,
+        ["c"], "a span from the first record of a problem to a later one: a fair part of it");
+});
