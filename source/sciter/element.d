@@ -1,4 +1,5 @@
-//! What the code reads of an element of Sciter's DOM by its handle, the thin calls over the C API that need no wrapper class.
+//! The thin calls over the C API on an element of Sciter's DOM by its handle, that need no wrapper class:
+//! what the code reads of it, and the commands to it (redraw, capture of the mouse, a frame event).
 module sciter.element;
 
 import sciter.api : sciterApi;

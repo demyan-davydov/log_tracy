@@ -7,8 +7,7 @@ import utils.date_order : dateOrderOf, systemDateOrder;
 import sciter.event_handler : SciterEventHandler;
 import sciter.window;
 import sciter.value;
-import sciter.application : setSciterOption;
-import sciter.events;
+import sciter.types : HELEMENT, RECT, SCITER_CREATE_WINDOW_FLAGS, SCITER_RT_OPTIONS, SCRIPTING_METHOD_PARAMS;
 
 import domain.document_id : DocumentId;
 import ui.app_menu : MenuItem, MenuPlatform;
@@ -115,13 +114,13 @@ class MainWindow : SciterWindow
         super(creationFlags, frame);
 
         // Disable extended touchpad support on Mac to prevent gesture-related crashes
-        setSciterOption(hwnd, SCITER_RT_OPTIONS.SCITER_EXTENDED_TOUCHPAD_SUPPORT, 0);
+        setOption(SCITER_RT_OPTIONS.SCITER_EXTENDED_TOUCHPAD_SUPPORT, 0);
 
         if (sciterDebugMode)
         {
             import std.stdio : writeln;
 
-            const on = setSciterOption(hwnd, SCITER_RT_OPTIONS.SCITER_SET_DEBUG_MODE, 1);
+            const on = setOption(SCITER_RT_OPTIONS.SCITER_SET_DEBUG_MODE, 1);
             writeln(on ? "Sciter debug mode on: Ctrl+Shift+I connects to the inspector"
                 : "Can't turn the debug mode of Sciter on");
         }

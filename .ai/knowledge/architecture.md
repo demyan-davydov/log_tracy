@@ -766,8 +766,8 @@ ptable  ←  ptable_text  ←  ui
   Nothing to its left knows of MCP: what the core needs of the documents is added to `domain`
   as a general ability. Sciter-free, tested.
 - `sciter/`: the D wrapper over Sciter (window, application, value, ...); the C API it calls is the DUB subpackage `sciter-capi/` (`log_tracy:sciter-capi`), which knows nothing of the
-  program. Only `sciter/` imports `sciter.capi.*`; `ui/` and `app.d` take its types from `sciter.events` and its
-  calls from thin functions (`sciter.element`, `sciter.application`). A test of `tests/js` keeps it so.
+  program. Only `sciter/` imports `sciter.capi.*`; `ui/` and `app.d` take its types from `sciter.types` and its
+  calls from thin functions (`sciter.element`, `sciter.application`) and `SciterWindow` (`setOption`). A test of `tests/js` keeps it so.
 - `ui/`: the window and the logic behind it; the Sciter-free part of it is unit-tested.
 - `scripts/`: the build script (`build.mjs`: build, test (`--module` for one D module), dist,
   Windows check, `gen-log` that builds and runs the test log generator `gen_log.d`, `bench`

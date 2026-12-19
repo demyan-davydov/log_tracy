@@ -18,7 +18,8 @@ import utils.date_order : DateOrder;
 import ui.view_json : viewJson;
 import ptable.tablehit : CopyTarget, HitKind, PointerKind;
 import sciter.element : elementHasFocus;
-import sciter.events;
+import sciter.types : BEHAVIOR_EVENTS, BEHAVIOR_EVENT_PARAMS, DRAW_EVENTS, DRAW_PARAMS, EVENT_GROUPS, FOCUS_EVENTS,
+    FOCUS_PARAMS, HELEMENT, KEY_EVENTS, KEY_PARAMS, MOUSE_EVENTS, MOUSE_PARAMS, PHASE_MASK, SCITER_VALUE, UINT;
 import sciter.event_handler : SciterEventHandler;
 import sciter.graphics : GfxCanvas = Canvas;
 import sciter.value;

@@ -2,12 +2,17 @@
 // the rest), for 64-bit systems only, of the Sciter version in libs/SCITER_VERSION. Nothing of
 // Log Tracy: its imports are of druntime and Phobos only. It doesn't load the library (sciter/api
 // of the program does). A subpackage of log_tracy (log_tracy:sciter-capi), in the same repository,
-// so an update of Sciter is still one commit: the libraries of libs/ and the binding together
+// so an update of Sciter is still one commit: the libraries of libs/ and the binding together.
+// Its checks of the binding (sizes, offsets) are static asserts, not unittests: the runner of the
+// program takes the modules of its own package only, and a static assert holds in every build
 name "sciter-capi"
 description "The C API of Sciter.JS: the declarations of its SDK's headers"
 authors "Demian Davidov"
 license "BSD-3-Clause" // follows the headers of the Sciter SDK (LICENSE)
 targetType "library"
+// Its library in the build folder of the program (dub.sdl of log_tracy), a folder of its own
+// there: each platform, architecture and build type its own copy, and none in the sources
+targetPath "../build/$PLATFORM-$ARCH-$BUILD_TYPE/sciter-capi"
 
 // The same previews as the program's (dub.sdl of log_tracy): the flags of a package aren't
 // those of its dependencies, and the program links this one

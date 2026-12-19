@@ -18,7 +18,7 @@ import ui.app_settings;
 import ui.main_menu_loader : forgetAppMenuWindow, loadAppMenu;
 import utils.single_instance : SingleInstance;
 
-import sciter.events;
+import sciter.types : SCITER_RT_OPTIONS;
 
 import sciter.api;
 import sciter.application;
@@ -324,9 +324,9 @@ int main(string[] args)
 	// rule (Window.this.modal), the file dialog opening (selectFile), SciterEval of the debug
 	// channel, fetch of an https URL (the check for updates, 6.0.5.8). Not checked: the path selectFile gives once a file is chosen, Windows, Linux.
 	// A new need gets its flag here, with why.
-	setSciterOption(null, SCITER_RT_OPTIONS.SCITER_SET_SCRIPT_RUNTIME_FEATURES, 0);
+	setLibraryOption(SCITER_RT_OPTIONS.SCITER_SET_SCRIPT_RUNTIME_FEATURES, 0);
 
-	setSciterMediaType(null, "desktop,gsciter"w);
+	setLibraryMediaType("desktop,gsciter"w);
 
 	int result = 0;
 

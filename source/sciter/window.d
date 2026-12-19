@@ -321,6 +321,13 @@ class SciterWindow : SciterEventHandler
         super.detachEventHandler(_hwnd);
     }
 
+    /// Sets an option of Sciter for this window (SciterSetOption). False when Sciter refused it:
+    /// an unknown option or one of the library only (sciter.application.setLibraryOption)
+    final bool setOption(SCITER_RT_OPTIONS option, UINT_PTR value) @nogc
+    {
+        return _api.SciterSetOption(_hwnd, option, value) != 0;
+    }
+
     final HWINDOW hwnd()
     {
         return _hwnd;

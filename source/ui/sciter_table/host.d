@@ -10,7 +10,7 @@ import ptable.ports;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
 import ptable_text.safetext : safeText;
 import std.experimental.allocator : RCIAllocator;
-import sciter.events;
+import sciter.types : HELEMENT;
 import sciter.graphics : GfxCanvas = Canvas, TextLayout, rgba;
 import ui.look : FontSpec, TextLook;
 import ui.sciter_table.generations : Generations;

@@ -7,8 +7,8 @@ module ui.sciter_table.sciter_host;
 
 import ptable.ports : Canvas, Rect;
 import ptable_text.measurer : TextMeasurer;
-import sciter.element;
-import sciter.events;
+import sciter.element : captureMouse, refreshElement, refreshElementPart, requestFrameEvent, updateElementNow;
+import sciter.types : HELEMENT;
 import sciter.graphics : GfxCanvas = Canvas;
 import ui.look : TextLook;
 import ui.sciter_table.host : SciterCanvas, SciterMeasurer, SciterTextCache;
