@@ -38,6 +38,7 @@ build test data):
 ```
 utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  log_script  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
+sciter-capi  ←  sciter     (a DUB subpackage, the C API of Sciter: imports only druntime and Phobos; only `sciter` imports it)
 ptable  ←  ptable_text  ←  ui
 ```
 
@@ -764,8 +765,9 @@ ptable  ←  ptable_text  ←  ui
   the input or of the output.
   Nothing to its left knows of MCP: what the core needs of the documents is added to `domain`
   as a general ability. Sciter-free, tested.
-- `sciter/`: the D wrapper over Sciter (window, application, value, ...); `sciter/capi/` the C
-  API it calls.
+- `sciter/`: the D wrapper over Sciter (window, application, value, ...); the C API it calls is the DUB subpackage `sciter-capi/` (`log_tracy:sciter-capi`), which knows nothing of the
+  program. Only `sciter/` imports `sciter.capi.*`; `ui/` and `app.d` take its types from `sciter.types` and its
+  calls from thin functions (`sciter.element`, `sciter.application`) and `SciterWindow` (`setOption`). A test of `tests/js` keeps it so.
 - `ui/`: the window and the logic behind it; the Sciter-free part of it is unit-tested.
 - `scripts/`: the build script (`build.mjs`: build, test (`--module` for one D module), dist,
   Windows check, `gen-log` that builds and runs the test log generator `gen_log.d`, `bench`

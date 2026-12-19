@@ -403,6 +403,6 @@ A new variable goes into this table.
 `libs/<system>/[<architecture>/]` holds the Sciter libraries of every platform, each packed by
 brotli into `<library>.br`; their version is in `libs/SCITER_VERSION`. To update Sciter, put
 the new libraries in `libs/`, run `node scripts/build.mjs pack-libs` (a couple of minutes) and
-commit the archives with `libs/SCITER_VERSION` in one commit: the binding (`source/sciter/capi`)
+commit the archives with `libs/SCITER_VERSION` in one commit: the binding (`sciter-capi/source/sciter/capi`)
 is written for the API of that version. The libraries themselves are ignored by git; until
 they are packed, a build stops on a library that doesn't match its archive.

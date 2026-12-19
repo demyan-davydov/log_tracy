@@ -171,5 +171,5 @@ The source code of Log Tracy is released under the [MIT License](LICENSE).
 This Application uses Sciter Engine (http://sciter.com/), copyright Terra Informatica
 Software, Inc. The Sciter binaries (`libs/`, and the copy shipped with the program) are
 distributed as their authors publish them, on their own terms: the MIT License of Log Tracy
-doesn't cover them. The C API binding in `source/sciter/capi` follows the headers of the
-Sciter SDK, which is under the [BSD 3-Clause License](source/sciter/capi/LICENSE).
+doesn't cover them. The C API binding in `sciter-capi/source/sciter/capi` follows the headers of the
+Sciter SDK, which is under the [BSD 3-Clause License](sciter-capi/LICENSE).

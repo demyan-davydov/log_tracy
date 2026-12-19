@@ -12,11 +12,11 @@ didn't stops the build: a new Sciter not packed yet.
 2. Put the new libraries in `libs/`, all five, and run `node scripts/build.mjs pack-libs`: until
    then a build stops on a library that doesn't match its archive. Commit
    the archives (`<library>.br`) with the bumped `libs/SCITER_VERSION`: the binding
-   (`source/sciter/capi`) is written for the API of that version.
-3. Compare the SDK's C headers with `source/sciter/capi` for changed signatures or structures.
+   (`sciter-capi/source/sciter/capi`) is written for the API of that version.
+3. Compare the SDK's C headers with `sciter-capi/source/sciter/capi` for changed signatures or structures.
 4. `node scripts/build.mjs test`, run the app and go
    through the table (fast scroll, scrollbar drag), popups, the menu and the text selection:
    the behaviours of `.ai/knowledge/sciter.md` may change between versions. Update that file
-   for what changed. Code of Windows only (`version (Windows)` in `source/sciter/capi`) is
+   for what changed. Code of Windows only (`version (Windows)` in `sciter-capi/source/sciter/capi`) is
    compiled only by the Windows job of CI: push the branch and wait for it before the merge.
 5. Update `docs/building.md` if the steps for people changed.

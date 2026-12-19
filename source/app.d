@@ -18,7 +18,7 @@ import ui.app_settings;
 import ui.main_menu_loader : forgetAppMenuWindow, loadAppMenu;
 import utils.single_instance : SingleInstance;
 
-import sciter.capi.def;
+import sciter.types : SCITER_RT_OPTIONS;
 
 import sciter.api;
 import sciter.application;
@@ -29,7 +29,7 @@ import std.functional : toDelegate;
 
 // A 64-bit build only. A log is mapped into memory whole (utils/mapped_file), and logs of a
 // gigabyte with their indexes don't fit the address space of a 32-bit process. The Sciter
-// binding refuses a 32-bit build too (sciter/capi/def).
+// binding refuses a 32-bit build too (sciter-capi, sciter/capi/def).
 static assert(size_t.sizeof == 8, "Log Tracy is built for 64-bit systems only "
     ~ "(logs are mapped into memory whole). Build for x86_64 or arm64.");
 
@@ -324,9 +324,9 @@ int main(string[] args)
 	// rule (Window.this.modal), the file dialog opening (selectFile), SciterEval of the debug
 	// channel, fetch of an https URL (the check for updates, 6.0.5.8). Not checked: the path selectFile gives once a file is chosen, Windows, Linux.
 	// A new need gets its flag here, with why.
-	sciterApi().SciterSetOption(null, SCITER_RT_OPTIONS.SCITER_SET_SCRIPT_RUNTIME_FEATURES, 0);
+	setLibraryOption(SCITER_RT_OPTIONS.SCITER_SET_SCRIPT_RUNTIME_FEATURES, 0);
 
-	sciterApi().SciterSetMediaType(null, "desktop,gsciter"w.ptr);
+	setLibraryMediaType("desktop,gsciter"w);
 
 	int result = 0;
 

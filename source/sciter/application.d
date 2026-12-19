@@ -1,5 +1,5 @@
 //! The Sciter application: its start and shutdown, its arguments, the iterations of its
-//! event loop.
+//! event loop, the options of the library (those of a window: SciterWindow.setOption).
 module sciter.application;
 
 import sciter.api;
@@ -10,8 +10,22 @@ import sciter.capi.behavior;
 import sciter.capi.def;
 
 import std.algorithm : map;
-import std.utf : toUTF16z, toUTF16;
+import std.utf : toUTF16;
 import std.array : array;
+
+/// Sets an option of the library, for every window (SciterSetOption with no window).
+/// False when Sciter refused it: an unknown option or one of a window only
+bool setLibraryOption(SCITER_RT_OPTIONS option, UINT_PTR value) @nogc
+{
+    return sciterApi().SciterSetOption(null, option, value) != 0;
+}
+
+/// Sets the media type of the styles (`media` of CSS) of every window (SciterSetMediaType with
+/// no window). Any slice: the zero Sciter's C string needs is added here. False when Sciter refused it
+bool setLibraryMediaType(const(wchar)[] mediaType)
+{
+    return sciterApi().SciterSetMediaType(null, (mediaType ~ '\0').ptr) != 0;
+}
 
 private __gshared SciterApplication _instance;
 

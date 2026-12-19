@@ -69,7 +69,7 @@ export function classify(span) {
 
 function hasPath(path, code) {
     if (!path.includes("/") && code.basenames.has(path)) return true;
-    const candidates = [path, `source/${path}`, `source/${path}.d`, `resources/${path}`, `resources/${path}.js`];
+    const candidates = [path, `source/${path}`, `source/${path}.d`, `sciter-capi/source/${path}.d`, `resources/${path}`, `resources/${path}.js`];
     return candidates.some((candidate) => code.files.has(candidate) || code.dirs.has(candidate));
 }
 
@@ -126,7 +126,7 @@ function repositoryFiles() {
 
 export const isContext = (file) => file === "AGENTS.md" || file === "CLAUDE.md" || /^(\.ai|\.claude)\/.*\.md$/.test(file);
 // the check's own files name stale names on purpose
-const isCode = (file) => (file === "dub.sdl" || /^(source|resources|scripts|tests)\/.*\.(d|mjs|js|htm|html|css)$/.test(file))
+const isCode = (file) => (file === "dub.sdl" || /^(source|sciter-capi|resources|scripts|tests)\/.*\.(d|mjs|js|htm|html|css)$/.test(file))
     && !file.includes("check-ai-context");
 
 /// The stale names of the shared context: `{ file, line, span, reason }`, run in the root; null

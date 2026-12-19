@@ -4,8 +4,8 @@ This file provides guidance to coding agents (Claude Code, Codex and others) whe
 code in this repository. `CLAUDE.md` only imports it, so Claude Code loads it into every session.
 
 Log Tracy: a desktop viewer for DLT and text logs (macOS, Linux, Windows), written in D with
-the Sciter UI framework through its own minimal binding (`source/sciter`: the C API in
-`sciter/capi`, the D wrapper over it). The UI is vanilla HTML/CSS/JS in `resources/`, not
+the Sciter UI framework through its own minimal binding (the C API in the DUB subpackage `sciter-capi/`;
+the D wrapper over it in `source/sciter`, the only code that imports it). The UI is vanilla HTML/CSS/JS in `resources/`, not
 Reactor style. Files can be ~1 GB: nothing loads a whole log into memory.
 
 The shared context of the repository is in `.ai/`: start at `.ai/INDEX.md`. This file keeps only
@@ -99,6 +99,7 @@ A package imports only the packages to its left (unittests may import more):
 ```
 utils  ←  log_core  ←  formats  ←  domain  ←  log_algebra  ←  log_script  ←  mcp  ←  ui  ←  app.d
 utils  ←  sciter  ←  ui
+sciter-capi  ←  sciter     (a DUB subpackage, the C API of Sciter: imports only druntime and Phobos; only `sciter` imports it)
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```
 

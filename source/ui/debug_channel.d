@@ -9,7 +9,7 @@
 //! the events of the loop; the server's thread waits for its result (utils/posted_work).
 module ui.debug_channel;
 
-import sciter.capi.types : HWINDOW;
+import sciter.types : HWINDOW;
 import std.stdio : stdout, writeln;
 
 /// The channel main() starts: does nothing in a build without it or without SCITER_DEBUG_PORT

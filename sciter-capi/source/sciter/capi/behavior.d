@@ -624,12 +624,9 @@ struct ATTRIBUTE_CHANGE_PARAMS
     LPCWSTR value; // new attribute value, NULL if attribute was deleted
 }
 
-@("GET_CANVAS_GRAPHICS: the method and its params as in sciter-x-behavior.h (6.0.5.6)")
-unittest
-{
-    // the same number as FIRST_APPLICATION_METHOD_ID: so it is in the C header
-    assert(BEHAVIOR_METHOD_IDENTIFIERS.GET_CANVAS_GRAPHICS == 0x100);
-    assert(GET_CANVAS_GRAPHICS_PARAMS.methodID.offsetof == 0);
-    assert(GET_CANVAS_GRAPHICS_PARAMS.hgfx.offsetof == (void*).sizeof);
-    assert(GET_CANVAS_GRAPHICS_PARAMS.sizeof == 2 * (void*).sizeof);
-}
+// GET_CANVAS_GRAPHICS: the method and its params as in sciter-x-behavior.h (6.0.5.6); the same
+// number as FIRST_APPLICATION_METHOD_ID: so it is in the C header
+static assert(BEHAVIOR_METHOD_IDENTIFIERS.GET_CANVAS_GRAPHICS == 0x100);
+static assert(GET_CANVAS_GRAPHICS_PARAMS.methodID.offsetof == 0);
+static assert(GET_CANVAS_GRAPHICS_PARAMS.hgfx.offsetof == (void*).sizeof);
+static assert(GET_CANVAS_GRAPHICS_PARAMS.sizeof == 2 * (void*).sizeof);

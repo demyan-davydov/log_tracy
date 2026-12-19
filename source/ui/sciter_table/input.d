@@ -6,8 +6,7 @@ module ui.sciter_table.input;
 import ptable.navigation : Key;
 import ptable.rowpicks : Pick;
 import ptable.tablehit : PointerKind;
-import sciter.capi.behavior : CURSOR_TYPE, KEYBOARD_STATES, MOUSE_BUTTONS, PHASE_MASK;
-import sciter.capi.key_codes : SC_KB_CODES;
+import sciter.types : CURSOR_TYPE, KEYBOARD_STATES, MOUSE_BUTTONS, PHASE_MASK, SC_KB_CODES;
 
 /// A wheel step in pixels: the delta is a signed 16-bit number in the low half of `buttonState` (65524 is -12), forward
 /// (the content moves down) is positive, as on Windows; `scale` pixels to a unit of the delta

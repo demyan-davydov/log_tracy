@@ -17,8 +17,9 @@ import ui.row_cells : datePattern;
 import utils.date_order : DateOrder;
 import ui.view_json : viewJson;
 import ptable.tablehit : CopyTarget, HitKind, PointerKind;
-import sciter.api : sciterApi;
-import sciter.capi.api;
+import sciter.element : elementHasFocus;
+import sciter.types : BEHAVIOR_EVENTS, BEHAVIOR_EVENT_PARAMS, DRAW_EVENTS, DRAW_PARAMS, EVENT_GROUPS, FOCUS_EVENTS,
+    FOCUS_PARAMS, HELEMENT, KEY_EVENTS, KEY_PARAMS, MOUSE_EVENTS, MOUSE_PARAMS, PHASE_MASK, SCITER_VALUE, UINT;
 import sciter.event_handler : SciterEventHandler;
 import sciter.graphics : GfxCanvas = Canvas;
 import sciter.value;
@@ -180,15 +181,6 @@ final class LogTableBehavior : SciterEventHandler
             | EVENT_GROUPS.HANDLE_FOCUS | EVENT_GROUPS.HANDLE_SCRIPTING_METHOD_CALL | EVENT_GROUPS.HANDLE_INITIALIZATION
             | EVENT_GROUPS.HANDLE_BEHAVIOR_EVENT;
         return true;
-    }
-
-    // Whether the element is the one in focus now (`:focus`)
-    private static bool elementHasFocus(HELEMENT he)
-    {
-        import sciter.capi.dom : ELEMENT_STATE_BITS, SCDOM_OK;
-
-        UINT bits;
-        return sciterApi().SciterGetElementState(he, &bits) == SCDOM_OK && (bits & ELEMENT_STATE_BITS.STATE_FOCUS) != 0;
     }
 
     override protected void handleAttached(HELEMENT he)

@@ -30,8 +30,8 @@ struct SciterAPI_T
 
     version (Windows)
     {
-        extern (C) void function(HWINDOW hwnd, UINT msg, WPARAM wParam, LPARAM lParam) SciterProc; // 5
-        extern (C) void function(HWINDOW hwnd, UINT msg, WPARAM wParam, LPARAM lParam, SBOOL*) SciterProcND; // 6
+        extern (C) LRESULT function(HWINDOW hwnd, UINT msg, WPARAM wParam, LPARAM lParam) SciterProc; // 5
+        extern (C) LRESULT function(HWINDOW hwnd, UINT msg, WPARAM wParam, LPARAM lParam, SBOOL*) SciterProcND; // 6
     }
     else
     {
@@ -53,14 +53,7 @@ struct SciterAPI_T
     extern (C) SBOOL function(HWINDOW, LPCWSTR script, UINT scriptLength, SCITER_VALUE* pretval) SciterEval; // 18
     extern (C) void function(HWINDOW) SciterUpdateWindow; // 19
 
-    version (Windows)
-    {
-        extern (C) void function(HWINDOW, void*) SciterTranslateMessage; // 20
-    }
-    else
-    {
-        void* SciterTranslateMessage; // 20
-    }
+    void* SciterTranslateMessage; // 20: NULL, on every system (sciter-x-api.h)
 
     extern (C) SBOOL function(HWINDOW, UINT option, UINT_PTR value) SciterSetOption; // 21
     extern (C) void function(HWINDOW, UINT* px, UINT* py) SciterGetPPI; // 22
@@ -260,18 +253,11 @@ struct SciterAPI_T
     extern (C) void* function() nothrow GetSciterGraphicsAPI; // 167
     extern (C) void* function() GetSciterRequestAPI; // 168
 
-    version (WINDOWS)
-    {
-        extern (C) SBOOL function(HWINDOW hwnd, IUnknown* pSwapChain) SciterCreateOnDirectXWindow; // IDXGISwapChain
-        extern (C) SBOOL function(HWINDOW hwnd, HELEMENT elementToRenderOrNull, SBOOL frontLayer) SciterRenderOnDirectXWindow;
-        extern (C) SBOOL function(HWINDOW hwnd, HELEMENT elementToRenderOrNull, IUnknown* surface) SciterRenderOnDirectXTexture; // IDXGISurface
-    }
-    else
-    {
-        void* SciterCreateOnDirectXWindow; // 169
-        void* SciterRenderOnDirectXWindow; // 170
-        void* SciterRenderOnDirectXTexture; // 171
-    }
+    // LPVOID in sciter-x-api.h, on every system: the DirectX functions are declared by
+    // sciter-x-def.h, of the static library only, not by the table
+    void* SciterCreateOnDirectXWindow; // 169
+    void* SciterRenderOnDirectXWindow; // 170
+    void* SciterRenderOnDirectXTexture; // 171
 
     extern (C) SBOOL function(HWINDOW hwnd, SCITER_X_MSG* pMsg) SciterProcX; // returns TRUE if handled // 172
 
@@ -299,3 +285,14 @@ struct SciterAPI_T
     extern (C) SCDOM_RESULT function(HELEMENT he, UINT eventCode, UINT_PTR reason) SciterEGLSendEvent; // 187
     extern (C) SCDOM_RESULT function(HELEMENT he, UINT eventCode, UINT_PTR reason) SciterRequestAnimationFrameEvent; // 188
 }
+
+// SciterAPI_T: one pointer per function after version_ (padded to a pointer), at the place of its
+// number above, on every system: a field of a version () block of one system is in the same place
+static assert(SciterAPI_T.SciterProcND.offsetof == 6 * (void*).sizeof);
+static assert(SciterAPI_T.SciterTranslateMessage.offsetof == 20 * (void*).sizeof);
+static assert(SciterAPI_T.SciterCreateNSView.offsetof == 29 * (void*).sizeof);
+static assert(SciterAPI_T.SciterCreateWidget.offsetof == 30 * (void*).sizeof);
+static assert(SciterAPI_T.SciterCreateOnDirectXWindow.offsetof == 169 * (void*).sizeof);
+static assert(SciterAPI_T.SciterProcX.offsetof == 172 * (void*).sizeof);
+static assert(SciterAPI_T.SciterRequestAnimationFrameEvent.offsetof == 188 * (void*).sizeof);
+static assert(SciterAPI_T.sizeof == 189 * (void*).sizeof);

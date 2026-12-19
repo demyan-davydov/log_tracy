@@ -44,7 +44,7 @@ was removed with the move to 6.0.5.7.
   macOS); the cause is in the log. The rule itself is in `.ai/knowledge/architecture.md`
   (Foreign Callbacks). Sciter calls its debug output on the window's thread (6.0.5.5, macOS,
   checked while a 50 MB log was indexed): the callback may allocate.
-- The constants of `sciter/capi` are copies of the SDK's headers, checked by hand: compare them
+- The constants of `sciter-capi/source/sciter/capi` are copies of the SDK's headers, checked by hand: compare them
   with `include/*.h` of the SDK of `libs/SCITER_VERSION` after an update. `SCITER_WINDOW_STATE`
   was off by one (SHOWN 1, which is HIDDEN): `expand()` hid the window. macOS showed it anyway
   (`activate` brings it forward), Windows never did: the program ran with an invisible window,

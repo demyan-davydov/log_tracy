@@ -229,12 +229,9 @@ enum string[] graphicsApiOrder = [
     "gGetNativeDC",
 ];
 
-@("SciterGraphicsAPI: one pointer per function, in the order of the header")
-unittest
-{
-    static assert(SciterGraphicsAPI.sizeof == graphicsApiOrder.length * (void*).sizeof);
-    static assert(graphicsApiOrder.length == 72);
-    static assert([__traits(allMembers, SciterGraphicsAPI)] == graphicsApiOrder);
-    static foreach (i, name; graphicsApiOrder)
-        static assert(__traits(getMember, SciterGraphicsAPI, name).offsetof == i * (void*).sizeof, name ~ " is out of place");
-}
+// SciterGraphicsAPI: one pointer per function, in the order of the header
+static assert(SciterGraphicsAPI.sizeof == graphicsApiOrder.length * (void*).sizeof);
+static assert(graphicsApiOrder.length == 72);
+static assert([__traits(allMembers, SciterGraphicsAPI)] == graphicsApiOrder);
+static foreach (i, name; graphicsApiOrder)
+    static assert(__traits(getMember, SciterGraphicsAPI, name).offsetof == i * (void*).sizeof, name ~ " is out of place");
