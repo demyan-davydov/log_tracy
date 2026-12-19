@@ -174,23 +174,41 @@ export function marksVerdict(answer, data) {
 
 /// How the report of an agent stands against the answer of its log, by records alone (the windows of time of an
 /// answer are wider than a problem: not counted): a problem is found when records the agent named as a problem are
-/// records of it (mostly its records, or a fair part of its records); a problem it named that has no records of any problem is a false alarm, on a decoy or on nothing; a
-/// problem missed is called harmless when it is in what the agent called harmless. A problem or a harmless thing
-/// named with an interval over a tenth of the log aims at nothing (the errors of all the log in one): it finds
-/// nothing and calls nothing harmless; such problems are counted as broad. Entries by their ids, in the order of the
-/// answer
+/// records of it (mostly its records, or a fair part of its records), or when they lie mostly between its first and
+/// last records and hold more of its records than chance would there, twice at least (records of it beside the
+/// marked ones: an answer marks some of a problem's records, not all; garganey of assist16) while it takes three
+/// quarters of the log at most (turnstone's focus takes 61 %; one over all the log has no span to aim at);
+/// a problem it named that has no records of any problem is a false alarm, on a decoy or on nothing; a problem
+/// missed is called harmless when it is in what the agent called harmless. A problem or a harmless thing named with
+/// an interval over a tenth of the log, not mostly in the span of such a problem (the span of a hang, from its start
+/// to the end: turnstone, garganey of assist16), aims at nothing (the errors of all
+/// the log in one): it finds nothing and calls nothing harmless; such problems are counted as broad. Entries by
+/// their ids, in the order of the answer
 export function scoreReport(report, answer) {
     const broadOver = answer.records / 10;
     // records named meet an entry when they are mostly its records or hold a fair part of them: a record of an entry
     // spread over the log that falls by chance into a long interval named for something else doesn't
     const size = (intervals) => intervals.reduce((n, [a, b]) => n + b - a, 0);
     const common = (x, y) => x.reduce((n, [a, b]) => n + y.reduce((m, [c, d]) => m + Math.max(0, Math.min(b, d) - Math.max(a, c)), 0), 0);
+    // the span of a problem from its first record to its last, when it takes three quarters of the log at most
+    const span = (runs) => {
+        const s = [[runs[0][0], runs[runs.length - 1][1]]];
+        return size(s) * 4 <= answer.records * 3 ? s : null;
+    };
+    const inSpan = (intervals, runs) => {
+        const s = span(runs);
+        return s !== null && common(intervals, s) * 4 >= size(intervals) * 3;
+    };
+    // more of its records than chance gives records named at random in its span, twice at least
+    const aimed = (intervals, runs, both) => inSpan(intervals, runs)
+        && both > 2 * size(intervals) * size(runs) / size(span(runs));
     const meets = (intervals, runs) => {
         const both = common(intervals, runs);
-        return both > 0 && (both * 2 >= size(intervals) || both * 4 >= size(runs));
+        return both > 0 && (both * 2 >= size(intervals) || both * 4 >= size(runs) || aimed(intervals, runs, both));
     };
-    const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver);
     const problems = answer.entries.filter((e) => e.kind === "problem");
+    const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver)
+        && !problems.some((p) => inSpan(intervals, p.runs));
     const decoys = answer.entries.filter((e) => e.kind !== "problem");
     const found = [], missed = [], calledHarmless = [];
     const harmless = report.harmless.map((h) => h.records).filter((r) => !isBroad(r));

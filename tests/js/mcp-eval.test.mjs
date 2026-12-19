@@ -284,11 +284,30 @@ test("scoreReport: a problem found by records of it, missed, called harmless; a 
 });
 
 test("scoreReport: an interval over a tenth of the log aims at nothing: it finds and calls harmless nothing, is broad", () => {
-    const report = { hasProblems: true, problems: [{ records: [[0, 600]] }, { records: [[5, 6], [10, 900]] }],
+    const report = { hasProblems: true, problems: [{ records: [[0, 1000]] }, { records: [[5, 6], [10, 900]] }],
         harmless: [{ records: [[0, 1000]] }] };
     const s = scoreReport(report, scored);
     assert.deepEqual([s.found, s.broad, s.missed, s.calledHarmless, s.alarms, s.decoysHarmless],
         [[], 2, ["p1", "p2"], [], 0, []]);
+});
+
+test("scoreReport: records named mostly between the first and the last record of a problem, one of them its, find it", () => {
+    // a hang: its marked records spread from 3000 to 6000; the agent names the span of it, or records of it near the marked
+    const hang = { records: 10000, entries: [
+        { id: "h", kind: "problem", runs: [[3000, 3001], [3500, 3502], [4200, 4201], [5999, 6000]] },
+        { id: "d", kind: "decoy", runs: [[4600, 4601]] }] };
+    const found = (records) => scoreReport({ hasProblems: true, problems: [{ records }], harmless: [] }, hang);
+    let s = found([[2900, 6000]]);
+    assert.deepEqual([s.found, s.broad, s.alarms], [["h"], 0, 0], "the span of it, wider than a tenth of the log");
+    s = found([[2950, 2951], [3500, 3501], [3700, 3720], [4100, 4101], [5000, 5001]]);
+    assert.deepEqual([s.found, s.alarms], [["h"], 0], "records near the marked, one of them marked");
+    s = found([[3700, 3720], [4100, 4101], [5000, 5001]]);
+    assert.deepEqual([s.found, s.alarms], [[], 1], "none of its records: a false alarm still");
+    s = found([[3000, 3001], [6500, 9900]]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "mostly past it: broad");
+    const wide = { records: 10000, entries: [{ id: "w", kind: "problem", runs: [[100, 101], [5000, 5001], [9800, 9801]] }] };
+    s = scoreReport({ hasProblems: true, problems: [{ records: [[0, 9900]] }], harmless: [] }, wide);
+    assert.deepEqual([s.found, s.broad], [[], 1], "a problem over three quarters of the log: its span is all of it, no aim");
 });
 
 test("scoreReport: a log with no problem: right when the report says none; any problem named is a false alarm", () => {
