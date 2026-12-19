@@ -221,6 +221,21 @@ final class LeasedLog : LogSource
         return readingOf(_lease.records);
     }
 
+    override void stopIfCancelled(string where) const
+    {
+        import log_algebra.core_error : cancelled;
+
+        if (_resources.cancelled !is null && _resources.cancelled())
+            throw cancelled(where);
+    }
+
+    override void willBuild(string where, size_t bytes)
+    {
+        checkOpen(where);
+        if (!grown(where, 0, bytes))
+            throw stoppedReading(_lease.records, where);
+    }
+
     // The reading of `records` of the lease
     private LogReading readingOf(const Records records) const pure nothrow @nogc
     {
@@ -1879,24 +1894,24 @@ unittest
     const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
     const sevens_ = RecordNode.where(RecordNode.all(reading.log), seven);
     const all = multiplesOf7(0, 8 * scanBlockLength);
-    const middle = RecordNode.slice(sevens_, 2, 3);
+    const middle = RecordNode.sliceByCount(sevens_, 2, 3);
     assert(t.log.scanTree(middle, null, noLimit, Direction.forward, "slice").numbers.array == all[2 .. 5]);
     assert(t.progress.positions < 8 * scanBlockLength, "the scan stopped at the fifth: no more is needed");
     assert(t.log.countTree(middle, null, "count").count == 3);
     assert(t.log.scanTree(middle, null, 2, Direction.backward, "last").numbers.array == all[3 .. 5], "a limit on a slice");
-    assert(t.log.scanTree(RecordNode.slice(sevens_, 0, 4), null, noLimit, Direction.forward, "slice").numbers.array
-        == all[0 .. 4]);
-    assert(t.log.scanTree(RecordNode.slice(sevens_, all.length - 1, 99), null, noLimit, Direction.forward, "slice")
-        .numbers.array == all[$ - 1 .. $], "fewer at its end");
-    assert(t.log.scanTree(RecordNode.slice(sevens_, all.length, 5), null, noLimit, Direction.forward, "slice").numbers.empty);
-    assert(t.log.scanTree(RecordNode.slice(sevens_, 1, 0), null, noLimit, Direction.forward, "slice").numbers.empty);
-    const nested = RecordNode.slice(RecordNode.slice(sevens_, 1, 10), 2, 3);
+    const sliced = (size_t offset, size_t count) => t.log.scanTree(RecordNode.sliceByCount(sevens_, offset, count),
+        null, noLimit, Direction.forward, "slice").numbers;
+    assert(sliced(0, 4).array == all[0 .. 4]);
+    assert(sliced(all.length - 1, 99).array == all[$ - 1 .. $], "fewer at its end");
+    assert(sliced(all.length, 5).empty);
+    assert(sliced(1, 0).empty);
+    const nested = RecordNode.sliceByCount(RecordNode.sliceByCount(sevens_, 1, 10), 2, 3);
     assert(t.log.scanTree(nested, null, noLimit, Direction.forward, "slice").numbers.array == all[3 .. 6]);
-    const joined = RecordNode.intersect(RecordNode.unite(RecordNode.slice(sevens_, 0, 2),
-            RecordNode.slice(sevens_, 4, 2)), RecordNode.where(RecordNode.all(reading.log), Predicate.matching(null,
-            PortableRegex.parse("line 7", ""))));
+    const joined = RecordNode.intersect(RecordNode.unite(RecordNode.sliceByCount(sevens_, 0, 2),
+            RecordNode.sliceByCount(sevens_, 4, 2)), RecordNode.where(RecordNode.all(reading.log),
+            Predicate.matching(null, PortableRegex.parse("line 7", ""))));
     assert(t.log.scanTree(joined, null, noLimit, Direction.forward, "where").numbers.array == [7], "slices among others");
-    const behind = RecordNode.subtract(sevens_, RecordNode.slice(sevens_, 0, 3));
+    const behind = RecordNode.subtract(sevens_, RecordNode.sliceByCount(sevens_, 0, 3));
     assert(t.log.scanTree(behind, null, 2, Direction.forward, "first").numbers.array == all[3 .. 5], "a slice subtracted");
 }
 
@@ -2131,4 +2146,24 @@ unittest
     tookTurns("mark");
     assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array.length > 0);
     tookTurns("inTimes");
+}
+
+@("LeasedLog: a rule over what its passes gave tells its room before it builds it and stops as a pass is stopped")
+unittest
+{
+    import std.exception : collectException;
+
+    auto t = TestLog(storeOf(20));
+    t.log.willBuild("changes", 1000);
+    t.log.stopIfCancelled("changes");
+    assert(t.growth.told("changes", 1) && t.growth.reports[0].bytes == 1000 && t.growth.reports[0].groups == 0);
+    t.growth.refused = 1;
+    auto e = collectException!CoreException(t.log.willBuild("changes", 2000));
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "changes", "refused: stopped");
+    t.cancel.on = true;
+    e = collectException!CoreException(t.log.stopIfCancelled("changes"));
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "changes");
+    t.log.close();
+    e = collectException!CoreException(t.log.willBuild("changes", 1));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
 }

@@ -1,7 +1,6 @@
 //! The aggregates of a record set of a program, each a table: groupBy and distinct by a key,
 //! topMessages, extract, histogram; and the methods of a table: count, at (a row as an object of
-//! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library);
-//! the values of records (r.values, set.toArray()) as rows of materialize.
+//! JS, the first and the last record of its set too), sortBy, slice; the methods of an array (log_script.script_library).
 //! Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_tables;
 
@@ -14,7 +13,7 @@ import log_algebra.record_node : RecordNode;
 import log_algebra.value : RecordRef;
 import log_script.script_api : force, clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
-import log_script.script_kinds : bootNsOf, columnsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
+import log_script.script_kinds : bootNsOf, cellValue, columnsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
 import quickjs_ng;
 
@@ -140,7 +139,7 @@ package Value tableSliceMethod(Context context, ref JsTable self, scope Value[] 
 
         enum usage = "table.slice(20, 40): the rows from position 20 to 39; table.slice(-10): the last 10";
         const window = sliceEnds(args, usage).within(self.table.value.rowCount);
-        return tableOfRows(context, run, slice(self.table, window.offset, window.limit));
+        return tableOfRows(context, run, slice(self.table, window.from, window.to));
     });
 }
 
@@ -175,50 +174,6 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
     });
 }
 
-// r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
-// asked, one record (the record keeps them: log_script.script_library; r.row there too)
-package Value recordValuesProperty(Context context, ref JsRecord self)
-{
-    return guarded(context, "values", (ref ScriptRun run) {
-        const r = self.record;
-        const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
-        return valuesOfRows(context, run, force(run, one, "values"))[0];
-    });
-}
-
-//! @returns an array of the program of the values of the columns of each record of `set`, an object by the ids of
-//! the columns, read at once (one materialize); an empty object for a record that can't be decoded. An array of JS,
-//! not of D: the collector of D would free a value of JS behind its runtime's back
-package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
-{
-    import log_algebra.aggregates : materialize;
-    import std.algorithm.searching : countUntil, startsWith;
-    import std.sumtype : match;
-
-    const n = set.value.numbers.length;
-    const t = materialize(run.host.logs, set, null, 0, n);
-    const recordField = t.value.fields.countUntil!(f => f.name == "record");
-    auto rows = context.newArray();
-    size_t k = 0;
-    foreach (row; 0 .. t.value.rowCount)
-    {
-        const number = t.value.cell(row, recordField).match!((long x) => cast(ulong) x, (ref const _) => ulong.max);
-        while (k < n && set.value.numbers.at(k) < number) // the records without a row: not decoded
-            rows[k++] = context.newObject();
-        if (k == n)
-            break;
-        auto values = context.newObject();
-        foreach (i, ref field; t.value.fields)
-            if (field.name.startsWith("col."))
-                values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(row, i), field.type,
-                    t.caveats);
-        rows[k++] = values;
-    }
-    foreach (rest; k .. n)
-        rows[rest] = context.newObject();
-    return rows;
-}
-
 // The numbers of the first and the last record of the set of row `k` of `t` as `first` and `last` of `row`, as a
 // model reads a row (row.records.first for row.first); none for a table without a field of sets or an empty set
 private void addEnds(ref Context context, ref ScriptRun run, ref Value row, const Caveated!Table t, size_t k)
@@ -236,34 +191,6 @@ private void addEnds(ref Context context, ref ScriptRun run, ref Value row, cons
         row["first"] = plain(context, run, set.numbers.at(0), t.caveats);
         row["last"] = plain(context, run, set.numbers.at(set.numbers.length - 1), t.caveats);
     }, (_) {});
-}
-
-// A cell of a table of the caveats `caveats` as a value of the program: a number, a string, a time,
-// a record set, null; a time since boot (a duration) in milliseconds
-private Value cellValue(ref Context context, ref ScriptRun run, ref const Cell cell, CellType type,
-    const Caveats caveats)
-{
-    import log_algebra.computed_records : ComputedRecords;
-    import log_algebra.value : milliseconds, Moment;
-    import std.sumtype : match;
-
-    return cell.match!((NoValue _) => plainNull(context, run, caveats), (long n) {
-        final switch (type)
-        {
-        case CellType.time:
-            return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(n), caveats)));
-        case CellType.duration:
-            return plain(context, run, milliseconds(n), caveats);
-        case CellType.integer:
-        case CellType.text:
-        case CellType.records:
-            return plain(context, run, cast(double) n, caveats);
-        }
-    }, (string text) {
-        run.tally.caveats = run.tally.caveats.join(caveats);
-        return context.make(text);
-    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // not through records(): its memory is
-        JsRecords(RecordNode.of(set, caveats)))); // counted with the table, and a leaf has no edges for run.uses
 }
 
 package Value sortByMethod(Context context, ref JsTable self, scope Value[] args)
@@ -589,6 +516,23 @@ unittest
     assert(numberOf(run(tags ~ `let n = 0; t.forEach(g => n += g.count); return n;`)) == 4);
     assert(numberOf(run(tags ~ `return t.rows.length + t.length + t.toArray().length;`)) == 6, "rows, length, toArray");
     assert(recordsOf(run(tags ~ `return t.rows[1].records;`)) == [2, 3], "a row as at() gives it");
+}
+
+@("table.rows: built once and kept on the table, so a loop over t.rows[i] reads the table once; toArray() a copy each time")
+unittest
+{
+    enum tags = `const t = openLogById(1).records().groupBy("tag");`;
+    assert(numberOf(run(tags ~ `return t.rows === t.rows ? 1 : 0;`)) == 1, "kept");
+    assert(numberOf(run(tags ~ `return t.toArray() !== t.toArray() && t.toArray() !== t.rows ? 1 : 0;`)) == 1,
+        "toArray: a copy each time");
+    assert(numberOf(run(tags ~ `return t.slice(0).rows !== t.rows ? 1 : 0;`)) == 1, "of each table its own");
+    assert(numberOf(run(tags ~ `t.rows = []; return t.rows.length;`)) == 2, "not replaced by an assignment");
+    // a change of the array stays in it, as of a field; the table itself, its for...of and at() keep its order
+    assert(numberOf(run(tags ~ `t.rows.reverse(); return t.rows[0]["col.tag"] === [...t][1]["col.tag"]`
+        ~ ` && t.at(0)["col.tag"] === [...t][0]["col.tag"] ? 1 : 0;`)) == 1, "sorted kept, the table as it was");
+    assert(numberOf(run(tags ~ `Object.freeze(t); return t.rows.length;`)) == 2, "of a frozen table read, not kept");
+    assert(numberOf(run(`const r = openLogById(1).records().at(0); Object.freeze(r); return Object.keys(r.values).length;`)) > 0,
+        "a frozen record's values read, not kept");
 }
 
 @("table.at: a row of record sets tells the first and the last record of its set as numbers, as a model reads them")

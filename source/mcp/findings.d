@@ -266,10 +266,12 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
         records.add(cast(size_t) args.integer("records", 0, long.max));
     else
     {
+        const sent = args.text("records"), read = intervalText(sent);
         try
-            records = IntervalSet.parse(args.text("records"));
-        catch (IntervalTextException e)
-            throw new ToolError(`argument "records": ` ~ e.msg);
+            records = IntervalSet.parse(read);
+        catch (IntervalTextException e) // of the text read: what was sent too, when it was read in another form
+            throw new ToolError(`argument "records": ` ~ e.msg.idup ~ (read == sent ? ""
+                : format!` (sent as "%s", read as "%s")`(sent, read)));
     }
     if (records.empty)
         throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
@@ -540,6 +542,8 @@ unittest
         .canFind(`argument "records"`));
     assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "", "comment": "x"}`); })
         .canFind("no records"));
+    const pairs = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[[5, 9], [12]]", "comment": "x"}`); });
+    assert(pairs.canFind(`"[[5, 9], [12]]"`), "the refusal quotes what was sent, not the form it was read as: " ~ pairs);
     const empty = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[5, 5)", "comment": "x"}`); });
     assert(empty.canFind("names no records") && empty.canFind("[1200, 1211), 1300"),
         "an empty interval names none; the hint is in the form the tool reads: " ~ empty);
@@ -778,4 +782,41 @@ unittest
     assert(added.text.canFind("Records before #5 are gone"));
     assert(errorOf({ x.call("add_finding", add("[1, 4)")); }).canFind("Records before #5 are gone"));
     assert(errorOf({ x.call("add_finding", add("30")); }).canFind("[#5, #20)"));
+}
+
+// The text of records as utils/interval_set reads it, of what a model writes for it: the text quoted once more (a
+// string of a string, "\"[5, 9)\""), a JSON array of pairs ("[[5, 9], [12, 14]]", each [from, to))
+private const(char)[] intervalText(const(char)[] text)
+{
+    import std.algorithm.searching : startsWith;
+    import std.array : replace;
+    import std.string : strip;
+
+    auto rest = text.strip;
+    if (rest.length >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[$ - 1] == rest[0])
+        rest = rest[1 .. $ - 1].strip;
+    if (rest.length >= 2 && rest[0] == '[' && rest[$ - 1] == ']' && rest[1 .. $].strip.startsWith("["))
+        rest = rest[1 .. $ - 1].strip.replace("]", ")");
+    return rest;
+}
+
+@("add_finding: records in quotes of their own, as a model writes a string of a string, are read without them")
+unittest
+{
+    import utils.interval_set : IntervalSet;
+
+    assert(IntervalSet.parse(intervalText(`"[1960090, 1960091)"`)).toString == "1960090");
+    assert(IntervalSet.parse(intervalText(` "[3, 6), 9" `)).toString == "[3, 6), 9");
+    assert(IntervalSet.parse(intervalText(`'7'`)).toString == "7");
+}
+
+@("add_finding: records as a JSON array of pairs, as a model writes intervals, are read as intervals [from, to)")
+unittest
+{
+    import utils.interval_set : IntervalSet;
+
+    assert(IntervalSet.parse(intervalText("[[597037, 597038]]")).toString == "597037");
+    assert(IntervalSet.parse(intervalText(" [ [3, 6], [8,10] ] ")).toString == "[3, 6), [8, 10)");
+    assert(IntervalSet.parse(intervalText(`"[[0, 4]]"`)).toString == "[0, 4)");
+    assert(IntervalSet.parse(intervalText("[5, 9), 12")).toString == "[5, 9), 12", "the text of a set as it is");
 }

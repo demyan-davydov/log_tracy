@@ -276,7 +276,8 @@ ptable  ←  ptable_text  ←  ui
   `LogFilter`: the cheap checks first in and and in or), `record_node` (`RecordNode`: a set of records of
   one log described, not computed: leaves (every record of the log, of no snapshot; the numbers of a
   computed set, frozen, with its reading and caveats), `where`, and, or, minus, `range` (numbered
-  [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
+  [from, to)) and `sliceByCount` (`count` records by position, from its start or end: a barrier; `slice`
+  over it by positions [from, to), as an array's). A node knows
   its log and generation only, so a tree runs on a later reading of its log and finds what was written
   since. A frozen set is a list of records and cuts nothing but itself: the reading of a tree goes as far
   as it can have records (`node_reading.readingOf`: and the less, or the more, minus the first side);
@@ -330,8 +331,8 @@ ptable  ←  ptable_text  ←  ui
   `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
   of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `timeExtent` (`MomentExtent`: the
-  least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `slice`,
-  read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
+  least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `sliceByCount`,
+  read by `rowsOf`), `sortBy` (stable, no value last) and `slice` / `sliceByCount` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
   `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
   numbers from 0 in the order keys come, counts, first and last items (in order only when items
@@ -347,7 +348,7 @@ ptable  ←  ptable_text  ←  ui
   (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
-  `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice`, `starts` / `ends`, `spanWindows` (the
+  `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
   windows of time of spans), `durations` (its start by `LogClock.valueTime`; the time of a span
   on the axis for the relations and the windows in one place, `axisTime`; the caveats
   of its spans; with the key of their set, its cells as groupBy has them, read by `rowsOf` from
@@ -364,12 +365,19 @@ ptable  ←  ptable_text  ←  ui
   it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
   by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
   `timeCounts`, `rowsOf`, `placesOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
-  doesn't go into an interface.
+  doesn't go into an interface. Besides the folds, a rule over what its passes gave (`changes_news`) has
+  `stopIfCancelled` (stopped as a cancel stops a pass) and `willBuild` (its room told before it builds it, as a
+  pass tells its growth: refused, it stops as such a pass).
   `changes` (what started, stopped, changed of the messages of a set, silent, paused, restarted of its
   programs) combines folds rather than adding one: `group` by program and process and by template, both
   with `GroupKeep.records` (the program of a message by the position of its first record), and `timesOf`;
-  its rules are pure (`Judged`, `Quiet`: the rule of `gap_runs` kept as it goes, a gap of its own a program;
-  `Follow`: a template of a program against the rest of it, the two-sample test, counted before it is walked).
+  what the passes gather is `changes_gathered` (`Gathered`: tallied, joined, walked; `Quiet`: the rule of
+  `gap_runs` kept as it goes, a gap of its own a program; `ProgramTemplate`: a template of a program against the
+  rest of it, the two-sample test), read by pure rules, a module each: `changes_news` (started, stopped; the
+  others near a message by sorted edges, its kin worked out once in groups of templates a word apart (one
+  sorted array of a hole a word, a group a run of it, a large group by its sorted edges), no pair of all the
+  messages nor of a group weighed; `willBuild` before, `stopIfCancelled` as it goes), `changes_changed`, `changes_quiet`
+  (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`.
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
@@ -433,8 +441,9 @@ ptable  ←  ptable_text  ←  ui
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
-  interval is written half-open, inside it stays closed; the dash and `[a, b]` are refused with
-  the form to write). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
+  the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
+  [a, b), and a text quoted once more: `mcp/findings.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -490,7 +499,12 @@ ptable  ←  ptable_text  ←  ui
   started, stopped, changed of the messages, silent, paused, restarted of the programs: three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
-  2026-12-19, which keeps the forms of JS (`familiarForms`) alone.
+  2026-12-19, which keeps the forms of JS (`familiarForms`) alone: a table and a record set as arrays
+  (for...of, spread, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `forEach`, `flatMap`,
+  `length`, `toArray()`, a new array each time; a table's `rows` built once and kept on it, a change of that
+  array its own), a record's values kept once read (`r.values`) and its row
+  (`r.row`), a time with the methods of a string over its text; `at(-1)` and `slice(from, to)` counted from
+  the end below 0 are the engine's own (`script_api`), as an array's.
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
   `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
@@ -760,7 +774,10 @@ ptable  ←  ptable_text  ←  ui
   `check-ai-context.mjs` (the names of `.ai/` the code lost), `backtrace.mjs` (the stacks of
   a running app),
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
-  adapter over stdio, as a client), `screenshot.mjs`,
+  adapter over stdio, as a client), `mcp-client.mjs` (`McpClient`: the client of the MCP scripts
+  over stdio; `startMcpServer` starts a server with its client), `mcp-eval.mjs` (the test logs of MCP against their answers, the runs of an agent on
+  each and their score; its pure part tested by `tests/js/mcp-eval.test.mjs`; `docs/stories/mcp-eval.md`),
+  `mcp-recorder.mjs` (a stub server writing down what a client sends), `screenshot.mjs`,
   i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`, those of the record sets:
   `bench_exact_keys.d`, `bench_group_extract.d`, `bench_time_summary.d`). They run from the project
   root wherever they are called from (`gen-log` runs the generator in the caller's folder:

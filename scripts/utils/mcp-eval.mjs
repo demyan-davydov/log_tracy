@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, targetPath } from "../build.mjs";
-import { McpClient } from "./mcp-client.mjs";
+import { startMcpServer } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 export const evalUsage = `Checks MCP on the test logs and their answers (docs/stories/mcp-eval.md).
@@ -173,20 +173,28 @@ export function marksVerdict(answer, data) {
 }
 
 /// How the report of an agent stands against the answer of its log, by records alone (the windows of time of an
-/// answer are wider than a problem: not counted): a problem is found when records the agent named as a problem are
-/// records of it (mostly its records, or a fair part of its records), or when they lie mostly between its first and
-/// last records and hold more of its records than chance would there, twice at least (records of it beside the
-/// marked ones: an answer marks some of a problem's records, not all; garganey of assist16) while it takes three
-/// quarters of the log at most (turnstone's focus takes 61 %; one over all the log has no span to aim at);
-/// a problem it named that has no records of any problem is a false alarm, on a decoy or on nothing; a problem
-/// missed is called harmless when it is in what the agent called harmless. A problem or a harmless thing named with
-/// an interval over a tenth of the log, not about the span of such a problem (3/4 of it in the span, 3/4 of the
-/// span in it: the span of a hang, from its start to the end; turnstone, garganey of assist16; a long interval of
-/// something else inside a span is still broad: kestrel of assist23), aims at nothing (the errors of all
-/// the log in one): it finds nothing and calls nothing harmless; such problems are counted as broad. Entries by
-/// their ids, in the order of the answer
+/// answer are wider than a problem: not counted). The intervals of each named thing are taken as a set (sorted,
+/// joined, the backward ones dropped). Entries by their ids, in the order of the answer:
+/// - found: a problem whose records the agent named as a problem: mostly its records, or a fair part of them; or
+///   records mostly between its first and last records (its span, three quarters of the log at most: one over all
+///   the log has no span to aim at) holding twice what chance gives there of its records (an answer marks some of
+///   a problem's records, not all);
+/// - a false alarm: a problem named with no records of any problem, on a decoy or on nothing;
+/// - called harmless: a problem missed that is in what the agent called harmless;
+/// - broad: a problem or a harmless thing named with an interval over a tenth of the log aims at nothing (the
+///   errors of all the log in one), finds nothing and calls nothing harmless, unless it is about the span of such
+///   a problem (three quarters of it in the span and of the span in it: the span of a hang, from its start to the
+///   end); a long interval of something else inside a span is still broad
 export function scoreReport(report, answer) {
     const broadOver = answer.records / 10;
+    // the intervals an agent named, as a set: sorted, the empty and backward ones dropped, the overlapping joined
+    const normal = (intervals) => {
+        const out = [];
+        for (const [a, b] of intervals.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]))
+            if (out.length && a <= out[out.length - 1][1]) out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+            else out.push([a, b]);
+        return out;
+    };
     // records named meet an entry when they are mostly its records or hold a fair part of them: a record of an entry
     // spread over the log that falls by chance into a long interval named for something else doesn't
     const size = (intervals) => intervals.reduce((n, [a, b]) => n + b - a, 0);
@@ -214,8 +222,8 @@ export function scoreReport(report, answer) {
         && !problems.some((p) => sameSpan(intervals, p.runs));
     const decoys = answer.entries.filter((e) => e.kind !== "problem");
     const found = [], missed = [], calledHarmless = [];
-    const harmless = report.harmless.map((h) => h.records).filter((r) => !isBroad(r));
-    const named = report.problems.map((n) => n.records).filter((r) => !isBroad(r));
+    const harmless = report.harmless.map((h) => normal(h.records)).filter((r) => !isBroad(r));
+    const named = report.problems.map((n) => normal(n.records)).filter((r) => !isBroad(r));
     for (const p of problems) {
         if (named.some((n) => meets(n, p.runs))) found.push(p.id);
         else {
@@ -406,22 +414,7 @@ export function strayPaths(opened, own) {
 
 /// A server of MCP without a window: `command` and its arguments. @returns `{ client, close }`
 async function startServer(command, args, env = process.env) {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    const client = new McpClient(child, { name: "mcp-eval", timeoutMs: 10 * 60000 });
-    const ended = new Promise((done) => {
-        child.on("error", (e) => {
-            client.failAll(`can't run ${command}: ${e.message}`);
-            done();
-        });
-        child.on("exit", (code, signal) => {
-            client.failAll(`the server ended ${signal ? `by ${signal}` : `with ${code}`}: ${stderr.trim().split("\n").at(-1)}`);
-            done();
-        });
-    });
-    child.stdin.on("error", () => {});
+    const { child, client, ended } = startMcpServer(command, args, { env, name: "mcp-eval", timeoutMs: 10 * 60000 });
     await client.initialize();
     const close = async () => {
         child.stdin.end();

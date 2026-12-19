@@ -307,6 +307,10 @@ test("scoreReport: records named mostly between the first and the last record of
     assert.deepEqual([s.found, s.broad], [[], 1], "mostly past it: broad");
     s = found([[3400, 5100]]);
     assert.deepEqual([s.found, s.broad], [[], 1], "inside it but a part of it, over a tenth: something else, broad");
+    s = found([[9900, 0], [3000, 3001], [7000, 7900]]);
+    assert.deepEqual([s.found, s.alarms], [[], 1], "an interval written backwards is dropped, not a negative size");
+    s = found([[3000, 3001], [3000, 3001], [3000, 3001], [6500, 7500], [6500, 7500]]);
+    assert.deepEqual([s.found, s.alarms], [[], 1], "intervals named twice are counted once");
     const wide = { records: 10000, entries: [{ id: "w", kind: "problem", runs: [[100, 101], [5000, 5001], [9800, 9801]] }] };
     s = scoreReport({ hasProblems: true, problems: [{ records: [[0, 9900]] }], harmless: [] }, wide);
     assert.deepEqual([s.found, s.broad], [[], 1], "a problem over three quarters of the log: its span is all of it, no aim");

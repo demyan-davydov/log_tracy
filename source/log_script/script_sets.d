@@ -20,7 +20,8 @@ package Value firstMethod(Context context, ref JsRecords self, scope Value[] arg
     return guarded(context, "first", (ref ScriptRun run) {
         enum usage = `set.first(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
         auto of = matching(run, args, "first", usage);
-        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "first"), 0, of.count));
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "first"), 0,
+            of.count));
     });
 }
 
@@ -29,38 +30,8 @@ package Value lastMethod(Context context, ref JsRecords self, scope Value[] args
     return guarded(context, "last", (ref ScriptRun run) {
         enum usage = `set.last(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
         auto of = matching(run, args, "last", usage);
-        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "last"), 0, of.count,
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "last"), 0, of.count,
             true));
-    });
-}
-
-// set.toArray() of the engine: [the records of a small set as records of the program, the values of each], read at
-// once; log_script.script_library gives each record its values and the array of records to the program, as a model
-// walks a set (for...of, map, filter); no more than a table has rows
-package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
-{
-    import log_algebra.value : RecordRef;
-    import log_script.script_kinds : record;
-    import log_script.script_tables : valuesOfRows;
-    import std.format : format;
-    import std.typecons : Nullable;
-
-    return guarded(context, "toArray", (ref ScriptRun run) {
-        if (args.length)
-            throw badArgument("toArray", "it takes no arguments", "set.toArray()");
-        const set = force(run, self.node, "toArray");
-        const n = set.value.numbers.length, most = run.limits.tableRows;
-        if (n > most)
-            throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
-                most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
-        auto records = context.newArray();
-        foreach (k; 0 .. n)
-            records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
-                Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
-        auto pair = context.newArray();
-        pair[0] = records;
-        pair[1] = valuesOfRows(context, run, set);
-        return pair;
     });
 }
 
@@ -402,10 +373,10 @@ unittest
     assert(numberOf(run(`return openLogById(1).records().length;`, limits)) == 4, "its length is its count, whatever it is");
 }
 
-@("a set as an array: the values of its records read at once, a record's read once however often it is asked")
+@("a set as an array: the values of its records there, kept: the same object however often a record's are asked")
 unittest
 {
-    // a read of the values of one record (r.values) is told by the log's reads: toArray reads them all at once
+    // (how many times the log is read for them no counter of the tests tells: the decodes count the trees alone)
     const walk = `const a = openLogById(1).records().toArray(); let n = 0;`
         ~ ` for (const r of a) n += r.values.payload.length + r.values.tag.length + r.row.values.tag.length;`
         ~ ` for (const r of a) n += r.values.tag.length; return n > 0 ? 1 : 0;`;

@@ -129,7 +129,7 @@ package Value spansSliceMethod(Context context, ref JsSpans self, scope Value[] 
 
         enum usage = "spans.slice(0, 100): the first 100 spans; spans.slice(-10): the last 10";
         const window = sliceEnds(args, usage).within(self.spans.value.spans.length);
-        return spans(context, run, slice(self.spans, window.offset, window.limit));
+        return spans(context, run, slice(self.spans, window.from, window.to));
     });
 }
 

@@ -36,18 +36,16 @@ import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, timeExtentUtcMethod, JsMoment, JsRecord, JsTable,
     JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, recordNumberProperty,
-    recordToJsonMethod,
-    refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
+    recordToJsonMethod, recordValuesProperty, refusedToJsonMethod, table, timeToJsonMethod, toArrayMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, toArrayMethod,
-    unionMethod;
+    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
 import log_script.script_changes : changesFunction;
-import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordValuesProperty,
+import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
@@ -378,15 +376,16 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
             throw badArgument("slice", text("a position below 0 counts from the end, and log ", self.node.log.log.toInt,
                 " is still loading: a set of it holds only the records loaded so far, maybe none yet"),
                 "log.waitLoaded() first, then slice()");
-        if (ends.from < 0 && ends.to <= 0) // from the end: the last records, without the count of the set
+        // from the end: the last records, without the count of the set (an end of 0 is before the first: none)
+        if (ends.from < 0 && ends.to < 0) // the end not given (long.min) too
         {
             const skipped = ends.to == long.min ? 0 : cast(size_t) -ends.to;
             const taken = cast(size_t) -ends.from > skipped ? cast(size_t) -ends.from - skipped : 0;
-            return records(context, run, RecordNode.slice(self.node, skipped, taken, true));
+            return records(context, run, RecordNode.sliceByCount(self.node, skipped, taken, true));
         }
         const window = ends.within(ends.from < 0 || ends.to < 0 ? force(run, self.node, "slice").value.numbers.length
             : size_t.max);
-        return records(context, run, RecordNode.slice(self.node, window.offset, window.limit));
+        return records(context, run, RecordNode.slice(self.node, window.from, window.to));
     });
 }
 
@@ -394,6 +393,13 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
 //! wrote at(-1) for the last, as JS's, and were refused (docs/experiments/2026-12-18-mcp-assist.md, run 8)
 //! @throws CoreException badArgument for another value
 package long atPosition(ref Value v, string usage)
+{
+    return wholePosition(v, "at", "a position", usage);
+}
+
+// The position `v` of `op` as a whole number, as given: below 0 it counts from the end, as an array's, for the
+// caller to count. @throws badArgument naming it `what` for anything but a whole number
+private long wholePosition(ref Value v, string op, string what, string usage)
 {
     import std.math : abs, floor;
 
@@ -403,7 +409,7 @@ package long atPosition(ref Value v, string usage)
         if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
             return cast(long) number;
     }
-    throw badArgument("at", "a position is a whole number (below 0: from the end)", usage);
+    throw badArgument(op, what ~ " is a whole number (below 0: from the end)", usage);
 }
 
 //! @returns the index of the position `k` of at(k) in `count` things, none before the first or past the last
@@ -422,8 +428,9 @@ package struct SliceEnds
 {
     long from, to;
 
-    //! @returns the window of these ends in `count` things (size_t.max: not known, the ends are 0 or more) as an
-    //! offset and a limit
+    //! @returns these ends as positions in `count` things (size_t.max: not known, the ends are 0 or more), from
+    //! and to, for the slice of the engine (log_algebra: none when `to` is `from` or before it); `to` size_t.max
+    //! when left out
     auto within(size_t count) const
     {
         import std.typecons : tuple;
@@ -435,11 +442,7 @@ package struct SliceEnds
             return cast(size_t) -end < count ? count - cast(size_t) -end : 0;
         }
 
-        const offset = at(from, count);
-        if (to == long.min)
-            return tuple!("offset", "limit")(offset, size_t.max);
-        const end = at(to, count);
-        return tuple!("offset", "limit")(offset, end > offset ? end - offset : 0);
+        return tuple!("from", "to")(at(from, count), to == long.min ? size_t.max : at(to, count));
     }
 }
 
@@ -447,24 +450,11 @@ package struct SliceEnds
 //! @throws CoreException badArgument for no ends, more than two, or one that is not a whole number
 package SliceEnds sliceEnds(scope Value[] args, string usage)
 {
-    import std.math : abs, floor;
-
-    static long whole(ref Value v, string what, string usage)
-    {
-        if (v.isNumber)
-        {
-            const number = v.to!double;
-            if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
-                return cast(long) number;
-        }
-        throw badArgument("slice", what ~ " is a whole number (below 0: from the end)", usage);
-    }
-
     if (args.length < 1 || args.length > 2)
         throw badArgument("slice", "it takes the position to start at and may take one to end before, as an "
             ~ "array's slice", usage);
-    const from = whole(args[0], "the start", usage);
-    const to = args.length == 2 && !args[1].isUndefined ? whole(args[1], "the end", usage) : long.min;
+    const from = wholePosition(args[0], "slice", "the start", usage);
+    const to = args.length == 2 && !args[1].isUndefined ? wholePosition(args[1], "slice", "the end", usage) : long.min;
     return SliceEnds(from, to);
 }
 
@@ -1163,6 +1153,7 @@ unittest
     assert(recordsOf(run(all ~ `.slice(2);`)) == [2, 3]);
     assert(recordsOf(run(all ~ `.slice(-1);`)) == [3] && recordsOf(run(all ~ `.slice(-9);`)) == [0, 1, 2, 3]);
     assert(recordsOf(run(all ~ `.slice(-3, -1);`)) == [1, 2]);
+    assert(recordsOf(run(all ~ `.slice(-3, 0);`)) == [], "an end of 0 is before the first, as an array's");
     assert(recordsOf(run(all ~ `.slice(1, -1);`)) == [1, 2] && recordsOf(run(all ~ `.slice(-2, 4);`)) == [2, 3]);
     assert(recordsOf(run(all ~ `.where(col("tag").eq("Net")).slice(-1);`)) == [1]);
 }

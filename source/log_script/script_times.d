@@ -191,10 +191,11 @@ package Value windowsSliceMethod(Context context, ref JsWindows self, scope Valu
         enum usage = "windows.slice(0, 10): the first 10 windows; windows.slice(-1): the last";
         const all = self.windows.value.intervals;
         const part = sliceEnds(args, usage).within(all.length);
-        const end = all.length - part.offset > part.limit ? part.offset + part.limit : all.length;
+        const from = part.from < all.length ? part.from : all.length;
+        const end = part.to < all.length ? (part.to > from ? part.to : from) : all.length; // none to `from` or before
         // made anew of the part with every log they were made by: an array of their own (a part kept holds no
         // more), the clocks still checked by within
-        return windows(context, run, Caveated!TimeWindows(TimeWindows.of(all[part.offset .. end],
+        return windows(context, run, Caveated!TimeWindows(TimeWindows.of(all[from .. end],
             self.windows.value.sources), self.windows.caveats));
     });
 }

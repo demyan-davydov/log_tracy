@@ -1,6 +1,8 @@
 // A client of MCP over the stdio of a process (`log_tracy --mcp --headless`), for the scripts that drive the server
-// as a client would (mcp-smoke, script-passes, mcp-eval): requests and their answers by id, a line of JSON each, the
-// whole stdout kept to check it holds nothing else.
+// as a client would (mcp-smoke, script-passes, mcp-eval; startMcpServer starts one with its client): requests and
+// their answers by id, a line of JSON each, the whole stdout kept to check it holds nothing else.
+
+import { spawn } from "node:child_process";
 
 const statelessVersion = "2026-07-28";
 const tasksExtension = "io.modelcontextprotocol/tasks";
@@ -96,4 +98,36 @@ export class McpClient {
         if (result.isError && this.throwOnError) throw new Error(`${name}: ${text}`);
         return { text, data: result.structuredContent, error: !!result.isError };
     }
+}
+
+/// Starts `command` with `args` as a server of MCP over stdio and a client of it (McpClient, of `options`: name,
+/// timeoutMs, throwOnError): a process that can't start or ends fails every request waiting, told why (the last line
+/// of its stderr too); a write after it ended is told by its end. `env`: of the process; `onStderr`: given each chunk
+/// of its stderr, then only its last few kilobytes kept (for the line of its end), all of it otherwise. @returns
+/// `{ child, client, stderr() (what is kept of it so far), ended: a promise of { code, signal, error } }`
+export function startMcpServer(command, args, { env = process.env, onStderr, ...options } = {}) {
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+        if (onStderr) {
+            onStderr(chunk);
+            if (stderr.length > 8192) stderr = stderr.slice(-4096);
+        }
+    });
+    const client = new McpClient(child, options);
+    const ended = new Promise((done) => {
+        child.on("error", (error) => {
+            client.failAll(`can't run ${command}: ${error.message}`);
+            done({ code: null, signal: null, error });
+        });
+        child.on("exit", (code, signal) => {
+            const last = stderr.trim().split("\n").at(-1);
+            client.failAll(`the server ended ${signal ? `by ${signal}` : `with ${code}`}${last ? `: ${last}` : ""}`);
+            done({ code, signal });
+        });
+    });
+    child.stdin.on("error", () => {});
+    return { child, client, stderr: () => stderr, ended };
 }
