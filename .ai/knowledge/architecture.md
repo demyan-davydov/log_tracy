@@ -368,7 +368,8 @@ ptable  ←  ptable_text  ←  ui
   `changes` (what started, stopped, changed of the messages of a set, silent, paused, restarted of its
   programs) combines folds rather than adding one: `group` by program and process and by template, both
   with `GroupKeep.records` (the program of a message by the position of its first record), and `timesOf`;
-  its rules are pure (`Judged`, `Quiet`: the rule of `gap_runs` kept as it goes, a gap of its own a program).
+  its rules are pure (`Judged`, `Quiet`: the rule of `gap_runs` kept as it goes, a gap of its own a program;
+  `Follow`: a template of a program against the rest of it, the two-sample test, counted before it is walked).
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
@@ -485,7 +486,7 @@ ptable  ←  ptable_text  ←  ui
   and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
   A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
-  `script_changes`: the global `changes(set, {per, slices, top})`, one call of `log_algebra/changes` (what
+  `script_changes`: the global `changes(set, {per, top})`, one call of `log_algebra/changes` (what
   started, stopped, changed of the messages, silent, paused, restarted of the programs: three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until

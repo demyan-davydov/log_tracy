@@ -1,8 +1,8 @@
 //! changes(set, {per, top}) of a program: what changes in a set over its course (log_algebra/changes), as
 //! a plain object of rows an answer writes: started, stopped, changed of the messages; silent, paused, restarted of
 //! the programs (the values of `per`). Its record numbers are plain numbers where twenty leads stay short (first,
-//! last, programFirst, programLast), records where a program reads on from them (last of silent, resumedAt,
-//! lastOfOld, firstOfNew).
+//! last, programFirst, programLast, at of changed), records where a program reads on from them (last of silent,
+//! resumedAt, lastOfOld, firstOfNew).
 module log_script.script_changes;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -56,7 +56,6 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
 {
     import log_algebra.value : RecordRef;
     import log_script.script_kinds : JsRecord;
-    import std.conv : to;
     import std.math : round;
 
     const c = found.value, caveats = found.caveats;
@@ -118,16 +117,16 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
     o["stopped"] = array!((ref const NewsRow r) => news(r, "programLast", r.programLast))(c.stopped);
     o["changed"] = array!((ref const ChangedRow r) {
         auto row = item(r.who);
-        if (r.level !is null)
-            row["level"] = text(r.level);
         row["template"] = text(r.template_);
         row["count"] = number(r.count);
-        // where it departs most from its program: its records before `at`, as many as its program would give
+        // where it departs most from its program: its records by `at`, as many as its program would give
         row["at"] = number(r.at);
         row["before"] = number(r.before);
         row["expected"] = number(round(r.expected));
         if (r.alike)
             row["alike"] = number(r.alike);
+        if (r.echoes)
+            row["echoes"] = number(r.echoes);
         row["first"] = number(r.first);
         row["last"] = number(r.last);
         return row;
@@ -192,8 +191,32 @@ version (unittest)
         return text;
     }
 
-    // A run of `code` over the log newsLog as log 1
-    auto runOverNews(string code)
+    // A log of a program Fan writing a tick and a load every 4 records, Disk the rest; in 800..999 Fan writes a
+    // warning (an error from 900) every 2 records too
+    string burstLog()
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; 0 .. 2000)
+        {
+            const time = format!"11-03 14:22:%02d.%03d"(i / 100, (i % 100) * 10);
+            string tag = "Fan", level = "I", message;
+            if (i % 4 == 0)
+                message = format!"tick id=%d"(i);
+            else if (i % 4 == 2)
+                message = format!"load id=%d"(i);
+            else if (i >= 800 && i < 1000)
+                level = i < 900 ? "W" : "E", message = format!"rpm low id=%d"(i);
+            else
+                tag = "Disk", message = format!"poll id=%d"(i);
+            text ~= format!"%s  1234  1250 %s %s: %s\n"(time, level, tag, message);
+        }
+        return text;
+    }
+
+    // A run of `code` over the log `log` (newsLog by default) as log 1
+    auto runOverNews(string code, string log = newsLog())
     {
         import core.time : seconds;
         import domain.document_id : DocumentId;
@@ -203,7 +226,7 @@ version (unittest)
         import log_script.script_run : runScript, testHost;
         import log_script.script_stop : ScriptStop;
 
-        auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(newsLog()),
+        auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(log),
             new LogcatFormat(LogcatFormat.Variant.Threadtime))]);
         return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null)));
     }
@@ -255,4 +278,28 @@ unittest
     assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 28, "the replies of all four hosts, 7 each");
     assert(numberOf(runOverNews(ch ~ `return dns[0].programLast - dns[0].last;`)) > 1000,
         "the program writes on long after: its queries go on to the end");
+}
+
+@("changes: a burst is changed against its program, where and by how much, a template of two levels one row")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum row = `const r = changes(openLogById(1).records(), {per: "tag"}).changed.find(r => r.template.includes("rpm low")); `;
+    assert(numberOf(runOverNews(row ~ `return r.tag === "Fan" && r.count === 100 && r.level === undefined `
+        ~ `&& r.at >= 800 && r.at < 1000 && r.before > r.expected && Number.isInteger(r.expected) ? 1 : 0;`,
+        burstLog())) == 1);
+}
+
+@("changes: without per the whole set is one program: a burst is changed, no program is silent or restarted")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum ch = `const ch = changes(openLogById(1).records()); `;
+    assert(numberOf(runOverNews(ch ~ `return ch.changed.some(r => r.template.includes("rpm low")) ? 1 : 0;`,
+        burstLog())) == 1);
+    assert(numberOf(runOverNews(ch ~ `return ch.silent.length + ch.paused.length + ch.restarted.length;`,
+        burstLog())) == 0);
+    assert(numberOf(runOverNews(ch ~ `return ch.records;`, burstLog())) == 2000);
 }

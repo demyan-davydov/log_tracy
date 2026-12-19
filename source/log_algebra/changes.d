@@ -15,16 +15,19 @@
 //! name, a plural) is the same message again: no other message of a phase, and those of one program starting
 //! (stopping) together are one row, its count and records theirs all (`similar`; redstart, wheatear of mcp-eval);
 //! - changed: its records spread over the set otherwise than the other records of its program, by the two-sample
-//!   test of Kolmogorov and Smirnov (the most distance of the two shares so far, past what chance gives at 1 % over
-//!   all the messages): no parts to cut a burst in two, and a program writing faster at a time (a boot, a busy
-//!   phase) speeds its messages along with it, none of them changed for it; the messages of a program that depart
-//!   from it at the same place (a burst writes many) are one row, with how many are `alike`;
+//!   test of Kolmogorov and Smirnov (the most distance D of the two shares so far, past what chance gives at 1 %
+//!   over all the messages), its levels together, ranked by how far D is past that bound: no parts to cut a burst in two, and a program
+//!   writing faster at a time (a boot, a busy phase) speeds its messages along with it, none of them changed for
+//!   it. The messages of a program that depart from it near the same place are one row, the strongest: `alike`
+//!   those the same way (a burst writes many), `echoes` the other way (while one bursts, the program's others are a
+//!   smaller share of it). Near is the margin of started: 3 gaps of the message's own. The bound needs about 7
+//!   records of a message at least (D is 1 at most): a rarer one is a lead of started or stopped alone;
 //! - silent: a program whose last record is long before the end of the set; paused: one that writes often and goes
 //!   quiet far longer than its usual gap, then goes on; restarted: one of more than one process (a column pid).
 //! Three passes over the log: the groups by program and process (LogSource.group), the time of each record
 //! (LogSource.timesOf), the groups by template, program and level; the rules are pure (Judged, Quiet). Memory: 4
-//! bytes a record for each grouping and 16 for the times (each pass reports its own growth), a little of each
-//! message of 3 records or more. (A library of JS in log_script until 2026-12-19: twelve passes, the 20000 most
+//! bytes a record for each grouping and 16 for the times (each pass reports its own growth); the fields of each
+//! message of 3 records or more and of each template of a program, a count of each program. (A library of JS in log_script until 2026-12-19: twelve passes, the 20000 most
 //! frequent templates alone; changed by the counts of 8 parts of the set, a chi-square, until the same day: a burst
 //! on a border of parts was cut in two, and a part written faster made its steady messages look changed;
 //! docs/experiments/2026-12-18-mcp-assist.md.)
@@ -48,17 +51,18 @@ struct NewsRow
     uint programFirst, programLast; //!< the numbers of the first and last records of its program
 }
 
-//! A message whose records spread over the set otherwise than the other records of its program
+//! A message (a template of a program, its levels together) whose records spread over the set otherwise than
+//! the other records of its program
 struct ChangedRow
 {
     immutable(Cell)[] who; //!< as of NewsRow
-    string level; //!< as of NewsRow
     string template_;
     size_t count; //!< of its records
     uint at; //!< the number of the record where it departs most from its program
-    size_t before; //!< its records before `at`
-    double expected; //!< as many as the other records of its program before `at` would give
-    size_t alike; //!< how many other messages of its program depart from it near `at`, in this row
+    size_t before; //!< its records by `at`, the split there
+    double expected; //!< as many as the other records of its program by `at` would give
+    size_t alike; //!< how many other messages of its program depart the same way near `at`, in this row
+    size_t echoes; //!< how many depart the other way near `at`: the rest of the program thinned by this one
     uint first, last; //!< the numbers of its first and last records
 }
 
@@ -203,38 +207,36 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
         if (group.count < 3)
             continue;
         message[g] = judged.messages.length;
-        judged.messages ~= Message(cellText(group.cells[0]), leveled ? cellText(group.cells[$ - 1]) : null,
-            group.count);
+        judged.messages ~= Message(cellText(group.cells[0]), leveled ? cellText(group.cells[$ - 1]) : null);
     }
-    if (!per.length) // the whole set one program: the records of the grouping
-        judged.programs[0].count = total - groups.keyless - undecoded(groups.groupAt);
+    // the program of the record at `pos`: none for one the grouping by program did not decode
+    size_t programAt(size_t pos)
+    {
+        if (!per.length)
+            return 0;
+        return groupAt[pos] < GroupMark.undecoded ? programOfGroup[groupAt[pos]] : none;
+    }
+
+    // twice over the positions: the counts of the records the walk takes first, then the walk itself
+    foreach (pos, g; groups.groupAt)
+        if (g < GroupMark.undecoded && programAt(pos) != none)
+            judged.count(programAt(pos), message[g]);
+    judged.join();
     auto record = groups.numbers.cursor;
     foreach (pos, g; groups.groupAt)
     {
         const number = record.front;
         record.popFront();
-        if (g >= GroupMark.undecoded)
-            continue;
-        const program = per.length ? groupAt[pos] < GroupMark.undecoded ? programOfGroup[groupAt[pos]] : size_t.max : 0;
-        if (program != size_t.max)
-            judged.step(pos, number, program, message[g]);
+        if (g < GroupMark.undecoded && programAt(pos) != none)
+            judged.step(pos, number, programAt(pos), message[g]);
     }
+    assert(judged.walkedAll, "a program's records walked are those counted");
     return Caveated!Changes(judged.changes(top), caveats);
 }
 
 private:
 
-// How many of `groupAt` are of no group: records not decoded
-size_t undecoded(const(uint)[] groupAt) pure nothrow @nogc
-{
-    import log_algebra.grouping : GroupMark;
-
-    size_t n;
-    foreach (g; groupAt)
-        if (g == GroupMark.undecoded)
-            ++n;
-    return n;
-}
+enum none = size_t.max; // no program, message or template: a place in none of them
 
 // The longest a program writing `count` records over `spanNs` may be quiet without a pause: far past its usual gap
 long pauseGap(long spanNs, size_t count) pure nothrow @nogc
@@ -292,6 +294,7 @@ struct Program
     Quiet quiet;
     Process[] processes;
     bool any; // a record of it seen
+    size_t stepped; // its records the walk of the messages takes (Judged.count), its whole for the test of changed
 
     // the whole set as one program
     static Program whole(const imported!"log_algebra.numbers".RecordNumbers numbers)
@@ -329,43 +332,72 @@ struct Process
     }
 }
 
-// A message: a template of a program and a level; how many records in all (`total`, of its group) and seen so far
-// (`count`), the first and last of them by position in the set (`firstAt`, `lastAt`) and by number in the log
-// (`first`, `last`); and, followed against the other records of its program, where it departs most from them
+// A message: a template of a program and a level; how many records in all (`total`, counted before the walk) and
+// seen so far (`count`), the first and last of them by position in the set (`firstAt`, `lastAt`) and by number in
+// the log (`first`, `last`); its template of its program (`follow`), followed for changed
 struct Message
 {
     string template_;
     string level; // null without levels
     size_t total;
-    size_t program = size_t.max; // its place in Judged.programs: of its first record
+    size_t program = none; // its place in Judged.programs: of its first record
+    size_t follow = none; // its place in Judged.follows
     size_t count;
     size_t firstAt, lastAt;
     uint first, last;
-    double shift = 0; // the most distance of its share of records so far from that of the rest of its program
-    uint at; // the record of it
-    size_t before; // its records before it
-    double expected = 0; // as many as the rest of its program before it would give
 
-    // its record `number` at `pos`, after `programBefore` records of its program (`programTotal` in all)
+    void seen(size_t pos, uint number) pure nothrow @nogc
+    {
+        if (count++ == 0)
+        {
+            firstAt = pos;
+            first = number;
+        }
+        lastAt = pos;
+        last = number;
+    }
+}
+
+// A template of a program, its levels together, followed against the rest of its program by the two-sample test:
+// its records in all (`total`) and seen so far (`count`), the first and last of them as of Message; where it
+// departs most from the rest so far: the distance of the shares, its record by position and number, its records by
+// then, as many as the rest would give
+struct Follow
+{
+    string template_;
+    size_t program;
+    size_t total;
+    size_t count;
+    size_t firstAt, lastAt;
+    uint first, last;
+    double shift = 0; // D: the most distance of its share of records so far from that of the rest of its program
+    size_t atPos;
+    uint at;
+    size_t before;
+    double expected = 0;
+
+    // its record `number` at `pos`, after `programBefore` records of its program (its own among them; the
+    // program's `programTotal` in all, `total` of them its own, both known before)
     void seen(size_t pos, uint number, size_t programBefore, size_t programTotal) pure nothrow @nogc
     {
         import std.math : abs;
 
-        // the two shares by the two-sample test: just before this record and just after it; between two records of
-        // it the rest's share only grows, so its farthest is at one of them
+        // the two shares just before this record and just after it: between two records of it the rest's share
+        // only grows, so the farthest is at one of them
         const rest = programTotal > total ? programTotal - total : 0;
         if (rest > 0)
         {
             const restShare = cast(double) (programBefore - count) / rest;
-            const size_t[2] mine2 = [count, count + 1];
-            foreach (mine; mine2)
+            const size_t[2] by = [count, count + 1];
+            foreach (mine; by)
             {
                 const d = abs(cast(double) mine / total - restShare);
                 if (d > shift)
                 {
                     shift = d;
+                    atPos = pos;
                     at = number;
-                    before = count;
+                    before = mine;
                     expected = restShare * total;
                 }
             }
@@ -388,23 +420,70 @@ struct Judged
     bool byProgram; // the programs are values of `per`; else one, the whole set, and no quiet ones
     Program[] programs;
     Message[] messages;
+    Follow[] follows; // the templates of each program, made by join
     bool timed; // a record of the set has a time: firstNs, lastNs and Program.quiet hold
     long firstNs, lastNs; // the times of the first and last records of the set with one
     size_t[] programSeen; // of each program, its records walked so far (step)
 
-    // The record `number` at `pos` of the program `program` (a place in programs), of the message `message` (a
-    // place in messages; size_t.max: of none), in the order of the set: the programs' counts known before
+    // Counts, before the walk, a record of the program `program` (a place in programs), of the message `message` (a
+    // place in messages; none: of none), in the order of the set: the walk then takes the same records
+    void count(size_t program, size_t message) pure nothrow
+    {
+        ++programs[program].stepped;
+        if (message == none)
+            return;
+        auto m = &messages[message];
+        if (m.program == none)
+            m.program = program;
+        ++m.total;
+    }
+
+    // Makes the templates of each program, of the messages counted: a template of two levels is one
+    void join() pure
+    {
+        static struct Of
+        {
+            size_t program;
+            string template_;
+        }
+
+        size_t[Of] of;
+        foreach (ref m; messages)
+        {
+            if (m.program == none)
+                continue;
+            const key = Of(m.program, m.template_);
+            if (auto f = key in of)
+                m.follow = *f;
+            else
+            {
+                m.follow = of[key] = follows.length;
+                follows ~= Follow(m.template_, m.program);
+            }
+            follows[m.follow].total += m.total;
+        }
+    }
+
+    // Walks the record `number` at `pos` as counted (count, then join)
     void step(size_t pos, uint number, size_t program, size_t message) pure nothrow
     {
         if (programSeen.length < programs.length)
             programSeen.length = programs.length;
         const before = programSeen[program]++;
-        if (message == size_t.max)
+        if (message == none)
             return;
         auto m = &messages[message];
-        if (m.count == 0)
-            m.program = program;
-        m.seen(pos, number, before, programs[program].count);
+        m.seen(pos, number);
+        follows[m.follow].seen(pos, number, before, programs[program].stepped);
+    }
+
+    // Whether the walk took each program's records as counted
+    bool walkedAll() const pure nothrow
+    {
+        foreach (p, ref program; programs)
+            if ((p < programSeen.length ? programSeen[p] : 0) != program.stepped)
+                return false;
+        return true;
     }
 
     Changes changes(size_t top) const
@@ -447,12 +526,16 @@ struct Judged
 
         const t = cast(double) total;
         auto rows = new Row[messages.length];
+        auto walked = new bool[messages.length];
         auto ofProgram = new size_t[][programs.length];
         foreach (i, ref m; messages)
         {
+            if (m.count < 3) // none of it walked (of no program), or fewer than 3: no pace
+                continue;
             const f0 = m.firstAt / t, f1 = m.lastAt / t;
             // its own pace: the mean gap of its records, as a part of the set; every margin below is `pace` gaps
             rows[i] = Row(i, f0, f1, pace * (f1 - f0) / (m.count - 1));
+            walked[i] = true;
             ofProgram[m.program] ~= i;
         }
         auto words = new string[][messages.length];
@@ -483,8 +566,10 @@ struct Judged
 
         double programAt(size_t p, bool start) => (start ? programs[p].firstAt : programs[p].lastAt) / t;
         Row[] started, stopped;
-        foreach (ref r; rows)
+        foreach (i, ref r; rows)
         {
+            if (!walked[i])
+                continue;
             const m = &messages[r.m];
             if (r.f0 > r.margin && 1 - r.f1 <= r.margin && programAt(m.program, true) < r.f0 - r.margin
                 && (!leveled || loudLevels.canFind(m.level)))
@@ -548,55 +633,64 @@ struct Judged
         return News(shown(started, true), shown(stopped, false));
     }
 
-    // changed: the messages whose records depart from the rest of their program past what chance gives
+    // changed: the templates of a program whose records depart from the rest of it past what chance gives, ranked
+    // by how far past (D less the most chance gives at its counts: an effect, not how sure, nor a few records all
+    // at one place)
     ChangedRow[] changedRows(size_t top) const
     {
         import std.algorithm.mutation : SwapStrategy;
         import std.algorithm.sorting : sort;
         import std.math : abs, log, sqrt;
 
-        enum level = 0.01, pace = 3.0;
+        enum significance = 0.01, pace = 3.0; // pace: the margin of started and stopped (news)
         static struct Row
         {
-            size_t m; // its message
-            double score; // the distance in the units of the test: D times sqrt(n m / (n + m))
+            size_t f; // its template of a program, a place in follows
             double margin; // `pace` gaps of its own, as positions
+            bool ahead; // more of it by `at` than its program gives
+            double past; // D past what chance gives at most at its counts: how far it departs for sure
         }
 
-        // the bound of the test at `level` over all the messages tested at once (Bonferroni)
-        const bound = messages.length ? sqrt(-0.5 * log(level / messages.length / 2)) : 0;
+        // the bound of the statistic D sqrt(n r / (n + r)) (n its records, r the rest of its program) at
+        // `significance` over all the templates tested at once (Bonferroni); its limit 2 exp(-2 x²)
+        const bound = follows.length ? sqrt(-0.5 * log(significance / follows.length / 2)) : 0;
         Row[] changed;
-        foreach (i, ref m; messages)
+        foreach (i, ref f; follows)
         {
-            const rest = programs[m.program].count - m.total;
-            if (rest == 0 || m.total < 3)
+            const stepped = programs[f.program].stepped;
+            const rest = stepped > f.total ? stepped - f.total : 0;
+            if (rest == 0 || f.total < 3)
                 continue;
-            const score = m.shift * sqrt(cast(double) m.total * rest / (m.total + rest));
-            if (score > bound)
-                changed ~= Row(i, score, pace * (m.lastAt - m.firstAt) / (m.total - 1.0));
+            const chance = bound / sqrt(cast(double) f.total * rest / (f.total + rest)); // D chance gives at most
+            if (f.shift > chance)
+                changed ~= Row(i, pace * (f.lastAt - f.firstAt) / (f.total - 1.0), f.before > f.expected,
+                    f.shift - chance);
         }
-        changed.sort!((x, y) => x.score > y.score, SwapStrategy.stable);
-        // the messages of a program departing near the same place (a burst writes many) are one row: the strongest,
-        // how many alike
+        changed.sort!((x, y) => x.past > y.past, SwapStrategy.stable);
+        // the templates of a program departing near the same place are one row, the strongest: alike the same way,
+        // echoes the other way
         Row[] heads;
         ChangedRow[] out_;
         foreach (ref r; changed)
         {
-            const m = &messages[r.m];
+            const f = &follows[r.f];
             bool joined;
             foreach (k, ref h; heads)
-                if (messages[h.m].program == m.program
-                    && abs(cast(double) m.at - messages[h.m].at) < (r.margin > h.margin ? r.margin : h.margin))
+                if (follows[h.f].program == f.program && abs(cast(double) f.atPos - follows[h.f].atPos)
+                    < (r.margin > h.margin ? r.margin : h.margin))
                 {
-                    ++out_[k].alike;
+                    if (r.ahead == h.ahead)
+                        ++out_[k].alike;
+                    else
+                        ++out_[k].echoes;
                     joined = true;
                     break;
                 }
             if (joined || out_.length == top)
                 continue;
             heads ~= r;
-            out_ ~= ChangedRow(programs[m.program].who, m.level, m.template_, m.total, m.at, m.before, m.expected, 0,
-                m.first, m.last);
+            out_ ~= ChangedRow(programs[f.program].who, f.template_, f.total, f.at, f.before, f.expected, 0, 0,
+                f.first, f.last);
         }
         return out_;
     }
@@ -694,19 +788,20 @@ version (unittest)
         foreach (pos, p; programOf)
         {
             ++j.programs[p].count;
-            if (messageOf[pos] != size_t.max)
-                ++j.messages[messageOf[pos]].total;
+            j.count(p, messageOf[pos]);
         }
+        j.join();
         foreach (pos, p; programOf)
         {
             j.programs[p].seen(pos, cast(uint) pos);
             j.step(pos, cast(uint) pos, p, messageOf[pos]);
         }
+        assert(j.walkedAll);
         return j;
     }
 
     // A set of `total` records of the programs named `names`, each from its first to its last record by position
-    Judged setOf(size_t total, size_t parts, string[] names, size_t[2][] spans, bool leveled = true)
+    Judged setOf(size_t total, string[] names, size_t[2][] spans, bool leveled = true)
     {
         Judged j;
         j.total = total;
@@ -723,13 +818,13 @@ version (unittest)
         return j;
     }
 
-    // A message of the program `program` every `step` records from `from` to `to`, counted by `parts` parts of `total`
-    Message every(size_t program, string level, string text, size_t from, size_t to, size_t step, size_t total,
-        size_t parts)
+    // A message of the program `program` every `step` records from `from` to `to`, seen for started and stopped
+    // alone (no template followed for changed)
+    Message every(size_t program, string level, string text, size_t from, size_t to, size_t step)
     {
         auto m = Message(text, level, (to - from) / step + 1, program);
         for (size_t pos = from; pos <= to; pos += step)
-            m.seen(pos, cast(uint) pos, 0, 0);
+            m.seen(pos, cast(uint) pos);
         return m;
     }
 }
@@ -737,12 +832,12 @@ version (unittest)
 @("changes, judged: a message started late at its pace is news, alone and loud; a quiet one and a phase are not")
 unittest
 {
-    auto j = setOf(10_000, 8, ["net", "gps"], [[0, 9999], [0, 9999]]);
-    j.messages ~= every(0, "info", "poll id=#", 0, 9999, 10, 10_000, 8);
-    j.messages ~= every(0, "warn", "request # timed out", 6000, 9990, 100, 10_000, 8);
-    j.messages ~= every(0, "info", "cache warm", 6000, 9990, 100, 10_000, 8); // quiet: not news
+    auto j = setOf(10_000, ["net", "gps"], [[0, 9999], [0, 9999]]);
+    j.messages ~= every(0, "info", "poll id=#", 0, 9999, 10);
+    j.messages ~= every(0, "warn", "request # timed out", 6000, 9990, 100);
+    j.messages ~= every(0, "info", "cache warm", 6000, 9990, 100); // quiet: not news
     foreach (text; ["fix acquired", "satellites # seen", "almanac loaded from #", "ephemeris age # s now"])
-        j.messages ~= every(1, "warn", text, 5000, 9990, 50, 10_000, 8); // a phase of gps: four messages at once
+        j.messages ~= every(1, "warn", text, 5000, 9990, 50); // a phase of gps: four messages at once
     const c = j.changes(10);
     assert(c.started.length == 1 && c.started[0].template_ == "request # timed out", c.started[0].template_);
     assert(c.started[0].first == 6000 && c.started[0].programFirst == 0);
@@ -752,10 +847,10 @@ unittest
 @("changes, judged: messages a word apart stopping together are one row of their records all; the program goes on")
 unittest
 {
-    auto j = setOf(10_000, 8, ["dns"], [[0, 9999]]);
-    j.messages ~= every(0, "info", "query id=#", 0, 9999, 50, 10_000, 8);
+    auto j = setOf(10_000, ["dns"], [[0, 9999]]);
+    j.messages ~= every(0, "info", "query id=#", 0, 9999, 50);
     foreach (k, host; ["a.net", "b.net", "c.net", "d.net"])
-        j.messages ~= every(0, "debug", "answer " ~ host ~ " A #", k, 3000 + k, 100, 10_000, 8);
+        j.messages ~= every(0, "debug", "answer " ~ host ~ " A #", k, 3000 + k, 100);
     const c = j.changes(10);
     assert(c.stopped.length == 1, "one row for the four hosts");
     assert(c.stopped[0].similar == 3 && c.stopped[0].count == 4 * 31 && c.stopped[0].first == 0
@@ -766,8 +861,8 @@ unittest
 @("changes, judged: a message stopped as its program stops too is no news")
 unittest
 {
-    auto j = setOf(10_000, 8, ["disk"], [[0, 3100]]);
-    j.messages ~= every(0, "info", "answer # done", 0, 3000, 100, 10_000, 8);
+    auto j = setOf(10_000, ["disk"], [[0, 3100]]);
+    j.messages ~= every(0, "info", "answer # done", 0, 3000, 100);
     assert(j.changes(10).stopped.length == 0);
 }
 
@@ -784,7 +879,8 @@ unittest
     }
     auto j = walked(["fan"], ["tick #", "fan # rpm low", "fan # rpm retry"], programOf, messageOf);
     const c = j.changes(10);
-    assert(c.changed.length == 1 && c.changed[0].template_ == "fan # rpm low" && c.changed[0].alike == 1);
+    assert(c.changed.length == 1 && c.changed[0].template_ == "fan # rpm low" && c.changed[0].alike == 1,
+        "the retry departs the same way there");
     assert(c.changed[0].at >= 2000 && c.changed[0].at <= 3000 && c.changed[0].before > c.changed[0].expected,
         "all of it came by the end of the burst, far more than its share of its program");
 }
@@ -808,11 +904,67 @@ unittest
     assert(j.changes(10).changed.length == 0);
 }
 
+@("changes, judged: the steady messages of a program thinned while another bursts are its echoes, no rows of their own")
+unittest
+{
+    // fan writes a tick and a load every 4 records each, other programs the rest; in 4000..4999 a warning every 2
+    size_t[] programOf, messageOf;
+    foreach (pos; 0 .. 10_000)
+    {
+        const burst = pos >= 4000 && pos < 5000 && pos % 2;
+        programOf ~= pos % 2 == 0 || burst ? 0 : 1;
+        messageOf ~= pos % 4 == 0 ? 0 : pos % 4 == 2 ? 1 : burst ? 2 : size_t.max;
+    }
+    const c = walked(["fan", "disk"], ["tick #", "load #", "fan # rpm low"], programOf, messageOf).changes(10);
+    assert(c.changed.length == 1 && c.changed[0].template_ == "fan # rpm low", c.changed.length ? c.changed[0]
+        .template_ : "none");
+    assert(c.changed[0].echoes == 2 && c.changed[0].alike == 0, "the tick and the load thinned by it");
+}
+
+@("changes, judged: two bursts of a program far apart are two rows; a template of two levels one, counted whole")
+unittest
+{
+    // a tick every 10 records; "low" bursts at 1000..1499, "hot" at 7000..7499 (every 5 records each); "retry #"
+    // is written as two messages (two levels) of one template, every 50 records up to 2000
+    size_t[] programOf, messageOf;
+    foreach (pos; 0 .. 10_000)
+    {
+        programOf ~= 0;
+        messageOf ~= pos % 10 == 0 ? 0 : pos >= 1000 && pos < 1500 && pos % 5 == 1 ? 1 : pos >= 7000 && pos < 7500
+            && pos % 5 == 1 ? 2 : pos < 2000 && pos % 50 == 3 ? 3 : pos < 2000 && pos % 50 == 4 ? 4 : size_t.max;
+    }
+    auto j = walked(["fan"], ["tick #", "low #", "hot #", "retry #", "retry #"], programOf, messageOf);
+    assert(j.follows.length == 4, "the two levels of retry one template");
+    const c = j.changes(10);
+    import std.algorithm.searching : canFind;
+    import std.algorithm.iteration : map;
+
+    auto names = c.changed.map!(r => r.template_);
+    assert(names.canFind("low #") && names.canFind("hot #"), "far apart: rows of their own");
+    foreach (ref r; c.changed)
+        if (r.template_ == "retry #")
+            assert(r.count == 80, "both levels counted");
+}
+
+@("changes, judged: a burst ranks above a few records all at one place, sure as both are to depart")
+unittest
+{
+    // a tick every 2 records; a dump of 9 at the start; a warning every 4 records in 2000..2999
+    size_t[] programOf, messageOf;
+    foreach (pos; 0 .. 10_000)
+    {
+        programOf ~= 0;
+        messageOf ~= pos % 2 == 0 ? 0 : pos < 18 ? 1 : pos >= 2000 && pos < 3000 && pos % 4 == 1 ? 2 : size_t.max;
+    }
+    const c = walked(["fan"], ["tick #", "dump # # #", "fan # rpm low"], programOf, messageOf).changes(10);
+    assert(c.changed.length == 2 && c.changed[0].template_ == "fan # rpm low" && c.changed[1].template_ == "dump # # #");
+}
+
 @("changes, judged: a program silent long before the end, one paused and going on, one of a new process")
 unittest
 {
     enum second = 1_000_000_000L;
-    auto j = setOf(1000, 8, ["a", "b", "c"], [[0, 999], [0, 999], [0, 999]]);
+    auto j = setOf(1000, ["a", "b", "c"], [[0, 999], [0, 999], [0, 999]]);
     j.timed = true;
     j.firstNs = 0;
     j.lastNs = 1000 * second;
