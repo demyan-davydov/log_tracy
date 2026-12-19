@@ -5,15 +5,70 @@ module log_script.script_library;
 //! changes(set, {per, slices, top}): what changes in a set over its course, for a model looking for a fault in a
 //! log whose steady messages are its background. The set is cut into `slices` parts of as many records each; a
 //! message (a template of topMessages, apart for each value of the column `per`) is
-//! - "started": none in the first two parts and more than two after;
-//! - "stopped": more than two before and none in the last two parts;
-//! - "changed": its count per part far from even (chi-square by part over the parts);
-//! and a value of `per` is "silent" when its last record is long before the end of the set, "paused" when it
-//! writes often and goes quiet far longer than its usual gap, then goes on, "restarted" when it has more than one
-//! process (a column pid). Each row: kind,
-//! the value of `per`, template, count, counts by part, its first and last record, how many messages of the program
-//! are alike (in the same parts: a burst writes many, shown as one); the `top` strongest of each kind, strongest first.
+//! - "started": none long before it, then at its own pace (the mean gap of its records) to the end of the set, in a
+//!   program that wrote before it; alone (no more than two messages of its program start near it: many at once
+//!   are a phase of the program); of the level warn or louder when the set has levels;
+//! - "stopped": at its own pace from the start of the set, then none far longer than its gap while its program
+//!   goes on; alone likewise;
+//! - "changed": its count per part far from even (chi-square by part over the parts).
+//! Started and stopped go by the first and last records of each message over the whole set, so a rare one counts
+//! (turnstone of mcp-eval: 20 timeouts in 1.3 million records, missed by counts of parts), and a message is judged
+//! by its own pace, not by parts of the set: news near the end of a set (a stream) counts; they are ranked by how
+//! unlikely so late a start (early a stop) is for a message spread evenly: (1 - f)^c of its c records after the
+//! point f. A message with fewer than 3 records is in none.
+//! A value of `per` is "silent" when its last record is long before the end of the set, "paused" when it writes
+//! often and goes quiet far longer than its usual gap, then goes on, "restarted" when it has more than one process
+//! (a column pid). A row of started or stopped: the value of `per`, its level, template, count, the numbers of its
+//! first and last records, how many messages of the program start (stop) with it; one of changed: its counts by
+//! part and its first and last records, how many are alike (in the same parts: a burst writes many, shown as
+//! one). The `top` strongest of each kind, strongest first.
 enum string scriptLibrary = q{
+// changes is the one name the library gives a program; its helpers stay inside
+var changes = (function () {
+// The messages of `set` (apart for each value of `per`) that started or stopped in it, `top` of each, of `total`
+// records: by the first and last records of each message over the whole set (see changes)
+function startsAndStops(set, per, total, top) {
+    const kept = 20000, pace = 3, loudLevels = ["fatal", "error", "warn"];
+    const leveled = set.log().columns().some(c => c.id === "level");
+    const t = set.topMessages(kept, per ? {per: leveled ? [per, "level"] : per} : (leveled ? {per: "level"} : {}));
+    const whole = set.count() === set.log().count(), base = set.log().firstRecordNumber();
+    const at = (record) => (whole ? record - base : set.rank(record)) / total;
+    const rows = [], programs = new Map();
+    for (const r of t) {
+        if (r.count < 3) continue;
+        const row = {who: per ? r["col." + per] : null, level: leveled ? r["col.level"] : null, template: r.template,
+            count: r.count, first: r.first, last: r.last, f0: at(r.first), f1: at(r.last)};
+        // its own pace: the mean gap of its records, as a part of the set; every margin below is `pace` gaps
+        row.margin = pace * (row.f1 - row.f0) / (row.count - 1);
+        rows.push(row);
+        const p = programs.get(row.who) || {f0: 1, f1: 0, rows: []};
+        p.f0 = Math.min(p.f0, row.f0); p.f1 = Math.max(p.f1, row.f1); p.rows.push(row);
+        programs.set(row.who, p);
+    }
+    // how many other messages of its program start (stop) within its margin: many at once are a phase
+    const alike = (row, end) => programs.get(row.who).rows.filter(x => Math.abs(x[end] - row[end]) < row.margin).length - 1;
+    const loud = (row) => !leveled || loudLevels.includes(row.level);
+    // started: none long before it, then at its pace to the end of the set, its program writing before it
+    const started = rows.filter(x => x.f0 > x.margin && 1 - x.f1 <= x.margin && programs.get(x.who).f0 < x.f0 - x.margin
+        && loud(x)).map(x => ({...x, alike: alike(x, "f0"), score: -x.count * Math.log(1 - x.f0)}));
+    // stopped: at its pace from the start of the set, then none far longer while its program goes on
+    const stopped = rows.filter(x => x.f0 <= x.margin && 1 - x.f1 > x.margin && programs.get(x.who).f1 > x.f1 + x.margin)
+        .map(x => ({...x, alike: alike(x, "f1"), score: -x.count * Math.log(Math.max(x.f1, 1e-9))}));
+    const show = (list) => list.filter(x => x.alike <= 2).sort((a, b) => b.score - a.score).slice(0, top).map(x => {
+        const out = {};
+        if (per) out[per] = x.who;
+        if (leveled) out.level = x.level;
+        out.template = x.template;
+        out.count = x.count;
+        if (x.alike) out.alike = x.alike;
+        // the first and last records by their numbers, the template says what they are: twenty leads stay short
+        out.first = x.first;
+        out.last = x.last;
+        return out;
+    });
+    return {started: show(started), stopped: show(stopped)};
+}
+
 function changes(set, options) {
     const o = options || {};
     const per = o.per, parts = o.slices || 8, top = o.top || 10;
@@ -35,17 +90,11 @@ function changes(set, options) {
             row.at[k] = i;
         }
     }
-    const started = [], stopped = [], changed = [];
+    const changed = [];
     for (const row of rows.values()) {
         const c = row.counts, sum = c.reduce((a, b) => a + b, 0);
         if (sum < 3) continue;
-        const firstPart = c.findIndex(x => x > 0), lastPart = n - 1 - c.slice().reverse().findIndex(x => x > 0);
         row.count = sum;
-        // none in a part may be up to its floor: started or stopped only far above it
-        const after = sum / (n - firstPart), before = sum / (lastPart + 1);
-        const steady = (from, to) => c.slice(from, to + 1).every(x => x > 0);
-        if (firstPart >= 2 && steady(firstPart, n - 1) && after > 3 * Math.max(floor[0], floor[1], 1)) { row.score = sum; started.push(row); continue; }
-        if (lastPart <= n - 3 && steady(0, lastPart) && before > 3 * Math.max(floor[n - 1], floor[n - 2], 1)) { row.score = sum; stopped.push(row); continue; }
         const e = sum / n;
         let chi = 0;
         for (let k = 0; k < n; ++k) { const x = c[k] > 0 ? c[k] : floor[k] / 2; chi += (x - e) * (x - e) / e; }
@@ -76,6 +125,7 @@ function changes(set, options) {
         out.last = last.at(last.count() - 1);
         return out;
     });
+    const {started, stopped} = startsAndStops(set, per, total, top);
     const silent = [], paused = [], restarted = [];
     if (per) {
         const end = set.lastTimeUtc(), begin = set.firstTimeUtc();
@@ -133,9 +183,11 @@ function changes(set, options) {
             paused.sort((a, b) => b.pausedForMs / b.usualGapMs - a.pausedForMs / a.usualGapMs);
         }
     }
-    return {records: total, parts: n, started: show(started), stopped: show(stopped), changed: show(changed),
+    return {records: total, parts: n, started: started, stopped: stopped, changed: show(changed),
         silent: silent.slice(0, top), paused: paused.slice(0, top), restarted: restarted.slice(0, top)};
 }
+return changes;
+})();
 };
 
 //! The forms of JS a model knows, given to the values of the engine (their prototypes the arguments), as a model
@@ -177,3 +229,80 @@ enum string familiarForms = q{
     Object.defineProperty(time, "length", {get() { return this.toString().length; }});
 })
 };
+
+version (unittest)
+{
+    // A logcat log of 2000 records over 20 s: Net and Disk write all along (two messages each, every other
+    // record); from record 600 Net warns "request id=N timed out" every 100 records (14 in all); Disk's "answer
+    // id=N done" is every 100 records up to record 700 (7) and never after, while Disk goes on; at record 1200
+    // Gps starts a phase of 6 messages of its own, every 25 records each
+    string newsLog()
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; 0 .. 2000)
+        {
+            const time = format!"11-03 14:22:%02d.%03d"(i / 100, (i % 100) * 10);
+            string tag, level = "I", message;
+            if (i >= 600 && i % 100 == 50)
+                tag = "Net", level = "W", message = format!"request id=%d timed out"(i);
+            else if (i <= 700 && i % 100 == 51)
+                tag = "Disk", message = format!"answer id=%d done"(i);
+            else if (i >= 1200 && i % 25 < 6)
+                tag = "Gps", message = format!"fix step %c id=%d"(cast(char)('a' + i % 25), i);
+            else
+                tag = i % 2 ? "Net" : "Disk", message = format!"%s id=%d"(i % 4 < 2 ? "poll" : "tick", i);
+            text ~= format!"%s  1234  1250 %s %s: %s\n"(time, level, tag, message);
+        }
+        return text;
+    }
+
+    // A run of `code` over the log newsLog as log 1
+    auto runOverNews(string code)
+    {
+        import core.time : seconds;
+        import domain.document_id : DocumentId;
+        import domain.index.test_store : storeOf, TestSource;
+        import formats.logcat : LogcatFormat;
+        import log_algebra.evaluation : TestEvaluation;
+        import log_script.script_run : runScript, testHost;
+        import log_script.script_stop : ScriptStop;
+
+        auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(newsLog()),
+            new LogcatFormat(LogcatFormat.Variant.Threadtime))]);
+        return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null)));
+    }
+}
+
+@("changes: a rare message a program starts while it goes on writing, and one it stops, are news; a phase is not")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); `;
+    const where = (string kind, string word) => numberOf(runOverNews(ch ~ `return ch.` ~ kind
+        ~ `.findIndex(r => r.template.includes("` ~ word ~ `"));`));
+    assert(where("started", "timed out") == 0, "the warning that started");
+    assert(where("stopped", "done") == 0, "the answers that stopped");
+    assert(numberOf(runOverNews(ch ~ `return ch.started.filter(r => r.tag === "Gps").length;`)) == 0,
+        "a program that starts many messages at once is in a phase");
+}
+
+@("changes: a message started near the end of the set is judged by its own pace, not by the parts of the set")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    // over records [0, 950): the warning at 650, 750 and 850, the last fifth of the set
+    assert(numberOf(runOverNews(`return changes(openLogById(1).records(0, 950), {per: "tag"}).started`
+        ~ `.findIndex(r => r.template.includes("timed out"));`)) == 0);
+}
+
+@("changes: only changes is a name of the program, its helpers are not")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    assert(numberOf(runOverNews(`return typeof startsAndStops === "undefined" ? 1 : 0;`)) == 1);
+}
