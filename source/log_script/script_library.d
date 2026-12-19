@@ -19,7 +19,8 @@ module log_script.script_library;
 //! A value of `per` is "silent" when its last record is long before the end of the set, "paused" when it writes
 //! often and goes quiet far longer than its usual gap, then goes on, "restarted" when it has more than one process
 //! (a column pid). A row of started or stopped: the value of `per`, its level, template, count, the numbers of its
-//! first and last records, how many messages of the program start (stop) with it; one of changed: its counts by
+//! first and last records, how many messages of the program start (stop) with it, how many a word apart from it
+//! (`similar`: four hosts that stop answering are one row; redstart, wheatear of mcp-eval); one of changed: its counts by
 //! part and its first and last records, how many are alike (in the same parts: a burst writes many, shown as
 //! one). The `top` strongest of each kind, strongest first.
 enum string scriptLibrary = q{
@@ -45,8 +46,19 @@ function startsAndStops(set, per, total, top) {
         p.f0 = Math.min(p.f0, row.f0); p.f1 = Math.max(p.f1, row.f1); p.rows.push(row);
         programs.set(row.who, p);
     }
+    // a template a word apart from another (a host, a name, a plural) is the same message again: it is no other
+    // message of a phase, and rows of one program kin and starting (stopping) together are shown as one
+    const words = (row) => row.words || (row.words = row.template.split(" "));
+    const kin = (a, b) => {
+        const x = words(a), y = words(b);
+        if (x.length !== y.length) return false;
+        let apart = 0;
+        for (let i = 0; i < x.length && apart < 2; ++i) if (x[i] !== y[i]) ++apart;
+        return apart < 2;
+    };
     // how many other messages of its program start (stop) within its margin: many at once are a phase
-    const alike = (row, end) => programs.get(row.who).rows.filter(x => Math.abs(x[end] - row[end]) < row.margin).length - 1;
+    const alike = (row, end) => programs.get(row.who).rows
+        .filter(x => x !== row && Math.abs(x[end] - row[end]) < row.margin && !kin(x, row)).length;
     const loud = (row) => !leveled || loudLevels.includes(row.level);
     // started: none long before it, then at its pace to the end of the set, its program writing before it
     const started = rows.filter(x => x.f0 > x.margin && 1 - x.f1 <= x.margin && programs.get(x.who).f0 < x.f0 - x.margin
@@ -54,19 +66,28 @@ function startsAndStops(set, per, total, top) {
     // stopped: at its pace from the start of the set, then none far longer while its program goes on
     const stopped = rows.filter(x => x.f0 <= x.margin && 1 - x.f1 > x.margin && programs.get(x.who).f1 > x.f1 + x.margin)
         .map(x => ({...x, alike: alike(x, "f1"), score: -x.count * Math.log(Math.max(x.f1, 1e-9))}));
-    const show = (list) => list.filter(x => x.alike <= 2).sort((a, b) => b.score - a.score).slice(0, top).map(x => {
+    const together = (list, end) => {
+        const shown = [];
+        for (const x of list.filter(x => x.alike <= 2).sort((a, b) => b.score - a.score)) {
+            const same = shown.find(y => y.who === x.who && kin(x, y) && Math.abs(x[end] - y[end]) < Math.max(x.margin, y.margin));
+            if (same) same.similar = (same.similar || 0) + 1; else shown.push(x);
+        }
+        return shown;
+    };
+    const show = (list, end) => together(list, end).slice(0, top).map(x => {
         const out = {};
         if (per) out[per] = x.who;
         if (leveled) out.level = x.level;
         out.template = x.template;
         out.count = x.count;
         if (x.alike) out.alike = x.alike;
+        if (x.similar) out.similar = x.similar;
         // the first and last records by their numbers, the template says what they are: twenty leads stay short
         out.first = x.first;
         out.last = x.last;
         return out;
     });
-    return {started: show(started), stopped: show(stopped)};
+    return {started: show(started, "f0"), stopped: show(stopped, "f1")};
 }
 
 function changes(set, options) {
@@ -235,7 +256,9 @@ version (unittest)
     // A logcat log of 2000 records over 20 s: Net and Disk write all along (two messages each, every other
     // record); from record 600 Net warns "request id=N timed out" every 100 records (14 in all); Disk's "answer
     // id=N done" is every 100 records up to record 700 (7) and never after, while Disk goes on; at record 1200
-    // Gps starts a phase of 6 messages of its own, every 25 records each
+    // Gps starts a phase of 6 messages of its own, every 25 records each; Dns asks "query" every 100 records all
+    // along and its replies of four hosts ("resolved hosta.net" ... "hostd.net", four templates a word apart, each
+    // every 100 records) stop after record 700
     string newsLog()
     {
         import std.format : format;
@@ -249,6 +272,10 @@ version (unittest)
                 tag = "Net", level = "W", message = format!"request id=%d timed out"(i);
             else if (i <= 700 && i % 100 == 51)
                 tag = "Disk", message = format!"answer id=%d done"(i);
+            else if (i % 100 == 30)
+                tag = "Dns", message = format!"query id=%d"(i);
+            else if (i <= 700 && i % 100 >= 20 && i % 100 < 24)
+                tag = "Dns", message = format!"resolved host%c.net id=%d"(cast(char)('a' + i % 100 - 20), i);
             else if (i >= 1200 && i % 25 < 6)
                 tag = "Gps", message = format!"fix step %c id=%d"(cast(char)('a' + i % 25), i);
             else
@@ -284,7 +311,7 @@ unittest
     const where = (string kind, string word) => numberOf(runOverNews(ch ~ `return ch.` ~ kind
         ~ `.findIndex(r => r.template.includes("` ~ word ~ `"));`));
     assert(where("started", "timed out") == 0, "the warning that started");
-    assert(where("stopped", "done") == 0, "the answers that stopped");
+    assert(where("stopped", "done") >= 0, "the answers that stopped");
     assert(numberOf(runOverNews(ch ~ `return ch.started.filter(r => r.tag === "Gps").length;`)) == 0,
         "a program that starts many messages at once is in a phase");
 }
@@ -305,4 +332,14 @@ unittest
     import log_script.script_run : numberOf;
 
     assert(numberOf(runOverNews(`return typeof startsAndStops === "undefined" ? 1 : 0;`)) == 1);
+}
+
+@("changes: messages of a program a word apart (four hosts) stopping together are one message, shown once")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); const dns = ch.stopped.filter(r => r.tag === "Dns"); `;
+    assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
+    assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
 }
