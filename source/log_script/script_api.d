@@ -378,7 +378,8 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
             throw badArgument("slice", text("a position below 0 counts from the end, and log ", self.node.log.log.toInt,
                 " is still loading: a set of it holds only the records loaded so far, maybe none yet"),
                 "log.waitLoaded() first, then slice()");
-        if (ends.from < 0 && ends.to <= 0) // from the end: the last records, without the count of the set
+        // from the end: the last records, without the count of the set (an end of 0 is before the first: none)
+        if (ends.from < 0 && (ends.to < 0 || ends.to == long.min))
         {
             const skipped = ends.to == long.min ? 0 : cast(size_t) -ends.to;
             const taken = cast(size_t) -ends.from > skipped ? cast(size_t) -ends.from - skipped : 0;
@@ -1163,6 +1164,7 @@ unittest
     assert(recordsOf(run(all ~ `.slice(2);`)) == [2, 3]);
     assert(recordsOf(run(all ~ `.slice(-1);`)) == [3] && recordsOf(run(all ~ `.slice(-9);`)) == [0, 1, 2, 3]);
     assert(recordsOf(run(all ~ `.slice(-3, -1);`)) == [1, 2]);
+    assert(recordsOf(run(all ~ `.slice(-3, 0);`)) == [], "an end of 0 is before the first, as an array's");
     assert(recordsOf(run(all ~ `.slice(1, -1);`)) == [1, 2] && recordsOf(run(all ~ `.slice(-2, 4);`)) == [2, 3]);
     assert(recordsOf(run(all ~ `.where(col("tag").eq("Net")).slice(-1);`)) == [1]);
 }

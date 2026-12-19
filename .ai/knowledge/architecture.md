@@ -368,8 +368,12 @@ ptable  ←  ptable_text  ←  ui
   `changes` (what started, stopped, changed of the messages of a set, silent, paused, restarted of its
   programs) combines folds rather than adding one: `group` by program and process and by template, both
   with `GroupKeep.records` (the program of a message by the position of its first record), and `timesOf`;
-  its rules are pure (`Judged`, `Quiet`: the rule of `gap_runs` kept as it goes, a gap of its own a program;
-  `Follow`: a template of a program against the rest of it, the two-sample test, counted before it is walked).
+  what the passes gather is `changes_gathered` (`Gathered`: tallied, joined, walked; `Quiet`: the rule of
+  `gap_runs` kept as it goes, a gap of its own a program; `ProgramTemplate`: a template of a program against the
+  rest of it, the two-sample test), read by pure rules, a module each: `changes_news` (started, stopped; the
+  others near a message by sorted edges, its kin in groups of templates a word apart, no pair of all the
+  messages weighed; `LogSource.stopIfCancelled` between messages), `changes_changed`, `changes_quiet`
+  (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`.
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
@@ -433,8 +437,8 @@ ptable  ←  ptable_text  ←  ui
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
-  interval is written half-open, inside it stays closed; the dash and `[a, b]` are refused with
-  the form to write). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
+  the form to write, a JSON array of pairs `[[a, b], ...]`, as models write it, is read as [a, b)). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -490,7 +494,11 @@ ptable  ←  ptable_text  ←  ui
   started, stopped, changed of the messages, silent, paused, restarted of the programs: three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
-  2026-12-19, which keeps the forms of JS (`familiarForms`) alone.
+  2026-12-19, which keeps the forms of JS (`familiarForms`) alone: a table and a record set as arrays
+  (for...of, spread, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `forEach`, `flatMap`,
+  `length`, `toArray()`; a table's `rows`), a record's values kept once read (`r.values`) and its row
+  (`r.row`), a time with the methods of a string over its text; `at(-1)` and `slice(from, to)` counted from
+  the end below 0 are the engine's own (`script_api`), as an array's.
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
   `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
@@ -760,7 +768,10 @@ ptable  ←  ptable_text  ←  ui
   `check-ai-context.mjs` (the names of `.ai/` the code lost), `backtrace.mjs` (the stacks of
   a running app),
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
-  adapter over stdio, as a client), `screenshot.mjs`,
+  adapter over stdio, as a client), `mcp-client.mjs` (`McpClient`: the client of the MCP scripts
+  over stdio), `mcp-eval.mjs` (the test logs of MCP against their answers, the runs of an agent on
+  each and their score; its pure part tested by `tests/js/mcp-eval.test.mjs`; `docs/stories/mcp-eval.md`),
+  `mcp-recorder.mjs` (a stub server writing down what a client sends), `screenshot.mjs`,
   i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`, those of the record sets:
   `bench_exact_keys.d`, `bench_group_extract.d`, `bench_time_summary.d`). They run from the project
   root wherever they are called from (`gen-log` runs the generator in the caller's folder:

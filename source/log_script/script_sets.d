@@ -402,10 +402,10 @@ unittest
     assert(numberOf(run(`return openLogById(1).records().length;`, limits)) == 4, "its length is its count, whatever it is");
 }
 
-@("a set as an array: the values of its records read at once, a record's read once however often it is asked")
+@("a set as an array: the values of its records there, kept: the same object however often a record's are asked")
 unittest
 {
-    // a read of the values of one record (r.values) is told by the log's reads: toArray reads them all at once
+    // (how many times the log is read for them no counter of the tests tells: the decodes count the trees alone)
     const walk = `const a = openLogById(1).records().toArray(); let n = 0;`
         ~ ` for (const r of a) n += r.values.payload.length + r.values.tag.length + r.row.values.tag.length;`
         ~ ` for (const r of a) n += r.values.tag.length; return n > 0 ? 1 : 0;`;

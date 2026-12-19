@@ -221,6 +221,14 @@ final class LeasedLog : LogSource
         return readingOf(_lease.records);
     }
 
+    override void stopIfCancelled(string where) const
+    {
+        import log_algebra.core_error : cancelled;
+
+        if (_resources.cancelled !is null && _resources.cancelled())
+            throw cancelled(where);
+    }
+
     // The reading of `records` of the lease
     private LogReading readingOf(const Records records) const pure nothrow @nogc
     {

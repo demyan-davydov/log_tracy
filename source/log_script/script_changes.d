@@ -215,6 +215,29 @@ version (unittest)
         return text;
     }
 
+    // A logcat log of 2000 records over 20 s, every 4th of a program each: Net all along; Cam none after record 400;
+    // Wifi none in 800..1399; Audio of pid 1234, then of pid 5678 from record 1000
+    string quietLog()
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; 0 .. 2000)
+        {
+            const time = format!"11-03 14:22:%02d.%03d"(i / 100, (i % 100) * 10);
+            string tag = "Net";
+            int pid = 1234;
+            if (i % 4 == 1 && i < 400)
+                tag = "Cam";
+            else if (i % 4 == 2 && (i < 800 || i >= 1400))
+                tag = "Wifi";
+            else if (i % 4 == 3)
+                tag = "Audio", pid = i < 1000 ? 1234 : 5678;
+            text ~= format!"%s %5d  1250 I %s: poll id=%d\n"(time, pid, tag, i);
+        }
+        return text;
+    }
+
     // A run of `code` over the log `log` (newsLog by default) as log 1
     auto runOverNews(string code, string log = newsLog())
     {
@@ -262,9 +285,24 @@ unittest
     import log_script.script_run : numberOf;
 
     assert(numberOf(runOverNews(`return typeof changes === "function" ? 1 : 0;`)) == 1);
-    foreach (call; [`changes(5)`, `changes(openLogById(1).records(), {top: 0})`])
+    foreach (call; [`changes(5)`, `changes(openLogById(1).records(), {top: 0})`,
+        `changes(openLogById(1).records(), {per: ["tag", "tag"]})`, `changes(openLogById(1).records(), {per: "nope"})`])
         assert(numberOf(runOverNews(`try { ` ~ call ~ `; } catch (e) { return e.where === "changes" && e.hint ? 1 : 0; }`
             ~ ` return 2;`)) == 1, call);
+}
+
+@("changes: over a log, a program silent before the end, one paused, one of a new pid, by per and the pid")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); `;
+    assert(numberOf(runOverNews(ch ~ `return ch.silent.length === 1 && ch.silent[0].tag === "Cam" ? 1 : 0;`,
+        quietLog())) == 1);
+    assert(numberOf(runOverNews(ch ~ `return ch.paused.length === 1 && ch.paused[0].tag === "Wifi" `
+        ~ `&& ch.paused[0].resumedAt.record === 1402 ? 1 : 0;`, quietLog())) == 1);
+    assert(numberOf(runOverNews(ch ~ `const r = ch.restarted; return r.length === 1 && r[0].tag === "Audio" `
+        ~ `&& r[0].wasPid === 1234 && r[0].pid === 5678 && r[0].firstOfNew.record === 1003 ? 1 : 0;`, quietLog())) == 1);
 }
 
 @("changes: messages of a program a word apart (four hosts) stopping together are one message, shown once")

@@ -168,6 +168,10 @@ interface LogSource
     //! @returns the columns its records are decoded with
     const(ColumnInfo)[] columns() const;
 
+    //! @brief For a long rule over what its passes gave (log_algebra/changes_news): stops it as a cancel stops a pass
+    //! @throws CoreException: cancelled, met by `where`, once the evaluation is stopped (ScanResources.cancelled)
+    void stopIfCancelled(string where) const;
+
     //! @brief Reads its time by `clock` from now on (a zone given in the middle of a program;
     //! LogClock.of its time column): what was read by the clock before stays as it was
     void reclock(LogClock clock);
