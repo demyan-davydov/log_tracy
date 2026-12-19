@@ -68,14 +68,14 @@ QuietRows quietRows(ref const Gathered gathered, size_t top)
     Ranked!PausedRow[] paused;
     foreach (ref p; gathered.programs)
     {
-        if (p.count < 2 || !p.quiet.timed)
+        if (p.quiet.times < 2)
             continue;
         // its records after its first spread evenly over its life to the end of the set: the chance that none
         // comes in its silence at the end, (1 - g)^(c - 1); the chattiest first (a tool writing a few records at
         // once and no more is silent too, after them)
-        const c = cast(double) p.count - 1;
+        const c = cast(double) p.quiet.times - 1; // its timed records after the first: a record without one tells no time
         const life = gathered.lastNs - p.quiet.firstNs;
-        const silentNs = gathered.lastNs - p.quiet.lastNs;
+        const silentNs = gathered.lastNs - p.quiet.most;
         if (life > 0)
         {
             const g = cast(double) silentNs / life;
@@ -88,7 +88,7 @@ QuietRows quietRows(ref const Gathered gathered, size_t top)
         // a pause: over its own life, the chance that one of its c gaps is as long, c (1 - L / T)^c at most;
         // the longest in its usual gaps first
         // one gap is the whole of its own life: no other to call it a pause against
-        const own = p.quiet.lastNs - p.quiet.firstNs;
+        const own = p.quiet.most - p.quiet.firstNs;
         if (c < 2 || own <= 0 || p.quiet.longest <= 0)
             continue;
         const l = cast(double) p.quiet.longest / own;
@@ -176,4 +176,27 @@ unittest
         && c.paused[0].resumedAt == 500);
     assert(c.restarted.length == 1 && c.restarted[0].pid == Cell(2L) && c.restarted[0].wasPid == Cell(1L)
         && c.restarted[0].lastOfOld == 400 && c.restarted[0].firstOfNew == 500);
+}
+
+@("changes, quiet: the gaps of a program are those of its timed records, its life up to the most time it reached")
+unittest
+{
+    enum second = 1_000_000_000L;
+    auto j = setOf(1000, ["sparse", "reset", "steady"], [[0, 999], [0, 999], [0, 999]]);
+    j.timed = true;
+    j.firstNs = 0;
+    j.lastNs = 1010 * second;
+    j.programs[0].count = 100; // 98 lines without a time, two with one a second apart: no gaps to tell a pause by
+    j.programs[0].quiet.add(0, 990 * second);
+    j.programs[0].quiet.add(99, 991 * second);
+    j.programs[1].count = 1000; // every second to the end, one gap of 10 s, its last record set back to 5 s
+    foreach (k; 0 .. 999)
+        j.programs[1].quiet.add(cast(uint) k, (k < 500 ? k : k + 10) * second);
+    j.programs[1].quiet.add(999, 5 * second);
+    j.programs[2].count = 1000;
+    foreach (k; 0 .. 1000)
+        j.programs[2].quiet.add(cast(uint) k, k * 1010 / 1000 * second);
+    const c = j.quietRows(10);
+    assert(c.paused.length == 0, "neither paused");
+    assert(c.silent.length == 0, "neither silent: the set back one reached the end");
 }

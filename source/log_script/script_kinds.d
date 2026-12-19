@@ -5,7 +5,9 @@
 //! firstBootTimeMs, at, toArray, materialize); and what an argument is read as: a time (momentOf,
 //! bootNsOf), a length of time (durationOf), columns (columnsOf), the key of groupBy, blocks and
 //! gapRuns (keyOf, regexKeyOf, extract's too); how its values are written out by JSON.stringify
-//! (toJSON: a time as UTC text, a record as its log and number, a value of many records refused);
+//! (toJSON: a time as UTC text, a record as its log and number, a value of many records refused); the values of
+//! the records of a set as objects of the program (valuesOfRows: r.values, toArray) and a cell of a table as a
+//! value (cellValue, of the rows of script_tables too);
 //! and the time since boot by a column of a log other than its axis (bootColumnOf, bootRange: the
 //! timestamp of DLT). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_kinds;
@@ -15,7 +17,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.key : Key;
 import log_algebra.spans : SpanSet;
-import log_algebra.table : Table;
+import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
 import log_algebra.log_ref : LogRef;
@@ -322,12 +324,71 @@ package Value recordNumberProperty(Context context, ref JsRecord self)
         self.record.caveats));
 }
 
+//! @returns an array of the program of the values of the columns of each record of `set`, an object by the ids of
+//! the columns, read at once (one materialize); an empty object for a record that can't be decoded. An array of JS,
+//! not of D: the collector of D would free a value of JS behind its runtime's back
+package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
+{
+    import log_algebra.aggregates : materialize;
+    import std.algorithm.searching : countUntil, startsWith;
+    import std.sumtype : match;
+
+    const n = set.value.numbers.length;
+    const t = materialize(run.host.logs, set, null, 0, n);
+    const recordField = t.value.fields.countUntil!(f => f.name == "record");
+    auto rows = context.newArray();
+    size_t k = 0;
+    foreach (row; 0 .. t.value.rowCount)
+    {
+        const number = t.value.cell(row, recordField).match!((long x) => cast(ulong) x, (ref const _) => ulong.max);
+        while (k < n && set.value.numbers.at(k) < number) // the records without a row: not decoded
+            rows[k++] = context.newObject();
+        if (k == n)
+            break;
+        auto values = context.newObject();
+        foreach (i, ref field; t.value.fields)
+            if (field.name.startsWith("col."))
+                values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(row, i), field.type,
+                    t.caveats);
+        rows[k++] = values;
+    }
+    foreach (rest; k .. n)
+        rows[rest] = context.newObject();
+    return rows;
+}
+
+// A cell of a table of the caveats `caveats` as a value of the program: a number, a string, a time,
+// a record set, null; a time since boot (a duration) in milliseconds
+package Value cellValue(ref Context context, ref ScriptRun run, ref const Cell cell, CellType type,
+    const Caveats caveats)
+{
+    import log_algebra.computed_records : ComputedRecords;
+    import log_algebra.value : milliseconds, Moment;
+    import std.sumtype : match;
+
+    return cell.match!((NoValue _) => plainNull(context, run, caveats), (long n) {
+        final switch (type)
+        {
+        case CellType.time:
+            return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(n), caveats)));
+        case CellType.duration:
+            return plain(context, run, milliseconds(n), caveats);
+        case CellType.integer:
+        case CellType.text:
+        case CellType.records:
+            return plain(context, run, cast(double) n, caveats);
+        }
+    }, (string text) {
+        run.tally.caveats = run.tally.caveats.join(caveats);
+        return context.make(text);
+    }, (ref const ComputedRecords set) => run.classes.records.wrap(context, // not through records(): its memory is
+        JsRecords(RecordNode.of(set, caveats)))); // counted with the table, and a leaf has no edges for run.uses
+}
+
 // r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
 // asked, one record (the record keeps them: log_script.script_library; r.row there too)
 package Value recordValuesProperty(Context context, ref JsRecord self)
 {
-    import log_script.script_tables : valuesOfRows;
-
     return guarded(context, "values", (ref ScriptRun run) {
         const r = self.record;
         const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
@@ -370,7 +431,6 @@ package Value valueOfMethod(Context context, ref JsMoment self, scope Value[] ar
 // walks a set (for...of, map, filter); no more than a table has rows
 package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_script.script_tables : valuesOfRows;
     import std.format : format;
 
     return guarded(context, "toArray", (ref ScriptRun run) {

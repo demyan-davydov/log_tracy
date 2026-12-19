@@ -229,6 +229,13 @@ final class LeasedLog : LogSource
             throw cancelled(where);
     }
 
+    override void willBuild(string where, size_t bytes)
+    {
+        checkOpen(where);
+        if (!grown(where, 0, bytes))
+            throw stoppedReading(_lease.records, where);
+    }
+
     // The reading of `records` of the lease
     private LogReading readingOf(const Records records) const pure nothrow @nogc
     {
@@ -2139,4 +2146,24 @@ unittest
     tookTurns("mark");
     assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array.length > 0);
     tookTurns("inTimes");
+}
+
+@("LeasedLog: a rule over what its passes gave tells its room before it builds it and stops as a pass is stopped")
+unittest
+{
+    import std.exception : collectException;
+
+    auto t = TestLog(storeOf(20));
+    t.log.willBuild("changes", 1000);
+    t.log.stopIfCancelled("changes");
+    assert(t.growth.told("changes", 1) && t.growth.reports[0].bytes == 1000 && t.growth.reports[0].groups == 0);
+    t.growth.refused = 1;
+    auto e = collectException!CoreException(t.log.willBuild("changes", 2000));
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "changes", "refused: stopped");
+    t.cancel.on = true;
+    e = collectException!CoreException(t.log.stopIfCancelled("changes"));
+    assert(e !is null && e.error.kind == CoreErrorKind.cancelled && e.error.where == "changes");
+    t.log.close();
+    e = collectException!CoreException(t.log.willBuild("changes", 1));
+    assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
 }

@@ -266,10 +266,12 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
         records.add(cast(size_t) args.integer("records", 0, long.max));
     else
     {
+        const sent = args.text("records"), read = intervalText(sent);
         try
-            records = IntervalSet.parse(intervalText(args.text("records")));
-        catch (IntervalTextException e)
-            throw new ToolError(`argument "records": ` ~ e.msg);
+            records = IntervalSet.parse(read);
+        catch (IntervalTextException e) // of the text read: what was sent too, when it was read in another form
+            throw new ToolError(`argument "records": ` ~ e.msg.idup ~ (read == sent ? ""
+                : format!` (sent as "%s", read as "%s")`(sent, read)));
     }
     if (records.empty)
         throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
@@ -540,6 +542,8 @@ unittest
         .canFind(`argument "records"`));
     assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "", "comment": "x"}`); })
         .canFind("no records"));
+    const pairs = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[[5, 9], [12]]", "comment": "x"}`); });
+    assert(pairs.canFind(`"[[5, 9], [12]]"`), "the refusal quotes what was sent, not the form it was read as: " ~ pairs);
     const empty = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[5, 5)", "comment": "x"}`); });
     assert(empty.canFind("names no records") && empty.canFind("[1200, 1211), 1300"),
         "an empty interval names none; the hint is in the form the tool reads: " ~ empty);

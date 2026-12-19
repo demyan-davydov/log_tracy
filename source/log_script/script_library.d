@@ -5,8 +5,11 @@ module log_script.script_library;
 //! The forms of JS a model knows, given to the values of the engine (their prototypes the arguments), as a model
 //! writes them: programs a model wrote with them failed and took it more turns (docs/experiments/
 //! 2026-12-18-mcp-assist.md, runs 5 to 7; once only tables, tableAsArray). A table and a record set as arrays, over the rows of topMessages or groupBy, or the records of a
-//! small set: for...of, [...t], map, filter, find, some, every, reduce, forEach, length, toArray(); rows of a table
-//! too. A table reads every row (at), its fields as at() gives them; a set its records (toArray of the engine, a
+//! small set: for...of, [...t], map, filter, find, some, every, reduce, forEach, length, toArray() (a new array each
+//! time). A table reads every row (at), its fields as at() gives them; its rows (t.rows) are built once and kept on
+//! it, so a loop over t.rows[i] reads the table once: a change of that array (sort, reverse) stays in it, as of a
+//! field, while the table, its for...of, its methods of an array and an answer of it keep the order of the engine
+//! (t.rows = x changes nothing, a TypeError of a program in strict mode; of a frozen table built each time); a set its records (toArray of the engine, a
 //! small set only: no more than a table has rows, their values read at once and kept by each record), its length is
 //! its count. A record keeps its values once read (r.values of the engine) and gives its row as an answer writes it
 //! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
@@ -29,15 +32,17 @@ enum string familiarFormsCode = q{
         for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
         return rows;
     };
-    Object.defineProperty(table, "rows", {get() { return this.toArray(); }});
-    const keep = (r, values) => Object.defineProperty(r, "values", {value: values});
+    // a value worked out once, on the object that asked: read-only, not enumerable, as the engine's own fields; of
+    // an object frozen or sealed, worked out each time (no field to keep it in)
+    const keep = (o, name, value) => (Object.isExtensible(o) && Object.defineProperty(o, name, {value}), value);
+    Object.defineProperty(table, "rows", {get() { return keep(this, "rows", this.toArray()); }});
     const readValues = Object.getOwnPropertyDescriptor(record, "values").get;
-    Object.defineProperty(record, "values", {get() { const v = readValues.call(this); keep(this, v); return v; }});
+    Object.defineProperty(record, "values", {get() { return keep(this, "values", readValues.call(this)); }});
     Object.defineProperty(record, "row", {get() { return {record: this.record, values: this.values}; }});
     const engineToArray = set.toArray;
     set.toArray = function () {
         const [records, values] = engineToArray.call(this);
-        records.forEach((r, k) => keep(r, values[k]));
+        records.forEach((r, k) => keep(r, "values", values[k]));
         return records;
     };
     for (const proto of [table, set]) {

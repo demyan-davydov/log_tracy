@@ -25,8 +25,8 @@ package:
 
 // changed: the templates of a program whose records depart from the rest of it past what chance gives, ranked
 // by how far past (D less the most chance gives at its counts: an effect, not how sure, nor a few records all
-// at one place)
-ChangedRow[] changedRows(ref const Gathered gathered, size_t top)
+// at one place); `stopIfCancelled` called as it goes (null: none), to stop it by its throw
+ChangedRow[] changedRows(ref const Gathered gathered, size_t top, scope void delegate() stopIfCancelled = null)
 {
     import std.algorithm.mutation : SwapStrategy;
     import std.algorithm.sorting : sort;
@@ -60,17 +60,20 @@ ChangedRow[] changedRows(ref const Gathered gathered, size_t top)
     changed.sort!((x, y) => x.past > y.past, SwapStrategy.stable);
     // the templates of a program departing near the same place are one row, the strongest: alike the same way,
     // echoes the other way
-    Row[] heads;
+    Row[] heads; // of each row of out_
+    size_t[][size_t] headsOf; // of a program: its rows by their places in out_, in their order
     ChangedRow[] out_;
-    foreach (ref r; changed)
+    foreach (n, ref r; changed)
     {
+        if (stopIfCancelled !is null && n % 1024 == 0)
+            stopIfCancelled();
         const f = &gathered.programTemplates[r.f];
         bool joined;
-        foreach (k, ref h; heads)
+        foreach (k; headsOf.get(f.program, null))
         {
+            const h = heads[k];
             const o = &gathered.programTemplates[h.f];
-            if (o.program == f.program && abs(cast(double) f.atPos - o.atPos) < (r.margin > h.margin ? r.margin
-                : h.margin))
+            if (abs(cast(double) f.atPos - o.atPos) < (r.margin > h.margin ? r.margin : h.margin))
             {
                 if (r.ahead == h.ahead)
                     ++out_[k].alike;
@@ -82,6 +85,7 @@ ChangedRow[] changedRows(ref const Gathered gathered, size_t top)
         }
         if (joined || out_.length == top)
             continue;
+        headsOf[f.program] ~= out_.length;
         heads ~= r;
         ChangedRow row;
         row.who = gathered.programs[f.program].who;

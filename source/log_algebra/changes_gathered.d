@@ -1,9 +1,11 @@
 //! What the passes of changes (log_algebra/changes) gather of a set, the input of its rules (changes_news,
-//! changes_changed, changes_quiet): its programs with their processes and the times of their records, its messages
-//! (a template of a program and a level) and the templates of each program, its levels together. Gathered in two
-//! steps over the positions of the set: tally (the records of each program and message, before), join (the
-//! templates of each program), then walk (each record in turn, against the counts tallied); walkedAll tells the
-//! walk took what was tallied. The rules read it and change nothing.
+//! changes_changed, changes_quiet), and the constants of those rules (significance, pace): its programs with their
+//! processes and the times of their records, its messages (a template of a program and a level) and the templates
+//! of each program, its levels together. Gathered in four steps: the programs, filled by changes() from its pass by
+//! program (their records, processes, times: Program.seen, Process.seen, Quiet.add), then over the positions of the
+//! set tally (the records of each program and message), join (the templates of each program) and walk (each record
+//! in turn, against the counts tallied); walkedAll tells the walk took what was tallied. The rules read it and
+//! change nothing.
 module log_algebra.changes_gathered;
 
 import log_algebra.table : Cell;
@@ -17,19 +19,21 @@ enum none = size_t.max; // no program, message or template: a place in none of t
 // test; docs/stories/scripts.md)
 enum significance = 0.01, pace = 3.0;
 
-// The times of a program's records as they go, in the order of their numbers: its first and last, and its longest
-// gap, past the most time so far (a time going back makes no gap: the rule of gap_runs.gapRunsOf)
+// The times of a program's records as they go, in the order of their numbers: how many have one, the first, the
+// most time so far and its longest gap past it (a time going back makes no gap: the rule of gap_runs.gapRunsOf), so
+// its life is from its first time to its most, the span its gaps are measured in
 struct Quiet
 {
     bool timed; // a record with a time seen
-    long firstNs, lastNs; // of its first and last records with one
+    size_t times; // its records with a time: the gaps are between them
+    long firstNs; // of its first record with one
     long most; // the most time so far
     long longest; // the longest gap
     uint resumed; // the number of the first record after it
 
     void add(uint record, long ns) pure nothrow @nogc
     {
-        lastNs = ns;
+        ++times;
         if (!timed)
         {
             timed = true;
@@ -193,7 +197,7 @@ struct Gathered
     Message[] messages;
     ProgramTemplate[] programTemplates; // made by join
     bool timed; // a record of the set has a time: firstNs, lastNs and Program.quiet hold
-    long firstNs, lastNs; // the times of the first and last records of the set with one
+    long firstNs, lastNs; // the time of the first record of the set with one, the most time of them
     size_t[] walkedOf; // of each program, its records walked so far
 
     // Tallies, before the walk, a record of the program `program` (a place in programs), of the message `message` (a

@@ -172,6 +172,12 @@ interface LogSource
     //! @throws CoreException: cancelled, met by `where`, once the evaluation is stopped (ScanResources.cancelled)
     void stopIfCancelled(string where) const;
 
+    //! @brief For a rule over what its passes gave: tells the room it is about to build, `bytes`, as a pass tells its
+    //! growth (ScanResources.grown), before it builds it
+    //! @throws CoreException: as a pass refused its growth is stopped (cancelled, met by `where`; logClosed,
+    //!   roomNeeded as for scanTree)
+    void willBuild(string where, size_t bytes);
+
     //! @brief Reads its time by `clock` from now on (a zone given in the middle of a program;
     //! LogClock.of its time column): what was read by the clock before stays as it was
     void reclock(LogClock clock);

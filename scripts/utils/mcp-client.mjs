@@ -103,15 +103,18 @@ export class McpClient {
 /// Starts `command` with `args` as a server of MCP over stdio and a client of it (McpClient, of `options`: name,
 /// timeoutMs, throwOnError): a process that can't start or ends fails every request waiting, told why (the last line
 /// of its stderr too); a write after it ended is told by its end. `env`: of the process; `onStderr`: given each chunk
-/// of its stderr, kept too. @returns `{ child, client, stderr() (all of it so far), ended: a promise of
-/// { code, signal, error } }`
+/// of its stderr, then only its last few kilobytes kept (for the line of its end), all of it otherwise. @returns
+/// `{ child, client, stderr() (what is kept of it so far), ended: a promise of { code, signal, error } }`
 export function startMcpServer(command, args, { env = process.env, onStderr, ...options } = {}) {
     const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => {
         stderr += chunk;
-        onStderr?.(chunk);
+        if (onStderr) {
+            onStderr(chunk);
+            if (stderr.length > 8192) stderr = stderr.slice(-4096);
+        }
     });
     const client = new McpClient(child, options);
     const ended = new Promise((done) => {

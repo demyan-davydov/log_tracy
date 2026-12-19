@@ -377,7 +377,7 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
                 " is still loading: a set of it holds only the records loaded so far, maybe none yet"),
                 "log.waitLoaded() first, then slice()");
         // from the end: the last records, without the count of the set (an end of 0 is before the first: none)
-        if (ends.from < 0 && (ends.to < 0 || ends.to == long.min))
+        if (ends.from < 0 && ends.to < 0) // the end not given (long.min) too
         {
             const skipped = ends.to == long.min ? 0 : cast(size_t) -ends.to;
             const taken = cast(size_t) -ends.from > skipped ? cast(size_t) -ends.from - skipped : 0;
@@ -394,11 +394,12 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
 //! @throws CoreException badArgument for another value
 package long atPosition(ref Value v, string usage)
 {
-    return fromEnd(v, "at", "a position", usage);
+    return wholePosition(v, "at", "a position", usage);
 }
 
-// A position of `op` counted from the end below 0, as an array's: a whole number `what` is
-private long fromEnd(ref Value v, string op, string what, string usage)
+// The position `v` of `op` as a whole number, as given: below 0 it counts from the end, as an array's, for the
+// caller to count. @throws badArgument naming it `what` for anything but a whole number
+private long wholePosition(ref Value v, string op, string what, string usage)
 {
     import std.math : abs, floor;
 
@@ -455,8 +456,8 @@ package SliceEnds sliceEnds(scope Value[] args, string usage)
     if (args.length < 1 || args.length > 2)
         throw badArgument("slice", "it takes the position to start at and may take one to end before, as an "
             ~ "array's slice", usage);
-    const from = fromEnd(args[0], "slice", "the start", usage);
-    const to = args.length == 2 && !args[1].isUndefined ? fromEnd(args[1], "slice", "the end", usage) : long.min;
+    const from = wholePosition(args[0], "slice", "the start", usage);
+    const to = args.length == 2 && !args[1].isUndefined ? wholePosition(args[1], "slice", "the end", usage) : long.min;
     return SliceEnds(from, to);
 }
 

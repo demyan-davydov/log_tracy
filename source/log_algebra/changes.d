@@ -25,7 +25,8 @@
 //! Three passes over the log: the groups by program and process (LogSource.group), the time of each record
 //! (LogSource.timesOf), the groups by template, program and level; what they gather (changes_gathered) the rules
 //! read, pure. Memory: 4 bytes a record for each grouping and 16 for the times (each pass reports its own growth);
-//! the fields of each message of 3 records or more and of each template of a program, a count of each program.
+//! the fields of each message of 3 records or more and of each template of a program, 28 bytes a word of each such
+//! message for its kin (changes_news), a count of each program.
 //! (Until 2026-12-19 a library of JS in log_script, twelve passes; changed by the counts of 8 parts of the set and
 //! trial counts for the other kinds: docs/stories/scripts.md, docs/experiments/2026-12-18-mcp-assist.md.)
 module log_algebra.changes;
@@ -61,13 +62,14 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     import log_algebra.caveats : caveatsBy;
     import log_algebra.changes_changed : changedRows;
     import log_algebra.changes_gathered : Gathered, Message, none, Process, Program;
-    import log_algebra.changes_news : news;
+    import log_algebra.changes_news : news, newsBytes;
     import log_algebra.changes_quiet : quietRows;
     import log_algebra.core_error : badArgument;
     import log_algebra.grouping : compile, GroupMark, Grouping;
     import log_algebra.key : namedTwice;
     import log_algebra.log_source : GroupKeep, RecordGroup;
-    import std.algorithm.searching : any, canFind;
+    import std.algorithm.iteration : map;
+    import std.algorithm.searching : any, canFind, maxElement;
 
     enum op = "changes";
     if (top == 0)
@@ -121,7 +123,7 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
         {
             gathered.timed = true;
             gathered.firstNs = times[0].ns;
-            gathered.lastNs = times[$ - 1].ns;
+            gathered.lastNs = times.map!(t => t.ns).maxElement; // the end of the set: its most time, as a program's
         }
         size_t t;
         auto record = groups.numbers.cursor;
@@ -190,10 +192,12 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     assert(gathered.walkedAll, "a program's records walked are those tallied");
     Changes c;
     c.records = total;
-    auto n = news(gathered, top, () => source.stopIfCancelled(op));
+    source.willBuild(op, newsBytes(gathered)); // the kin of the messages, past the passes
+    const stopIfCancelled = () => source.stopIfCancelled(op);
+    auto n = news(gathered, top, stopIfCancelled);
     c.started = n.started;
     c.stopped = n.stopped;
-    c.changed = changedRows(gathered, top);
+    c.changed = changedRows(gathered, top, stopIfCancelled);
     auto q = quietRows(gathered, top);
     c.silent = q.silent;
     c.paused = q.paused;
