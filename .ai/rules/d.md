@@ -72,6 +72,16 @@ Never match, parse or compare text meant for the user (error messages, labels). 
 user made by the backend is a `uiText` template thrown in a `UiTextException`; carry what
 logic needs in types.
 
+## Red Flag: A Value of JS or Sciter in the Memory of D's Collector
+
+A value of QuickJS (`quickjs_ng`'s `Value`, its atoms and strings) or of Sciter (`SciterValue`) counts the references
+of its engine in a copy constructor and a destructor. Never keep one in a growing array of D (`~=`, `.dup`, `new
+Value[]`), an associative array or a field of a class: an array that grows moves its values without their copy
+constructor, and the collector later runs the destructors of the old block, freeing them a second time, or after the
+runtime is gone. The compiler doesn't see it and the crash comes later, in the engine (a segfault in QuickJS: the
+crashes of the MCP server in the journal of the experiment mcp-assist, 2026-12-18). Keep them in an array of the engine
+(`context.newArray()`), in locals, or in a fixed array on the stack; read each one where it is.
+
 ## Known Traps
 
 - A field of a class initialized by `new` (`private X _x = new X;`) is made once, at compile time:

@@ -3,7 +3,7 @@
 //! windows or within spans of its log (within; spans: log_script/script_spans), the neighbours in time of the records of a set among those of a set of any
 //! log (precededBy, followedBy, notPrecededBy, notFollowedBy; {undecided: true}: those a growing
 //! log hasn't decided yet), the offsets of the clocks of the logs of two sets (clockOffsets); and
-//! the methods of windows (count, at).
+//! the methods of windows (count, at, slice).
 module log_script.script_times;
 
 import log_algebra.caveats : Caveated;
@@ -160,19 +160,42 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
     import log_algebra.time_windows : TimeWindows;
 
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "windows.at(0): the first window of time, {from, to}: [from, to), to excluded";
+        import log_script.script_api : atIndex, atPosition;
+
+        enum usage = "windows.at(0): the first window of time, {from, to}: [from, to), to excluded; windows.at(-1): "
+            ~ "the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        const k = position(args[0], "at", "a position", usage);
         const all = self.windows.value.intervals;
-        if (k >= all.length)
+        const index = atIndex(atPosition(args[0], usage), all.length);
+        if (index.isNull)
             return plainNull(context, run, self.windows.caveats);
+        const k = index.get;
         auto window = context.newObject();
         window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].from),
             self.windows.caveats)));
         window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(TimeWindows.endOf(all[k])),
             self.windows.caveats)));
         return window;
+    });
+}
+
+package Value windowsSliceMethod(Context context, ref JsWindows self, scope Value[] args)
+{
+    import log_algebra.time_windows : TimeWindows;
+    import log_script.script_kinds : windows;
+
+    return guarded(context, "slice", (ref ScriptRun run) {
+        import log_script.script_api : sliceEnds;
+
+        enum usage = "windows.slice(0, 10): the first 10 windows; windows.slice(-1): the last";
+        const all = self.windows.value.intervals;
+        const part = sliceEnds(args, usage).within(all.length);
+        const end = all.length - part.offset > part.limit ? part.offset + part.limit : all.length;
+        // made anew of the part with every log they were made by: an array of their own (a part kept holds no
+        // more), the clocks still checked by within
+        return windows(context, run, Caveated!TimeWindows(TimeWindows.of(all[part.offset .. end],
+            self.windows.value.sources), self.windows.caveats));
     });
 }
 
@@ -228,6 +251,30 @@ version (unittest)
     }
 }
 
+@("windows.slice: the windows from a position to one before another, as an array's slice; below 0 from the end")
+unittest
+{
+    enum three = `const w = openLogById(1).records().around(2000, 1000); `;
+    const all = [[8 * second, 11 * second], [18 * second, 21 * second], [28 * second, 31 * second]];
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(1);`)) == all[1 .. $]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(0, 2);`)) == all[0 .. 2]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(-1);`)) == all[2 .. $]);
+    assert(windowsOf(runOver(twoLogs, three ~ `return w.slice(5);`)).length == 0);
+    refusedWithHint(twoLogs, three ~ `return w.slice("a");`, "slice");
+}
+
+@("windows.slice: a part keeps the clocks the windows were made by: within refuses it once the clock is set anew")
+unittest
+{
+    foreach (part; ["", ".slice(0, 2)"])
+    {
+        const code = `const w = openLogById(1).records().around(2000, 1000)` ~ part ~ `; openLogById(1).setTimeZone(120); `
+            ~ `return openLogById(2).records().within(w);`;
+        const error = errorOf(runOver(twoLogs, code));
+        assert(error.where == "within" && error.message.canFind("set anew"), part ~ ": " ~ error.message);
+    }
+}
+
 @("around: a window of time [t - before, t + after) around each record of the set, those that overlap joined")
 unittest
 {
@@ -265,9 +312,9 @@ unittest
     assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(timeWindow(10000, 20000));`)) == [0], "to excluded");
     assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(0, 1).around(0, 10000));`))
         == [0], "a record as far as after: past the window");
-    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(1, 1).around(10000, 1));`))
+    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().within(openLogById(1).records().slice(1, 2).around(10000, 1));`))
         == [0, 1], "a record as far as before: in it");
-    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().slice(1, 2).within(openLogById(2).records().around(0, 2000));`))
+    assert(recordsOf(runOver(twoLogs, `return openLogById(1).records().slice(1, 3).within(openLogById(2).records().around(0, 2000));`))
         == [1]);
     foreach (args; [``, `1`, `openLogById(2).records()`, `openLogById(2).records().around(1, 1), 1`])
         refusedWithHint(twoLogs, `return openLogById(1).records().within(` ~ args ~ `);`, "within");
@@ -290,7 +337,9 @@ unittest
     assert(recordsOf(runOver(now, near ~ `return openLogById(1).records().timeRange(+w.at(0).from, +w.at(0).to);`)) == [0],
         "a time of these years to the microsecond as a number");
     assert(isNone(runOver(twoLogs, w ~ `return w.at(3);`)));
-    refusedWithHint(twoLogs, w ~ `return w.at(-1);`, "at");
+    assert(numberOf(runOver(twoLogs, w ~ `return +w.at(-1).from === +w.at(w.count() - 1).from ? 1 : 0;`)) == 1,
+        "below 0 from the end");
+    refusedWithHint(twoLogs, w ~ `return w.at("a");`, "at");
 }
 
 @("windows: the memory of their times counted in the values of the program")

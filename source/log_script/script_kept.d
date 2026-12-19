@@ -222,7 +222,7 @@ unittest
     assert(recordsOf(runSaved(`return investigation.errors;`, kept)) == [0, 1], "no openLogById(1).records() in this program");
     assert(numberOf(runSaved(`return investigation.errors.count();`, kept)) == 2);
     assert(recordsOf(runSaved(`return investigation.errors.where(col("level").eq("warn"));`, kept)) == [1]);
-    assert(recordsOf(runSaved(`return investigation.errors.slice(1, 5);`, kept)) == [1]);
+    assert(recordsOf(runSaved(`return investigation.errors.slice(1, 6);`, kept)) == [1]);
     assert(recordsOf(runSaved(`return investigation.errors.where(text(re("retry")));`, kept)) == [1]);
 }
 
@@ -401,7 +401,7 @@ unittest
     assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
     assert(scalarOf!Moment(runSaved(`return investigation.t;`, kept)).ns == logcatTime(120));
     assert(fractionOf(runSaved(`return investigation.f * 2;`, kept)) == 5);
-    assert(tableOf(runSaved(`return investigation.rows.slice(1, 1);`, kept)).rowCount == 1);
+    assert(tableOf(runSaved(`return investigation.rows.slice(1, 2);`, kept)).rowCount == 1);
 }
 
 @("keptNode: a table of sets as the log is now: its groups read; read anew is a log closed")

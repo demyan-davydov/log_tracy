@@ -20,8 +20,7 @@ package Value firstMethod(Context context, ref JsRecords self, scope Value[] arg
     return guarded(context, "first", (ref ScriptRun run) {
         enum usage = `set.first(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
         auto of = matching(run, args, "first", usage);
-        checkPredicate(run, self.node, of.predicate, "first");
-        return records(context, run, RecordNode.slice(RecordNode.where(self.node, of.predicate), 0, of.count));
+        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "first"), 0, of.count));
     });
 }
 
@@ -30,8 +29,38 @@ package Value lastMethod(Context context, ref JsRecords self, scope Value[] args
     return guarded(context, "last", (ref ScriptRun run) {
         enum usage = `set.last(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
         auto of = matching(run, args, "last", usage);
-        checkPredicate(run, self.node, of.predicate, "last");
-        return records(context, run, RecordNode.slice(RecordNode.where(self.node, of.predicate), 0, of.count, true));
+        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "last"), 0, of.count,
+            true));
+    });
+}
+
+// set.toArray() of the engine: [the records of a small set as records of the program, the values of each], read at
+// once; log_script.script_library gives each record its values and the array of records to the program, as a model
+// walks a set (for...of, map, filter); no more than a table has rows
+package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_algebra.value : RecordRef;
+    import log_script.script_kinds : record;
+    import log_script.script_tables : valuesOfRows;
+    import std.format : format;
+    import std.typecons : Nullable;
+
+    return guarded(context, "toArray", (ref ScriptRun run) {
+        if (args.length)
+            throw badArgument("toArray", "it takes no arguments", "set.toArray()");
+        const set = force(run, self.node, "toArray");
+        const n = set.value.numbers.length, most = run.limits.tableRows;
+        if (n > most)
+            throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
+                most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
+        auto records = context.newArray();
+        foreach (k; 0 .. n)
+            records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
+                Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
+        auto pair = context.newArray();
+        pair[0] = records;
+        pair[1] = valuesOfRows(context, run, set);
+        return pair;
     });
 }
 
@@ -243,19 +272,33 @@ private Caveated!ComputedRecords withCaveats(const Caveated!ComputedRecords set,
     return Caveated!ComputedRecords(set.value, set.caveats.join(caveats));
 }
 
-// The arguments of first and last: a predicate and a count, 1 if left out
+// The records of `set` the predicate of first or last matches, all of them without one
+private RecordNode matched(ref ScriptRun run, const RecordNode set,
+    imported!"std.typecons".Nullable!(imported!"log_algebra.predicate".Predicate) predicate, string op)
+{
+    if (predicate.isNull)
+        return cast(RecordNode) set;
+    checkPredicate(run, set, predicate.get, op);
+    return RecordNode.where(set, predicate.get);
+}
+
+// The arguments of first and last: a predicate, none as a model may write it (first(), first(5): of all the set),
+// and a count, 1 if left out
 private auto matching(ref ScriptRun run, scope Value[] args, string op, string usage)
 {
     import log_algebra.predicate : Predicate;
-    import std.typecons : tuple;
+    import std.typecons : Nullable, tuple;
 
+    if (args.length == 0 || (args.length == 1 && args[0].isNumber))
+        return tuple!("predicate", "count")(Nullable!Predicate.init,
+            args.length == 1 ? position(args[0], op, "a count", usage) : 1);
     if (args.length == 1 || args.length == 2)
     {
         auto found = run.classes.predicate.tryUnwrap(args[0]);
         if (!found.isNull)
         {
-            const count = args.length == 2 && !args[1].isUndefined ? position(args[1], op, "a count", usage) : 1;
-            return tuple!("predicate", "count")(cast(Predicate) found.get.predicate, count);
+            size_t count = args.length == 2 && !args[1].isUndefined ? position(args[1], op, "a count", usage) : 1;
+            return tuple!("predicate", "count")(Nullable!Predicate(cast(Predicate) found.get.predicate), count);
         }
     }
     if (args.length >= 1 && args[0].isFunction)
@@ -314,13 +357,65 @@ unittest
     }
 }
 
-@("matching: first and last take a predicate and a whole count from 0 only")
+@("matching: first and last take a predicate or none, and a whole count from 0 only")
 unittest
 {
     foreach (op; ["first", "last"])
-        foreach (args; [``, `1`, `col("tag").eq("Net"), -1`, `col("tag").eq("Net"), 1.5`, `col("tag").eq("Net"), "2"`,
-                `col("tag").eq("Net"), 1, 2`, `col("tag").eq("Net"), null`])
+        foreach (args; [`-1`, `"2"`, `1, 2`, `col("tag").eq("Net"), -1`, `col("tag").eq("Net"), 1.5`,
+                `col("tag").eq("Net"), "2"`, `col("tag").eq("Net"), 1, 2`, `col("tag").eq("Net"), null`])
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
+}
+
+@("first, last: without a predicate the first or last records of the set, one by default, as a model writes them")
+unittest
+{
+    assert(recordsOf(run(`return openLogById(1).records().first();`)) == [0]);
+    assert(recordsOf(run(`return openLogById(1).records().first(2);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().last();`)) == [3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).last(5);`)) == [0, 1]);
+}
+
+@("a set as an array of its records, a small one: for...of, spread, map, filter, find, some, reduce, length")
+unittest
+{
+    enum disk = `const d = openLogById(1).records().where(col("tag").eq("Disk"));`; // 2 and 3
+    assert(numberOf(run(disk ~ `let n = 0; for (const r of d) n += r.record; return n;`)) == 5, "for...of");
+    assert(numberOf(run(disk ~ `return [...d].length + d.length + d.toArray().length;`)) == 6, "spread, length, toArray");
+    assert(numberOf(run(disk ~ `return d.map(r => r.record).join() === "2,3" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.filter(r => r.record > 2).length;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.find(r => r.record > 2).record;`)) == 3);
+    assert(numberOf(run(disk ~ `return d.some(r => r.record === 3) && d.every(r => r.record > 1) ? 1 : 0;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.reduce((n, r) => n + r.record, 0);`)) == 5);
+}
+
+@("a set as an array: one past the rows of a table is refused, the hint to narrow or slice it")
+unittest
+{
+    import log_script.script_limits : ScriptLimits;
+    import log_script.script_error : ScriptErrorKind;
+
+    ScriptLimits limits;
+    limits.tableRows = 3;
+    const error = errorOf(run(`let n = 0; for (const r of openLogById(1).records()) ++n; return n;`, limits));
+    assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("4 records") && error.hint.canFind("slice("),
+        error.message ~ " / " ~ error.hint);
+    assert(numberOf(run(`return openLogById(1).records().length;`, limits)) == 4, "its length is its count, whatever it is");
+}
+
+@("a set as an array: the values of its records read at once, a record's read once however often it is asked")
+unittest
+{
+    // a read of the values of one record (r.values) is told by the log's reads: toArray reads them all at once
+    const walk = `const a = openLogById(1).records().toArray(); let n = 0;`
+        ~ ` for (const r of a) n += r.values.payload.length + r.values.tag.length + r.row.values.tag.length;`
+        ~ ` for (const r of a) n += r.values.tag.length; return n > 0 ? 1 : 0;`;
+    assert(numberOf(run(walk)) == 1);
+    assert(numberOf(run(`const r = openLogById(1).records().at(2); return r.values.tag + r.values.payload.length`
+        ~ ` + r.row.values.tag === "Disk" + r.values.payload.length + "Disk" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`const r = openLogById(1).records().at(2); return r.values === r.values`
+        ~ ` && r.row.values === r.values ? 1 : 0;`)) == 1, "the values kept: the same object every time");
+    assert(numberOf(run(`const a = openLogById(1).records().toArray(); return a[1].values === a[1].values`
+        ~ ` && Object.keys(a[1].values).includes("payload") ? 1 : 0;`)) == 1, "the values of toArray kept");
 }
 
 version (unittest)

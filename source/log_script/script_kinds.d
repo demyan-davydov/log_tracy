@@ -59,11 +59,17 @@ package struct JsSpans
 package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "at", (ref ScriptRun run) {
-        enum usage = "set.at(0): the first record of the set";
+        import log_script.script_api : atPosition, notBelowZeroWhileLoading;
+
+        enum usage = "set.at(0): the first record of the set; set.at(-1): the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
-        return record(context, run, recordAt(run, self.node, positionInSet(run, self.node, args[0], "at", "a position", usage),
-            "at"));
+        const k = atPosition(args[0], usage);
+        if (k >= 0)
+            return record(context, run, recordAt(run, self.node, cast(size_t) k, "at"));
+        notBelowZeroWhileLoading(run, self.node, args[0], "at", "a position");
+        // from the end: the last records, without the count of the set
+        return record(context, run, recordAt(run, RecordNode.slice(self.node, cast(size_t) (-k - 1), 1, true), 0, "at"));
     });
 }
 
@@ -295,8 +301,10 @@ unittest
     assert(nsOf(1.5, "t", "u") == 1_500_000 && nsOf(-1.5, "t", "u") == -1_500_000);
 }
 
-// A time written out by JSON.stringify: ISO 8601 UTC, as an answer writes it (utils/iso_time); its
-// caveats kept by the run
+// A time written out by JSON.stringify, and its text (toString: String(t), `${t}`, Date.parse(t)): ISO 8601 UTC, as
+// an answer writes it (utils/iso_time); its caveats kept by the run. The text, and the methods of a string over it
+// (log_script.script_library), because models read a time as the text an answer shows (t.slice(11, 19)): a time
+// without them was a TypeError (docs/experiments/2026-12-18-mcp-assist.md, runs 6 and 7)
 package Value timeToJsonMethod(Context context, ref JsMoment self, scope Value[] args)
 {
     import utils.iso_time : isoUtcText;
@@ -305,6 +313,13 @@ package Value timeToJsonMethod(Context context, ref JsMoment self, scope Value[]
         run.tally.caveats = run.tally.caveats.join(self.time.caveats);
         return context.make(isoUtcText(self.time.value.ns));
     });
+}
+
+// r.record of a record (set.at(k)): its number in its log, as an answer shows it
+package Value recordNumberProperty(Context context, ref JsRecord self)
+{
+    return guarded(context, "record", (ref ScriptRun run) => plain(context, run, cast(double) self.record.value.record,
+        self.record.caveats));
 }
 
 // A record written out by JSON.stringify: its log and its number; its caveats kept by the run
@@ -543,7 +558,7 @@ unittest
 unittest
 {
     assert(run(`return openLogById(2).records().firstTimeUtc();`).value.caveats.trimmed == [DocumentId(2)]);
-    const none = run(`const t = openLogById(2).records().slice(9, 1).firstTimeUtc(); return t === null ? 1 : 0;`);
+    const none = run(`const t = openLogById(2).records().slice(9, 10).firstTimeUtc(); return t === null ? 1 : 0;`);
     assert(numberOf(none) == 1 && none.value.caveats.trimmed == [DocumentId(2)], "null tells no caveat: the run keeps it");
     const difference = run(`return openLogById(2).records().lastTimeUtc() - openLogById(2).records().firstTimeUtc();`);
     assert(difference.value.caveats.trimmed == [DocumentId(2)], "a number made of times keeps their caveats");
@@ -610,10 +625,19 @@ unittest
 {
     assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`)) == 1500);
     assert(fractionOf(runOnDlt(`return openLogById(1).records().lastBootTimeMs();`)) == 2250);
-    assert(isNone(runOnDlt(`return openLogById(1).records().slice(3, 1).firstBootTimeMs();`)), "no record of the set has one");
+    assert(isNone(runOnDlt(`return openLogById(1).records().slice(3, 4).firstBootTimeMs();`)), "no record of the set has one");
     assert(scalarOf!Moment(runOnDlt(`return openLogById(1).records().firstTimeUtc();`)).ns == 1000L * 1_000_000_000,
         "its time of storage as before");
     assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
+}
+
+@("at: below 0 from the end, as an array's at; null before the first")
+unittest
+{
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().at(-1);`)).record == 3);
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().at(-4);`)).record == 0);
+    assert(scalarOf!RecordRef(run(`return openLogById(1).records().where(col("tag").eq("Net")).at(-2);`)).record == 0);
+    assert(isNone(run(`return openLogById(1).records().at(-5);`)));
 }
 
 @("at: the record of a set at a position; null past its end")
@@ -622,11 +646,31 @@ unittest
     const record = scalarOf!RecordRef(run(`return openLogById(1).records().where(col("tag").eq("Disk")).at(1);`));
     assert(record.record == 3 && record.log.log == DocumentId(1));
     assert(isNone(run(`return openLogById(1).records().at(4);`)));
-    foreach (code; [`return openLogById(1).records().at();`, `return openLogById(1).records().at(-1);`, `return openLogById(1).records().at("a");`, `return openLogById(1).records().at(1.5);`])
+    foreach (code; [`return openLogById(1).records().at();`, `return openLogById(1).records().at("a");`, `return openLogById(1).records().at(1.5);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "at", code ~ ": " ~ error.message);
     }
+}
+
+@("a record: its number, the values of its columns, and its row as an answer writes it, as a model reads them")
+unittest
+{
+    enum one = `const r = openLogById(1).records().at(1);`;
+    assert(numberOf(run(one ~ `return r.record;`)) == 1);
+    assert(numberOf(run(one ~ `return r.values.tag === "Net" && r.row.values.tag === "Net" && r.row.record === 1 ? 1 : 0;`)) == 1);
+    assert(numberOf(run(one ~ `return Object.keys(r.values).includes("payload") ? 1 : 0;`)) == 1, "the ids of the columns");
+    assert(numberOf(run(one ~ `return typeof r.values.time === "string" ? 0 : 1;`)) == 1, "a time an object of time");
+}
+
+@("a time: its text the ISO of an answer, and the methods of a string on it, as a model reads a time; arithmetic stays")
+unittest
+{
+    enum t = `const t = openLogById(1).records().at(1).values.time, iso = JSON.stringify(t).slice(1, -1);`;
+    assert(numberOf(run(t ~ "return String(t) === iso && `${t}` === iso ? 1 : 0;")) == 1, "its text");
+    assert(numberOf(run(t ~ `return t.slice(11, 19) === iso.slice(11, 19) && t.includes("T") && t.startsWith(iso.slice(0, 4))`
+        ~ ` && t.replace("T", " ") === iso.replace("T", " ") && t.length === iso.length ? 1 : 0;`)) == 1, "a string's methods");
+    assert(numberOf(run(t ~ `return Date.parse(t) === Math.floor(+t) && t - t === 0 ? 1 : 0;`)) == 1, "parsed; arithmetic");
 }
 
 @("materialize: the record and the values of the columns named of each record of a set; all, none named")
@@ -635,7 +679,7 @@ unittest
     import log_algebra.table : CellType, Field;
     import std.sumtype : match;
 
-    const table = tableOf(run(`return openLogById(1).records().slice(1, 2).materialize(["tag", "level"]);`));
+    const table = tableOf(run(`return openLogById(1).records().slice(1, 3).materialize(["tag", "level"]);`));
     assert(table.fields == [Field("record", CellType.integer), Field("col.tag", CellType.text),
         Field("col.level", CellType.text)]);
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)

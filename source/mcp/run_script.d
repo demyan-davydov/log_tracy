@@ -1209,8 +1209,8 @@ unittest
     ScriptSettings settings;
     const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
     assert(tool.taskLimit == settings.queue + settings.time);
-    assert(tool.description.canFind("runs longer than 10 s answers by a task")
-        && tool.description.canFind("its result is kept 10 minutes after it ends"), tool.description);
+    assert(tool.description.canFind("longer than 10 s answers by a task") && tool.description.canFind("kept 10 minutes"),
+        tool.description);
 }
 
 @("run_script: its description tells the investigation, its fields and slice")
@@ -1225,19 +1225,19 @@ unittest
         assert(tool.description.canFind(word), word);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values", "investigations of the session", "in the session", "sessions and the app"])
         assert(!tool.description.canFind(word), word);
-    assert(tool.description.canFind("investigations of the server"), "one limit of the fields, every client's");
+    assert(tool.description.canFind("The fields of the server have one limit"), "one limit of the fields, every client's");
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
 
-@("run_script: its description tells the time since boot of DLT, of each ECU its own, and JSON of a time")
+@("run_script: its description tells the time since boot of DLT, of each ECU its own, and the text of a time")
 unittest
 {
     auto f = Fixture.make("description_boot");
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["timestamp of DLT", `where(col("ecu")`, "JSON.stringify"])
+    foreach (word; ["timestamp of DLT", "each ECU of DLT counts from its own start", "ISO text of UTC"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1251,17 +1251,17 @@ unittest
     const first = f.call(Fixture.program(`return investigation.tens = openLogById(` ~ id ~ `).records().where(text(re("line [1-4]. ")));`, `"limit": 2`));
     assert(!first.isError && first.structured["saved"]["fields"].array[0].str == "tens"
         && first.structured["saved"]["investigation"].str == "t" && first.text.canFind(`Saved in investigation "t": tens`), first.text);
-    assert(first.text.canFind(`investigation.tens.slice(2, 2)`), "how to read the rest: " ~ first.text);
+    assert(first.text.canFind(`investigation.tens.slice(2, 4)`), "how to read the rest: " ~ first.text);
     assert(f.fieldsOf == ["tens"]);
 
     const count = f.call(Fixture.program(`return investigation.tens.count();`));
     assert(valueLine(count) == "40" && count.structured["kind"].str == "number" && "saved" !in count.structured.object
         && !count.text.canFind("Saved"), "a run that only reads saves nothing: " ~ count.text);
-    const page = f.call(Fixture.program(`return investigation.tens.slice(2, 2);`));
+    const page = f.call(Fixture.program(`return investigation.tens.slice(2, 4);`));
     assert(page.text.canFind("\n#12 | line 12 of the test log") && page.structured["count"].integer == 2
         && page.structured["first"].integer == 12, page.text);
     const rest = f.call(Fixture.program(`return investigation.tens;`, `"limit": 5`));
-    assert(rest.text.canFind(`The rest of the set: investigation.tens.slice(5, 5)`) && !rest.text.canFind("Saved"), rest.text);
+    assert(rest.text.canFind(`The rest of the set: investigation.tens.slice(5, 10)`) && !rest.text.canFind("Saved"), rest.text);
     const narrower = f.call(Fixture.program(`return investigation.twenties = investigation.tens.where(text(re("line 2.")));`));
     assert(narrower.structured["count"].integer == 10 && f.fieldsOf == ["tens", "twenties"], narrower.text);
     const again = f.call(Fixture.program(`return investigation.tens = openLogById(` ~ id ~ `).records().where(text(re("line 5. ")));`));
@@ -1556,8 +1556,8 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "timeExtentUtc()", "firstBootTimeMs()", "isTimeComparable(", ".at(",
-            ".materialize(", "milliseconds"])
+    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "timeExtentUtc()", "firstBootTimeMs()", "isTimeComparable(", "at(k: number)",
+            "materialize(", "milliseconds"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1568,8 +1568,8 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; [".first(", ".last(", ".union(", ".intersection(", ".difference(", ".after(", ".before(",
-            ".records(", ".rank(", ".timeRange(", ".timeRangeBootMs(", "[from, to)", "to excluded"])
+    foreach (word; ["first(p: Predicate", "last(p: Predicate", "union(", "intersection(", "difference(", "after(", "before(",
+            "records(from: number, to: number)", "rank(", "timeRange(", "timeRangeBootMs(", "[from, to)"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1580,11 +1580,10 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; [".groupBy(", ".distinct(", ".topMessages(", ".extract(", ".histogram(", "table.at(",
-            "table.count()", ".sortBy(", "row.records", "a field is read once",
-            "{per: \"app\"}", "n rows in all, not n for each", ".around(", "timeWindow(", ".within(",
-            ".precededBy(", ".followedBy(", ".notPrecededBy(", ".notFollowedBy(", "{undecided: true}",
-            ".clockOffsets(", "windows of time", "its durations in milliseconds"])
+    foreach (word; ["groupBy(", "distinct(", "topMessages(", "extract(", "histogram(", "interface Table<Row>",
+            "sortBy(", "row.records", "{per: \"app\"}", "n rows in all", "around(", "timeWindow(", "within(w: Windows)",
+            "precededBy(", "followedBy(", "notPrecededBy(", "notFollowedBy(", "{undecided: true}",
+            "clockOffsets(", "interface Windows", "durations ms"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1615,7 +1614,7 @@ unittest
     ScriptSettings settings;
     settings.limits.tableRows = 50;
     const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
-    assert(tool.description.canFind("a set of 50 records at most") && !tool.description.canFind("1000"), tool.description);
+    assert(tool.description.canFind("50 records at most") && !tool.description.canFind("1000"), tool.description);
 }
 
 @("run_script: a record, a table and a fraction are answered, kept and read by a later program")
@@ -1630,11 +1629,11 @@ unittest
         && record.text.canFind(`Saved in investigation "t": seventh`), record.text);
     assert(f.call(Fixture.program(`return investigation.seventh;`)).structured["record"].integer == 7);
 
-    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 5).materialize();`,
+    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 15).materialize();`,
         `"limit": 2`));
     assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
-        && table.text.canFind(`investigation.rows.slice(2, 2)`), table.text);
-    const page = f.call(Fixture.program(`return investigation.rows.slice(2, 2);`));
+        && table.text.canFind(`investigation.rows.slice(2, 4)`), table.text);
+    const page = f.call(Fixture.program(`return investigation.rows.slice(2, 4);`));
     assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["record"].integer == 12, page.text);
 
     const ratio = f.call(Fixture.program(`return investigation.ratio = openLogById(` ~ id ~ `).count() / 8;`));
@@ -1769,22 +1768,32 @@ unittest
         ~ letGo.text);
 }
 
+@("run_script: its description tells its conventions once, and the count, at and slice the sets, tables, spans and windows share")
+unittest
+{
+    const text = description(10.seconds, 1000, TaskSettings.init);
+    foreach (word; ["TypeScript declarations", "[from, to) excludes to", "below 0 counts from the end", "interface Seq<T>",
+            "RecordSet extends Seq<Record>", "Table<Row> extends Seq<Row>", "Spans extends Seq<Span>", "Windows extends Seq<"])
+        assert(text.canFind(word), word);
+}
+
 @("run_script: its description tells a log is not a set: its records, its properties, the log of a set")
 unittest
 {
     const text = description(10.seconds, 1000, TaskSettings.init);
-    foreach (word; ["openLog(", "openLogById(", "tab(", "not a set", "log.records()", "log.records(from, to)", "count()", "growing()",
-            "firstRecordNumber()", "columns()", "timeKind()", "set.log()"])
+    foreach (word; ["openLog(", "openLogById(", "tab(", "interface Log {  // not a set", "log.records()",
+            "records(from?: number, to?: number)", "count()", "growing()", "firstRecordNumber()", "columns()", "timeKind()",
+            "log(): Log"])
         assert(text.canFind(word), word);
     assert(!text.canFind("every record of log n"));
 }
 
-@("run_script: its description tells the waits, what a set found is after one, and the ranges of kept values and errors")
+@("run_script: its description tells the waits and what a set is after one")
 unittest
 {
     const text = description(10.seconds, 1000, TaskSettings.init);
-    foreach (word; ["set.waitFirst({timeout})", "After a wait", "a list of those records", "found in",
-            "An error names no ranges"])
+    foreach (word; ["waitFirst(o?: {timeout?: number})", "After a wait", "a set counts what came since",
+            "Not of a set found already"])
         assert(text.canFind(word), word);
     assert(!text.canFind("a wait after them is refused"), "a program may wait after a value");
 }
@@ -1795,7 +1804,8 @@ unittest
     import std.json : JSONType;
 
     const text = description(10.seconds, 1000, TaskSettings.init);
-    assert(!text.canFind("partial") && text.canFind("log.waitLoaded()") && text.canFind("as far as it is loaded"), text);
+    assert(!text.canFind("partial") && text.canFind("log.waitLoaded()") && text.canFind("its sets hold what is loaded so far"),
+        text);
     auto f = Fixture.make("schema_partial");
     scope (exit)
         f.close();
@@ -1816,7 +1826,7 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; [".setTimeZone(", ".timeZone()", "minutes east of UTC"])
+    foreach (word; ["setTimeZone(minutes", "timeZone(): number", "minutes east of UTC"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -1831,17 +1841,17 @@ unittest
         assert(!tool.description.canFind(going), going);
 }
 
-@("run_script: its description tells the spans: blocks, gapRuns, their methods, windows joined, kept by numbers")
+@("run_script: its description tells the spans: blocks, gapRuns, their methods, windows joined, of a log still written")
 unittest
 {
     auto f = Fixture.make("description_spans");
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["set.blocks(open, close", "maxSpanMs", "set.gapRuns(gapMs", "spans.at(k)", "spans.unclosed()",
-            "spans.orphans()", "spans.overLimit()", "spans.atDepth(", "spans.starts()", "spans.durations()",
-            "s.overlapping(t)", "s.containing(t)", "s.during(t)", "set.within(spans)", "spans.windows()",
-            "during any of", "keep it in a variable", "spans of a log still written"])
+    foreach (word; ["blocks(open: Predicate, close: Predicate", "maxSpanMs", "gapRuns(gapMs", "interface Spans extends Seq<Span>",
+            "unclosed()", "orphans()", "overLimit()", "atDepth(", "starts()", "durations()", "overlapping(t: Spans)",
+            "containing(t: Spans)", "during(t: Spans)", "within(s: Spans)", "windows(): Windows", "joined", "call it once",
+            "In a log still written an unclosed block may close"])
         assert(tool.description.canFind(word), word);
 }
 
@@ -2033,7 +2043,7 @@ unittest
     import std.algorithm.searching : canFind;
 
     const text = description(10.seconds, 1000, TaskSettings.init);
-    assert(text.canFind("log.attachments()") && text.canFind("log.openAttachment(id)"), text);
+    assert(text.canFind("attachments(): Attachment[]") && text.canFind("openAttachment(id: number"), text);
 }
 
 @("run_script: the files of a log still loading: a file whose end hasn't come is sending, refused; the answer says so")
