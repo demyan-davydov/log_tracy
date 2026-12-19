@@ -160,11 +160,11 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
 version (unittest)
 {
     // A logcat log of 2000 records over 20 s: Net and Disk write all along (two messages each, every other
-    // record); from record 600 Net warns "request id=N timed out" every 100 records (14 in all); Disk's "answer
-    // id=N done" is every 100 records up to record 700 (7) and never after, while Disk goes on; at record 1200
-    // Gps starts a phase of 6 messages of its own, every 25 records each; Dns asks "query" every 100 records all
+    // record); from record 1200 Net warns "request id=N timed out" every 20 records (40 in all); Disk's "answer
+    // id=N done" is every 25 records up to record 700 (28) and never after, while Disk goes on; at record 1200
+    // Gps starts a phase of 6 messages of its own, every 25 records each; Dns asks "query" every 10 records all
     // along and its replies of four hosts ("resolved hosta.net" ... "hostd.net", four templates a word apart, each
-    // every 100 records) stop after record 700
+    // every 25 records, 28 each) stop after record 700: each past what chance gives so many records
     string newsLog()
     {
         import std.format : format;
@@ -174,14 +174,14 @@ version (unittest)
         {
             const time = format!"11-03 14:22:%02d.%03d"(i / 100, (i % 100) * 10);
             string tag, level = "I", message;
-            if (i >= 600 && i % 100 == 50)
+            if (i >= 1200 && i % 20 == 10)
                 tag = "Net", level = "W", message = format!"request id=%d timed out"(i);
-            else if (i <= 700 && i % 100 == 51)
+            else if (i <= 700 && i % 25 == 10)
                 tag = "Disk", message = format!"answer id=%d done"(i);
-            else if (i % 100 == 30)
+            else if (i <= 700 && i % 25 >= 20 && i % 25 < 24)
+                tag = "Dns", message = format!"resolved host%c.net id=%d"(cast(char)('a' + i % 25 - 20), i);
+            else if (i % 10 == 0)
                 tag = "Dns", message = format!"query id=%d"(i);
-            else if (i <= 700 && i % 100 >= 20 && i % 100 < 24)
-                tag = "Dns", message = format!"resolved host%c.net id=%d"(cast(char)('a' + i % 100 - 20), i);
             else if (i >= 1200 && i % 25 < 6)
                 tag = "Gps", message = format!"fix step %c id=%d"(cast(char)('a' + i % 25), i);
             else
@@ -251,8 +251,8 @@ unittest
 {
     import log_script.script_run : numberOf;
 
-    // over records [0, 950): the warning at 650, 750 and 850, the last fifth of the set
-    assert(numberOf(runOverNews(`return changes(openLogById(1).records(0, 950), {per: "tag"}).started`
+    // over records [0, 1400): the warning from 1210, the last seventh of the set
+    assert(numberOf(runOverNews(`return changes(openLogById(1).records(0, 1400), {per: "tag"}).started`
         ~ `.findIndex(r => r.template.includes("timed out"));`)) == 0);
 }
 
@@ -275,7 +275,7 @@ unittest
     enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); const dns = ch.stopped.filter(r => r.tag === "Dns"); `;
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
-    assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 28, "the replies of all four hosts, 7 each");
+    assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 112, "the replies of all four hosts, 28 each");
     assert(numberOf(runOverNews(ch ~ `return dns[0].programLast - dns[0].last;`)) > 1000,
         "the program writes on long after: its queries go on to the end");
 }

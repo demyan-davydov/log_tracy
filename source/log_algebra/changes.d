@@ -2,28 +2,39 @@
 //! messages are its background: the messages (templates of the texts of the records, apart for each value of the
 //! columns `per`) that started, stopped or changed their count, and the values of `per` (the programs) that went
 //! silent, paused or restarted. Leads, not verdicts: a steady message is in none. A message of fewer than 3 records
-//! is no message here; a program of few records is judged for none of silent, paused, restarted.
-//! - started: none long before it, then at its own pace (the mean gap of its records) to the end of the set, in a
-//!   program that wrote before it; alone (no more than two other messages of its program start near it: many at
-//!   once are a phase of the program); of the level warn or louder when the set has levels;
-//! - stopped: at its own pace from the start of the set, then none far longer than its gap while its program goes
-//!   on; alone likewise.
+//! is no message here. Each is a test against the steady way: a message (program) writing evenly at its own rate,
+//! with a bound of 1 %, so no count of records, gaps or parts is set by hand (until 2026-12-19 these were trial
+//! values: 3 gaps of margin, 2 neighbours, 20 and 100 records, a tenth of the set, 20 gaps and 3 s, 2..6 runs;
+//! docs/stories/scripts.md):
+//! - started: its first record later than chance gives its c records spread evenly from its program's first record
+//!   to the end of the set, (1 - g0)^c for the share g0 of that span before it, and no gap after its last record
+//!   past what its own pace gives (a burst is changed, not started); of the level warn or louder when the set has
+//!   levels;
+//! - stopped: likewise its last record earlier than chance gives its records spread from the start of the set to
+//!   its program's last, g1^c, and no gap before its first past its own pace.
 //! Both go by the first and last records of each message over the whole set, so a rare one counts (turnstone of
-//! mcp-eval: 20 timeouts in 1.3 million records), and by its own pace, not by parts of the set: news near the end
-//! of a set (a stream) counts. They are ranked by how unlikely so late a start (early a stop) is for a message
-//! spread evenly: (1 - f)^c of its c records after the point f. A template a word apart from another (a host, a
-//! name, a plural) is the same message again: no other message of a phase, and those of one program starting
-//! (stopping) together are one row, its count and records theirs all (`similar`; redstart, wheatear of mcp-eval);
+//! mcp-eval: 20 timeouts in 1.3 million records), and by the set's clock: a hang that stops a message quiets its
+//! program too (garganey). Its kin starting (stopping) near it are tested with it: a template a word apart from
+//! another (a host, a name, a plural) is the same message again, and a hang's timeouts split over the names of a
+//! slot are one. Near is 3 gaps of the message's own: the one count left of the trial ones, the reach of a row, not
+//! a test. The bound is of each message on its own, not over all (Bonferroni put a rare message out of reach); the
+//! rows are cut at `top`. Messages of one program starting (stopping) near each other are one row: its kin with
+//! their count and records (`similar`; redstart, wheatear of mcp-eval), the others counted (`alike`: a phase of the
+//! program, a boot, a mode); ranked by -ln of its chance shared among the messages of its row, so one alone comes
+//! before a phase;
 //! - changed: its records spread over the set otherwise than the other records of its program, by the two-sample
 //!   test of Kolmogorov and Smirnov (the most distance D of the two shares so far, past what chance gives at 1 %
-//!   over all the messages), its levels together, ranked by how far D is past that bound: no parts to cut a burst in two, and a program
-//!   writing faster at a time (a boot, a busy phase) speeds its messages along with it, none of them changed for
-//!   it. The messages of a program that depart from it near the same place are one row, the strongest: `alike`
-//!   those the same way (a burst writes many), `echoes` the other way (while one bursts, the program's others are a
-//!   smaller share of it). Near is the margin of started: 3 gaps of the message's own. The bound needs about 7
-//!   records of a message at least (D is 1 at most): a rarer one is a lead of started or stopped alone;
-//! - silent: a program whose last record is long before the end of the set; paused: one that writes often and goes
-//!   quiet far longer than its usual gap, then goes on; restarted: one of more than one process (a column pid).
+//!   over all the messages), its levels together, ranked by how far D is past that bound: no parts to cut a burst
+//!   in two, and a program writing faster at a time (a boot, a busy phase) speeds its messages along with it, none
+//!   of them changed for it. The messages of a program that depart from it near the same place are one row, the
+//!   strongest: `alike` those the same way (a burst writes many), `echoes` the other way (while one bursts, the
+//!   program's others are a smaller share of it). Near is as of started. The bound needs about 7 records of a
+//!   message at least (D is 1 at most): a rarer one is a lead of started or stopped alone;
+//! - silent: a program whose last record is earlier than chance gives one writing evenly over its life to the end
+//!   of the set, (1 - g)^(c - 1) for its silence g of it; the chattiest first (a tool writing a few records at once
+//!   is silent too); paused: one whose longest gap is longer than chance gives one of its c gaps over its own life,
+//!   c (1 - l)^c, then goes on; both with the bound over all the programs (Bonferroni); restarted: one of more than
+//!   one process (a column pid).
 //! Three passes over the log: the groups by program and process (LogSource.group), the time of each record
 //! (LogSource.timesOf), the groups by template, program and level; the rules are pure (Judged, Quiet). Memory: 4
 //! bytes a record for each grouping and 16 for the times (each pass reports its own growth); the fields of each
@@ -166,8 +177,6 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
             judged.timed = true;
             judged.firstNs = times[0].ns;
             judged.lastNs = times[$ - 1].ns;
-            foreach (ref p; judged.programs)
-                p.quiet.gap = pauseGap(judged.lastNs - judged.firstNs, p.count);
         }
         size_t t;
         auto record = groups.numbers.cursor;
@@ -238,25 +247,14 @@ private:
 
 enum none = size_t.max; // no program, message or template: a place in none of them
 
-// The longest a program writing `count` records over `spanNs` may be quiet without a pause: far past its usual gap
-long pauseGap(long spanNs, size_t count) pure nothrow @nogc
-{
-    enum leastNs = 3_000_000_000L;
-    const usual = count ? spanNs / cast(long) count : spanNs;
-    return 20 * usual > leastNs ? 20 * usual : leastNs;
-}
-
-// The runs of the times of a program's records, in the order of their numbers, where none comes more than `gap`
-// after the most time of its run so far: the rule of gap_runs.gapRunsOf (a time going back makes no gap), kept
-// here as it goes because the gap of each program is its own; and its last time
+// The times of a program's records as they go, in the order of their numbers: its first and last, and its longest
+// gap, past the most time so far (a time going back makes no gap: the rule of gap_runs.gapRunsOf)
 struct Quiet
 {
-    long gap;
     bool timed; // a record with a time seen
-    long lastNs; // of its last record with one
-    long most; // the most time of the run going
-    size_t runs;
-    long longest; // the longest gap between two runs
+    long firstNs, lastNs; // of its first and last records with one
+    long most; // the most time so far
+    long longest; // the longest gap
     uint resumed; // the number of the first record after it
 
     void add(uint record, long ns) pure nothrow @nogc
@@ -265,26 +263,23 @@ struct Quiet
         if (!timed)
         {
             timed = true;
-            most = ns;
-            runs = 1;
+            firstNs = most = ns;
             return;
         }
-        if (ns > most + gap)
+        if (ns > most)
         {
-            ++runs;
             if (ns - most > longest)
             {
                 longest = ns - most;
                 resumed = record;
             }
-        }
-        if (ns > most)
             most = ns;
+        }
     }
 }
 
 // A program: how many records, the first and last of them by position in the set (`firstAt`, `lastAt`) and by
-// number in the log (`first`, `last`), the runs of their times, its processes in the order of their first records
+// number in the log (`first`, `last`), the gaps of their times, its processes in the order of their first records
 struct Program
 {
     immutable(Cell)[] who;
@@ -506,7 +501,8 @@ struct Judged
         NewsRow[] started, stopped;
     }
 
-    // started and stopped
+    // started and stopped: a start (stop) less likely than the bound for a message of its records spread evenly
+    // over its program's records, its stop (start) not; the messages of a program starting (stopping) near it one row
     News news(size_t top) const
     {
         import std.algorithm.mutation : SwapStrategy;
@@ -515,7 +511,7 @@ struct Judged
         import std.array : split;
         import std.math : abs, log;
 
-        enum pace = 3.0;
+        enum significance = 0.01, pace = 3.0; // pace: near, as of changed
         static immutable loudLevels = ["fatal", "error", "warn"];
         static struct Row
         {
@@ -533,11 +529,15 @@ struct Judged
             if (m.count < 3) // none of it walked (of no program), or fewer than 3: no pace
                 continue;
             const f0 = m.firstAt / t, f1 = m.lastAt / t;
-            // its own pace: the mean gap of its records, as a part of the set; every margin below is `pace` gaps
+            // its own pace: the mean gap of its records, as a part of the set; near is `pace` gaps
             rows[i] = Row(i, f0, f1, pace * (f1 - f0) / (m.count - 1));
             walked[i] = true;
             ofProgram[m.program] ~= i;
         }
+        // the bound of -ln of the chance at `significance`, of each message on its own: the rows are ranked by it
+        // and cut at `top` (over all the messages at once, Bonferroni, a rare message's start was past reach: 20
+        // timeouts of turnstone in 1.3 million records, assist23)
+        const bound = log(1 / significance);
         auto words = new string[][messages.length];
         foreach (i, ref m; messages)
             words[i] = m.template_.split(" ");
@@ -553,14 +553,13 @@ struct Judged
         }
 
         double at(ref const Row r, bool start) => start ? r.f0 : r.f1;
-        // how many other messages of its program start (stop) within its margin, counted up to 3: many at once are
-        // a phase (a row of more is not shown)
+        // how many other messages of its program, not its kin, start (stop) near it
         size_t alike(ref const Row r, bool start)
         {
             size_t found;
             foreach (x; ofProgram[messages[r.m].program])
-                if (x != r.m && abs(at(rows[x], start) - at(r, start)) < r.margin && !kin(x, r.m) && ++found > 2)
-                    break;
+                if (x != r.m && abs(at(rows[x], start) - at(r, start)) < r.margin && !kin(x, r.m))
+                    ++found;
             return found;
         }
 
@@ -571,31 +570,65 @@ struct Judged
             if (!walked[i])
                 continue;
             const m = &messages[r.m];
-            if (r.f0 > r.margin && 1 - r.f1 <= r.margin && programAt(m.program, true) < r.f0 - r.margin
-                && (!leveled || loudLevels.canFind(m.level)))
+            const p0 = programAt(m.program, true), p1 = programAt(m.program, false);
+            // with its kin starting (stopping) near it: a template a word apart is the same message again, so a
+            // hang's timeouts split over the names of a slot are judged as one (garganey, assist23)
+            double c0 = m.count, c1 = m.count, f0 = r.f0, f1 = r.f1;
+            foreach (x; ofProgram[m.program])
+            {
+                if (x == r.m || !kin(x, r.m))
+                    continue;
+                const near = r.margin > rows[x].margin ? r.margin : rows[x].margin;
+                if (abs(rows[x].f0 - r.f0) < near)
+                {
+                    c0 += messages[x].count;
+                    if (rows[x].f0 < f0)
+                        f0 = rows[x].f0;
+                }
+                if (abs(rows[x].f1 - r.f1) < near)
+                {
+                    c1 += messages[x].count;
+                    if (rows[x].f1 > f1)
+                        f1 = rows[x].f1;
+                }
+            }
+            // by the set's clock, not its program's: a hang quiets its program as it stops the message (garganey,
+            // assist23). -ln of the chance that its c records, spread evenly from its program's first record to
+            // the end of the set, come none before its first, (1 - g0)^c; spread from the start of the set to its
+            // program's last, none after its last, g1^c
+            const g0 = p0 < 1 ? (f0 - p0) / (1 - p0) : 0, g1 = p1 > 0 ? f1 / p1 : 1;
+            const start = g0 <= 0 ? 0 : g0 >= 1 ? double.infinity : -c0 * log(1 - g0);
+            const stop = g1 >= 1 ? 0 : g1 <= 0 ? double.infinity : -c1 * log(g1);
+            const c = cast(double) m.count;
+            // the other end as its own pace gives it: -ln of the chance of so long a gap after its last record (before
+            // its first) for one writing at the rate of its own records, e^(-(c - 1) gap / span); a burst (all at
+            // once, then none) is neither a start nor a stop, but changed
+            const own = r.f1 > r.f0 ? (c - 1) / (r.f1 - r.f0) : double.infinity;
+            const headOwn = r.f0 > 0 ? own * r.f0 : 0, tailOwn = r.f1 < 1 ? own * (1 - r.f1) : 0;
+            if (start > bound && tailOwn <= bound && (!leveled || loudLevels.canFind(m.level)))
             {
                 auto s = r;
                 s.alike = alike(r, true);
-                s.score = -cast(double) m.count * log(1 - r.f0);
+                s.score = start;
                 started ~= s;
             }
-            if (r.f0 <= r.margin && 1 - r.f1 > r.margin && programAt(m.program, false) > r.f1 + r.margin)
+            if (stop > bound && headOwn <= bound)
             {
                 auto s = r;
                 s.alike = alike(r, false);
-                s.score = -cast(double) m.count * log(r.f1 > 1e-9 ? r.f1 : 1e-9);
+                s.score = stop;
                 stopped ~= s;
             }
         }
-        // the rows alone, the strongest first; the kin of one starting (stopping) with it are in its row; past `top`
-        // rows a message only joins one of them
+        // the strongest first; another of its program starting (stopping) near one is in its row: its kin with its
+        // records (similar), the others counted (alike, near it whether news or not); past `top` rows a message only
+        // joins one of them
         NewsRow[] shown(Row[] list, bool start)
         {
-            Row[] alone;
-            foreach (ref r; list)
-                if (r.alike <= 2)
-                    alone ~= r;
-            alone.sort!((x, y) => x.score > y.score, SwapStrategy.stable);
+            // by its chance shared among the messages of its row: many of a program at once are a phase of it (a
+            // boot, a mode), each of them less news than one alone; a few at once (the requests of a hang) stay up
+            auto alone = list.dup;
+            alone.sort!((x, y) => x.score / (1 + x.alike) > y.score / (1 + y.alike), SwapStrategy.stable);
             NewsRow[] out_;
             Row[] heads;
             foreach (ref r; alone)
@@ -603,9 +636,20 @@ struct Judged
                 const m = &messages[r.m];
                 bool joined;
                 foreach (k, ref h; heads)
-                    if (messages[h.m].program == m.program && kin(r.m, h.m)
-                        && abs(at(r, start) - at(h, start)) < (r.margin > h.margin ? r.margin : h.margin))
+                {
+                    if (messages[h.m].program != m.program)
+                        continue;
+                    const apart = abs(at(r, start) - at(h, start));
+                    // another template near the head by the head's own pace: counted in its alike already
+                    if (!kin(r.m, h.m) && apart < h.margin)
                     {
+                        joined = true;
+                        break;
+                    }
+                    if (kin(r.m, h.m) && apart < (r.margin > h.margin ? r.margin : h.margin))
+                    {
+                        joined = true;
+
                         // the row counts the records of all its kin, from the first to the last of them: ten hosts
                         // that stop answering are as many answers as they gave (redstart: 9 of ~90 read as a trifle)
                         auto o = &out_[k];
@@ -615,9 +659,9 @@ struct Judged
                             o.first = m.first;
                         if (m.last > o.last)
                             o.last = m.last;
-                        joined = true;
                         break;
                     }
+                }
                 if (joined || out_.length == top)
                     continue;
                 heads ~= r;
@@ -707,28 +751,61 @@ struct Judged
     {
         import std.algorithm.mutation : SwapStrategy;
         import std.algorithm.sorting : sort;
+        import std.math : log;
 
         QuietRows q;
         if (!byProgram || !timed)
             return q;
-        const span = lastNs - firstNs;
+        enum significance = 0.01;
+        size_t tested;
+        foreach (ref p; programs)
+            if (p.count >= 2 && p.quiet.timed)
+                ++tested;
+        // the bound of -ln of the chance at `significance` over the silences and the pauses of all the programs
+        const bound = tested ? log(2.0 * tested / significance) : 0;
+        static struct Ranked(T)
+        {
+            T row;
+            double rank;
+        }
+
+        Ranked!SilentRow[] silent;
+        Ranked!PausedRow[] paused;
         foreach (ref p; programs)
         {
-            if (p.count < 20 || !p.quiet.timed)
+            if (p.count < 2 || !p.quiet.timed)
                 continue;
-            if (lastNs - p.quiet.lastNs > span / 10)
+            // its records after its first spread evenly over its life to the end of the set: the chance that none
+            // comes in its silence at the end, (1 - g)^(c - 1); the chattiest first (a tool writing a few records at
+            // once and no more is silent too, after them)
+            const c = cast(double) p.count - 1;
+            const life = lastNs - p.quiet.firstNs;
+            const silentNs = lastNs - p.quiet.lastNs;
+            if (life > 0)
             {
-                q.silent ~= SilentRow(p.who, p.count, lastNs - p.quiet.lastNs, p.last);
-                continue;
+                const g = cast(double) silentNs / life;
+                if ((g >= 1 ? double.infinity : -c * log(1 - g)) > bound)
+                {
+                    silent ~= Ranked!SilentRow(SilentRow(p.who, p.count, silentNs, p.last), p.count);
+                    continue;
+                }
             }
-            // a pause: a program that writes often goes quiet far longer than its usual gap, then goes on
-            if (p.count < 100 || p.quiet.runs < 2 || p.quiet.runs > 6)
+            // a pause: over its own life, the chance that one of its c gaps is as long, c (1 - L / T)^c at most;
+            // the longest in its usual gaps first
+            const own = p.quiet.lastNs - p.quiet.firstNs;
+            if (own <= 0 || p.quiet.longest <= 0)
                 continue;
-            q.paused ~= PausedRow(p.who, p.count, p.quiet.longest, span / cast(long) p.count, p.quiet.resumed);
+            const l = cast(double) p.quiet.longest / own;
+            if ((l >= 1 ? double.infinity : -c * log(1 - l) - log(c)) > bound)
+                paused ~= Ranked!PausedRow(PausedRow(p.who, p.count, p.quiet.longest, cast(long)(own / c),
+                    p.quiet.resumed), l * c);
         }
-        q.silent.sort!((x, y) => x.silentForNs > y.silentForNs, SwapStrategy.stable);
-        q.paused.sort!((x, y) => cast(double) x.pausedForNs / x.usualGapNs > cast(double) y.pausedForNs / y.usualGapNs,
-            SwapStrategy.stable);
+        silent.sort!((x, y) => x.rank > y.rank, SwapStrategy.stable);
+        paused.sort!((x, y) => x.rank > y.rank, SwapStrategy.stable);
+        foreach (ref r; silent)
+            q.silent ~= r.row;
+        foreach (ref r; paused)
+            q.paused ~= r.row;
         // a restart: a program of more than one process, in the order of their first records
         foreach (ref p; programs)
             foreach (ref process; p.processes.length > 1 ? p.processes[1 .. $] : null)
@@ -813,6 +890,7 @@ version (unittest)
             p.count = spans[i][1] - spans[i][0] + 1;
             p.seen(spans[i][0], cast(uint) spans[i][0]);
             p.seen(spans[i][1], cast(uint) spans[i][1]);
+            p.stepped = p.count;
             j.programs ~= p;
         }
         return j;
@@ -829,7 +907,7 @@ version (unittest)
     }
 }
 
-@("changes, judged: a message started late at its pace is news, alone and loud; a quiet one and a phase are not")
+@("changes, judged: a message started late is news if loud; a phase of its program starting together is one row")
 unittest
 {
     auto j = setOf(10_000, ["net", "gps"], [[0, 9999], [0, 9999]]);
@@ -839,9 +917,26 @@ unittest
     foreach (text; ["fix acquired", "satellites # seen", "almanac loaded from #", "ephemeris age # s now"])
         j.messages ~= every(1, "warn", text, 5000, 9990, 50); // a phase of gps: four messages at once
     const c = j.changes(10);
-    assert(c.started.length == 1 && c.started[0].template_ == "request # timed out", c.started[0].template_);
-    assert(c.started[0].first == 6000 && c.started[0].programFirst == 0);
-    assert(c.started[0].alike == 1, "the quiet one starts with it: not news, but another message of its program");
+    assert(c.started.length == 2, "the request; the phase of gps one row");
+    foreach (ref r; c.started)
+        if (r.template_ == "request # timed out")
+            assert(r.first == 6000 && r.programFirst == 0 && r.alike == 1, "the quiet one starts with it: not news, "
+                ~ "but another message of its program");
+        else
+            assert(r.who[0] == Cell("gps") && r.alike == 3, r.template_);
+}
+
+@("changes, judged: a start or a stop is news past what chance gives a message of its records spread evenly")
+unittest
+{
+    auto j = setOf(10_000, ["net"], [[0, 9999]]);
+    j.messages ~= every(0, "info", "poll id=#", 0, 9999, 10);
+    j.messages ~= every(0, "warn", "rare # late", 5000, 9000, 1000); // 5 records after half of its program: chance
+    j.messages ~= every(0, "warn", "link # down", 9000, 9990, 30); // 34 in the last tenth: news
+    j.messages ~= every(0, "info", "lease # held", 0, 5000, 1250); // 5 records, none after half: chance
+    const c = j.changes(10);
+    assert(c.started.length == 1 && c.started[0].template_ == "link # down");
+    assert(c.stopped.length == 0);
 }
 
 @("changes, judged: messages a word apart stopping together are one row of their records all; the program goes on")
@@ -960,6 +1055,39 @@ unittest
     assert(c.changed.length == 2 && c.changed[0].template_ == "fan # rpm low" && c.changed[1].template_ == "dump # # #");
 }
 
+@("changes, judged: silent and paused past what chance gives a program writing evenly, the chattiest first")
+unittest
+{
+    enum second = 1_000_000_000L;
+    auto j = setOf(1000, ["few", "tool", "steady", "napper"], [[0, 999], [0, 999], [0, 999], [0, 999]]);
+    j.timed = true;
+    j.firstNs = 0;
+    j.lastNs = 1000 * second;
+    void program(size_t p, long[] seconds)
+    {
+        j.programs[p].count = seconds.length;
+        foreach (k, t; seconds)
+            j.programs[p].quiet.add(cast(uint) k, t * second);
+    }
+
+    long[] every(long from, long to, long step)
+    {
+        long[] t;
+        for (long x = from; x < to; x += step)
+            t ~= x;
+        return t;
+    }
+
+    program(0, every(0, 300, 30)); // 10 records, none after 300 s: silent
+    program(1, [500, 500, 500, 500]); // a tool: 4 records at once, then none: silent, after the chattier one
+    program(2, every(0, 1000, 25)); // 40 records to the end: neither
+    program(3, every(0, 400, 10) ~ every(700, 1000, 10)); // 70 records, none in 400..700 s: paused
+    const c = j.changes(10);
+    assert(c.silent.length == 2 && c.silent[0].who[0] == Cell("few") && c.silent[1].who[0] == Cell("tool"));
+    assert(c.paused.length == 1 && c.paused[0].who[0] == Cell("napper") && c.paused[0].pausedForNs == 310 * second
+        && c.paused[0].resumedAt == 40);
+}
+
 @("changes, judged: a program silent long before the end, one paused and going on, one of a new process")
 unittest
 {
@@ -970,8 +1098,6 @@ unittest
     j.lastNs = 1000 * second;
     j.programs[0].count = 50;
     j.programs[1].count = 900;
-    foreach (ref p; j.programs)
-        p.quiet.gap = pauseGap(j.lastNs - j.firstNs, p.count);
     foreach (k; 0 .. 50) // a: silent from 200 s
         j.programs[0].quiet.add(cast(uint) k, k * 4 * second);
     foreach (k; 0 .. 1000) // b: every second but for 400..499 s
