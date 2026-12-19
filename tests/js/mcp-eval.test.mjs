@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
     readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
@@ -169,12 +170,14 @@ test("investigatorAgent: one agent of the same model with the tools of the sessi
 });
 
 test("serverConfig: the program in the sandbox of the run, its temporary folder and home there", () => {
-    const c = serverConfig({ run: "/private/var/folders/x/T/run-1", program: "/private/var/folders/x/T/run-1/log_tracy" });
+    // the paths are joined as the system joins them (a backslash on Windows): what is checked is where they point
+    const run = "/private/var/folders/x/T/run-1";
+    const program = join(run, "log_tracy");
+    const c = serverConfig({ run, program });
     const server = c.mcpServers["log-tracy"];
     assert.equal(server.command, "/usr/bin/sandbox-exec");
-    assert.deepEqual(server.args, ["-f", "/private/var/folders/x/T/run-1/sandbox.sb",
-        "/private/var/folders/x/T/run-1/log_tracy", "--mcp", "--headless"]);
-    assert.deepEqual(server.env, { TMPDIR: "/private/var/folders/x/T/run-1/tmp", HOME: "/private/var/folders/x/T/run-1" });
+    assert.deepEqual(server.args, ["-f", join(run, "sandbox.sb"), program, "--mcp", "--headless"]);
+    assert.deepEqual(server.env, { TMPDIR: join(run, "tmp"), HOME: run });
 });
 
 const stream = [
