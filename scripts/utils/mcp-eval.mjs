@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, targetPath } from "../build.mjs";
-import { McpClient } from "./mcp-client.mjs";
+import { startMcpServer } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 export const evalUsage = `Checks MCP on the test logs and their answers (docs/stories/mcp-eval.md).
@@ -414,22 +414,7 @@ export function strayPaths(opened, own) {
 
 /// A server of MCP without a window: `command` and its arguments. @returns `{ client, close }`
 async function startServer(command, args, env = process.env) {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    const client = new McpClient(child, { name: "mcp-eval", timeoutMs: 10 * 60000 });
-    const ended = new Promise((done) => {
-        child.on("error", (e) => {
-            client.failAll(`can't run ${command}: ${e.message}`);
-            done();
-        });
-        child.on("exit", (code, signal) => {
-            client.failAll(`the server ended ${signal ? `by ${signal}` : `with ${code}`}: ${stderr.trim().split("\n").at(-1)}`);
-            done();
-        });
-    });
-    child.stdin.on("error", () => {});
+    const { child, client, ended } = startMcpServer(command, args, { env, name: "mcp-eval", timeoutMs: 10 * 60000 });
     await client.initialize();
     const close = async () => {
         child.stdin.end();

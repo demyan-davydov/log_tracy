@@ -438,7 +438,8 @@ ptable  ←  ptable_text  ←  ui
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
   interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
-  the form to write, a JSON array of pairs `[[a, b], ...]`, as models write it, is read as [a, b)). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
+  [a, b), and a text quoted once more: `mcp/findings.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -769,7 +770,7 @@ ptable  ←  ptable_text  ←  ui
   a running app),
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP
   adapter over stdio, as a client), `mcp-client.mjs` (`McpClient`: the client of the MCP scripts
-  over stdio), `mcp-eval.mjs` (the test logs of MCP against their answers, the runs of an agent on
+  over stdio; `startMcpServer` starts a server with its client), `mcp-eval.mjs` (the test logs of MCP against their answers, the runs of an agent on
   each and their score; its pure part tested by `tests/js/mcp-eval.test.mjs`; `docs/stories/mcp-eval.md`),
   `mcp-recorder.mjs` (a stub server writing down what a client sends), `screenshot.mjs`,
   i18n extraction, benchmarks (`bench_rows.d`, `bench_index.d`, those of the record sets:

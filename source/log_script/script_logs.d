@@ -13,6 +13,7 @@
 module log_script.script_logs;
 
 import log_algebra.log_ref : LogRef;
+import log_script.script_library : arrayMethods;
 import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
 import log_algebra.core_error : badArgument;
@@ -38,7 +39,7 @@ package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "
     "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
     "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
-    "waitFirst", "toArray", "map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"];
+    "waitFirst", "toArray"] ~ arrayMethods;
 
 package Value openLogFunction(Context context, Value, scope Value[] args)
 {

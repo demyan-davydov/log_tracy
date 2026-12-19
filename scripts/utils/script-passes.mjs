@@ -5,12 +5,12 @@
 // The plan and the results: docs/experiments/2026-12-04-script-passes-memory.md; the programs P* that give
 // what the counting tools gave (gone since; the pairs measured: docs/experiments/2026-12-11-count-tools-vs-programs.md).
 // `node scripts/utils/script-passes.mjs --help` for the options.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, targetPath } from "../build.mjs";
-import { McpClient } from "./mcp-client.mjs";
+import { startMcpServer } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 const usage = `Measures the memory of the passes of run_script programs on big logs (macOS).
@@ -78,15 +78,8 @@ const mb = (bytes) => (bytes / 1024 ** 2).toFixed(0);
 
 /// Runs `scenario` in a process of its own: a row of the table
 async function measure(program, scenario, paths, logStream) {
-    const child = spawn(program, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => logStream.push(`[${scenario.id}] ${chunk}`));
-    const client = new McpClient(child, { name: "script-passes", timeoutMs: 15 * 60000 });
-    const ended = new Promise((done) => child.on("exit", (code, signal) => {
-        client.failAll(`the process ended ${signal ? `by ${signal}` : `with ${code}`}`);
-        done();
-    }));
-    child.stdin.on("error", () => {});
+    const { child, client, ended } = startMcpServer(program, ["--mcp", "--headless"], { name: "script-passes",
+        timeoutMs: 15 * 60000, onStderr: (chunk) => logStream.push(`[${scenario.id}] ${chunk}`) });
     try {
         await client.initialize();
         // A program runs in an investigation, or a task before the rename of docs/stories/mcp-stateless.md (stage 3), of a

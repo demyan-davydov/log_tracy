@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BuildError, build, targetPath } from "../build.mjs";
-import { McpClient } from "./mcp-client.mjs";
+import { startMcpServer } from "./mcp-client.mjs";
 import { programName } from "./screenshot.mjs";
 
 export const smokeUsage = `Checks the MCP adapter of a debug build over stdio, as a client would.
@@ -127,22 +127,8 @@ async function main(options) {
         }
     }
 
-    const child = spawn(program, ["--mcp", "--headless"], { stdio: ["pipe", "pipe", "pipe"] });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    const client = new McpClient(child, { name: "mcp-smoke", throwOnError: true });
-    const exited = new Promise((done) => {
-        child.on("error", (e) => {
-            client.failAll(`can't run ${program}: ${e.message}`);
-            done({ code: null, signal: null, error: e });
-        });
-        child.on("exit", (code, signal) => {
-            client.failAll(`the process ended ${signal ? `by ${signal}` : `with ${code}`}`);
-            done({ code, signal });
-        });
-    });
-    child.stdin.on("error", () => {}); // a write after the process ended: told by its exit
+    const { child, client, stderr, ended: exited } = startMcpServer(program, ["--mcp", "--headless"],
+        { name: "mcp-smoke", throwOnError: true });
     try {
         const init = await client.initialize();
         console.log(`initialize: ${init.serverInfo.name} ${init.serverInfo.version}, protocol ${init.protocolVersion}`);
@@ -268,7 +254,7 @@ async function main(options) {
     const { code, signal, error } = await exited;
     if (error) throw new Error(`can't run ${program}: ${error.message}`);
     clearTimeout(timeout);
-    writeFileSync("build/mcp-smoke.log", stderr);
+    writeFileSync("build/mcp-smoke.log", stderr());
     const stray = strayLines(client.stdout);
     if (stray.length) throw new Error(`stdout has ${stray.length} line(s) that are not JSON-RPC, the first: ${stray[0].slice(0, 200)}`);
     if (signal || code !== 0) throw new Error(`the process ended ${signal ? `by ${signal}` : `with ${code}`} (log: build/mcp-smoke.log)`);

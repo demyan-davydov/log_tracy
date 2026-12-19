@@ -11,7 +11,18 @@ module log_script.script_library;
 //! its count. A record keeps its values once read (r.values of the engine) and gives its row as an answer writes it
 //! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
 //! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf).
-enum string familiarForms = q{
+enum string familiarForms = familiarFormsCode.replace(`"__ARRAY_METHODS__"`, `"` ~ arrayMethods.join(`", "`) ~ `"`);
+
+//! The methods of an array a table and a record set have, over their rows or records (familiarForms): of a set,
+//! methods a log refuses as of its records (script_logs.setOnlyMethods)
+package immutable string[] arrayMethods = ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach",
+    "flatMap"];
+
+private:
+
+import std.array : join, replace;
+
+enum string familiarFormsCode = q{
 (function (table, set, record, time) {
     table.toArray = function () {
         const rows = [];
@@ -31,7 +42,7 @@ enum string familiarForms = q{
     };
     for (const proto of [table, set]) {
         proto[Symbol.iterator] = function () { return this.toArray()[Symbol.iterator](); };
-        for (const name of ["map", "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"])
+        for (const name of ["__ARRAY_METHODS__"])
             proto[name] = function (...args) { return this.toArray()[name](...args); };
         Object.defineProperty(proto, "length", {get() { return this.count(); }});
     }

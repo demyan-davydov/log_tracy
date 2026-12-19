@@ -36,18 +36,16 @@ import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
 import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, timeExtentUtcMethod, JsMoment, JsRecord, JsTable,
     JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, recordNumberProperty,
-    recordToJsonMethod,
-    refusedToJsonMethod, table, timeToJsonMethod, valueOfMethod;
+    recordToJsonMethod, recordValuesProperty, refusedToJsonMethod, table, timeToJsonMethod, toArrayMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, toArrayMethod,
-    unionMethod;
+    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
 import log_script.script_changes : changesFunction;
-import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordValuesProperty,
+import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
@@ -396,6 +394,12 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
 //! @throws CoreException badArgument for another value
 package long atPosition(ref Value v, string usage)
 {
+    return fromEnd(v, "at", "a position", usage);
+}
+
+// A position of `op` counted from the end below 0, as an array's: a whole number `what` is
+private long fromEnd(ref Value v, string op, string what, string usage)
+{
     import std.math : abs, floor;
 
     if (v.isNumber)
@@ -404,7 +408,7 @@ package long atPosition(ref Value v, string usage)
         if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
             return cast(long) number;
     }
-    throw badArgument("at", "a position is a whole number (below 0: from the end)", usage);
+    throw badArgument(op, what ~ " is a whole number (below 0: from the end)", usage);
 }
 
 //! @returns the index of the position `k` of at(k) in `count` things, none before the first or past the last
@@ -448,24 +452,11 @@ package struct SliceEnds
 //! @throws CoreException badArgument for no ends, more than two, or one that is not a whole number
 package SliceEnds sliceEnds(scope Value[] args, string usage)
 {
-    import std.math : abs, floor;
-
-    static long whole(ref Value v, string what, string usage)
-    {
-        if (v.isNumber)
-        {
-            const number = v.to!double;
-            if (abs(number) <= 2.0 ^^ 53 && number == floor(number))
-                return cast(long) number;
-        }
-        throw badArgument("slice", what ~ " is a whole number (below 0: from the end)", usage);
-    }
-
     if (args.length < 1 || args.length > 2)
         throw badArgument("slice", "it takes the position to start at and may take one to end before, as an "
             ~ "array's slice", usage);
-    const from = whole(args[0], "the start", usage);
-    const to = args.length == 2 && !args[1].isUndefined ? whole(args[1], "the end", usage) : long.min;
+    const from = fromEnd(args[0], "slice", "the start", usage);
+    const to = args.length == 2 && !args[1].isUndefined ? fromEnd(args[1], "slice", "the end", usage) : long.min;
     return SliceEnds(from, to);
 }
 

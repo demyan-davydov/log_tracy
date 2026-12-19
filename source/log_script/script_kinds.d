@@ -1,13 +1,13 @@
 //! The values of a program that are not record sets nor conditions: a time (Time: UTC as far
-//! as its log can tell it, milliseconds in arithmetic), a record (Record), a table (Table),
-//! windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans), and the
-//! methods of a record set that give some of them (firstTimeUtc, timeExtentUtc, firstBootTimeMs, at,
-//! materialize); and what an argument is read as: a time (momentOf, bootNsOf), a length of time
-//! (durationOf), columns (columnsOf), the key of groupBy, blocks and gapRuns (keyOf, regexKeyOf,
-//! extract's too); how its values are written out by JSON.stringify (toJSON: a time as UTC text, a
-//! record as its log and number, a value of many records refused); and the time since boot by a
-//! column of a log other than its axis (bootColumnOf, bootRange: the timestamp of DLT). Their calls
-//! go through the adapter of script_api (guarded) like the others.
+//! as its log can tell it, milliseconds in arithmetic), a record (Record: its number and its values),
+//! a table (Table), windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans),
+//! and the methods of a record set that give some of them (firstTimeUtc, timeExtentUtc,
+//! firstBootTimeMs, at, toArray, materialize); and what an argument is read as: a time (momentOf,
+//! bootNsOf), a length of time (durationOf), columns (columnsOf), the key of groupBy, blocks and
+//! gapRuns (keyOf, regexKeyOf, extract's too); how its values are written out by JSON.stringify
+//! (toJSON: a time as UTC text, a record as its log and number, a value of many records refused);
+//! and the time since boot by a column of a log other than its axis (bootColumnOf, bootRange: the
+//! timestamp of DLT). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_kinds;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -322,6 +322,19 @@ package Value recordNumberProperty(Context context, ref JsRecord self)
         self.record.caveats));
 }
 
+// r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
+// asked, one record (the record keeps them: log_script.script_library; r.row there too)
+package Value recordValuesProperty(Context context, ref JsRecord self)
+{
+    import log_script.script_tables : valuesOfRows;
+
+    return guarded(context, "values", (ref ScriptRun run) {
+        const r = self.record;
+        const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
+        return valuesOfRows(context, run, force(run, one, "values"))[0];
+    });
+}
+
 // A record written out by JSON.stringify: its log and its number; its caveats kept by the run
 package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value[] args)
 {
@@ -350,6 +363,33 @@ package Value valueOfMethod(Context context, ref JsMoment self, scope Value[] ar
 {
     return guarded(context, "valueOf", (ref ScriptRun run) => plain(context, run, milliseconds(self.time.value.ns),
         self.time.caveats));
+}
+
+// set.toArray() of the engine: [the records of a small set as records of the program, the values of each], read at
+// once; log_script.script_library gives each record its values and the array of records to the program, as a model
+// walks a set (for...of, map, filter); no more than a table has rows
+package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    import log_script.script_tables : valuesOfRows;
+    import std.format : format;
+
+    return guarded(context, "toArray", (ref ScriptRun run) {
+        if (args.length)
+            throw badArgument("toArray", "it takes no arguments", "set.toArray()");
+        const set = force(run, self.node, "toArray");
+        const n = set.value.numbers.length, most = run.limits.tableRows;
+        if (n > most)
+            throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
+                most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
+        auto records = context.newArray();
+        foreach (k; 0 .. n)
+            records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
+                Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
+        auto pair = context.newArray();
+        pair[0] = records;
+        pair[1] = valuesOfRows(context, run, set);
+        return pair;
+    });
 }
 
 package Value materializeMethod(Context context, ref JsRecords self, scope Value[] args)

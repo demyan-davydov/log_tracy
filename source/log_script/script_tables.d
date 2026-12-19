@@ -175,17 +175,6 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
     });
 }
 
-// r.values of a record (set.at(k)): the values of its columns by their ids, as an answer shows them; read when
-// asked, one record (the record keeps them: log_script.script_library; r.row there too)
-package Value recordValuesProperty(Context context, ref JsRecord self)
-{
-    return guarded(context, "values", (ref ScriptRun run) {
-        const r = self.record;
-        const one = RecordNode.range(RecordNode.all(r.value.log), r.value.record, r.value.record + 1UL, r.caveats);
-        return valuesOfRows(context, run, force(run, one, "values"))[0];
-    });
-}
-
 //! @returns an array of the program of the values of the columns of each record of `set`, an object by the ids of
 //! the columns, read at once (one materialize); an empty object for a record that can't be decoded. An array of JS,
 //! not of D: the collector of D would free a value of JS behind its runtime's back

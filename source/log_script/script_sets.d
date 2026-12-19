@@ -34,36 +34,6 @@ package Value lastMethod(Context context, ref JsRecords self, scope Value[] args
     });
 }
 
-// set.toArray() of the engine: [the records of a small set as records of the program, the values of each], read at
-// once; log_script.script_library gives each record its values and the array of records to the program, as a model
-// walks a set (for...of, map, filter); no more than a table has rows
-package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] args)
-{
-    import log_algebra.value : RecordRef;
-    import log_script.script_kinds : record;
-    import log_script.script_tables : valuesOfRows;
-    import std.format : format;
-    import std.typecons : Nullable;
-
-    return guarded(context, "toArray", (ref ScriptRun run) {
-        if (args.length)
-            throw badArgument("toArray", "it takes no arguments", "set.toArray()");
-        const set = force(run, self.node, "toArray");
-        const n = set.value.numbers.length, most = run.limits.tableRows;
-        if (n > most)
-            throw badArgument("toArray", format!"the set has %s records: it is walked as an array of %s at most"(n,
-                most), format!"narrow it with where(), or walk a part: set.slice(0, %s)"(most));
-        auto records = context.newArray();
-        foreach (k; 0 .. n)
-            records[k] = record(context, run, Caveated!(Nullable!RecordRef)(
-                Nullable!RecordRef(RecordRef(set.value.reading.log, set.value.numbers.at(k))), set.caveats));
-        auto pair = context.newArray();
-        pair[0] = records;
-        pair[1] = valuesOfRows(context, run, set);
-        return pair;
-    });
-}
-
 package Value unionMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return joined!(RecordNode.unite)(context, self, args, "union", "a.union(b): the records of a or b");
