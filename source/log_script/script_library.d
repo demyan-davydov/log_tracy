@@ -20,7 +20,8 @@ module log_script.script_library;
 //! often and goes quiet far longer than its usual gap, then goes on, "restarted" when it has more than one process
 //! (a column pid). A row of started or stopped: the value of `per`, its level, template, count, the numbers of its
 //! first and last records, how many messages of the program start (stop) with it, how many a word apart from it
-//! (`similar`: four hosts that stop answering are one row; redstart, wheatear of mcp-eval); one of changed: its counts by
+//! (`similar`: four hosts that stop answering are one row, its count and records theirs all; redstart, wheatear of
+//! mcp-eval); one of changed: its counts by
 //! part and its first and last records, how many are alike (in the same parts: a burst writes many, shown as
 //! one). The `top` strongest of each kind, strongest first.
 enum string scriptLibrary = q{
@@ -70,7 +71,15 @@ function startsAndStops(set, per, total, top) {
         const shown = [];
         for (const x of list.filter(x => x.alike <= 2).sort((a, b) => b.score - a.score)) {
             const same = shown.find(y => y.who === x.who && kin(x, y) && Math.abs(x[end] - y[end]) < Math.max(x.margin, y.margin));
-            if (same) same.similar = (same.similar || 0) + 1; else shown.push(x);
+            // the row counts the records of all its kin, from the first to the last of them: ten hosts that stop
+            // answering are as many answers as they gave, not those of one host (redstart: count 9 of ~90 read
+            // as a trifle)
+            if (same) {
+                same.similar = (same.similar || 0) + 1;
+                same.count += x.count;
+                same.first = Math.min(same.first, x.first);
+                same.last = Math.max(same.last, x.last);
+            } else shown.push({...x});
         }
         return shown;
     };
@@ -342,4 +351,5 @@ unittest
     enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); const dns = ch.stopped.filter(r => r.tag === "Dns"); `;
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
+    assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 28, "the replies of all four hosts, 7 each");
 }
