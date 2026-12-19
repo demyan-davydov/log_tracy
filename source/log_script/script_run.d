@@ -98,12 +98,7 @@ private ScriptOutcome runHere(string code, ref ScriptHost host, in ScriptLimits 
     run.cache = freshCache(run);
     JS_SetInterruptHandler(runtime.handle, &interrupted, &run);
     install(context, run);
-    // the library first: a run stopped before the program stops it, as it would the program
-    import log_script.script_library : scriptLibrary;
-
-    auto result = context.tryEval(scriptLibrary, "library");
-    if (!result.isException)
-        result = context.tryEval(prefix ~ code ~ "\n})()", "script");
+    auto result = context.tryEval(prefix ~ code ~ "\n})()", "script");
     if (result.isException)
     {
         auto thrown = takeThrown(context); // taken whatever stopped the run

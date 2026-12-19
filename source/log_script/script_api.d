@@ -46,6 +46,7 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
+import log_script.script_changes : changesFunction;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod, recordValuesProperty,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
@@ -244,6 +245,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!openLogByIdFunction("openLogById");
     context.setGlobalFunction!tabFunction("tab");
     context.setGlobalFunction!colFunction("col");
+    context.setGlobalFunction!changesFunction("changes");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");

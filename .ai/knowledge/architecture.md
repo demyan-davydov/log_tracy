@@ -365,6 +365,10 @@ ptable  ←  ptable_text  ←  ui
   by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
   `timeCounts`, `rowsOf`, `placesOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
   doesn't go into an interface.
+  `changes` (what started, stopped, changed of the messages of a set, silent, paused, restarted of its
+  programs) combines folds rather than adding one: `group` by program and process and by template, both
+  with `GroupKeep.records` (the program of a message by the position of its first record), and `timesOf`;
+  its rules are pure (`Judged`, `Quiet`: the rule of `gap_runs` kept as it goes, a gap of its own a program).
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
@@ -481,6 +485,11 @@ ptable  ←  ptable_text  ←  ui
   and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
   A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
+  `script_changes`: the global `changes(set, {per, slices, top})`, one call of `log_algebra/changes` (what
+  started, stopped, changed of the messages, silent, paused, restarted of the programs: three passes, the
+  groups by template, program and level and by program and process (`LogSource.group`), the times
+  (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
+  2026-12-19, which keeps the forms of JS (`familiarForms`) alone.
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
   `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
