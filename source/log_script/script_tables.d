@@ -139,7 +139,7 @@ package Value tableSliceMethod(Context context, ref JsTable self, scope Value[] 
 
         enum usage = "table.slice(20, 40): the rows from position 20 to 39; table.slice(-10): the last 10";
         const window = sliceEnds(args, usage).within(self.table.value.rowCount);
-        return tableOfRows(context, run, slice(self.table, window.offset, window.limit));
+        return tableOfRows(context, run, slice(self.table, window.from, window.to));
     });
 }
 

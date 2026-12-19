@@ -284,17 +284,17 @@ Caveated!MomentExtent timeExtent(LogSources logs, const Caveated!ComputedRecords
     return Caveated!MomentExtent(extent, caveatsBy(a, source.reading));
 }
 
-//! @returns a row a record of `a` from its position `offset`, `limit` of them at most:
+//! @returns a row a record of `a` from its position `offset`, `count` of them at most (by count, as sliceByCount):
 //!   `record`, then the values of the columns `columns` (none: all of them), `col.<id>` each
 //!   (log_algebra/cells); a record that can't be decoded, or is gone, has no row
 //! @throws CoreException: badArgument for a column not there or named twice; logClosed; cancelled
 Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] columns,
-    size_t offset, size_t limit)
+    size_t offset, size_t count)
 {
     import log_algebra.cells : columnCells, columnFields;
     import log_algebra.core_error : badArgument;
     import log_algebra.key : namedTwice;
-    import log_algebra.operations : slice;
+    import log_algebra.operations : sliceByCount;
     import log_algebra.table : Cell, CellType, Field, TableBuilder;
     import log_core.column_lookup : columnIdsText, columnIndex;
     import log_core.log_format : ColumnInfo;
@@ -316,7 +316,7 @@ Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, im
     if (columns.length == 0)
         chosen = all;
     const clock = source.reading.clock;
-    const page = slice(a, offset, limit);
+    const page = sliceByCount(a, offset, count);
     auto builder = TableBuilder(([Field("record", CellType.integer)] ~ columnFields(chosen)).idup);
     foreach (ref row; source.rowsOf(page.value, (ref const(LogMessage!wchar) msg) => columnCells(msg, chosen, clock),
             op))
@@ -363,17 +363,26 @@ Caveated!Table sortBy(const Caveated!Table table, string field, bool descending 
     return Caveated!Table(builder.build(), table.caveats);
 }
 
-//! @returns `limit` rows of `table` from its position `offset`, fewer at its end
-Caveated!Table slice(const Caveated!Table table, size_t offset, size_t limit)
+//! @returns `count` rows of `table` from its position `offset`, fewer at its end. Named by its count: it was slice,
+//!   and the ends of a slice are `from` and `to` (of an array of JS, of the scripts' slice), so a call of one was read
+//!   as the other
+Caveated!Table sliceByCount(const Caveated!Table table, size_t offset, size_t count)
 {
     import log_algebra.table : TableBuilder;
 
     const t = table.value;
     auto builder = TableBuilder(t.fields);
-    const end = offset >= t.rowCount ? offset : (limit < t.rowCount - offset ? offset + limit : t.rowCount);
+    const end = offset >= t.rowCount ? offset : (count < t.rowCount - offset ? offset + count : t.rowCount);
     foreach (i; offset .. end)
         builder.addRow(t.row(i));
     return Caveated!Table(builder.build(), table.caveats);
+}
+
+//! @returns the rows of `table` at its positions [from, to), as an array's slice: none when `to` is `from` or
+//!   before it, to its end when `to` is past it (size_t.max: to its end)
+Caveated!Table slice(const Caveated!Table table, size_t from, size_t to)
+{
+    return sliceByCount(table, from, to == size_t.max ? size_t.max : to > from ? to - from : 0);
 }
 
 // The names of the fields of `table`, for a hint
@@ -667,17 +676,30 @@ unittest
     assert(errorOf(sortBy(groups, "nope")) == CoreErrorKind.badArgument);
 }
 
-@("slice: the rows of a table from a position, fewer at its end; its fields and caveats kept")
+@("slice: the rows of a table at positions [from, to), as an array's slice; its fields and caveats kept")
 unittest
 {
     auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can2 CC"])]);
     auto a = all(t.evaluation, one);
     a.caveats = Caveats(null, true);
     const groups = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
-    const some = slice(groups, 1, 5);
+    const some = slice(groups, 1, 2);
+    assert(column(some.value, "col.channel") == ["can0"] && some.caveats == a.caveats);
+    assert(column(slice(groups, 1, 9).value, "col.channel") == ["can0", "can2"], "to its end");
+    assert(slice(groups, 2, 1).value.rowCount == 0 && slice(groups, 2, 2).value.rowCount == 0, "to before from: none");
+}
+
+@("sliceByCount: the rows of a table from a position, fewer at its end; its fields and caveats kept")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can2 CC"])]);
+    auto a = all(t.evaluation, one);
+    a.caveats = Caveats(null, true);
+    const groups = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
+    const some = sliceByCount(groups, 1, 5);
     assert(column(some.value, "col.channel") == ["can0", "can2"] && some.caveats == a.caveats);
     assert(fieldNames(some.value) == fieldNames(groups.value));
-    assert(slice(groups, 3, 1).value.rowCount == 0 && slice(groups, 0, 0).value.rowCount == 0);
+    assert(sliceByCount(groups, 3, 1).value.rowCount == 0 && sliceByCount(groups, 0, 0).value.rowCount == 0);
 }
 
 @("topMessages: a column of the sender named twice is an error of topMessages")

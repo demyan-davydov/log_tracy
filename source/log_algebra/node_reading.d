@@ -237,7 +237,7 @@ unittest
     const early = frozen(40), late = frozen(60);
     assert(of(grown) == 100, "a tree of no frozen set: all there is now");
     assert(of(early) == 40 && of(RecordNode.where(early, word("a"))) == 40);
-    assert(of(RecordNode.range(early, 0, 90)) == 40 && of(RecordNode.slice(early, 0, 1)) == 40);
+    assert(of(RecordNode.range(early, 0, 90)) == 40 && of(RecordNode.sliceByCount(early, 0, 1)) == 40);
     assert(of(RecordNode.unite(early, grown)) == 100 && of(RecordNode.unite(early, late)) == 60, "either side");
     assert(of(RecordNode.intersect(early, grown)) == 40 && of(RecordNode.intersect(late, early)) == 40, "both sides");
     assert(of(RecordNode.subtract(grown, early)) == 100 && of(RecordNode.subtract(early, grown)) == 40,
@@ -299,7 +299,7 @@ unittest
     same(O.subtract(other, some), RecordNode.subtract(leaf(other), leaf(some)), "subtract: the caveats of the subtracted");
     same(O.subtract(everything, some), RecordNode.subtract(all_, leaf(some)), "subtract from every record");
     same(O.after(lost, 4), RecordNode.range(leaf(lost), 5, ulong.max), "a range keeps the caveats of its set");
-    same(O.slice(some, 1, 1), RecordNode.slice(leaf(some), 1, 1), "so does a slice");
+    same(O.sliceByCount(some, 1, 1), RecordNode.sliceByCount(leaf(some), 1, 1), "so does a slice");
     const marked = Caveats(null, false, [DocumentId(7)]);
     assert(caveatsOf(RecordNode.range(leaf(some), 0, 9, marked), now) == some.caveats.join(marked),
         "and those of the records of its bounds");
@@ -320,8 +320,9 @@ unittest
     assert(gone(leaf(lost)), "a set of numbers asked as it is");
     assert(gone(RecordNode.range(leaf(lost), 0, 6)), "a range that had a record gone");
     assert(gone(RecordNode.range(RecordNode.range(leaf(lost), 0, 6), 1, 9)), "a range of a range");
-    assert(gone(RecordNode.slice(leaf(lost), 0, 1)), "a slice: its positions move");
-    assert(gone(RecordNode.range(RecordNode.slice(leaf(lost), 1, 1), 4, 9)), "bounds over a slice don't hide it");
+    assert(gone(RecordNode.sliceByCount(leaf(lost), 0, 1)), "a slice: its positions move");
+    assert(gone(RecordNode.range(RecordNode.sliceByCount(leaf(lost), 1, 1), 4, 9)),
+        "bounds over a slice don't hide it");
     assert(gone(RecordNode.where(RecordNode.range(leaf(lost), 0, 6), p)), "read by a where");
     assert(!gone(leaf(other)) && !gone(RecordNode.range(leaf(lost), 2, 6)), "none of them gone");
 }

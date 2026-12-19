@@ -114,15 +114,24 @@ Caveated!ComputedRecords before(const Caveated!ComputedRecords a, uint record)
     return made(a.value.reading, a.value.numbers.cut(0, record), a.caveats);
 }
 
-//! @returns `limit` records of `a` from its position `offset`, fewer at its end
-Caveated!ComputedRecords slice(const Caveated!ComputedRecords a, size_t offset, size_t limit)
+//! @returns `count` records of `a` from its position `offset`, fewer at its end. Named by its count: it was slice,
+//!   and the ends of a slice are `from` and `to` (of an array of JS, of the scripts' slice), so a call of one was read
+//!   as the other
+Caveated!ComputedRecords sliceByCount(const Caveated!ComputedRecords a, size_t offset, size_t count)
 {
     const numbers = a.value.numbers;
     const length = numbers.length;
-    if (offset >= length || limit == 0)
+    if (offset >= length || count == 0)
         return made(a.value.reading, RecordNumbers.init, a.caveats);
-    const end = limit < length - offset ? offset + limit : length;
+    const end = count < length - offset ? offset + count : length;
     return made(a.value.reading, numbers.cut(numbers.at(offset), ulong(numbers.at(end - 1)) + 1), a.caveats);
+}
+
+//! @returns the records of `a` at its positions [from, to), as an array's slice: none when `to` is `from` or
+//!   before it, to its end when `to` is past it (size_t.max: to its end)
+Caveated!ComputedRecords slice(const Caveated!ComputedRecords a, size_t from, size_t to)
+{
+    return sliceByCount(a, from, to == size_t.max ? size_t.max : to > from ? to - from : 0);
 }
 
 //! @returns the records of `a` numbered [from, to), to excluded
@@ -349,7 +358,7 @@ unittest
     const both = Caveats([DocumentId(2), DocumentId(3)], true);
     assert(unite(a, b).caveats == both && intersect(a, b).caveats == both && subtract(a, b).caveats == both);
     assert(complement(b, a).caveats == both);
-    foreach (cut; [below(a, 10), after(a, 1), before(a, 9), slice(a, 1, 2), numbers(a, 0, 6)])
+    foreach (cut; [below(a, 10), after(a, 1), before(a, 9), sliceByCount(a, 1, 2), numbers(a, 0, 6)])
         assert(cut.caveats == a.caveats);
     assert(at(a, 0).caveats == a.caveats && at(a, 9).caveats == a.caveats && rank(a, 7).caveats == a.caveats);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
@@ -383,7 +392,8 @@ unittest
         assert(after(a, 3).value.numbers.array == [4, 10, 11, 12] && after(a, 4).value.numbers.array == [10, 11, 12]);
         assert(before(a, 10).value.numbers.array == [2, 3, 4] && before(a, 2).value.numbers.empty
             && after(a, 12).value.numbers.empty);
-        assert(slice(a, 2, 2).value.numbers.array == [4, 10] && slice(a, 5, 9).value.numbers.array == [12]);
+        assert(sliceByCount(a, 2, 2).value.numbers.array == [4, 10]
+            && sliceByCount(a, 5, 9).value.numbers.array == [12]);
         assert(numbers(a, 3, 11).value.numbers.array == [3, 4, 10]);
         assert(numbers(a, 3, 10).value.numbers.array == [3, 4], "to excluded");
         assert(numbers(a, 11, ulong(uint.max) + 1).value.numbers.array == [11, 12], "to the last number");
@@ -404,14 +414,24 @@ unittest
         && inside.value.numbers.array == RecordNumbers.ofRuns([Run(10, 19), Run(40, 44)]).array);
 }
 
-@("slice, numbers, at, rank: by position and by record number, at the edges")
+@("slice: the records at positions [from, to), as an array's slice: none to `from` or before, to the end past it")
 unittest
 {
     const a = set(100, 3, 5, 8, 13, 21);
-    assert(slice(a, 1, 2).value.numbers.array == [5, 8]);
-    assert(slice(a, 4, 10).value.numbers.array == [21], "fewer at the end");
-    assert(slice(a, 5, 1).value.numbers.empty && slice(a, 9, 1).value.numbers.empty);
-    assert(slice(a, 1, 2).value.reading == a.value.reading);
+    assert(slice(a, 1, 3).value.numbers.array == [5, 8]);
+    assert(slice(a, 3, 99).value.numbers.array == [13, 21], "to its end");
+    assert(slice(a, 3, 3).value.numbers.empty && slice(a, 4, 2).value.numbers.empty, "to at from or before: none");
+    assert(slice(a, 9, 12).value.numbers.empty && slice(a, 0, size_t.max).value.numbers.array == [3, 5, 8, 13, 21]);
+}
+
+@("sliceByCount, numbers, at, rank: by position and by record number, at the edges")
+unittest
+{
+    const a = set(100, 3, 5, 8, 13, 21);
+    assert(sliceByCount(a, 1, 2).value.numbers.array == [5, 8]);
+    assert(sliceByCount(a, 4, 10).value.numbers.array == [21], "fewer at the end");
+    assert(sliceByCount(a, 5, 1).value.numbers.empty && sliceByCount(a, 9, 1).value.numbers.empty);
+    assert(sliceByCount(a, 1, 2).value.reading == a.value.reading);
     assert(numbers(a, 5, 14).value.numbers.array == [5, 8, 13]);
     assert(numbers(a, 6, 8).value.numbers.empty && numbers(a, 22, 31).value.numbers.empty);
     assert(at(a, 0).value.get == RecordRef(a.value.reading.log, 3) && at(a, 4).value.get.record == 21);

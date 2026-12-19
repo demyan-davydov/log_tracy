@@ -25,7 +25,7 @@ enum NodeKind
     or, //!< the records of either source
     minus, //!< the records of the first source not in the second
     range, //!< the records of its source numbered [from, to)
-    slice, //!< `limit` records of its source from its position `offset`, from its start or its end: a barrier
+    slice, //!< `count` records of its source from its position `offset`, from its start or its end: a barrier
 }
 
 //! A set of records of one log, described. Immutable: a node is shared by every tree built on it, and how many are
@@ -41,7 +41,7 @@ final class RecordNode
     immutable Caveats caveats; //!< numbers: of its set; range: of the records its bounds were given by
     immutable Predicate predicate; //!< where
     immutable size_t offset; //!< slice: the position of the first record, counted from the end it is taken from
-    immutable size_t limit; //!< slice: how many records at most
+    immutable size_t count; //!< slice: how many records at most
     immutable bool backward; //!< slice: positions are counted from the end
     immutable ulong from; //!< range: the first number
     immutable ulong to; //!< range: past the last number
@@ -60,7 +60,7 @@ final class RecordNode
 
     private this(NodeKind kind, in LogRef log, const(RecordNode)[] sources, in Predicate predicate = Predicate.init,
         in Caveats caveats = Caveats.init, in LogReading frozen = LogReading.init,
-        in RecordNumbers numbers = RecordNumbers.init, size_t offset = 0, size_t limit = 0, bool backward = false,
+        in RecordNumbers numbers = RecordNumbers.init, size_t offset = 0, size_t count = 0, bool backward = false,
         ulong from = 0, ulong to = 0)
     {
         import std.algorithm.comparison : max;
@@ -73,7 +73,7 @@ final class RecordNode
         this.frozen = frozen;
         this.numbers = numbers;
         this.offset = offset;
-        this.limit = limit;
+        this.count = count;
         this.backward = backward;
         this.from = from;
         this.to = to;
@@ -119,13 +119,22 @@ final class RecordNode
             RecordNumbers.init, 0, 0, false, from, to);
     }
 
-    //! @returns `limit` records of `source` from its position `offset`, fewer at its end; with `backward` the
-    //!   positions are counted from its end (the last `limit` records: offset 0). A position is of the records of
-    //!   `source`, so the records before it have to be told: the tree is run in two parts, the slice first
-    static RecordNode slice(const RecordNode source, size_t offset, size_t limit, bool backward = false)
+    //! @returns `count` records of `source` from its position `offset`, fewer at its end; with `backward` the
+    //!   positions are counted from its end (the last `count` records: offset 0). A position is of the records of
+    //!   `source`, so the records before it have to be told: the tree is run in two parts, the slice first.
+    //!   Named by its count: it was slice, and the ends of a slice are `from` and `to` (of an array of JS, of the
+    //!   scripts' slice), so a call of one was read as the other
+    static RecordNode sliceByCount(const RecordNode source, size_t offset, size_t count, bool backward = false)
     {
         return new RecordNode(NodeKind.slice, source.log, [source], Predicate.init, Caveats.init, LogReading.init,
-            RecordNumbers.init, offset, limit, backward);
+            RecordNumbers.init, offset, count, backward);
+    }
+
+    //! @returns the records of `source` at its positions [from, to), as an array's slice: none when `to` is `from`
+    //!   or before it, to its end when `to` is past it (size_t.max: to its end); a slice node as sliceByCount's
+    static RecordNode slice(const RecordNode source, size_t from, size_t to)
+    {
+        return sliceByCount(source, from, to == size_t.max ? size_t.max : to > from ? to - from : 0);
     }
 
     //! @returns a tree of new nodes that holds the records of `node`, for a result kept past its run: a node
@@ -166,7 +175,7 @@ final class RecordNode
                 sources ~= copy(source);
             const numbers = n.numbers.isPart ? n.numbers.compacted : n.numbers;
             auto one = new RecordNode(n.kind, n.log, sources, n.predicate, n.caveats, n.frozen, numbers,
-                n.offset, n.limit, n.backward, n.from, n.to);
+                n.offset, n.count, n.backward, n.from, n.to);
             return made[n] = n.kind == NodeKind.all && from > 0 ? range(one, from, ulong.max) : one;
         }
 
@@ -242,13 +251,23 @@ version (unittest)
     }
 }
 
+@("RecordNode.slice: positions [from, to) as a slice node from its start, none to `from` or before")
+unittest
+{
+    const all = RecordNode.all(LogRef(DocumentId(1), 1));
+    const some = RecordNode.slice(all, 2, 7);
+    assert(some.kind == NodeKind.slice && some.offset == 2 && some.count == 5 && !some.backward);
+    assert(RecordNode.slice(all, 5, 5).count == 0 && RecordNode.slice(all, 5, 2).count == 0);
+    assert(RecordNode.slice(all, 3, size_t.max).count == size_t.max, "to its end: a count of no end, as left out");
+}
+
 @("RecordNode.rebuiltWith: a node given for itself is rebuilt as it is, not again and again")
 unittest
 {
     const all = RecordNode.all(LogRef(DocumentId(1), 1));
-    const node = RecordNode.slice(all, 0, 3);
+    const node = RecordNode.sliceByCount(all, 0, 3);
     const copy = RecordNode.rebuiltWith(node, (const RecordNode n) => n is node ? node : null);
-    assert(copy !is node && copy.kind == NodeKind.slice && copy.limit == 3);
+    assert(copy !is node && copy.kind == NodeKind.slice && copy.count == 3);
 }
 
 @("RecordNode: leaves are every record of a log, of no snapshot, or the numbers of a computed set, of its reading")
@@ -267,7 +286,7 @@ unittest
 {
     const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
     const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2, 3, 4]).cut(2, 4)));
-    const tree = RecordNode.unite(RecordNode.intersect(a, kept), RecordNode.slice(a, 1, 2, true));
+    const tree = RecordNode.unite(RecordNode.intersect(a, kept), RecordNode.sliceByCount(a, 1, 2, true));
     const copy = RecordNode.rebuiltWith(tree, (const RecordNode n) => null);
     assert(copy !is tree && copy.kind == NodeKind.or && copy.depth == tree.depth);
     const copiedA = copy.sources[0].sources[0];
@@ -276,7 +295,7 @@ unittest
     const leaf = copy.sources[0].sources[1];
     assert(leaf.numbers.array == [2, 3] && !leaf.numbers.isPart && leaf.frozen == kept.frozen);
     const slice = copy.sources[1];
-    assert(slice.offset == 1 && slice.limit == 2 && slice.backward);
+    assert(slice.offset == 1 && slice.count == 2 && slice.backward);
     const other = RecordNode.rebuiltWith(tree, (const RecordNode n) => n is kept ? all_ : null);
     assert(other.sources[0].sources[1].kind == NodeKind.all, "kept given all instead");
 }
@@ -306,7 +325,7 @@ unittest
 unittest
 {
     const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
-    const first = RecordNode.slice(a, 0, 1);
+    const first = RecordNode.sliceByCount(a, 0, 1);
     assert(!a.sliced && first.sliced);
     assert(RecordNode.where(first, word("b")).sliced && RecordNode.subtract(all_, first).sliced);
     assert(!RecordNode.subtract(all_, a).sliced);
@@ -321,9 +340,9 @@ unittest
     assert(two.kind == NodeKind.where && two.sources[0] is one && two.depth == 3, "joined when it is run, not here");
     const cut = RecordNode.range(two, 5, 20);
     assert(cut.kind == NodeKind.range && cut.from == 5 && cut.to == 20 && cut.sources[0] is two && cut.depth == 4);
-    const some = RecordNode.slice(cut, 2, 5);
-    assert(some.kind == NodeKind.slice && some.offset == 2 && some.limit == 5 && !some.backward && some.log == log1);
-    assert(RecordNode.slice(base, 0, 3, true).backward);
+    const some = RecordNode.sliceByCount(cut, 2, 5);
+    assert(some.kind == NodeKind.slice && some.offset == 2 && some.count == 5 && !some.backward && some.log == log1);
+    assert(RecordNode.sliceByCount(base, 0, 3, true).backward);
 }
 
 @("RecordNode: of a log not read yet (generation 0), it is of the log as it is read, or as a set joined with it is")
@@ -347,7 +366,7 @@ unittest
     const set = RecordNode.of(ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3])));
     const found = RecordNode.where(all_, word("a"));
     assert(!all_.reads && !set.reads && found.reads && !RecordNode.range(set, 0, 9).reads);
-    assert(RecordNode.slice(found, 0, 5).reads && RecordNode.unite(set, found).reads);
+    assert(RecordNode.sliceByCount(found, 0, 5).reads && RecordNode.unite(set, found).reads);
     assert(!RecordNode.subtract(all_, set).reads);
 }
 

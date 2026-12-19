@@ -276,7 +276,8 @@ ptable  ←  ptable_text  ←  ui
   `LogFilter`: the cheap checks first in and and in or), `record_node` (`RecordNode`: a set of records of
   one log described, not computed: leaves (every record of the log, of no snapshot; the numbers of a
   computed set, frozen, with its reading and caveats), `where`, and, or, minus, `range` (numbered
-  [from, to)) and `slice` (`limit` records by position, from its start or end: a barrier). A node knows
+  [from, to)) and `sliceByCount` (`count` records by position, from its start or end: a barrier; `slice`
+  over it by positions [from, to), as an array's). A node knows
   its log and generation only, so a tree runs on a later reading of its log and finds what was written
   since. A frozen set is a list of records and cuts nothing but itself: the reading of a tree goes as far
   as it can have records (`node_reading.readingOf`: and the less, or the more, minus the first side);
@@ -330,8 +331,8 @@ ptable  ←  ptable_text  ←  ui
   `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
   of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `timeExtent` (`MomentExtent`: the
-  least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `slice`,
-  read by `rowsOf`), `sortBy` (stable, no value last) and `slice` of a table, in memory; no
+  least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `sliceByCount`,
+  read by `rowsOf`), `sortBy` (stable, no value last) and `slice` / `sliceByCount` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
   `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
   numbers from 0 in the order keys come, counts, first and last items (in order only when items
@@ -347,7 +348,7 @@ ptable  ←  ptable_text  ←  ui
   (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
-  `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice`, `starts` / `ends`, `spanWindows` (the
+  `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
   windows of time of spans), `durations` (its start by `LogClock.valueTime`; the time of a span
   on the axis for the relations and the windows in one place, `axisTime`; the caveats
   of its spans; with the key of their set, its cells as groupBy has them, read by `rowsOf` from

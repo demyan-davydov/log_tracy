@@ -165,14 +165,22 @@ private Caveated!SpanSet picked(const Caveated!SpanSet s, scope bool delegate(re
     return Caveated!SpanSet(s.value.withSpans(kept), s.caveats);
 }
 
-//! @returns `limit` spans of `s` from its position `offset`, fewer at its end: in an array of
-//!   their own (a slice kept holds no more), of the logs and the key of `s`
-Caveated!SpanSet slice(const Caveated!SpanSet s, size_t offset, size_t limit)
+//! @returns `count` spans of `s` from its position `offset`, fewer at its end: in an array of their own (a slice kept
+//!   holds no more), of the logs and the key of `s`. Named by its count: it was slice, and the ends of a slice are
+//!   `from` and `to` (of an array of JS, of the scripts' slice), so a call of one was read as the other
+Caveated!SpanSet sliceByCount(const Caveated!SpanSet s, size_t offset, size_t count)
 {
     const all = s.value.spans;
     const from = offset < all.length ? offset : all.length;
-    const end = limit < all.length - from ? from + limit : all.length;
+    const end = count < all.length - from ? from + count : all.length;
     return Caveated!SpanSet(s.value.withSpans(all[from .. end]), s.caveats);
+}
+
+//! @returns the spans of `s` at its positions [from, to), as an array's slice: none when `to` is `from` or before
+//!   it, to its end when `to` is past it (size_t.max: to its end); as sliceByCount gives them
+Caveated!SpanSet slice(const Caveated!SpanSet s, size_t from, size_t to)
+{
+    return sliceByCount(s, from, to == size_t.max ? size_t.max : to > from ? to - from : 0);
 }
 
 //! @returns the windows of time of the spans of `s` with a time (log_algebra/time_windows), each
@@ -1049,15 +1057,27 @@ unittest
     assert(open.value.length == 0 && open.value.readings.length == 1 && open.value.readings[0].log.log == one);
 }
 
-@("slice: limit spans of a set from a position, fewer at its end, its key and log kept")
+@("slice: the spans of a set at positions [from, to), as an array's slice, its key and log kept")
 unittest
 {
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 BB", "3 can0 AA", "4 can0 BB", "5 can0 AA",
         "6 can0 BB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
-    assert(recordsOf(slice(s, 1, 1)) == [Interval(2, 3)]);
-    assert(recordsOf(slice(s, 2, 5)) == [Interval(4, 5)]);
-    const past = slice(s, 7, 1);
+    assert(recordsOf(slice(s, 1, 2)) == [Interval(2, 3)]);
+    assert(recordsOf(slice(s, 1, 9)) == [Interval(2, 3), Interval(4, 5)], "to its end");
+    const none = slice(s, 2, 1);
+    assert(none.value.length == 0 && none.value.readings[0].log.log == one, "to before from: none, of its log");
+}
+
+@("sliceByCount: count spans of a set from a position, fewer at its end, its key and log kept")
+unittest
+{
+    auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can0 BB", "3 can0 AA", "4 can0 BB", "5 can0 AA",
+        "6 can0 BB"])]);
+    const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
+    assert(recordsOf(sliceByCount(s, 1, 1)) == [Interval(2, 3)]);
+    assert(recordsOf(sliceByCount(s, 2, 5)) == [Interval(4, 5)]);
+    const past = sliceByCount(s, 7, 1);
     assert(past.value.length == 0 && past.value.readings[0].log.log == one, "past the end: none, of its log");
 }
 

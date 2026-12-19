@@ -20,7 +20,8 @@ package Value firstMethod(Context context, ref JsRecords self, scope Value[] arg
     return guarded(context, "first", (ref ScriptRun run) {
         enum usage = `set.first(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
         auto of = matching(run, args, "first", usage);
-        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "first"), 0, of.count));
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "first"), 0,
+            of.count));
     });
 }
 
@@ -29,7 +30,7 @@ package Value lastMethod(Context context, ref JsRecords self, scope Value[] args
     return guarded(context, "last", (ref ScriptRun run) {
         enum usage = `set.last(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
         auto of = matching(run, args, "last", usage);
-        return records(context, run, RecordNode.slice(matched(run, self.node, of.predicate, "last"), 0, of.count,
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "last"), 0, of.count,
             true));
     });
 }

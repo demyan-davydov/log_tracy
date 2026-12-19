@@ -381,11 +381,11 @@ private Value sliceMethod(Context context, ref JsRecords self, scope Value[] arg
         {
             const skipped = ends.to == long.min ? 0 : cast(size_t) -ends.to;
             const taken = cast(size_t) -ends.from > skipped ? cast(size_t) -ends.from - skipped : 0;
-            return records(context, run, RecordNode.slice(self.node, skipped, taken, true));
+            return records(context, run, RecordNode.sliceByCount(self.node, skipped, taken, true));
         }
         const window = ends.within(ends.from < 0 || ends.to < 0 ? force(run, self.node, "slice").value.numbers.length
             : size_t.max);
-        return records(context, run, RecordNode.slice(self.node, window.offset, window.limit));
+        return records(context, run, RecordNode.slice(self.node, window.from, window.to));
     });
 }
 
@@ -428,8 +428,9 @@ package struct SliceEnds
 {
     long from, to;
 
-    //! @returns the window of these ends in `count` things (size_t.max: not known, the ends are 0 or more) as an
-    //! offset and a limit
+    //! @returns these ends as positions in `count` things (size_t.max: not known, the ends are 0 or more), from
+    //! and to, for the slice of the engine (log_algebra: none when `to` is `from` or before it); `to` size_t.max
+    //! when left out
     auto within(size_t count) const
     {
         import std.typecons : tuple;
@@ -441,11 +442,7 @@ package struct SliceEnds
             return cast(size_t) -end < count ? count - cast(size_t) -end : 0;
         }
 
-        const offset = at(from, count);
-        if (to == long.min)
-            return tuple!("offset", "limit")(offset, size_t.max);
-        const end = at(to, count);
-        return tuple!("offset", "limit")(offset, end > offset ? end - offset : 0);
+        return tuple!("from", "to")(at(from, count), to == long.min ? size_t.max : at(to, count));
     }
 }
 

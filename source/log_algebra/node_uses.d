@@ -79,7 +79,7 @@ unittest
     auto uses = new NodeUses;
     const s = RecordNode.where(RecordNode.all(log1), has("a"));
     uses.count(s);
-    uses.count(RecordNode.slice(RecordNode.where(s, has("b")), 0, 5));
+    uses.count(RecordNode.sliceByCount(RecordNode.where(s, has("b")), 0, 5));
     assert(!uses.builtOnTwice(s));
     uses.count(RecordNode.where(s, has("c")));
     assert(uses.builtOnTwice(s));

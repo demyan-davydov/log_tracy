@@ -115,7 +115,7 @@ package struct Binder
                 result = cast(size_t) min(ulong(most(node.sources[0])), node.to > node.from ? node.to - node.from : 0);
                 break;
             case NodeKind.slice:
-                result = min(node.limit, most(node.sources[0]));
+                result = min(node.count, most(node.sources[0]));
                 break;
             case NodeKind.and:
                 result = min(most(node.sources[0]), most(node.sources[1]));
@@ -186,11 +186,11 @@ package struct Binder
             // run the source anew, and a chain of such slices twice as often at each step
             if (auto taken = node in env.sliceTaken)
                 return leaf(*taken);
-            const ends = node.offset > size_t.max - node.limit ? size_t.max : node.offset + node.limit;
+            const ends = node.offset > size_t.max - node.count ? size_t.max : node.offset + node.count;
             ComputedRecords found;
-            const done = node.limit == 0 || computed(*env, node.sources[0], current, columns, cache, ends,
+            const done = node.count == 0 || computed(*env, node.sources[0], current, columns, cache, ends,
                 node.backward ? Direction.backward : Direction.forward, where, Asked.bySlice, found);
-            auto taken = positions(found.numbers, node.offset, node.limit, node.backward);
+            auto taken = positions(found.numbers, node.offset, node.count, node.backward);
             if (!done)
                 stopped = true;
             else // a copy of a slice: the numbers it was taken of are not kept for it

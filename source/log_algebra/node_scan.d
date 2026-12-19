@@ -425,7 +425,7 @@ version (unittest)
         case NodeKind.slice:
             const source = naive(node.sources[0], records, reading);
             const from = node.offset < source.length ? node.offset : source.length;
-            const to = node.limit < source.length - from ? from + node.limit : source.length;
+            const to = node.count < source.length - from ? from + node.count : source.length;
             return node.backward ? source[source.length - to .. source.length - from].dup : source[from .. to].dup;
         }
     }
@@ -907,7 +907,7 @@ version (unittest)
             case 6, 7:
                 return made.length ? made[uniform(0, made.length, rng)] : leaf();
             default:
-                return RecordNode.slice(tree(depth - 1), uniform(0, 20, rng), uniform(0, 200, rng),
+                return RecordNode.sliceByCount(tree(depth - 1), uniform(0, 20, rng), uniform(0, 200, rng),
                     uniform(0, 2, rng) == 1);
             }
         }
@@ -1023,10 +1023,11 @@ unittest
         RecordNode.range(everything, 5, 20), RecordNode.range(sevens, 15_000, 20_000),
         RecordNode.range(set, 2, 40_000), RecordNode.range(sevens, 60_000, ulong.max),
         RecordNode.where(RecordNode.range(everything, 100, 30_000), has("1")),
-        RecordNode.slice(sevens, 3, 5), RecordNode.slice(sevens, 0, 4, true), RecordNode.slice(sevens, 2, 3, true),
-        RecordNode.slice(sevens, 700, 100), RecordNode.slice(sevens, 700, 100, true), RecordNode.slice(set, 1, 2),
-        RecordNode.where(RecordNode.slice(everything, 10, 40), has("seven")),
-        RecordNode.unite(RecordNode.slice(sevens, 0, 2), RecordNode.slice(sevens, 0, 2, true)),
+        RecordNode.sliceByCount(sevens, 3, 5), RecordNode.sliceByCount(sevens, 0, 4, true),
+        RecordNode.sliceByCount(sevens, 2, 3, true), RecordNode.sliceByCount(sevens, 700, 100),
+        RecordNode.sliceByCount(sevens, 700, 100, true), RecordNode.sliceByCount(set, 1, 2),
+        RecordNode.where(RecordNode.sliceByCount(everything, 10, 40), has("seven")),
+        RecordNode.unite(RecordNode.sliceByCount(sevens, 0, 2), RecordNode.sliceByCount(sevens, 0, 2, true)),
     ];
     foreach (i, node; nodes)
     {
@@ -1049,7 +1050,7 @@ unittest
     const reading = LogReading(log1, records.length);
     const everything = RecordNode.all(log1);
     const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 14, 20_000])));
-    const tree = RecordNode.slice(RecordNode.subtract(RecordNode.range(everything, 10, ulong.max), set), 2, 3);
+    const tree = RecordNode.sliceByCount(RecordNode.subtract(RecordNode.range(everything, 10, ulong.max), set), 2, 3);
     assert(runOf(env, tree, reading) == [12, 13, 15]);
     assert(countOf(env, everything, reading) == bigLog);
     assert(*env.decodes == 0 && turns.takes == 0 && env.progress.positions == 0);
@@ -1233,8 +1234,8 @@ unittest
             Rebindable!(const RecordNode) s = RecordNode.where(RecordNode.all(log1), has("line"));
             foreach (step; 0 .. depth)
             {
-                const taken = shape == "first" ? RecordNode.slice(RecordNode.where(s, has("seven")), 0, 1)
-                    : RecordNode.slice(s, 0, 1);
+                const taken = shape == "first" ? RecordNode.sliceByCount(RecordNode.where(s, has("seven")), 0, 1)
+                    : RecordNode.sliceByCount(s, 0, 1);
                 s = RecordNode.unite(shape == "difference" ? RecordNode.subtract(s, old)
                         : RecordNode.where(s, has("line")), taken);
             }
@@ -1336,7 +1337,7 @@ unittest
     const reading = LogReading(log1, records.length);
     const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0, 7, 20])));
     const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
-    const first = RecordNode.slice(sevens, 0, 2);
+    const first = RecordNode.sliceByCount(sevens, 0, 2);
     const tree = RecordNode.unite(RecordNode.intersect(few, first), RecordNode.subtract(few, first));
     auto cache = new TreeCache;
     assert(runOf(env, tree, reading, cache) == [0, 7, 20]);

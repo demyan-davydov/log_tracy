@@ -71,7 +71,8 @@ package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
             return record(context, run, recordAt(run, self.node, cast(size_t) k, "at"));
         notBelowZeroWhileLoading(run, self.node, args[0], "at", "a position");
         // from the end: the last records, without the count of the set
-        return record(context, run, recordAt(run, RecordNode.slice(self.node, cast(size_t) (-k - 1), 1, true), 0, "at"));
+        const last = RecordNode.sliceByCount(self.node, cast(size_t) (-k - 1), 1, true);
+        return record(context, run, recordAt(run, last, 0, "at"));
     });
 }
 
@@ -205,7 +206,7 @@ package RecordNode bootRange(ref ScriptRun run, const RecordNode set, string col
     static long upToUnit(long ns, long unitNs) => ns / unitNs + (ns % unitNs > 0 ? 1 : 0);
     const fromUnits = upToUnit(fromNs, unitNs), lastUnits = upToUnit(toNs, unitNs) - 1;
     if (lastUnits < fromUnits) // both within one unit: no record is
-        return RecordNode.slice(set, 0, 0);
+        return RecordNode.sliceByCount(set, 0, 0);
     const p = Predicate.range(column, ModelValue(seconds(fromUnits, unitNs)), ModelValue(seconds(lastUnits, unitNs)));
     checkPredicate(run, set, p, op);
     return RecordNode.where(set, p);
@@ -225,7 +226,7 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode se
     auto tree = known is null ? null : end in *known;
     if (tree is null)
     {
-        const made = RecordNode.slice(bootRange(run, set, column, 0, most, op), 0, 1, !first);
+        const made = RecordNode.sliceByCount(bootRange(run, set, column, 0, most, op), 0, 1, !first);
         run.uses.count(made); // built on `set` as a value of the program would be
         hold(run, 2 * __traits(classInstanceSize, RecordNode)); // its two nodes live as long as the run
         run.bootEdges.require(set)[end] = made;
