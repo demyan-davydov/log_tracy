@@ -1,4 +1,4 @@
-//! changes(set, {per, slices, top}) of a program: what changes in a set over its course (log_algebra/changes), as
+//! changes(set, {per, top}) of a program: what changes in a set over its course (log_algebra/changes), as
 //! a plain object of rows an answer writes: started, stopped, changed of the messages; silent, paused, restarted of
 //! the programs (the values of `per`). Its record numbers are plain numbers where twenty leads stay short (first,
 //! last, programFirst, programLast), records where a program reads on from them (last of silent, resumedAt,
@@ -20,34 +20,31 @@ package Value changesFunction(Context context, Value, scope Value[] args)
 
     return guarded(context, "changes", (ref ScriptRun run) {
         enum op = "changes", usage = `changes(investigation.log.records(), {per: "app"}): what started, stopped, `
-            ~ `changed of the messages of each app; silent, paused, restarted of the apps; {slices: 8, top: 10}`;
+            ~ `changed of the messages of each app; silent, paused, restarted of the apps; {top: 10}`;
         if (args.length < 1 || args.length > 2)
-            throw badArgument(op, "it takes a record set and may take {per, slices, top}", usage);
+            throw badArgument(op, "it takes a record set and may take {per, top}", usage);
         auto given = run.classes.records.tryUnwrap(args[0]);
         if (given.isNull)
             throw badArgument(op, "it takes a record set first", usage);
         auto self = given.get;
         immutable(string)[] per;
-        size_t parts = 8, top = 10;
+        size_t top = 10;
         if (args.length == 2)
         {
-            optionsOf(args[1], "{per, slices, top}", op, usage);
+            optionsOf(args[1], "{per, top}", op, usage);
             auto columns = args[1]["per"];
             if (columns.isString)
                 per = [textOf(run, columns, op)];
             else if (!columns.isUndefined)
                 per = columnsOf(run, self, columns, /* canBeNone */ true, op, usage);
-            auto slices = args[1]["slices"];
-            if (!slices.isUndefined)
-                parts = position(slices, op, "slices", usage);
             auto most = args[1]["top"];
             if (!most.isUndefined)
                 top = position(most, op, "top", usage);
-            if (parts == 0 || top == 0)
-                throw badArgument(op, "slices and top are 1 or more", usage);
+            if (top == 0)
+                throw badArgument(op, "top is 1 or more", usage);
         }
         const set = force(run, self.node, op);
-        return written(context, run, changes(run.host.logs, set, per, parts, top), per, set.value.reading.log);
+        return written(context, run, changes(run.host.logs, set, per, top), per, set.value.reading.log);
     });
 }
 
@@ -117,17 +114,18 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
 
     auto o = context.newObject();
     o["records"] = number(c.records);
-    o["parts"] = number(c.parts);
     o["started"] = array!((ref const NewsRow r) => news(r, "programFirst", r.programFirst))(c.started);
     o["stopped"] = array!((ref const NewsRow r) => news(r, "programLast", r.programLast))(c.stopped);
     o["changed"] = array!((ref const ChangedRow r) {
         auto row = item(r.who);
+        if (r.level !is null)
+            row["level"] = text(r.level);
         row["template"] = text(r.template_);
         row["count"] = number(r.count);
-        string parts;
-        foreach (k, x; r.byPart)
-            parts ~= (k ? " " : "") ~ x.to!string;
-        row["byPart"] = text(parts);
+        // where it departs most from its program: its records before `at`, as many as its program would give
+        row["at"] = number(r.at);
+        row["before"] = number(r.before);
+        row["expected"] = number(round(r.expected));
         if (r.alike)
             row["alike"] = number(r.alike);
         row["first"] = number(r.first);
@@ -235,13 +233,13 @@ unittest
         ~ `.findIndex(r => r.template.includes("timed out"));`)) == 0);
 }
 
-@("changes: a global of every program; a first argument not a set and slices of 0 are errors of changes")
+@("changes: a global of every program; a first argument not a set and top of 0 are errors of changes")
 unittest
 {
     import log_script.script_run : numberOf;
 
     assert(numberOf(runOverNews(`return typeof changes === "function" ? 1 : 0;`)) == 1);
-    foreach (call; [`changes(5)`, `changes(openLogById(1).records(), {slices: 0})`])
+    foreach (call; [`changes(5)`, `changes(openLogById(1).records(), {top: 0})`])
         assert(numberOf(runOverNews(`try { ` ~ call ~ `; } catch (e) { return e.where === "changes" && e.hint ? 1 : 0; }`
             ~ ` return 2;`)) == 1, call);
 }

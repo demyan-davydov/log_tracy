@@ -14,16 +14,20 @@
 //! spread evenly: (1 - f)^c of its c records after the point f. A template a word apart from another (a host, a
 //! name, a plural) is the same message again: no other message of a phase, and those of one program starting
 //! (stopping) together are one row, its count and records theirs all (`similar`; redstart, wheatear of mcp-eval);
-//! - changed: its count per part (the set cut into parts of as many records) far from even (chi-square); the
-//!   messages of a program present in the same parts (a burst writes many) are one row, with how many are `alike`;
+//! - changed: its records spread over the set otherwise than the other records of its program, by the two-sample
+//!   test of Kolmogorov and Smirnov (the most distance of the two shares so far, past what chance gives at 1 % over
+//!   all the messages): no parts to cut a burst in two, and a program writing faster at a time (a boot, a busy
+//!   phase) speeds its messages along with it, none of them changed for it; the messages of a program that depart
+//!   from it at the same place (a burst writes many) are one row, with how many are `alike`;
 //! - silent: a program whose last record is long before the end of the set; paused: one that writes often and goes
 //!   quiet far longer than its usual gap, then goes on; restarted: one of more than one process (a column pid).
 //! Three passes over the log: the groups by program and process (LogSource.group), the time of each record
 //! (LogSource.timesOf), the groups by template, program and level; the rules are pure (Judged, Quiet). Memory: 4
-//! bytes a record for each grouping and 16 for the times (each pass reports its own growth), the counts by part of
-//! each message of 3 records or more. (A library of JS in log_script until 2026-12-19: twelve passes, the 20000
-//! most frequent templates alone, the counts of a part estimated past its 4000 most frequent; moved here as one,
-//! exact; docs/experiments/2026-12-18-mcp-assist.md.)
+//! bytes a record for each grouping and 16 for the times (each pass reports its own growth), a little of each
+//! message of 3 records or more. (A library of JS in log_script until 2026-12-19: twelve passes, the 20000 most
+//! frequent templates alone; changed by the counts of 8 parts of the set, a chi-square, until the same day: a burst
+//! on a border of parts was cut in two, and a part written faster made its steady messages look changed;
+//! docs/experiments/2026-12-18-mcp-assist.md.)
 module log_algebra.changes;
 
 import log_algebra.caveats : Caveated;
@@ -44,14 +48,17 @@ struct NewsRow
     uint programFirst, programLast; //!< the numbers of the first and last records of its program
 }
 
-//! A message whose count changed over the parts of the set
+//! A message whose records spread over the set otherwise than the other records of its program
 struct ChangedRow
 {
     immutable(Cell)[] who; //!< as of NewsRow
+    string level; //!< as of NewsRow
     string template_;
-    size_t count; //!< of its records, of every level
-    immutable(size_t)[] byPart; //!< its count in each part, Changes.parts of them
-    size_t alike; //!< how many other messages of its program are in the same parts, in this row
+    size_t count; //!< of its records
+    uint at; //!< the number of the record where it departs most from its program
+    size_t before; //!< its records before `at`
+    double expected; //!< as many as the other records of its program before `at` would give
+    size_t alike; //!< how many other messages of its program depart from it near `at`, in this row
     uint first, last; //!< the numbers of its first and last records
 }
 
@@ -87,7 +94,6 @@ struct RestartedRow
 struct Changes
 {
     size_t records; //!< of the set
-    size_t parts; //!< the set was cut into, for changed
     NewsRow[] started, stopped;
     ChangedRow[] changed;
     SilentRow[] silent;
@@ -96,12 +102,11 @@ struct Changes
 }
 
 //! @returns what changes in `a`: its messages apart for each value of the columns `per` (none: the set one
-//!   program, none of silent, paused, restarted), `top` rows of each kind; for changed the set is cut into parts of
-//!   ceil(count / `parts`) records each (as many as that makes, Changes.parts, `parts` at most)
+//!   program, none of silent, paused, restarted), `top` rows of each kind
 //! @throws CoreException: badArgument for a log without a text column, a column of `per` not there or named
-//!   twice, `parts` or `top` of 0; logClosed; cancelled
+//!   twice, `top` of 0; logClosed; cancelled
 Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] per,
-    size_t parts = 8, size_t top = 10)
+    size_t top = 10)
 {
     import log_algebra.caveats : caveatsBy;
     import log_algebra.core_error : badArgument;
@@ -111,8 +116,8 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     import std.algorithm.searching : any, canFind;
 
     enum op = "changes";
-    if (parts == 0 || top == 0)
-        throw badArgument(op, "no parts or no rows asked for", "ask for 1 part or more and 1 row or more");
+    if (top == 0)
+        throw badArgument(op, "no rows asked for", "ask for 1 row or more");
     if (auto twice = namedTwice(per))
         throw badArgument(op, "the column " ~ twice ~ " is named twice", "name each column of the program once");
     auto source = logs.of(a.value.reading.log.log, op);
@@ -123,10 +128,8 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     const columns = source.columns;
     const leveled = columns.any!(c => c.id == "level");
     const byPid = per.length && !per.canFind("pid") && columns.any!(c => c.id == "pid");
-    const size = (total + parts - 1) / parts;
     Judged judged;
     judged.total = total;
-    judged.parts = (total + size - 1) / size;
     judged.leveled = leveled;
     judged.byProgram = per.length > 0;
 
@@ -184,7 +187,7 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
         judged.programs ~= Program.whole(a.value.numbers);
 
     // The messages: by template, program and level; the key cells of those of 3 records or more alone are read
-    // (`celled` of LogSource.group), their counts by part
+    // (`celled` of LogSource.group); each followed against its program
     const compiled = compile(Grouping.byTemplate((per ~ (leveled ? ["level"] : [])).idup), columns, source.reading.clock, op);
     const groups = source.group(a.value, compiled, GroupKeep.records, op, (const(RecordGroup)[] found) {
         uint[] kept;
@@ -200,25 +203,38 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
         if (group.count < 3)
             continue;
         message[g] = judged.messages.length;
-        judged.messages ~= Message(cellText(group.cells[0]), size_t.max, leveled ? cellText(group.cells[$ - 1]) : null,
-            0, 0, 0, 0, 0, new size_t[judged.parts]);
+        judged.messages ~= Message(cellText(group.cells[0]), leveled ? cellText(group.cells[$ - 1]) : null,
+            group.count);
     }
+    if (!per.length) // the whole set one program: the records of the grouping
+        judged.programs[0].count = total - groups.keyless - undecoded(groups.groupAt);
     auto record = groups.numbers.cursor;
     foreach (pos, g; groups.groupAt)
     {
         const number = record.front;
         record.popFront();
-        if (g >= GroupMark.undecoded || message[g] == size_t.max)
+        if (g >= GroupMark.undecoded)
             continue;
-        auto m = &judged.messages[message[g]];
-        if (m.count == 0) // its program: that of its first record, by the program of its position
-            m.program = per.length ? programOfGroup[groupAt[pos]] : 0;
-        m.seen(pos, number, pos / size);
+        const program = per.length ? groupAt[pos] < GroupMark.undecoded ? programOfGroup[groupAt[pos]] : size_t.max : 0;
+        if (program != size_t.max)
+            judged.step(pos, number, program, message[g]);
     }
     return Caveated!Changes(judged.changes(top), caveats);
 }
 
 private:
+
+// How many of `groupAt` are of no group: records not decoded
+size_t undecoded(const(uint)[] groupAt) pure nothrow @nogc
+{
+    import log_algebra.grouping : GroupMark;
+
+    size_t n;
+    foreach (g; groupAt)
+        if (g == GroupMark.undecoded)
+            ++n;
+    return n;
+}
 
 // The longest a program writing `count` records over `spanNs` may be quiet without a pause: far past its usual gap
 long pauseGap(long spanNs, size_t count) pure nothrow @nogc
@@ -313,20 +329,47 @@ struct Process
     }
 }
 
-// A message: a template of a program and a level, how many records, the first and last of them by position in the
-// set (`firstAt`, `lastAt`) and by number in the log (`first`, `last`), its count in each part
+// A message: a template of a program and a level; how many records in all (`total`, of its group) and seen so far
+// (`count`), the first and last of them by position in the set (`firstAt`, `lastAt`) and by number in the log
+// (`first`, `last`); and, followed against the other records of its program, where it departs most from them
 struct Message
 {
     string template_;
-    size_t program; // its place in Judged.programs
     string level; // null without levels
+    size_t total;
+    size_t program = size_t.max; // its place in Judged.programs: of its first record
     size_t count;
     size_t firstAt, lastAt;
     uint first, last;
-    size_t[] byPart;
+    double shift = 0; // the most distance of its share of records so far from that of the rest of its program
+    uint at; // the record of it
+    size_t before; // its records before it
+    double expected = 0; // as many as the rest of its program before it would give
 
-    void seen(size_t pos, uint number, size_t part)
+    // its record `number` at `pos`, after `programBefore` records of its program (`programTotal` in all)
+    void seen(size_t pos, uint number, size_t programBefore, size_t programTotal) pure nothrow @nogc
     {
+        import std.math : abs;
+
+        // the two shares by the two-sample test: just before this record and just after it; between two records of
+        // it the rest's share only grows, so its farthest is at one of them
+        const rest = programTotal > total ? programTotal - total : 0;
+        if (rest > 0)
+        {
+            const restShare = cast(double) (programBefore - count) / rest;
+            const size_t[2] mine2 = [count, count + 1];
+            foreach (mine; mine2)
+            {
+                const d = abs(cast(double) mine / total - restShare);
+                if (d > shift)
+                {
+                    shift = d;
+                    at = number;
+                    before = count;
+                    expected = restShare * total;
+                }
+            }
+        }
         if (count++ == 0)
         {
             firstAt = pos;
@@ -334,7 +377,6 @@ struct Message
         }
         lastAt = pos;
         last = number;
-        ++byPart[part];
     }
 }
 
@@ -342,19 +384,33 @@ struct Message
 struct Judged
 {
     size_t total; // records of the set
-    size_t parts; // the set was cut into: each Message.byPart as long
     bool leveled; // the set has levels: a start is news if loud
     bool byProgram; // the programs are values of `per`; else one, the whole set, and no quiet ones
     Program[] programs;
     Message[] messages;
     bool timed; // a record of the set has a time: firstNs, lastNs and Program.quiet hold
     long firstNs, lastNs; // the times of the first and last records of the set with one
+    size_t[] programSeen; // of each program, its records walked so far (step)
+
+    // The record `number` at `pos` of the program `program` (a place in programs), of the message `message` (a
+    // place in messages; size_t.max: of none), in the order of the set: the programs' counts known before
+    void step(size_t pos, uint number, size_t program, size_t message) pure nothrow
+    {
+        if (programSeen.length < programs.length)
+            programSeen.length = programs.length;
+        const before = programSeen[program]++;
+        if (message == size_t.max)
+            return;
+        auto m = &messages[message];
+        if (m.count == 0)
+            m.program = program;
+        m.seen(pos, number, before, programs[program].count);
+    }
 
     Changes changes(size_t top) const
     {
         Changes c;
         c.records = total;
-        c.parts = parts;
         auto n = news(top);
         c.started = n.started;
         c.stopped = n.stopped;
@@ -492,86 +548,55 @@ struct Judged
         return News(shown(started, true), shown(stopped, false));
     }
 
-    // changed: the counts of a message (its levels together) by part far from even
+    // changed: the messages whose records depart from the rest of their program past what chance gives
     ChangedRow[] changedRows(size_t top) const
     {
         import std.algorithm.mutation : SwapStrategy;
         import std.algorithm.sorting : sort;
+        import std.math : abs, log, sqrt;
 
+        enum level = 0.01, pace = 3.0;
         static struct Row
         {
-            size_t program;
-            string template_;
-            size_t count;
-            size_t[] byPart;
-            uint first, last;
-            double score;
+            size_t m; // its message
+            double score; // the distance in the units of the test: D times sqrt(n m / (n + m))
+            double margin; // `pace` gaps of its own, as positions
         }
 
-        static struct Of
-        {
-            size_t program;
-            string template_;
-        }
-
-        size_t[Of] of;
-        Row[] rows;
-        foreach (ref m; messages)
-        {
-            if (auto r = Of(m.program, m.template_) in of)
-            {
-                auto row = &rows[*r];
-                row.count += m.count;
-                row.byPart[] += m.byPart[];
-                if (m.first < row.first)
-                    row.first = m.first;
-                if (m.last > row.last)
-                    row.last = m.last;
-                continue;
-            }
-            of[Of(m.program, m.template_)] = rows.length;
-            rows ~= Row(m.program, m.template_, m.count, m.byPart.dup, m.first, m.last);
-        }
+        // the bound of the test at `level` over all the messages tested at once (Bonferroni)
+        const bound = messages.length ? sqrt(-0.5 * log(level / messages.length / 2)) : 0;
         Row[] changed;
-        foreach (ref row; rows)
+        foreach (i, ref m; messages)
         {
-            const e = cast(double) row.count / parts;
-            double chi = 0;
-            foreach (x; row.byPart)
-                chi += (x - e) * (x - e) / e;
-            // even counts give a chi-square near parts - 1; keep the ones far past it
-            if (chi > 4.0 * parts + 10)
-            {
-                row.score = chi;
-                changed ~= row;
-            }
+            const rest = programs[m.program].count - m.total;
+            if (rest == 0 || m.total < 3)
+                continue;
+            const score = m.shift * sqrt(cast(double) m.total * rest / (m.total + rest));
+            if (score > bound)
+                changed ~= Row(i, score, pace * (m.lastAt - m.firstAt) / (m.total - 1.0));
         }
         changed.sort!((x, y) => x.score > y.score, SwapStrategy.stable);
-        // the messages of a program in the same parts (a burst writes many) are one row: the strongest, how many alike
-        static struct Same
-        {
-            size_t program;
-            string present; // a part with records '1', one without '0'
-        }
-
-        size_t[Same] shownAt;
+        // the messages of a program departing near the same place (a burst writes many) are one row: the strongest,
+        // how many alike
+        Row[] heads;
         ChangedRow[] out_;
-        foreach (ref row; changed)
+        foreach (ref r; changed)
         {
-            auto present = new char[row.byPart.length];
-            foreach (k, x; row.byPart)
-                present[k] = x > 0 ? '1' : '0';
-            const same = Same(row.program, present.idup);
-            if (auto k = same in shownAt)
-            {
-                ++out_[*k].alike;
+            const m = &messages[r.m];
+            bool joined;
+            foreach (k, ref h; heads)
+                if (messages[h.m].program == m.program
+                    && abs(cast(double) m.at - messages[h.m].at) < (r.margin > h.margin ? r.margin : h.margin))
+                {
+                    ++out_[k].alike;
+                    joined = true;
+                    break;
+                }
+            if (joined || out_.length == top)
                 continue;
-            }
-            if (out_.length == top)
-                continue;
-            shownAt[same] = out_.length;
-            out_ ~= ChangedRow(programs[row.program].who, row.template_, row.count, row.byPart.idup, 0, row.first,
-                row.last);
+            heads ~= r;
+            out_ ~= ChangedRow(programs[m.program].who, m.level, m.template_, m.total, m.at, m.before, m.expected, 0,
+                m.first, m.last);
         }
         return out_;
     }
@@ -654,12 +679,37 @@ string cellText(ref const Cell c)
 
 version (unittest)
 {
+    // A set walked as changes walks it: the program and the message (size_t.max: none) of each position, the
+    // programs named `programs`, the messages of the templates `templates` (of no level), each of the program of
+    // its first record
+    Judged walked(string[] programs, string[] templates, size_t[] programOf, size_t[] messageOf)
+    {
+        Judged j;
+        j.total = programOf.length;
+        j.byProgram = true;
+        foreach (name; programs)
+            j.programs ~= Program([immutable Cell(name)]);
+        foreach (text; templates)
+            j.messages ~= Message(text);
+        foreach (pos, p; programOf)
+        {
+            ++j.programs[p].count;
+            if (messageOf[pos] != size_t.max)
+                ++j.messages[messageOf[pos]].total;
+        }
+        foreach (pos, p; programOf)
+        {
+            j.programs[p].seen(pos, cast(uint) pos);
+            j.step(pos, cast(uint) pos, p, messageOf[pos]);
+        }
+        return j;
+    }
+
     // A set of `total` records of the programs named `names`, each from its first to its last record by position
     Judged setOf(size_t total, size_t parts, string[] names, size_t[2][] spans, bool leveled = true)
     {
         Judged j;
         j.total = total;
-        j.parts = parts;
         j.leveled = leveled;
         j.byProgram = true;
         foreach (i, name; names)
@@ -677,11 +727,9 @@ version (unittest)
     Message every(size_t program, string level, string text, size_t from, size_t to, size_t step, size_t total,
         size_t parts)
     {
-        auto m = Message(text, program, level);
-        m.byPart = new size_t[parts];
-        const size = (total + parts - 1) / parts;
+        auto m = Message(text, level, (to - from) / step + 1, program);
         for (size_t pos = from; pos <= to; pos += step)
-            m.seen(pos, cast(uint) pos, pos / size);
+            m.seen(pos, cast(uint) pos, 0, 0);
         return m;
     }
 }
@@ -723,16 +771,41 @@ unittest
     assert(j.changes(10).stopped.length == 0);
 }
 
-@("changes, judged: a count far from even over the parts is changed; messages of a program in the same parts one row")
+@("changes, judged: a burst is changed where it departs most from its program; another of the program there one row")
 unittest
 {
-    auto j = setOf(8000, 8, ["fan"], [[0, 7999]]);
-    j.messages ~= every(0, "info", "tick #", 0, 7999, 10, 8000, 8); // even: no change
-    j.messages ~= every(0, "warn", "fan # rpm low", 2000, 2999, 2, 8000, 8); // a burst in part 2
-    j.messages ~= every(0, "warn", "fan # rpm retry", 2001, 2999, 4, 8000, 8); // the same parts
+    // fan writes a tick every 10 records; a warning every 2 records in 2000..2999 and a retry every 4 there
+    size_t[] programOf, messageOf;
+    foreach (pos; 0 .. 8000)
+    {
+        programOf ~= 0;
+        messageOf ~= pos % 10 == 0 ? 0 : pos >= 2000 && pos < 3000 && pos % 2 ? 1 : pos >= 2000 && pos < 3000
+            && pos % 4 == 2 ? 2 : size_t.max;
+    }
+    auto j = walked(["fan"], ["tick #", "fan # rpm low", "fan # rpm retry"], programOf, messageOf);
     const c = j.changes(10);
     assert(c.changed.length == 1 && c.changed[0].template_ == "fan # rpm low" && c.changed[0].alike == 1);
-    assert(c.changed[0].byPart == [0, 0, 500, 0, 0, 0, 0, 0]);
+    assert(c.changed[0].at >= 2000 && c.changed[0].at <= 3000 && c.changed[0].before > c.changed[0].expected,
+        "all of it came by the end of the burst, far more than its share of its program");
+}
+
+@("changes, judged: a message that keeps to its program is no change though the program writes twice as fast later")
+unittest
+{
+    // up to position 4000 the program writes every other record, then every record: its every message with it,
+    // a share of it the same (by parts of the set, twice as dense later)
+    size_t[] programOf, messageOf;
+    size_t k; // the records of the program so far
+    foreach (pos; 0 .. 12_000)
+    {
+        const mine = pos >= 4000 || pos % 2 == 0;
+        programOf ~= mine ? 0 : 1;
+        messageOf ~= !mine ? size_t.max : k % 5 == 0 ? 0 : k % 5 == 1 ? 1 : size_t.max;
+        if (mine)
+            ++k;
+    }
+    auto j = walked(["app", "other"], ["poll #", "tick #"], programOf, messageOf);
+    assert(j.changes(10).changed.length == 0);
 }
 
 @("changes, judged: a program silent long before the end, one paused and going on, one of a new process")

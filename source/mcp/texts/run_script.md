@@ -18,8 +18,8 @@ Question → tool. Errors at a steady rate are background: a fault is what chang
   the rare messages: set.topMessages(50, {least: true}); a message over time: set.histogram(60000)
   what else happened around X: other.within(x.around(2000, 2000))
 declare function openLog(path: string, format?: string): Log  // a log file of this machine (~/ home), its format detected or given by id; not read again if open in Log Tracy; 8 a program at most
-declare function changes(set: RecordSet, o?: {per?: string | string[], slices?: number, top?: number}): {records: number, started: Row[], stopped: Row[], changed: Row[], silent: Row[], paused: Row[], restarted: Row[]}
-  // the messages (apart for each value of per) a program started (programFirst: it wrote long before) or stopped (programLast: it writes on long after; check these first, at any level), and those whose count changed over `slices` (8) parts (`alike`: others of a program alike, `similar`: templates a word apart), `top` (10) each; the values of per silent before the end, paused, restarted (a new pid). A steady message is in none: leads, not verdicts
+declare function changes(set: RecordSet, o?: {per?: string | string[], top?: number}): {records: number, started: Row[], stopped: Row[], changed: Row[], silent: Row[], paused: Row[], restarted: Row[]}
+  // the messages (apart for each value of per) a program started (programFirst: it wrote long before) or stopped (programLast: it writes on long after; check these first, at any level), and those spread otherwise than the rest of their program (at: where most, before: its records before at, expected: as its program would give) (`alike`: others of a program alike, `similar`: templates a word apart), `top` (10) each; the values of per silent before the end, paused, restarted (a new pid). A steady message is in none: leads, not verdicts
 declare function openLogById(id: number): Log  // the log of a tab (its id in list_tabs) or of an investigation (log.id()); it joins this investigation
 declare function tab(id: number): Tab  // a tab of the user while shared (numbers only)
 interface Tab {
