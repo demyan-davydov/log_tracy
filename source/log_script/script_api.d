@@ -2,7 +2,8 @@
 //! values, each one a call of the engine through one adapter (guarded), and the state of a run
 //! they share (ScriptRun), which holds what the run was given (ScriptHost: its logs, stop, investigation and the
 //! services of the host, one source for every call). Their values are structs in the memory of QuickJS: a program makes
-//! none but by these calls. The times, records and tables and the calls that give them are in
+//! none but by these calls; the properties first and last of a set (its first and last record numbers) are here,
+//! its methods firstWhere and lastWhere in script_sets. The times, records and tables and the calls that give them are in
 //! script_kinds; a log (openLog, openLogById), its properties and its zone in script_logs; the sets of a set in script_sets; the
 //! aggregates in script_tables; the files sent in a log (log.attachments(), log.openAttachment(id)) in
 //! script_attachments.
@@ -230,7 +231,7 @@ package void install(ref Context context, ref ScriptRun run) @system
 
         // a run stopped before it starts stops this too: the library, then the program, say so
         auto install = context.tryEval(familiarForms, "library");
-        if (!install.isException)
+        if (!install.isException) // the prototypes in the order of the parameters of familiarFormsCode
             cast(void) install.tryCall(run.classes.table.prototype, run.classes.records.prototype,
                 run.classes.record.prototype, run.classes.moment.prototype, run.classes.log.prototype);
     }
@@ -406,8 +407,7 @@ private Value textFunction(Context context, Value, scope Value[] args)
 
     return guarded(context, "text", (ref ScriptRun run) {
         if (args.length == 0 || !args[0].isString)
-            return predicate(context, run, JsPredicate(Predicate.matching(null, regexOf(run, args, "text")), 1, 1),
-                "text");
+            return predicate(context, run, textPredicate(regexOf(run, args, "text")), "text");
         enum usage = `text("connection lost"), text("lost", {ignoreCase: true}); text(re("lost|dropped", "i"))`;
         if (args.length > 2)
             throw badArgument("text", "it takes the text to find and may take options", usage);
@@ -633,17 +633,18 @@ private Value setToJsonMethod(Context context, ref JsRecords self, scope Value[]
 // a table and JSON.stringify of it have them (the records a predicate matches first: firstWhere)
 private Value setFirstProperty(Context context, ref JsRecords self)
 {
-    return guarded(context, "first", (ref ScriptRun run) => endOf(context, run, self.node, "first"));
+    return guarded(context, "first", (ref ScriptRun run) => firstNumberOf(context, run, self.node, "first"));
 }
 
 private Value setLastProperty(Context context, ref JsRecords self)
 {
-    return guarded(context, "last", (ref ScriptRun run) => endOf(context, run,
-        RecordNode.sliceByCount(self.node, 0, 1, true), "last"));
+    enum backward = true; // the last record: a slice of one from the end
+    return guarded(context, "last", (ref ScriptRun run) => firstNumberOf(context, run,
+        RecordNode.sliceByCount(self.node, 0, 1, backward), "last"));
 }
 
 // The number of the first record of `node`, null if it has none
-private Value endOf(ref Context context, ref ScriptRun run, const RecordNode node, string op)
+private Value firstNumberOf(ref Context context, ref ScriptRun run, const RecordNode node, string op)
 {
     const found = recordAt(run, node, 0, op);
     return found.value.isNull ? plainNull(context, run, found.caveats)
@@ -769,11 +770,11 @@ private Value notMethod(Context context, ref JsPredicate self, scope Value[] arg
         JsPredicate(Predicate.not(self.predicate), self.nodes + 1, self.depth + 1), "not"));
 }
 
-// re(...).and, or, not: of the predicate of the text the regular expression is (predicateOfValue)
+// re(...).and, or, not: of the predicate of the text the regular expression is (textPredicate)
 private Value regexAndMethod(Context context, ref JsRegex self, scope Value[] args)
 {
     return guarded(context, "and", (ref ScriptRun run) {
-        auto text = textPredicate(self);
+        auto text = textPredicate(self.regex);
         return joined!(Predicate.allOf)(context, run, text, args, "and");
     });
 }
@@ -781,20 +782,26 @@ private Value regexAndMethod(Context context, ref JsRegex self, scope Value[] ar
 private Value regexOrMethod(Context context, ref JsRegex self, scope Value[] args)
 {
     return guarded(context, "or", (ref ScriptRun run) {
-        auto text = textPredicate(self);
+        auto text = textPredicate(self.regex);
         return joined!(Predicate.anyOf)(context, run, text, args, "or");
     });
 }
 
 private Value regexNotMethod(Context context, ref JsRegex self, scope Value[] args)
 {
-    return guarded(context, "not", (ref ScriptRun run) => predicate(context, run,
-        JsPredicate(Predicate.not(Predicate.matching(null, self.regex)), 2, 2), "not"));
+    return guarded(context, "not", (ref ScriptRun run) {
+        const text = textPredicate(self.regex);
+        return predicate(context, run, JsPredicate(Predicate.not(text.predicate), text.nodes + 1, text.depth + 1),
+            "not");
+    });
 }
 
-private JsPredicate textPredicate(ref JsRegex regex)
+// The predicate of the text of a record (the column null of Predicate.matching) by `regex`: text(re(...)), and a
+// regular expression where a predicate is taken (predicateOfValue, re(...).and). Its memory is counted where it
+// becomes a value of the program (predicate) or, not one, by predicateOfValue
+private JsPredicate textPredicate(PortableRegex regex)
 {
-    return JsPredicate(Predicate.matching(null, regex.regex), 1, 1);
+    return JsPredicate(Predicate.matching(null, regex), 1, 1);
 }
 
 // Counts `bytes` made for the program outside the memory of JS; past the limit the run ends
@@ -1057,8 +1064,8 @@ package Nullable!JsPredicate predicateOfValue(ref ScriptRun run, ref Value v, st
     auto regex = regexOfValue(run, v, op);
     if (regex.isNull)
         return Nullable!JsPredicate.init;
-    hold(run, Predicate.sizeof);
-    return nullable(JsPredicate(Predicate.matching(null, regex.get), 1, 1));
+    hold(run, Predicate.sizeof); // not a value of the program: predicate() doesn't count it
+    return nullable(textPredicate(regex.get));
 }
 
 private Nullable!JsPredicate predicateOf(ref ScriptRun run, scope Value[] args, string op)
@@ -1136,7 +1143,7 @@ unittest
     assert(flag.kind == ScriptErrorKind.badArgument && flag.where == "text" && flag.message.canFind("u"), flag.message);
 }
 
-@("a regular expression is a predicate of the text of the record wherever a predicate is: where(re(...)), re().or()")
+@("a regular expression is a predicate of the text of the record wherever a predicate is: where(re(...)), re().and/or/not()")
 unittest
 {
     assert(recordsOf(run(`return openLogById(1).records().where(re("i.="));`)) == [0, 2]);
@@ -1145,6 +1152,12 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").and(re("retry")));`))
         == recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").and(text(re("retry"))));`)));
     assert(recordsOf(run(`return openLogById(1).records().where(re("retry").not());`)) == [0, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(re("i.=").and(col("tag").eq("Disk")));`))
+        == recordsOf(run(`return openLogById(1).records().where(text(re("i.=")).and(col("tag").eq("Disk")));`)),
+        "re().and() as text(re()).and()");
+    assert(recordsOf(run(`return openLogById(1).records().where(re("retry").or(/id=/));`))
+        == recordsOf(run(`return openLogById(1).records().where(text(re("retry")).or(text(re("id="))));`)),
+        "re().or() of a literal");
     assert(recordsOf(run(`return openLogById(1).records().firstWhere(re("id="), 2);`)) == [0, 2]);
 }
 

@@ -214,23 +214,80 @@ private ScriptError thrownError(const Thrown what, string code)
         error = ScriptError(ScriptErrorKind.badArgument, thrown.msg, what.where, what.hint);
     else
         error = ScriptError(ScriptErrorKind.script,
-            thrown.jsName.length ? thrown.jsName ~ ": " ~ thrown.msg : thrown.msg, null, renamedHint(thrown, code));
+            thrown.jsName.length ? thrown.jsName ~ ": " ~ thrown.msg : thrown.msg);
     locate(error, thrown.jsStack);
     aimAtCall(error, code);
+    if (error.kind == ScriptErrorKind.script && thrown.jsName == "TypeError")
+        error.hint = renamedHint(code, offsetOf(code, error.line, error.column));
     return error;
 }
 
-// The hint of a call of a set's method by its old name: first(p) and last(p) are firstWhere and lastWhere since
-// first and last became record numbers (2026-12-20, script_sets.firstWhereMethod); a guess by the text of the program
-private string renamedHint(const JSException thrown, string code)
+// The hint of a call of a set's method by its old name (script_sets.renamedSetMethods) at `place` of `code`: the
+// method whose name the place is on, or the one whose arguments it is in (QuickJS places a failed call where its
+// arguments begin, or on the last call among them); null for none, or a place of -1. The text of the error is not
+// read: it is the engine's. Strings and comments of JS are not told apart, as in aimAtCall
+private string renamedHint(string code, ptrdiff_t place)
 {
-    import std.regex : ctRegex, matchFirst;
+    import log_script.script_sets : renamedSetMethods;
 
-    if (thrown.jsName != "TypeError" || thrown.msg != "not a function"
-            || matchFirst(code, ctRegex!`\.(first|last)\(`).empty)
+    if (place < 0)
         return null;
-    return "set.first and set.last are the numbers of its first and last records; the first records a condition "
-        ~ "matches are set.firstWhere(p, n), the last set.lastWhere(p, n)";
+    foreach (called; [methodNamedAt(code, place), methodAround(code, place)])
+        foreach (renamed; renamedSetMethods)
+            if (called.length && renamed.old == called)
+                return renamed.hint;
+    return null;
+}
+
+// A character of a name of JS (ASCII only, as the methods of the engine)
+private bool namePart(char c) => imported!"std.ascii".isAlphaNum(c) || c == '_' || c == '$';
+
+// The name of a method `.name` that `place` of `code` is on (its `.` or its name), followed by `(`; null if it is on
+// none
+private string methodNamedAt(string code, size_t place)
+{
+    import std.ascii : isWhite;
+
+    if (place < code.length && code[place] == '.')
+        ++place;
+    size_t start = place, end = place;
+    while (start > 0 && namePart(code[start - 1]))
+        --start;
+    while (end < code.length && namePart(code[end]))
+        ++end;
+    size_t next = end;
+    while (next < code.length && isWhite(code[next]))
+        ++next;
+    return start > 0 && start < end && code[start - 1] == '.' && next < code.length && code[next] == '('
+        ? code[start .. end] : null;
+}
+
+// The name of the method `.name(` whose arguments `place` of `code` is in: back to the first `(` not closed; null if
+// there is none or it follows no `.name`
+private string methodAround(string code, size_t place)
+{
+    import std.ascii : isWhite;
+
+    size_t depth;
+    for (size_t i = place; i > 0; --i)
+    {
+        const c = code[i - 1];
+        if (c == ')')
+            ++depth;
+        else if (c == '(' && depth > 0)
+            --depth;
+        else if (c == '(')
+        {
+            size_t end = i - 1;
+            while (end > 0 && isWhite(code[end - 1]))
+                --end;
+            size_t start = end;
+            while (start > 0 && namePart(code[start - 1]))
+                --start;
+            return start > 0 && start < end && code[start - 1] == '.' ? code[start .. end] : null;
+        }
+    }
+    return null;
 }
 
 // Moves the place of an error of the operation `error.where` to its call: QuickJS places a call
@@ -239,14 +296,13 @@ private string renamedHint(const JSException thrown, string code)
 // told apart (a guess: no such call, the place stays). Columns in bytes, as QuickJS counts them
 private void aimAtCall(ref ScriptError error, string code)
 {
-    import std.ascii : isAlphaNum, isWhite;
+    import std.ascii : isWhite;
 
     if (error.where.length == 0)
         return;
     const place = offsetOf(code, error.line, error.column);
     if (place < 0)
         return;
-    static bool namePart(char c) => isAlphaNum(c) || c == '_' || c == '$';
     size_t depth;
     for (size_t i = place; i > 0; --i)
     {

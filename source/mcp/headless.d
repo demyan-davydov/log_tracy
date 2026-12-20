@@ -112,6 +112,7 @@ void serveHeadless(File input, File output, OpenDocument open, string version_,
         MessageSink sink = new LineOutput(*target, end);
         if (logged)
             sink = new LoggedSink(sink, say);
+        // before the session: LogSession takes server.script when made
         server.script.askGoal = askGoal;
         auto session = new LogSession(server, work, sink);
         // A daemon: blocked in a read when the loop ends otherwise (the output gone), it doesn't

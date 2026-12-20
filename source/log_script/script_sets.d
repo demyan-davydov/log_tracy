@@ -19,6 +19,23 @@ import quickjs_ng;
 // while first and last of a set's answer, of a row and of JSON.stringify are record numbers: models wrote
 // row.records.first for a number (408 programs of 4652 of the series of Sonnet, 14 of 45 errors of one) and
 // first(p) in 87; first and last are the numbers now (setFirstProperty), 2026-12-20, docs/stories/top-messages-pages.md
+//! A method of a set by an old name: a call by `old` is a TypeError (old is no function now), told `hint`
+struct RenamedMethod
+{
+    string old; //!< the name a program calls
+    string hint; //!< how it is written now
+}
+
+//! The methods of a set by their old names, for the hint of a call by one (script_run): first(p) and last(p) are
+//! firstWhere and lastWhere since first and last became record numbers
+immutable RenamedMethod[] renamedSetMethods = [
+    RenamedMethod("first", firstLastHint),
+    RenamedMethod("last", firstLastHint),
+];
+
+private enum firstLastHint = "set.first and set.last are the numbers of its first and last records; the first records "
+    ~ "a condition matches are set.firstWhere(p, n), the last set.lastWhere(p, n)";
+
 package Value firstWhereMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "firstWhere", (ref ScriptRun run) {
@@ -251,33 +268,32 @@ private Caveated!ComputedRecords withCaveats(const Caveated!ComputedRecords set,
     return Caveated!ComputedRecords(set.value, set.caveats.join(caveats));
 }
 
-// The records of `set` the predicate of firstWhere or lastWhere matches, all of them without one
-private RecordNode matched(ref ScriptRun run, const RecordNode set,
-    imported!"std.typecons".Nullable!(imported!"log_algebra.predicate".Predicate) predicate, string op)
+// The records of `set` the predicate of firstWhere or lastWhere matches
+private RecordNode matched(ref ScriptRun run, const RecordNode set, imported!"log_algebra.predicate".Predicate predicate,
+    string op)
 {
-    if (predicate.isNull)
-        return cast(RecordNode) set;
-    checkPredicate(run, set, predicate.get, op);
-    return RecordNode.where(set, predicate.get);
+    checkPredicate(run, set, predicate, op);
+    return RecordNode.where(set, predicate);
 }
 
-// The arguments of firstWhere and lastWhere: a predicate, or none (firstWhere(5): of all the set),
-// and a count, 1 if left out
+// The arguments of firstWhere and lastWhere: a predicate and a count, 1 if left out. Without a predicate they are
+// refused: the first or last records by place are slice() and at(), one form for one thing (firstWhere(5) was
+// slice(0, 5) of the old first(5); no model wrote it in the runs of 2026-12-20, the review of 97964c4d)
 private auto matching(ref ScriptRun run, scope Value[] args, string op, string usage)
 {
     import log_algebra.predicate : Predicate;
-    import std.typecons : Nullable, tuple;
+    import std.typecons : tuple;
 
     if (args.length == 0 || (args.length == 1 && args[0].isNumber))
-        return tuple!("predicate", "count")(Nullable!Predicate.init,
-            args.length == 1 ? position(args[0], op, "a count", usage) : 1);
+        throw badArgument(op, "it takes a predicate: the records it matches",
+            "the first or last records of a set by place are set.slice(0, n), set.slice(-n) and set.at(0): " ~ usage);
     if (args.length == 1 || args.length == 2)
     {
         auto found = predicateOfValue(run, args[0], op);
         if (!found.isNull)
         {
             size_t count = args.length == 2 && !args[1].isUndefined ? position(args[1], op, "a count", usage) : 1;
-            return tuple!("predicate", "count")(Nullable!Predicate(cast(Predicate) found.get.predicate), count);
+            return tuple!("predicate", "count")(cast(Predicate) found.get.predicate, count);
         }
     }
     if (args.length >= 1 && args[0].isFunction)
@@ -316,8 +332,19 @@ unittest
         return none.first === null && none.last === null ? 1 : 0;`)) == 1);
     assert(numberOf(run(`const t = openLogById(1).records().groupBy("tag");
         return t.rows.every(r => r.records.first === r.first && r.records.last === r.last) ? 1 : 0;`)) == 1);
-    const old = errorOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"));`));
-    assert(old.kind == ScriptErrorKind.script && old.hint.canFind("firstWhere"), old.message ~ " / " ~ old.hint);
+    foreach (old; [`return openLogById(1).records().first(col("tag").eq("Disk"));`,
+            "const s = openLogById(1).records();\nreturn s.last(\n  col(\"tag\").eq(\"Disk\"), 2);", `return openLogById(1).records().first();`])
+    {
+        const error = errorOf(run(old));
+        assert(error.kind == ScriptErrorKind.script && error.hint.canFind("firstWhere"), old ~ ": " ~ error.message
+            ~ " / " ~ error.hint);
+    }
+    foreach (other; [`const o = {first() { return 1; }, g: 2}; o.first(); return o.g();`,
+            `const s = openLogById(1).records(); return s.first + s.nothing(1);`])
+    {
+        const error = errorOf(run(other));
+        assert(error.kind == ScriptErrorKind.script && error.hint is null, other ~ ": " ~ error.hint);
+    }
 }
 
 @("firstWhere: the first records a predicate matches, one by default")
@@ -349,7 +376,7 @@ unittest
     }
 }
 
-@("matching: firstWhere and lastWhere take a predicate or none, and a whole count from 0 only")
+@("matching: firstWhere and lastWhere take a predicate, and a whole count from 0 only")
 unittest
 {
     foreach (op; ["firstWhere", "lastWhere"])
@@ -358,13 +385,16 @@ unittest
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
 }
 
-@("firstWhere, lastWhere: without a predicate the first or last records of the set, one by default")
+@("firstWhere, lastWhere: a predicate is required; without one the hint is slice and at, which take records by place")
 unittest
 {
-    assert(recordsOf(run(`return openLogById(1).records().firstWhere();`)) == [0]);
-    assert(recordsOf(run(`return openLogById(1).records().firstWhere(2);`)) == [0, 1]);
-    assert(recordsOf(run(`return openLogById(1).records().lastWhere();`)) == [3]);
-    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).lastWhere(5);`)) == [0, 1]);
+    foreach (op; ["firstWhere", "lastWhere"])
+        foreach (args; [``, `2`])
+        {
+            const error = errorOf(run("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");"));
+            assert(error.kind == ScriptErrorKind.badArgument && error.where == op && error.hint.canFind("slice(")
+                && error.hint.canFind("at(0)"), op ~ "(" ~ args ~ "): " ~ error.message ~ " / " ~ error.hint);
+        }
 }
 
 @("a set as an array of its records, a small one: for...of, spread, map, filter, find, some, reduce, length")

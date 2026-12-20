@@ -41,18 +41,51 @@ struct ScriptSettings
     bool askGoal;
 }
 
-//! The argument `goal` of a call while ScriptSettings.askGoal: three things each said, so that "looking at the log"
-//! is no goal
-enum string goalSchema = `{"type": "object", "properties": {
-    "question": {"type": "string", "minLength": 1, "description": "The one question this program answers, of this log: 'does audiod start again after its crash at #620110?', not 'look at errors'"},
-    "expect": {"type": "string", "minLength": 1, "description": "The answer you expect, as you will see it: a count, a record, the text of a message ('one record \"audiod started\" after #620110'), not 'something interesting'"},
-    "hypothesis": {"type": "string", "minLength": 1, "description": "What you suspect and where, that this answer bears on: 'audiod crashes for want of memory: warnings of memory before #620110', not 'errors'"}},
-    "required": ["question", "expect", "hypothesis"], "additionalProperties": false}`;
+//! A field of the argument `goal` of a call while ScriptSettings.askGoal (goalFields)
+struct GoalField
+{
+    string name;
+    string description; //!< in the schema the model reads, with an example of a goal and of a non-goal
+    string usage; //!< in a refusal of a goal
+}
 
-//! The fields of `goal`, all required (goalSchema). `hypothesis` took the place of `ifNot` (what the model would do if
-//! the answer is otherwise) after the probes of 946556ef: `ifNot` came empty of sense ("drill", "x"), the next step is
-//! seen in the next call anyway (docs/stories/top-messages-pages.md)
-immutable string[] goalFields = ["question", "expect", "hypothesis"];
+//! The fields of `goal`, each a string not blank and all required, so that "looking at the log" is no goal: the one
+//! list the schema (goalSchema) and the check of a call are made of. `hypothesis` took the place of `ifNot` (what the
+//! model would do if the answer is otherwise) after the probes of 946556ef: `ifNot` came empty of sense ("drill",
+//! "x"), the next step is seen in the next call anyway (docs/stories/top-messages-pages.md)
+immutable GoalField[] goalFields = [
+    GoalField("question", "The one question this program answers, of this log: 'does audiod start again after its "
+        ~ "crash at #620110?', not 'look at errors'", "the one question the program answers"),
+    GoalField("expect", "The answer you expect, as you will see it: a count, a record, the text of a message ('one "
+        ~ `record "audiod started" after #620110'), not 'something interesting'`,
+        "the answer you expect (a count, a record, a message)"),
+    GoalField("hypothesis", "What you suspect and where, that this answer bears on: 'audiod crashes for want of "
+        ~ "memory: warnings of memory before #620110', not 'errors'", "what you suspect and where"),
+];
+
+//! @returns the schema of the argument `goal`: an object of goalFields, each a string not empty, all required
+JSONValue goalSchema()
+{
+    JSONValue[string] properties;
+    JSONValue[] required;
+    foreach (field; goalFields)
+    {
+        properties[field.name] = JSONValue(["type": JSONValue("string"), "minLength": JSONValue(1),
+            "description": JSONValue(field.description)]);
+        required ~= JSONValue(field.name);
+    }
+    return JSONValue(["type": JSONValue("object"), "properties": JSONValue(properties), "required": JSONValue(required),
+        "additionalProperties": JSONValue(false)]);
+}
+
+// How a goal is written, for a refusal of one: goal: {"question": ..., ...}
+private string goalUsage()
+{
+    import std.algorithm.iteration : map;
+    import std.array : join;
+
+    return `goal: {` ~ goalFields.map!(f => `"` ~ f.name ~ `": ` ~ f.usage).join(", ") ~ `}`;
+}
 
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
@@ -122,7 +155,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
     };
     if (settings.askGoal)
     {
-        tool.inputSchema["properties"].object["goal"] = parseJSON(goalSchema);
+        tool.inputSchema["properties"].object["goal"] = goalSchema();
         tool.inputSchema["required"].array ~= JSONValue("goal");
     }
     return tool;
@@ -194,20 +227,18 @@ package final class ScriptRunner
         import std.json : JSONType;
         import std.string : strip;
 
-        enum usage = `goal: {"question": the one question the program answers, "expect": the answer you expect `
-            ~ `(a count, a record, a message), "hypothesis": what you suspect and where}`;
         const goal = "goal" in arguments.object;
         if (goal is null || goal.type != JSONType.object)
-            throw new ToolError("the call says its goal: " ~ usage);
+            throw new ToolError("the call says its goal: " ~ goalUsage);
         foreach (field; goalFields)
         {
-            const said = field in goal.object;
+            const said = field.name in goal.object;
             if (said is null || said.type != JSONType.string || said.str.strip.length == 0)
-                throw new ToolError("the goal says " ~ field ~ ": " ~ usage);
+                throw new ToolError("the goal says " ~ field.name ~ ": " ~ goalUsage);
         }
-        foreach (field, _; goal.object)
-            if (!goalFields.canFind(field))
-                throw new ToolError("the goal has no " ~ field ~ ": " ~ usage);
+        foreach (name, _; goal.object)
+            if (!goalFields.canFind!(f => f.name == name))
+                throw new ToolError("the goal has no " ~ name ~ ": " ~ goalUsage);
     }
 
     // The answer of run_script; `cancelled`: of the call; `caller` makes it
@@ -218,8 +249,8 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, _settings.askGoal ? ["investigation", "script", "limit", "max_chars", "goal"]
-            : ["investigation", "script", "limit", "max_chars"]);
+        const plain = ["investigation", "script", "limit", "max_chars"];
+        auto args = Arguments(arguments, _settings.askGoal ? plain ~ "goal" : plain);
         if (_settings.askGoal)
             checkGoal(arguments);
         const investigation = args.text("investigation");
@@ -1297,6 +1328,7 @@ unittest
     assert(tool.inputSchema["required"].array.canFind(JSONValue("goal")));
     foreach (field; ["question", "expect", "hypothesis"])
         assert(field in goal["properties"].object && goal["required"].array.canFind(JSONValue(field)), field);
+    assert(goal["required"].array.length == 3 && goal["properties"].object.length == 3, "these three and no more");
     assert("ifNot" !in goal["properties"].object, "ifNot gave way to hypothesis");
 
     f.settings.askGoal = true;

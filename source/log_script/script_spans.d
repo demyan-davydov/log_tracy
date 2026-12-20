@@ -388,6 +388,8 @@ unittest
 {
     assert(spansOf(runOver(logs, `return openLogById(1).records().blocks(text(re("AA")), text(re("BB")));`))
         == [Interval(0, 3), Interval(1, 2), Interval(4, 4)]);
+    assert(spansOf(runOver(logs, `return openLogById(1).records().blocks(re("AA"), /BB/);`))
+        == [Interval(0, 3), Interval(1, 2), Interval(4, 4)], "regular expressions as the predicates of the text");
 }
 
 @("blocks: by a column key, a closing closes the last opening of its key")

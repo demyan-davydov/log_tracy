@@ -535,7 +535,9 @@ ptable  ←  ptable_text  ←  ui
   `text()` a regular expression or a string as it is (`Check.Contains` in the text of the record), a regular
   expression `re()` or a literal of JS `/…/` (its `source` and `flags` read as re's, by the portable dialect:
   `regexOfValue`), a predicate one too or a regular expression as the predicate of the text (`predicateOfValue`);
-  `set.first` / `set.last` the numbers of its ends, as `JSON.stringify` of a set (`{count, first, last}`) and a row have them, a
+  `set.first` / `set.last` the numbers of its ends, as `JSON.stringify` of a set (`{count, first, last}`) and a row have them
+  (a call of one by its old name, `first(p)`, gets a hint: the old names are data of `script_sets`, `renamedSetMethods`,
+  which `script_run` applies to the call at the place of a TypeError, never by the text of the error), a
   number not finite an answer of null; options are plain objects (`optionsOf`). Other names of levels and
   labels are of the filters (filters.md).
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time

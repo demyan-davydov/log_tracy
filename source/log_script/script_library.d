@@ -87,8 +87,9 @@ enum string familiarFormsCode = q{
     };
     const kinds = [[set, "set", "a set"], [table, "table", "a table"], [record, "record", "a record"],
         [log, "investigation.log", "a log"]];
-    // a property it does not have an error at once, saying what it has, not an undefined that fails lines later
-    const strict = (proto, what, has, more) => Object.setPrototypeOf(proto, new Proxy(Object.getPrototypeOf(proto), {
+    // a property it does not have an error at once, saying what it has, not an undefined that fails lines later;
+    // `has` what it has, in words; `hintOf(receiver, name)`, if given, one more hint of the object asked, "" for none
+    const strict = (proto, what, has, hintOf) => Object.setPrototypeOf(proto, new Proxy(Object.getPrototypeOf(proto), {
         get(base, name, receiver) {
             if (typeof name !== "string" || name in base || name === "then")
                 return Reflect.get(base, name, receiver);
@@ -98,7 +99,7 @@ enum string familiarFormsCode = q{
             // the first that has it: a log has the methods of a set too, as refusals naming its records
             const owner = kinds.find(([other]) => other !== proto && name in other);
             if (owner) hints.push(`${name} is of ${owner[2]}: ${owner[1]}.${name}`);
-            const extra = more ? more(receiver, name) : "";
+            const extra = hintOf ? hintOf(receiver, name) : "";
             if (extra) hints.push(extra);
             throw new TypeError(`${what}.${name}: no such property or method; ${[...hints, has].join("; ")}`);
         }
