@@ -87,8 +87,8 @@ struct LogPalette
     Color hover = Color(20, 30, 45, 11); // a translucent layer over the background of the row under the mouse (--bg-row-hover)
     Color currentRow = Color(0x21, 0x60, 0xc4); // the frame of the row the keys move from (--border-row-current)
     Color currentRowInactive = Color(0x97, 0xa3, 0xb4); // the same while the table has not the focus (--border-row-current-inactive)
-    Color fatalBg = Color(0xc4, 0x26, 0x2e), fatalText = Color(255, 255, 255), error = Color(0xa3, 0x0f, 0x1d);
-    Color warn = Color(0x9a, 0x52, 0x00), info = Color(0x1b, 0x6a, 0x42), debug_ = Color(0x55, 0x5c, 0x67);
+    Color fatalBg = Color(0xc4, 0x26, 0x2e), fatalText = Color(255, 255, 255), error = Color(0xdc, 0x1f, 0x2e);
+    Color warn = Color(0xe5, 0x6f, 0x00), info = Color(0x0c, 0x9a, 0x45), debug_ = Color(0x55, 0x5c, 0x67);
     Color verbose = Color(0x5d, 0x64, 0x70);
     // a group of rows (a day): the ground of its margin, its lines, the plate of its head and the plate's ink
     Color groupBand = Color(255, 255, 255), groupLine = Color(0xc7, 0xc7, 0xc7);

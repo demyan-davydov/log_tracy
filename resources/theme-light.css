@@ -165,9 +165,9 @@
     /* Log Levels */
     --log-fatal-bg: #c4262e;
     --log-fatal-text: #ffffff;
-    --log-error: #a30f1d;
-    --log-warn: #9a5200;
-    --log-info: #1b6a42;
+    --log-error: #dc1f2e;
+    --log-warn: #e56f00;
+    --log-info: #0c9a45;
     --log-debug: #555c67;
     --log-verbose: #5d6470;
 }
