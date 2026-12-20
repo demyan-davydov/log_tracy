@@ -13,7 +13,9 @@ module log_script.script_library;
 //! small set only: no more than a table has rows, their values read at once and kept by each record), its length is
 //! its count. A record keeps its values once read (r.values of the engine) and gives its row as an answer writes it
 //! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
-//! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf).
+//! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf). A set, a record and a table are
+//! strict too: a property they lack is a TypeError saying what they have (a Proxy under their prototypes; then left
+//! undefined for await), not an undefined that fails lines later.
 enum string familiarForms = familiarFormsCode.replace(`"__ARRAY_METHODS__"`, `"` ~ arrayMethods.join(`", "`) ~ `"`);
 
 //! The methods of an array a table and a record set have, over their rows or records (familiarForms): of a set,
@@ -55,5 +57,18 @@ enum string familiarFormsCode = q{
             "endsWith", "indexOf", "match", "padStart", "padEnd", "localeCompare", "charAt", "at", "trim"])
         time[name] = function (...args) { return this.toString()[name](...args); };
     Object.defineProperty(time, "length", {get() { return this.toString().length; }});
+    // a property it does not have an error at once, saying what it has, not an undefined that fails lines later
+    const strict = (proto, what, has) => Object.setPrototypeOf(proto, new Proxy(Object.getPrototypeOf(proto), {
+        get(base, name, receiver) {
+            if (typeof name !== "string" || name in base || name === "then")
+                return Reflect.get(base, name, receiver);
+            throw new TypeError(`${what}.${name}: no such property or method; ${has}`);
+        }
+    }));
+    strict(set, "set", "a set is an array of records itself: for...of, set.at(0), set.slice(0, 10), set.length");
+    strict(record, "record", "the value of a column is record.values.<id> (record.values.payload), its number "
+        + "record.record");
+    strict(table, "table", "a table is an array of rows itself: for...of, table.at(0), table.rows; the fields of a "
+        + "row: row.count, row.first, row[\"col.app\"]");
 })
 };

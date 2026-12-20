@@ -85,6 +85,15 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
         return dltFormatInfo;
     }
 
+    //! The column of the type of a message, as columns() has it: of filters written for DLT (dlf)
+    package static ref immutable(ColumnInfo) typeColumn() pure nothrow @nogc @safe
+    {
+        foreach (ref column; _columns)
+            if (column.id == "type")
+                return column;
+        assert(false, "DLT has a column of the type");
+    }
+
     private static immutable ColumnInfo[] _columns = [
         ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.Absolute),
         // The time since its ECU started: of each ECU its own, from 0 again after a restart
@@ -98,7 +107,8 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
         ColumnInfo("session", "sId", ColumnKind.Integer, DltField.SessionId, hint: "Session ID",
             shownByDefault: false),
         ColumnInfo("type", "Type", ColumnKind.Enum, DltField.Type,
-            TimeKind.None, 0, ["LOG", "APP", "NW", "CTRL"]),
+            TimeKind.None, 0, ["LOG", "APP", "NW", "CTRL"],
+            aliases: [["APP_TRACE", "APP"], ["NW_TRACE", "NW"], ["CONTROL", "CTRL"]]), // as the standard names them
         ColumnInfo("level", "Level", ColumnKind.Level, -1),
         ColumnInfo("msgid", "Msg", ColumnKind.Integer, DltField.MessageId, hint: "Message ID",
             shownByDefault: false),

@@ -245,7 +245,7 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
     case ColumnKind.Enum:
         if (condition.check != Check.Equals)
             throw unsupported();
-        const label = column.labels.countUntil!(l => icmp(l, condition.text) == 0);
+        const label = labelIndex(*column, condition.text);
         if (label < 0)
             throw new UiTextException(uiText("{column}: unknown value \"{value}\", expected one of {values}",
                 "column", column.title, "value", condition.text, "values", format("%-(%s, %)", column.labels)));
@@ -313,13 +313,38 @@ private long parseNumber(ref const(ColumnInfo) column, string text)
 //! rule editor write them
 immutable string[] levelNames = ["none", "fatal", "error", "warn", "info", "debug", "verbose"];
 
-//! @brief A level typed for the level column: its name (any case) or its number
+// Other names of levels taken too, [name, level]: common in logs and taken for granted by those who write
+// filters, programs of run_script among them ("warning", "critical": docs/stories/top-messages-pages.md)
+private immutable string[2][] levelAliases = [["warning", "warn"], ["critical", "fatal"], ["err", "error"],
+    ["trace", "verbose"]];
+
+//! @returns the level (a LogLevel value) the name `text` names, in any case: its name in levelNames, or one of its
+//! common other names (warning, critical, err, trace); -1 if it names none
+long levelByName(string text) pure @safe
+{
+    foreach (alias_; levelAliases)
+        if (icmp(alias_[0], text) == 0)
+            return levelNames.countUntil(alias_[1]);
+    return levelNames.countUntil!(name => icmp(name, text) == 0);
+}
+
+//! @returns the index of the label of the enum `column` that `text` names, in any case: a label of it, or one of its
+//! other names (ColumnInfo.aliases); -1 if it names none
+long labelIndex(ref const(ColumnInfo) column, string text) pure @safe
+{
+    foreach (alias_; column.aliases)
+        if (icmp(alias_[0], text) == 0)
+            return column.labels.countUntil(alias_[1]);
+    return column.labels.countUntil!(label => icmp(label, text) == 0);
+}
+
+//! @brief A level typed for the level column: its name or another name of it (levelByName) or its number
 //! @throws Exception if it isn't one
 private long parseLevel(ref const(ColumnInfo) column, string text)
 {
     import std.string : strip;
 
-    const index = levelNames.countUntil!(name => icmp(name, text.strip) == 0);
+    const index = levelByName(text.strip);
     if (index >= 0)
         return index;
     try
@@ -584,7 +609,8 @@ version (unittest)
         ColumnInfo("tag", "Tag", ColumnKind.Text, 0),
         ColumnInfo("pid", "PID", ColumnKind.Integer, 1),
         ColumnInfo("id", "ID", ColumnKind.Hex, 2),
-        ColumnInfo("type", "Type", ColumnKind.Enum, 3, TimeKind.None, 0, ["LOG", "CTRL"]),
+        ColumnInfo("type", "Type", ColumnKind.Enum, 3, TimeKind.None, 0, ["LOG", "CTRL"],
+            aliases: [["CONTROL", "CTRL"]]),
         ColumnInfo("level", "Level", ColumnKind.Level),
         ColumnInfo("payload", "Message", ColumnKind.Payload),
     ];
@@ -710,6 +736,22 @@ unittest
     assert(conditionMatches(text("id", Check.Equals, "1F"), r));
     assert(conditionMatches(text("type", Check.Equals, "ctrl"), r));
     assert(!conditionMatches(text("type", Check.Equals, "LOG"), r));
+}
+
+@("RuleFilter: a level and a label of an enum taken by their common other names too (warning, critical; CONTROL)")
+unittest
+{
+    Record r;
+    r.type = 1;
+    r.level = LogLevel.Warn;
+    assert(conditionMatches(text("type", Check.Equals, "control"), r), "an alias of the column's labels, any case");
+    assert(conditionMatches(text("level", Check.Equals, "Warning"), r));
+    r.level = LogLevel.Fatal;
+    assert(conditionMatches(text("level", Check.Equals, "critical"), r));
+    r.level = LogLevel.Error;
+    assert(conditionMatches(text("level", Check.Equals, "err"), r));
+    r.level = LogLevel.Verbose;
+    assert(conditionMatches(text("level", Check.Equals, "trace"), r));
 }
 
 @("RuleFilter: a number column takes its value as text too, in hex for a hex column")

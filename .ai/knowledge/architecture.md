@@ -519,8 +519,13 @@ ptable  ←  ptable_text  ←  ui
   (for...of, spread, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `forEach`, `flatMap`,
   `length`, `toArray()`, a new array each time; a table's `rows` built once and kept on it, a change of that
   array its own), a record's values kept once read (`r.values`) and its row
-  (`r.row`), a time with the methods of a string over its text; `at(-1)` and `slice(from, to)` counted from
-  the end below 0 are the engine's own (`script_api`), as an array's.
+  (`r.row`), a time with the methods of a string over its text, and a property a set, a record or a table
+  lacks an error saying what it has (a `Proxy` under their prototypes; `then` stays undefined); `at(-1)` and
+  `slice(from, to)` counted from the end below 0 are the engine's own (`script_api`), as an array's. Where an
+  argument may be of either shape, the engine takes both: a column as its id or `col(id)` (`columnIdsOf`),
+  `text()` a regular expression or a string as it is (`Check.Contains` in the text of the record); `JSON.stringify` of a set is `{count, first, last}`, a
+  number not finite an answer of null; options are plain objects (`optionsOf`). Other names of levels and
+  labels are of the filters (filters.md).
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
   `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,

@@ -16,7 +16,7 @@ import quickjs_ng;
 package Value changesFunction(Context context, Value, scope Value[] args)
 {
     import log_algebra.changes : changes;
-    import log_script.script_kinds : columnsOf;
+    import log_script.script_kinds : columnIdsOf;
 
     return guarded(context, "changes", (ref ScriptRun run) {
         enum op = "changes", usage = `changes(investigation.log.records(), {per: "app"}): what started, stopped, `
@@ -33,10 +33,7 @@ package Value changesFunction(Context context, Value, scope Value[] args)
         {
             optionsOf(args[1], "{per, top}", op, usage);
             auto columns = args[1]["per"];
-            if (columns.isString)
-                per = [textOf(run, columns, op)];
-            else if (!columns.isUndefined)
-                per = columnsOf(run, self, columns, /* canBeNone */ true, op, usage);
+            per = columnIdsOf(run, self, columns, /* canBeNone */ true, op, usage);
             auto most = args[1]["top"];
             if (!most.isUndefined)
                 top = position(most, op, "top", usage);

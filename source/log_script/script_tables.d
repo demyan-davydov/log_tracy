@@ -13,7 +13,7 @@ import log_algebra.record_node : RecordNode;
 import log_algebra.value : RecordRef;
 import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
-import log_script.script_kinds : bootNsOf, cellValue, columnsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
+import log_script.script_kinds : bootNsOf, cellValue, columnIdsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
 import quickjs_ng;
 
@@ -64,10 +64,7 @@ package Value topMessagesMethod(Context context, ref JsRecords self, scope Value
         {
             optionsOf(args[1], "{per, least, from}", op, usage);
             auto columns = args[1]["per"];
-            if (columns.isString)
-                per = [textOf(run, columns, op)];
-            else if (!columns.isUndefined)
-                per = columnsOf(run, self, columns, true, op, usage);
+            per = columnIdsOf(run, self, columns, /* canBeNone */ true, op, usage);
             least = flagOf(args[1], "least", op, usage);
             auto from = args[1]["from"];
             if (!from.isUndefined)
@@ -282,6 +279,21 @@ version (unittest)
     }
 }
 
+@("a column given as col(id) wherever an id of a column is taken: groupBy, distinct, per, materialize, column")
+unittest
+{
+    enum same = `const r = openLogById(1).records();
+        const eq = (a, b) => JSON.stringify(a.rows) === JSON.stringify(b.rows);
+        return eq(r.groupBy(col("tag")), r.groupBy("tag")) && eq(r.groupBy([col("tag"), "level"]), r.groupBy(["tag", "level"]))
+            && eq(r.distinct(col("tag")), r.distinct("tag"))
+            && eq(r.topMessages(3, {per: col("tag")}), r.topMessages(3, {per: "tag"}))
+            && eq(r.topMessages(3, {per: [col("tag")]}), r.topMessages(3, {per: ["tag"]}))
+            && eq(r.materialize([col("tag")]), r.materialize(["tag"]))
+            && eq(r.extract(re("id=(\\d+)"), 1, {column: col("payload")}), r.extract(re("id=(\\d+)"), 1, {column: "payload"}))
+            && changes(r, {per: col("tag")}).records === changes(r, {per: "tag"}).records ? 1 : 0;`;
+    assert(numberOf(run(same)) == 1);
+}
+
 @("groupBy: a row a value of a column, by its first record: the value, count, records")
 unittest
 {
@@ -347,7 +359,7 @@ unittest
     foreach (op; ["groupBy", "distinct"])
     {
         foreach (args; [``, `1`, `[]`, `["tag", 1]`, `"tag", 1`, `re("(a)")`, `re("(a)"), 1.5`, `re("(a)"), 1, 2`,
-                `re("(a)"), 1, {column: 5}`, `re("(a)"), 1, {}, 3`, `col("tag")`,
+                `re("(a)"), 1, {column: 5}`, `re("(a)"), 1, {}, 3`, `text(re("a"))`,
                 `["a","b","c","d","e","f","g","h","i","j"]`])
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
         foreach (args; [`"nope"`, `["tag", "tag"]`, `re("(a)"), 2`, `re("(a)"), "nope"`, `re("(a)"), 1, {column: "nope"}`])
@@ -454,6 +466,16 @@ unittest
         testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     assert(outcome.ok, "the counts held the room of the page: " ~ outcome.error.message);
     assert(numberOf(outcome) >= 1);
+}
+
+@("a row of topMessages and of groupBy has first and last: the numbers of the first and last records of its set")
+unittest
+{
+    // a guard: addEnds gave them before; the description names them since 2026-12-20 (docs/stories/top-messages-pages.md)
+    enum ends = `const ok = (row) => row.first === row.records.at(0).record && row.last === row.records.at(-1).record;
+        const r = openLogById(1).records();
+        return ok(r.topMessages(1).at(0)) && ok(r.groupBy("tag").at(0)) && ok(r.groupBy(re("(\\w+)"), 1).at(0)) ? 1 : 0;`;
+    assert(numberOf(run(ends)) == 1);
 }
 
 @("topMessages: a count from 1, options per, least and from only")

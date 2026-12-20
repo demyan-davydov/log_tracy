@@ -36,7 +36,8 @@ struct Predicate
     immutable(FilterSet)[] sets; //!< rules: the filter sets of the tab
     string origin; //!< rules: where they are from, as an error names it ("tab 7")
 
-    //! @returns the check `check` (Equals or Contains) of the column `column` against `value`
+    //! @returns the check `check` (Equals or Contains) of the column `column` against `value`; Contains of no
+    //! column (null): in the text of the record, as a regular expression of none
     //! @throws CoreException (badArgument) for another check: a regular expression goes by `regex`
     static Predicate condition(string column, Check check, ModelValue value, bool ignoreCase = false)
     {
@@ -246,7 +247,7 @@ private Node anyNode(const(Predicate)[] children, const(ColumnInfo)[] columns, s
     auto on = new string[children.length];
     foreach (i, ref child; children)
         if (child.kind == PredicateKind.regex)
-            on[i] = regexColumn(child.leaf.column, columns, where);
+            on[i] = textColumn(child.leaf.column, columns, where);
     bool[string] joined;
     foreach (i, column; on)
     {
@@ -294,18 +295,21 @@ private ColumnCondition resolved(const Predicate p, const(ColumnInfo)[] columns,
 
     if (p.kind == PredicateKind.regex)
     {
-        const column = regexColumn(p.leaf.column, columns, where);
+        const column = textColumn(p.leaf.column, columns, where);
         return translated(where, () => regexCondition(columns, column, TextRegex.of(p.regex)));
     }
-    knownColumn(p.leaf.column, columns, where);
+    ModelCondition leaf = p.leaf;
+    if (leaf.column.length == 0 && leaf.check == Check.Contains)
+        leaf.column = textColumn(null, columns, where); // text("as it is"): in the text of the record
+    knownColumn(leaf.column, columns, where);
     return translated(where, () {
-        const condition = modelCondition(columns, p.leaf);
+        const condition = modelCondition(columns, leaf);
         return compileCondition(columns, condition);
     });
 }
 
-// The column a regular expression of the column `id` is tried on: of none, the text of the record
-private string regexColumn(string id, const(ColumnInfo)[] columns, string where)
+// The column a regular expression or a text of the column `id` is looked for in: of none, the text of the record
+private string textColumn(string id, const(ColumnInfo)[] columns, string where)
 {
     import log_algebra.core_error : badArgument;
     import log_core.column_lookup : columnIdsText, firstPayloadColumn;

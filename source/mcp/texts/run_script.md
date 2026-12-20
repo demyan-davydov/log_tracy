@@ -1,6 +1,6 @@
 Run a short JavaScript program over logs and get one answer. The program is the body of a function ending with `return` of what you need: sets, records, times, tables, plain values, or arrays and objects of these. One program a question: branch inside it and return everything at once ({total: s.count(), first: s.at(0), top: s.topMessages(5)}). Synchronous, no await; no network, console or files but its logs.
 Functions are given as TypeScript declarations, for their types: a program is plain JavaScript. A wrong argument throws BadArgument with a hint.
-Conventions: a range [from, to) excludes to; a position (at, slice, rank) is in the set, below 0 counting from the end; a record number is in its log (after(r), records(from, to), first, last of rows); (10) after an option: its default; null: there is none; options come last, as an object. `app`: what wrote a record (a process, a service, an ECU's application), its column as log.columns() tells: app, tag, process or program.
+Conventions: a range [from, to) excludes to; a position (at, slice, rank) is in the set, below 0 counting from the end; a record number is in its log (after(r), records(from, to), first, last of rows); (10) after an option: its default; null: there is none; options come last, as an object; a column (Col) is its id or col(id). An app is what wrote a record (a process, a service, an ECU's application): col("app"), or tag, process, program, as log.columns() tells.
 A time is milliseconds since 1970 UTC, a duration milliseconds:
 interface Time {}  // shown as ISO text of UTC, with the methods of a string (t.slice(11, 19)); in arithmetic ms: t2 - t1, +t; compare +t1 === +t2
 type TimeLike = Time | number | Date  // ms since 1970 UTC; a Date of a string needs its zone (Z, +02:00)
@@ -33,13 +33,13 @@ interface Log {  // not a set
   growing(): boolean  // more may come: a stream, a file written on
   firstRecordNumber(): number  // of a stream: those before are gone
 }
-declare function changes(set: RecordSet, o?: {per?: string | string[], top?: number}): {records: number, started, stopped, changed, silent, paused, restarted: object[]}
+declare function changes(set: RecordSet, o?: {per?: Col | Col[], top?: number}): {records: number, started, stopped, changed, silent, paused, restarted: object[]}
   // by app (per: apart for each value, rows carry it), top (10) rows a kind; records: the count of the set. started: messages its app began (appFirst: it wrote long before); stopped: ended (appLast: it writes on long after), check these first, at any level; changed: spread otherwise than the rest of its app, levels together (at: the record where most, before: its records by at, expected: as its app would give, echoes: others it thinned); rows: template, count, first, last, alike (its app's alike), similar (a word apart); silent before the end, paused, restarted (a new pid): values of per. Each past chance (1 %) for its steady rate: leads, not verdicts
 declare function col(id: string): Column  // a column; log.columns() tells the ids
 interface Column {  // each a Predicate; c: {ignoreCase?: boolean}
   eq(v: string | number, c?); ne(v: string | number, c?); in(vs: (string | number)[], c?); contains(v: string, c?); range(min: number, max: number); matches(re: Regex)
 }
-declare function text(re: Regex): Predicate  // a regular expression in the text of the record
+declare function text(t: Regex | string): Predicate  // in the text of the record: a regular expression, or a string as it is
 declare function re(pattern: string, flags?: string): Regex  // of the portable dialect; flags i, s, m
 interface Predicate { and(q: Predicate): Predicate; or(q: Predicate): Predicate; not(): Predicate }
 interface Record {
@@ -66,18 +66,18 @@ interface RecordSet extends Seq<Record> {
   toArray(): Record[]
   log(): Log
 }
-interface RecordSet {  // aggregates; a row's records is a set (row.records.at(0)), its first and last record numbers
-  topMessages(n: number, o?: {per?: string | string[], least?: boolean, from?: number}): Table<{template, count, records: RecordSet, filled, varying}>
+interface RecordSet {  // aggregates
+  topMessages(n: number, o?: {per?: Col | Col[], least?: boolean, from?: number}): Table<{template, count, records: RecordSet, first, last, filled, varying}>
     // the n most frequent messages, numbers, hex and base64 as # ("retry # of #"); least: the rarest (often the one); per: "app" or ["ecu", "app"]: apart for each value, n rows in all; from: first rank; a page may come short: go on while from < t.total
     // filled: the template with its values: one as it is, up to 8 {0|5}, more #; varying: "#2: >8 values, 3..42000"
   histogram(stepMs: number, o?: {origin?: TimeLike}): Table<{time: Time | number, count}>  // records a step, the steps with records; from the first record, or from origin (0: midnight UTC)
-  groupBy(key: string | string[]): Table<{"col.<id>", count, records: RecordSet, first, last}>  // a row a value of the columns ("app", ["ecu", "app"]); no key: a last row
-  groupBy(re: Regex, group: number | string, o?: {column?: string}): Table<{value, count, records: RecordSet}>  // a row a value of the group: groupBy(re("user=(\\w+)"), 1)
-  distinct(key: string | string[] | Regex, group?: number | string, o?: {column?: string}): Table  // as groupBy, rows without records
-  materialize(columns?: string[]): Table<{record}>  // a row a record and the values of these columns (all if none); {{tableRows}} records at most: slice() more
-  extract(re: Regex, group: number | string, o?: {column?: string}): Table<{record, value}>  // a row a record the group is found in; {{tableRows}} at most
+  groupBy(key: Col | Col[]): Table<{"col.<id>", count, records: RecordSet, first, last}>  // a row a value of the columns ("app", ["ecu", "app"]); no key: a last row
+  groupBy(re: Regex, group: number | string, o?: {column?: Col}): Table<{value, count, records: RecordSet, first, last}>  // a row a value of the group: groupBy(re("user=(\\w+)"), 1)
+  distinct(key: Col | Col[] | Regex, group?: number | string, o?: {column?: Col}): Table  // as groupBy, rows without records
+  materialize(columns?: Col[]): Table<{record}>  // a row a record and the values of these columns (all if none); {{tableRows}} records at most: slice() more
+  extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{record, value}>  // a row a record the group is found in; {{tableRows}} at most
 }
-interface Table<T> extends Seq<T> {  // an array of rows too: for…of, map, filter, length; row["col.app"], row.count
+interface Table<T> extends Seq<T> {  // an array of rows too: for…of, map, filter, length, rows (an array); row["col.app"], row.count; a row with records (a set: row.records.at(0)) has first and last: the numbers of its first and last records
   sortBy(field: string, o?: {descending?: boolean}): Table<T>  // stable, no value last: sortBy("count", {descending: true}).slice(0, 10)
 }
 interface RecordSet {  // time
@@ -104,9 +104,9 @@ interface RecordSet {  // y and windows of any log, by time
 }
 interface Windows extends Seq<{from: Time, to: Time}> {}
 interface RecordSet {
-  blocks(open: Predicate, close: Predicate, o?: {key?: string | string[] | Regex, group?: number | string, column?: string, maxSpanMs?: number}): Spans
+  blocks(open: Predicate, close: Predicate, o?: {key?: Col | Col[] | Regex, group?: number | string, column?: Col, maxSpanMs?: number}): Spans
     // from a record open matches to one close matches, nested ones deeper; key pairs the records of one value: blocks(text(re("req id=")), text(re("resp id=")), {key: re("id=(\\d+)"), group: 1, maxSpanMs: 2000}).overLimit()
-  gapRuns(gapMs: number, o?: {key?: string | string[] | Regex, group?: number | string, column?: string}): Spans  // runs of records at most gapMs apart (for each value of the key apart)
+  gapRuns(gapMs: number, o?: {key?: Col | Col[] | Regex, group?: number | string, column?: Col}): Spans  // runs of records at most gapMs apart (for each value of the key apart)
   within(s: Spans): RecordSet  // the records inside the spans (of its log)
 }
 interface Spans extends Seq<Span> {

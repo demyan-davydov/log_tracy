@@ -94,6 +94,8 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `TimeKind.SinceBoot` on a `Duration` column says so (`ColumnInfo.timeKind`: of a `Duration`,
   `None` or `SinceBoot`; `log_core/column_lookup.bootDurationColumn` finds it). Of each ECU its
   own, from 0 again after a restart.
+- The column `type` (an `Enum`: LOG, APP, NW, CTRL) takes the names of the standard too (APP_TRACE, NW_TRACE,
+  CONTROL): `ColumnInfo.aliases`, read by `rule_filter.labelIndex`; `DltFormat.typeColumn` gives it to `dlf`.
 - The length of a record is decided in one place, `DltFormat.layoutOf`, for the scan and for
   `recordAt` alike (the index keeps offsets only): with storage headers a length too long is
   cut at the first storage header inside the record when none follows it (`cutAtNextHeader`,

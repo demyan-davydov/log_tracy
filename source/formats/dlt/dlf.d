@@ -376,18 +376,20 @@ private bool put(ref DlfFilter f, ref const(Condition) c)
         f.messageIdMax = cast(uint)(c.max + 1); // .dlf: min <= id < max
         return true;
     case "type":
-        if (c.check != Check.Equals || c.text != "CTRL")
+    {
+        import formats.dlt.format : DltFormat;
+
+        const type = labelIndex(DltFormat.typeColumn, c.text); // its other names too (CONTROL)
+        if (c.check != Check.Equals || type < 0 || DltFormat.typeColumn.labels[type] != "CTRL")
             return false;
         f.enableCtrl = true;
         return true;
+    }
     case "level":
         long min = c.min, max = c.max;
         if (c.check == Check.Equals)
         {
-            import std.algorithm.searching : countUntil;
-            import std.uni : icmp;
-
-            min = max = levelNames.countUntil!(name => icmp(name, c.text) == 0);
+            min = max = levelByName(c.text);
             if (min < 0)
             {
                 try
@@ -716,6 +718,17 @@ unittest
     assert(warnings.length == 0, warnings.length ? english(warnings[0]) : "");
     assert(filters[0].enableMessageId && filters[0].messageIdMin == 5 && filters[0].messageIdMax == 0);
     assert(filters[0].enableLevelMin && filters[0].levelMin == 3 && filters[0].levelMax == 3);
+}
+
+@("toDlf: a level and a type by their other names (warning, CONTROL) are written as by their own")
+unittest
+{
+    FilterRule rule;
+    rule.conditions = [Condition("level", Check.Equals, "Warning"), Condition("type", Check.Equals, "control")];
+    UiText[] warnings;
+    auto filters = toDlf([rule], warnings);
+    assert(warnings.length == 0, warnings.length ? english(warnings[0]) : "");
+    assert(filters[0].enableCtrl && filters[0].enableLevelMin && filters[0].levelMin == 3 && filters[0].levelMax == 3);
 }
 
 @("toDlf: what a .dlf can't hold is dropped and named")
