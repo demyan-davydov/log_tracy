@@ -198,7 +198,7 @@ private struct Walk
                 throw refused(path ~ " is a Date, " ~ noValue ~ ": take its toISOString()");
             if (JS_IsFunction(context.handle, v.raw))
                 throw refused(path ~ " is a function, " ~ noValue ~ ": a method is called (t.count(), not "
-                    ~ "t.count); the first record of a set is set.at(0), its number of a row of a table row.first");
+                    ~ "t.count); the first record of a set is set.at(0), its number set.first, of a row of a table row.first");
             if (!run.classes.column.tryUnwrap(v).isNull || !run.classes.regex.tryUnwrap(v).isNull
                     || !run.classes.predicate.tryUnwrap(v).isNull)
                 throw refused(path ~ " is a column, a pattern or a predicate, " ~ noValue ~ ": give it "

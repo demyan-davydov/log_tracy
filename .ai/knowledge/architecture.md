@@ -504,7 +504,7 @@ ptable  ←  ptable_text  ←  ui
   time or a clock of (`isTimeComparable`, `firstTimeUtc`, `timeExtentUtc`, `firstBootMs`, `timeRange`) asks the
   log for its clock now (`script_api.clockNow`): a set keeps none.
   `script_sets`: the methods that give a set of the same log, each one call of
-  `log_algebra/operations` or `time_operations.range` (`first` / `last`, `union` / `intersection` /
+  `log_algebra/operations` or `time_operations.range` (`firstWhere` / `lastWhere`, `union` / `intersection` /
   `difference`, `after` / `before`, `records` (none: the set itself), `indexOf` (−1 if not in it), `timeRange` / `timeRangeBootMs`); a record
   of an argument is a record of the set's log or its number, a time a `Time`, milliseconds UTC or
   a `Date`. What the engine checks (sets of two logs, bounds out of order) is checked there only:
@@ -528,10 +528,14 @@ ptable  ←  ptable_text  ←  ui
   `length`, `toArray()`, a new array each time; a table's `rows` built once and kept on it, a change of that
   array its own), a record's values kept once read (`r.values`) and its row
   (`r.row`), a time with the methods of a string over its text, and a property a set, a record or a table
-  lacks an error saying what it has (a `Proxy` under their prototypes; `then` stays undefined); `at(-1)` and
+  lacks an error saying what it has, the nearest names it has, the value that has the name and the column of a
+  record of that id (a `Proxy` under their prototypes; `then` stays undefined); `at(-1)` and
   `slice(from, to)` counted from the end below 0 are the engine's own (`script_api`), as an array's. Where an
   argument may be of either shape, the engine takes both: a column as its id or `col(id)` (`columnIdsOf`),
-  `text()` a regular expression or a string as it is (`Check.Contains` in the text of the record); `JSON.stringify` of a set is `{count, first, last}`, a
+  `text()` a regular expression or a string as it is (`Check.Contains` in the text of the record), a regular
+  expression `re()` or a literal of JS `/…/` (its `source` and `flags` read as re's, by the portable dialect:
+  `regexOfValue`), a predicate one too or a regular expression as the predicate of the text (`predicateOfValue`);
+  `set.first` / `set.last` the numbers of its ends, as `JSON.stringify` of a set (`{count, first, last}`) and a row have them, a
   number not finite an answer of null; options are plain objects (`optionsOf`). Other names of levels and
   labels are of the filters (filters.md).
   `script_times`: time across logs, each one call of `log_algebra/time_operations`: windows of time

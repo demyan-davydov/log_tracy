@@ -36,7 +36,7 @@ package struct JsLog
 
 //! The methods of a set a log doesn't have: called on a log, each says its records are records()
 package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "timeExtentUtc", "firstBootMs",
-    "lastBootMs", "at", "select", "first", "last", "union", "intersection", "difference", "after", "before",
+    "lastBootMs", "at", "select", "firstWhere", "lastWhere", "union", "intersection", "difference", "after", "before",
     "indexOf", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
     "waitFirst", "toArray"] ~ arrayMethods;
@@ -138,7 +138,7 @@ package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] ar
 
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "log.records(): all its records; log.records(100, 200): those numbered [100, 200), 200 "
-            ~ "excluded";
+            ~ "excluded; log.records(100): from 100 on";
         run.host.logs.outline(self.id, "records");
         auto whole = RecordNode.all(LogRef(self.id, 0));
         return records(context, run, args.length == 0 ? whole : numbered(run, whole, args, usage));
@@ -597,8 +597,8 @@ unittest
 unittest
 {
     // A method added to RecordSet and not to setOnlyMethods would be a bare TypeError on a log
-    // length: a property of a set (its count), not a method
-    const code = `const ofLog = new Set(["count", "log", "records", "toJSON", "constructor", "length"]);`
+    // length, first, last: properties of a set (its count, the numbers of its ends), not methods
+    const code = `const ofLog = new Set(["count", "log", "records", "toJSON", "constructor", "length", "first", "last"]);`
         ~ ` const names = Object.getOwnPropertyNames(Object.getPrototypeOf(openLogById(1).records()))`
         ~ `.filter(n => !ofLog.has(n));`
         ~ ` const refused = names.filter(n => { try { openLogById(1)[n](); return false; }`
@@ -607,13 +607,14 @@ unittest
     assert(numberOf(run(code)) == setOnlyMethods.length);
 }
 
-@("records: of a log all its records, or those numbered [from, to); one argument a wrong argument")
+@("records: of a log all its records, those numbered [from, to), or from one on; three arguments a wrong argument")
 unittest
 {
     assert(recordsOf(run(`return openLogById(1).records(1, 3);`)) == [1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records(2);`)) == [2, 3]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).records();`)) == [2, 3],
         "of a set, none: the set itself");
-    foreach (code; [`openLogById(1).records(1)`, `openLogById(1).records().records(1)`, `openLogById(1).records(1, 2, 3)`])
+    foreach (code; [`openLogById(1).records(1, 2, 3)`, `openLogById(1).records().records(1, 2, 3)`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "records", code);

@@ -13,8 +13,8 @@ interface Seq<T> {  // RecordSet, Table, Spans, Windows
 Examples:
   return investigation.log = openLog("/logs/a.dlt");
   return investigation.log.records().where(col("level").eq("error").and(text("timeout", {ignoreCase: true})));
-  const crash = investigation.log.records().first(text("FATAL")).at(0);
-  return investigation.log.records().before(crash).last(col("level").eq("error"), 5);
+  const crash = investigation.log.records().firstWhere(text("FATAL")).at(0);
+  return investigation.log.records().before(crash).lastWhere(col("level").eq("error"), 5);
 Question → tool. Errors at a steady rate are background: a fault is what changed, stopped or never came; return when your judgement is needed.
   what started, stopped, changed, went silent, the first app for a fault: changes(investigation.log.records(), {per: "app"})
   X with no Y after it (a request unanswered, a start not done): x.notFollowedBy(y, 5000); Y with no X before: y.notPrecededBy(x, 5000)
@@ -24,7 +24,7 @@ Question → tool. Errors at a steady rate are background: a fault is what chang
 declare function openLog(path: string, format?: string): Log  // a log file of this machine (~/ home), its format detected or given by id; not read again if open in Log Tracy; 8 a program at most
 declare function openLogById(id: number): Log  // the log of a tab (its id in list_tabs) or of an investigation (log.id()); it joins this investigation
 interface Log {  // not a set
-  records(from?: number, to?: number): RecordSet  // all, or numbered [from, to)
+  records(from?: number, to?: number): RecordSet  // all, numbered [from, to), or from on
   recordsAt(intervals: [from: number, to: number][]): RecordSet
   id(): number
   count(): number
@@ -40,7 +40,7 @@ interface Column {  // each a Predicate; c: {ignoreCase?: boolean}
   eq(v: string | number, c?); ne(v: string | number, c?); in(vs: (string | number)[], c?); contains(v: string, c?); between(min, max); ge(v); le(v); matches(re: Regex)  // between, ge, le: bounds included; a level by name ("warn"), a duration in ms
 }
 declare function text(t: Regex | string, c?: {ignoreCase?: boolean}): Predicate  // in the text of the record: a regular expression, or a string as it is
-declare function re(pattern: string, flags?: string): Regex  // of the portable dialect; flags i, s, m
+declare function re(pattern: string, flags?: string): Regex  // of the portable dialect; flags i, s, m; /…/i too. A Regex is a Predicate too: text(re)
 interface Predicate { and(q: Predicate): Predicate; or(q: Predicate): Predicate; not(): Predicate }
 interface Record {
   record: number  // its number in the log
@@ -51,13 +51,13 @@ A record set is a description: nothing is read until a value is asked, then the 
 A set is an array too (for…of, map, filter, length, toArray()) of {{tableRows}} records at most: a big one by parts with slice(), and to count by time histogram(), by value groupBy() or topMessages(), not a loop.
 interface RecordSet extends Seq<Record> {
   where(p: Predicate): RecordSet
-  first(n?: number): RecordSet  // the first n (1): a set, .at(0) the record
-  first(p: Predicate, n?: number): RecordSet  // the first n that p matches; the scan stops there
-  last(n?: number): RecordSet  // the last n (1), a set
-  last(p: Predicate, n?: number): RecordSet  // the last n that p matches
+  first: number | null  // the number of its first record, as a row's first
+  last: number | null
+  firstWhere(p: Predicate, n?: number): RecordSet  // the first n (1) that p matches; the scan stops there
+  lastWhere(p: Predicate, n?: number): RecordSet  // the last n (1) that p matches
   after(r: Record | number): RecordSet  // the records after r (or its number), not r
   before(r: Record | number): RecordSet
-  records(from: number, to: number): RecordSet  // those numbered [from, to)
+  records(from: number, to?: number): RecordSet  // those numbered [from, to), or from on
   indexOf(r: Record | number): number  // the position of r, -1 if not in the set
   union(b: RecordSet): RecordSet  // of one log (relate two logs by time)
   intersection(b: RecordSet): RecordSet
@@ -77,7 +77,7 @@ interface RecordSet {  // aggregates
   select(columns?: Col[]): Table<{record, values}>  // a row a record and the values of these columns (all if none); {{tableRows}} records at most: slice() more
   extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{record, value}>  // a row a record the group is found in; {{tableRows}} at most
 }
-interface Table<T> extends Seq<T> {  // an array of rows too: for…of, map, filter, length, rows (an array); row.count, row.values.app; a row with records (a set: row.records.at(0)) has first and last: the numbers of its first and last records
+interface Table<T> extends Seq<T> {  // an array of rows too: for…of, map, filter, length, rows (an array); row.count, row.values.app; a row with records (a set) has first and last: the numbers of its first and last records
   total: number  // of a page (from): the rows of the whole list
   sortBy(field: string, o?: {descending?: boolean}): Table<T>  // stable, no value last: sortBy("count", {descending: true}).slice(0, 10), sortBy("values.app")
 }

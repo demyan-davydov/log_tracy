@@ -24,7 +24,7 @@ import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position,
+import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position, regexOfValue,
     positionInSet, ScriptRun, textOf;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -539,10 +539,10 @@ package Key keyOf(ref ScriptRun run, ref JsRecords self, Value key, Value group,
             throw badArgument(op, "a group and a column go with a regular expression, not with columns", usage);
         return Key.byColumns(columnIdsOf(run, self, key, false, op, usage));
     }
-    auto found = run.classes.regex.tryUnwrap(key);
+    auto found = regexOfValue(run, key, op);
     if (found.isNull)
         throw badArgument(op, "a key is a column, an array of columns, or a regular expression and its group", usage);
-    return regexKeyOf(run, found.get.regex, group, column, op, usage);
+    return regexKeyOf(run, found.get, group, column, op, usage);
 }
 
 // The key of the regular expression `re` of a program: its group `group` (a number or a name) in

@@ -11,7 +11,7 @@ import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.key : Key;
 import log_algebra.spans : SpanSet;
-import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun;
+import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, predicateOfValue, ScriptRun;
 import log_script.script_kinds : durationOf, JsSpans, keyOf, spans;
 import quickjs_ng;
 
@@ -26,8 +26,8 @@ package Value blocksMethod(Context context, ref JsRecords self, scope Value[] ar
         if (args.length < 2 || args.length > 3)
             throw badArgument(op, "it takes the conditions of the opening and the closing records and may take "
                 ~ "{key, group, column, maxSpanMs}", usage);
-        auto open = run.classes.predicate.tryUnwrap(args[0]);
-        auto close = run.classes.predicate.tryUnwrap(args[1]);
+        auto open = predicateOfValue(run, args[0], op);
+        auto close = predicateOfValue(run, args[1], op);
         if (open.isNull || close.isNull)
             throw badArgument(op, "the opening and the closing records are conditions, as where takes", usage);
         auto key = Key.none;

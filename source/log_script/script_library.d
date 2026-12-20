@@ -15,7 +15,10 @@ module log_script.script_library;
 //! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
 //! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf). A set, a record and a table are
 //! strict too: a property they lack is a TypeError saying what they have (a Proxy under their prototypes; then left
-//! undefined for await), not an undefined that fails lines later.
+//! undefined for await), not an undefined that fails lines later; it names the nearest names the value has
+//! (intersect: intersection), the value that has the name (recordsAt: of a log), the column of a record of that id
+//! (record.tag: record.values.tag): of 45 errors of a series 9 were a name of another value or none
+//! (docs/stories/top-messages-pages.md).
 enum string familiarForms = familiarFormsCode.replace(`"__ARRAY_METHODS__"`, `"` ~ arrayMethods.join(`", "`) ~ `"`);
 
 //! The methods of an array a table and a record set have, over their rows or records (familiarForms): of a set,
@@ -28,7 +31,7 @@ private:
 import std.array : join, replace;
 
 enum string familiarFormsCode = q{
-(function (table, set, record, time) {
+(function (table, set, record, time, log) {
     table.toArray = function () {
         const rows = [];
         for (let i = 0, n = this.count(); i < n; ++i) rows.push(this.at(i));
@@ -57,17 +60,52 @@ enum string familiarFormsCode = q{
             "endsWith", "indexOf", "match", "padStart", "padEnd", "localeCompare", "charAt", "at", "trim"])
         time[name] = function (...args) { return this.toString()[name](...args); };
     Object.defineProperty(time, "length", {get() { return this.toString().length; }});
+    // the names a value of the prototype proto has, of the engine and of this library, not those of every object
+    const namesOf = proto => {
+        const names = new Set();
+        for (let p = proto; p && p !== Object.prototype; p = Object.getPrototypeOf(p))
+            for (const name of Object.getOwnPropertyNames(p))
+                if (name !== "constructor" && !name.startsWith("__")) names.add(name);
+        return [...names];
+    };
+    const distance = (a, b) => {
+        let row = Array.from({length: b.length + 1}, (_, k) => k);
+        for (let i = 1; i <= a.length; ++i) {
+            const next = [i];
+            for (let k = 1; k <= b.length; ++k)
+                next[k] = Math.min(row[k] + 1, next[k - 1] + 1, row[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1));
+            row = next;
+        }
+        return row[b.length];
+    };
+    // the names of proto near name: one in the other, or a few letters apart (case aside); the nearest three
+    const nearest = (proto, name) => {
+        const lower = name.toLowerCase(), most = Math.max(1, Math.floor(name.length / 3));
+        return namesOf(proto).map(n => [n, n.toLowerCase()])
+            .map(([n, l]) => [n, l.includes(lower) || lower.includes(l) && l.length > 2 ? 0 : distance(lower, l)])
+            .filter(([, d]) => d <= most).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([n]) => n);
+    };
+    const kinds = [[set, "set", "a set"], [table, "table", "a table"], [record, "record", "a record"],
+        [log, "investigation.log", "a log"]];
     // a property it does not have an error at once, saying what it has, not an undefined that fails lines later
-    const strict = (proto, what, has) => Object.setPrototypeOf(proto, new Proxy(Object.getPrototypeOf(proto), {
+    const strict = (proto, what, has, more) => Object.setPrototypeOf(proto, new Proxy(Object.getPrototypeOf(proto), {
         get(base, name, receiver) {
             if (typeof name !== "string" || name in base || name === "then")
                 return Reflect.get(base, name, receiver);
-            throw new TypeError(`${what}.${name}: no such property or method; ${has}`);
+            const hints = [];
+            const near = nearest(proto, name);
+            if (near.length) hints.push(`${what} has ${near.map(n => `${what}.${n}`).join(", ")}`);
+            // the first that has it: a log has the methods of a set too, as refusals naming its records
+            const owner = kinds.find(([other]) => other !== proto && name in other);
+            if (owner) hints.push(`${name} is of ${owner[2]}: ${owner[1]}.${name}`);
+            const extra = more ? more(receiver, name) : "";
+            if (extra) hints.push(extra);
+            throw new TypeError(`${what}.${name}: no such property or method; ${[...hints, has].join("; ")}`);
         }
     }));
     strict(set, "set", "a set is an array of records itself: for...of, set.at(0), set.slice(0, 10), set.length");
     strict(record, "record", "the value of a column is record.values.<id> (record.values.payload), its number "
-        + "record.record");
+        + "record.record", (r, name) => name in r.values ? `the column ${name} is record.values.${name}` : "");
     strict(table, "table", "a table is an array of rows itself: for...of, table.at(0), table.rows; the fields of a "
         + "row: row.count, row.first, row.values.app");
 })

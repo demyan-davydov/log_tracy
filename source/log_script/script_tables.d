@@ -11,7 +11,7 @@ import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
 import log_algebra.value : RecordRef;
-import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
+import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, regexOfValue, ScriptRun,
     textOf;
 import log_script.script_kinds : bootNsOf, cellValue, columnIdsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
@@ -88,11 +88,11 @@ package Value extractMethod(Context context, ref JsRecords self, scope Value[] a
             ~ `record and the value of the group; {column: "payload"}: in a column, not the text of the record`;
         if (args.length < 2 || args.length > 3)
             throw badArgument(op, "it takes a regular expression and its group", usage);
-        auto re = run.classes.regex.tryUnwrap(args[0]);
+        auto re = regexOfValue(run, args[0], op);
         if (re.isNull)
             throw badArgument(op, "it takes a regular expression and its group", usage);
         auto column = args.length == 3 ? optionsOf(args[2], "{column}", op, usage)["column"] : context.undefined;
-        const key = regexKeyOf(run, re.get.regex, args[1], column, op, usage);
+        const key = regexKeyOf(run, re.get, args[1], column, op, usage);
         const set = force(run, self.node, op);
         withinTableRows(run, set, op);
         return table(context, run, extract(run.host.logs, set, key));
@@ -617,7 +617,7 @@ unittest
     enum tags = `const t = openLogById(1).records().groupBy("tag");`;
     assert(numberOf(run(tags ~ `const g = t.at(0); return g.values.tag === "Net" && g.count === 2 ? 1 : 0;`)) == 1);
     assert(recordsOf(run(tags ~ `return t.at(1).records;`)) == [2, 3], "a set of the group");
-    assert(recordsOf(run(tags ~ `return t.at(1).records.first(text(re("id")));`)) == [2], "a set like any other");
+    assert(recordsOf(run(tags ~ `return t.at(1).records.firstWhere(text(re("id")));`)) == [2], "a set like any other");
     assert(isNone(run(tags ~ `return t.at(2);`)), "null past the end");
     assert(recordsOf(run(tags ~ `return t.at(-1).records;`)) == [2, 3] && isNone(run(tags ~ `return t.at(-3);`)),
         "below 0 from the end");

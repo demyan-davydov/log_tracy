@@ -39,8 +39,8 @@ import log_script.script_kinds : atMethod, firstBootMsMethod, firstTimeUtcMethod
     JsSpans, JsWindows, lastBootMsMethod, lastTimeUtcMethod, selectMethod, record, recordNumberProperty,
     recordToJsonMethod, recordValuesProperty, refusedToJsonMethod, table, timeToJsonMethod, toArrayMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
-import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, indexOfMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
+import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstWhereMethod, intersectionMethod,
+    lastWhereMethod, indexOfMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
@@ -184,7 +184,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
         .method!firstBootMsMethod("firstBootMs").method!lastBootMsMethod("lastBootMs")
         .method!atMethod("at").method!selectMethod("select").method!toArrayMethod("toArray")
-        .method!setLogMethod("log").method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
+        .method!setLogMethod("log").method!firstWhereMethod("firstWhere").method!lastWhereMethod("lastWhere")
+        .property!setFirstProperty("first").property!setLastProperty("last").method!unionMethod("union")
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
         .method!indexOfMethod("indexOf").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
@@ -231,7 +232,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         auto install = context.tryEval(familiarForms, "library");
         if (!install.isException)
             cast(void) install.tryCall(run.classes.table.prototype, run.classes.records.prototype,
-                run.classes.record.prototype, run.classes.moment.prototype);
+                run.classes.record.prototype, run.classes.moment.prototype, run.classes.log.prototype);
     }
     run.classes.column = context.defineClass!JsColumn("Column")
         // neq and in: models write them (docs/experiments/2026-12-18-mcp-assist.md, runs 6 and 7)
@@ -239,7 +240,8 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!containsMethod("contains").method!betweenMethod("between").method!geMethod("ge").method!leMethod("le")
         // gte and lte: models write them (docs/stories/top-messages-pages.md)
         .method!geMethod("gte").method!leMethod("lte").method!matchesMethod("matches").build();
-    run.classes.regex = context.defineClass!JsRegex("Regex").build();
+    run.classes.regex = context.defineClass!JsRegex("Regex")
+        .method!regexAndMethod("and").method!regexOrMethod("or").method!regexNotMethod("not").build();
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
     run.classes.tab = context.defineClass!JsTab("Tab").method!tabFilterMethod("filter")
@@ -355,10 +357,44 @@ private Value reFunction(Context context, Value, scope Value[] args)
     return guarded(context, "re", (ref ScriptRun run) {
         const pattern = stringOf(run, args, 0, args.length == 2 ? 2 : 1, "re", `re("time(out)?", "i")`);
         const flags = args.length == 2 ? stringOf(run, args, 1, 2, "re", `re("timeout", "i")`) : "";
-        auto regex = PortableRegex.parse(pattern, flags);
-        hold(run, pattern.length * RegexNode.sizeof); // its tree, roughly
-        return run.classes.regex.wrap(context, JsRegex(regex));
+        return run.classes.regex.wrap(context, JsRegex(parsedRegex(run, pattern, flags)));
     });
+}
+
+// The regular expression of `pattern` and `flags` in the portable dialect, counted in the memory of the program
+private PortableRegex parsedRegex(ref ScriptRun run, string pattern, string flags)
+{
+    auto regex = PortableRegex.parse(pattern, flags);
+    hold(run, pattern.length * RegexNode.sizeof); // its tree, roughly
+    return regex;
+}
+
+//! @returns the regular expression `v` is: re(pattern, flags), or a literal of JS /pattern/flags read as
+//!   re(source, flags), its text checked by the portable dialect as a string of re is (no translation: the dialect is
+//!   the part JS reads alike); null if `v` is neither. Models wrote text(/fatal|crash/i) and were refused (5 of 45
+//!   errors of a series, docs/stories/top-messages-pages.md)
+//! @throws CoreException (badArgument) for a flag of a literal other than i, s, m and g, y (g and y change no match:
+//!   left out), or a pattern the dialect refuses
+package Nullable!PortableRegex regexOfValue(ref ScriptRun run, ref Value v, string op)
+{
+    import quickjs_ng.c_api : JS_IsRegExp;
+    import std.typecons : nullable;
+
+    auto found = run.classes.regex.tryUnwrap(v);
+    if (!found.isNull)
+        return nullable(found.get.regex);
+    if (!v.isObject || !JS_IsRegExp(v.raw))
+        return Nullable!PortableRegex.init;
+    auto source = v["source"], given = v["flags"];
+    const pattern = textOf(run, source, op);
+    string flags;
+    foreach (flag; textOf(run, given, op))
+        if (flag == 'i' || flag == 's' || flag == 'm')
+            flags ~= flag;
+        else if (flag != 'g' && flag != 'y')
+            throw badArgument(op, "the flag " ~ flag ~ " of a literal of JS is none of re's: flags i, s, m",
+                `/timeout/i, re("timeout", "i")`);
+    return nullable(parsedRegex(run, pattern, flags));
 }
 
 // text(re(...)) or text("as it is", {ignoreCase}): a string is the text it finds, as col(id).contains finds it, in
@@ -593,6 +629,27 @@ private Value setToJsonMethod(Context context, ref JsRecords self, scope Value[]
     });
 }
 
+// set.first and set.last: the numbers of its first and last records, null of an empty set, as its answer, a row of
+// a table and JSON.stringify of it have them (the records a predicate matches first: firstWhere)
+private Value setFirstProperty(Context context, ref JsRecords self)
+{
+    return guarded(context, "first", (ref ScriptRun run) => endOf(context, run, self.node, "first"));
+}
+
+private Value setLastProperty(Context context, ref JsRecords self)
+{
+    return guarded(context, "last", (ref ScriptRun run) => endOf(context, run,
+        RecordNode.sliceByCount(self.node, 0, 1, true), "last"));
+}
+
+// The number of the first record of `node`, null if it has none
+private Value endOf(ref Context context, ref ScriptRun run, const RecordNode node, string op)
+{
+    const found = recordAt(run, node, 0, op);
+    return found.value.isNull ? plainNull(context, run, found.caveats)
+        : plain(context, run, found.value.get.record, found.caveats);
+}
+
 private Value countMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "count", (ref ScriptRun run) {
@@ -710,6 +767,34 @@ private Value notMethod(Context context, ref JsPredicate self, scope Value[] arg
 {
     return guarded(context, "not", (ref ScriptRun run) => predicate(context, run,
         JsPredicate(Predicate.not(self.predicate), self.nodes + 1, self.depth + 1), "not"));
+}
+
+// re(...).and, or, not: of the predicate of the text the regular expression is (predicateOfValue)
+private Value regexAndMethod(Context context, ref JsRegex self, scope Value[] args)
+{
+    return guarded(context, "and", (ref ScriptRun run) {
+        auto text = textPredicate(self);
+        return joined!(Predicate.allOf)(context, run, text, args, "and");
+    });
+}
+
+private Value regexOrMethod(Context context, ref JsRegex self, scope Value[] args)
+{
+    return guarded(context, "or", (ref ScriptRun run) {
+        auto text = textPredicate(self);
+        return joined!(Predicate.anyOf)(context, run, text, args, "or");
+    });
+}
+
+private Value regexNotMethod(Context context, ref JsRegex self, scope Value[] args)
+{
+    return guarded(context, "not", (ref ScriptRun run) => predicate(context, run,
+        JsPredicate(Predicate.not(Predicate.matching(null, self.regex)), 2, 2), "not"));
+}
+
+private JsPredicate textPredicate(ref JsRegex regex)
+{
+    return JsPredicate(Predicate.matching(null, regex.regex), 1, 1);
 }
 
 // Counts `bytes` made for the program outside the memory of JS; past the limit the run ends
@@ -952,18 +1037,35 @@ private PortableRegex regexOf(ref ScriptRun run, scope Value[] args, string op)
 {
     if (args.length == 1)
     {
-        auto found = run.classes.regex.tryUnwrap(args[0]);
+        auto found = regexOfValue(run, args[0], op);
         if (!found.isNull)
-            return found.get.regex;
+            return found.get;
     }
     throw badArgument(op, "it takes a regular expression", `re("pattern", "i")`);
 }
 
-private auto predicateOf(ref ScriptRun run, scope Value[] args, string op)
+//! @returns the predicate `v` is: a predicate, or a regular expression (re(...), /.../) as the predicate of the text
+//!   of the record, text(re(...)); null if neither. Models wrote where(re(...)) and re(...).or(...) (41 programs of
+//!   4652 of the series of Sonnet; 4 of 45 errors of one, docs/stories/top-messages-pages.md)
+package Nullable!JsPredicate predicateOfValue(ref ScriptRun run, ref Value v, string op)
+{
+    import std.typecons : nullable;
+
+    auto found = run.classes.predicate.tryUnwrap(v);
+    if (!found.isNull)
+        return nullable(found.get);
+    auto regex = regexOfValue(run, v, op);
+    if (regex.isNull)
+        return Nullable!JsPredicate.init;
+    hold(run, Predicate.sizeof);
+    return nullable(JsPredicate(Predicate.matching(null, regex.get), 1, 1));
+}
+
+private Nullable!JsPredicate predicateOf(ref ScriptRun run, scope Value[] args, string op)
 {
     if (args.length == 1)
     {
-        auto found = run.classes.predicate.tryUnwrap(args[0]);
+        auto found = predicateOfValue(run, args[0], op);
         if (!found.isNull)
             return found;
     }
@@ -1019,6 +1121,33 @@ unittest
     assert(errorOf(run(`return openLogById(1).records().where(text(""));`)).where == "text", "nothing to find");
 }
 
+@("a literal of JS /.../ is a regular expression wherever re() is: its text and flags read as re(source, flags)")
+unittest
+{
+    assert(recordsOf(run(`return openLogById(1).records().where(text(/i.=/));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text(/RETRY/i));`)) == [1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text(/retry/gy));`)) == [1], "g and y change no match");
+    assert(numberOf(run(`const r = openLogById(1).records();
+        return r.groupBy(/id=(\\d+)/, 1).count === r.groupBy(re("id=(\\d+)"), 1).count
+            && r.extract(/id=(\\d+)/, 1).count === r.extract(re("id=(\\d+)"), 1).count ? 1 : 0;`)) == 1);
+    const dialect = errorOf(run(`return openLogById(1).records().where(text(/(?<=a)b/));`));
+    assert(dialect.kind == ScriptErrorKind.badArgument && dialect.message.canFind("lookbehind"), dialect.message);
+    const flag = errorOf(run(`return openLogById(1).records().where(text(/a/u));`));
+    assert(flag.kind == ScriptErrorKind.badArgument && flag.where == "text" && flag.message.canFind("u"), flag.message);
+}
+
+@("a regular expression is a predicate of the text of the record wherever a predicate is: where(re(...)), re().or()")
+unittest
+{
+    assert(recordsOf(run(`return openLogById(1).records().where(re("i.="));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(/RETRY/i);`)) == [1], "a literal too");
+    assert(recordsOf(run(`return openLogById(1).records().where(re("retry").or(text("id=")));`)) == [0, 1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").and(re("retry")));`))
+        == recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net").and(text(re("retry"))));`)));
+    assert(recordsOf(run(`return openLogById(1).records().where(re("retry").not());`)) == [0, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(re("id="), 2);`)) == [0, 2]);
+}
+
 @("JSON.stringify of a set: its count and the numbers of its first and last records, as a row of a table has them")
 unittest
 {
@@ -1068,6 +1197,21 @@ unittest
         const fine = s.then === undefined && r.then === undefined && t.then === undefined && s.length === 4
             && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.record === 0 && t.at(0).count === 2;
         return fine ? 1 : 0;`)) == 1, "what they have, what any object has, and then of an awaited value");
+}
+
+@("a property a value lacks: the error names the nearest names it has, the value that has it, the column of a record")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    const near = errorOf(run(`return openLogById(1).records().intersect(openLogById(1).records());`)).message;
+    assert(near.canFind("intersection"), near);
+    const ofLog = errorOf(run(`return openLogById(1).records().recordsAt([[0, 2]]);`)).message;
+    assert(ofLog.canFind("log.recordsAt"), ofLog);
+    const column = errorOf(run(`return openLogById(1).records().at(0).tag;`)).message;
+    assert(column.canFind("record.values.tag"), column);
+    const table = errorOf(run(`return openLogById(1).records().groupBy("tag").sortby("count");`)).message;
+    assert(table.canFind("sortBy"), table);
 }
 
 @("options: a name a call does not take is a wrong argument naming those it takes (an old name too: timeout)")
@@ -1177,7 +1321,7 @@ unittest
 unittest
 {
     foreach (code; [`return openLogById(1).records().where(r => r.level === "fatal");`,
-            `return openLogById(1).records().first(function (r) { return true; });`])
+            `return openLogById(1).records().firstWhere(function (r) { return true; });`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("function of JavaScript")
