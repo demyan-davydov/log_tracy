@@ -406,7 +406,7 @@ Caveated!MomentExtent timeExtent(LogSources logs, const Caveated!ComputedRecords
 }
 
 //! @returns a row a record of `a` from its position `offset`, `count` of them at most (by count, as sliceByCount):
-//!   `record`, then the values of the columns `columns` (none: all of them), `col.<id>` each
+//!   `record`, then the values of the columns `columns` (none: all of them), `values.<id>` each
 //!   (log_algebra/cells); a record that can't be decoded, or is gone, has no row
 //! @throws CoreException: badArgument for a column not there or named twice; logClosed; cancelled
 Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] columns,
@@ -594,7 +594,7 @@ unittest
     auto a = numbers(all(t.evaluation, one), 3, 10);
     a.caveats = Caveats(null, true);
     assert(count(a).value == Number(7) && count(a).caveats == a.caveats);
-    const spans = Caveated!SpanSet(SpanSet.of([Span(one, 0, 2), Span(one, 4, 6)],
+    const spans = Caveated!SpanSet(SpanSet.of([Span(log: one, from: 0, to: 2), Span(log: one, from: 4, to: 10)],
         [LogReading(LogRef(one, 1), 30)], Key.none));
     assert(count(spans).value == Number(2));
 }
@@ -606,8 +606,8 @@ unittest
     auto a = all(t.evaluation, one);
     a.caveats = Caveats(null, true);
     const table = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
-    assert(fieldNames(table.value) == ["col.channel", "count", "records"]);
-    assert(column(table.value, "col.channel") == ["can1", "can0"], "by their first records");
+    assert(fieldNames(table.value) == ["values.channel", "count", "records"]);
+    assert(column(table.value, "values.channel") == ["can1", "can0"], "by their first records");
     assert(column(table.value, "count") == ["3", "2"]);
     assert(column(table.value, "records") == ["[0, 2, 4]", "[1, 3]"]);
     assert(table.caveats == a.caveats);
@@ -631,8 +631,8 @@ unittest
 {
     auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can1 CC"])]);
     const table = distinct(t.evaluation, all(t.evaluation, one), Grouping.byColumns(["channel"])).value;
-    assert(fieldNames(table) == ["col.channel", "count"]);
-    assert(column(table, "col.channel") == ["can1", "can0"] && column(table, "count") == ["2", "1"]);
+    assert(fieldNames(table) == ["values.channel", "count"]);
+    assert(column(table, "values.channel") == ["can1", "can0"] && column(table, "count") == ["2", "1"]);
 }
 
 @("topMessages: the most or the least frequent templates, ties by their first records; n of 0 a wrong argument")
@@ -650,8 +650,8 @@ unittest
         "up to 8 values put back");
     auto even = TestEvaluation([one: frames(["1 can0 a1", "2 can1 a2", "3 can0 a3", "4 can1 a4"])]);
     const tied = topMessages(even.evaluation, all(even.evaluation, one), 2, ["channel"]).value;
-    assert(fieldNames(tied) == ["template", "col.channel", "count", "records", "filled", "varying"]);
-    assert(column(tied, "col.channel") == ["can0", "can1"], "the same count: by their first records");
+    assert(fieldNames(tied) == ["template", "values.channel", "count", "records", "filled", "varying"]);
+    assert(column(tied, "values.channel") == ["can0", "can1"], "the same count: by their first records");
     assert(errorOf(topMessages(t.evaluation, all(t.evaluation, one), 0)) == CoreErrorKind.badArgument);
 }
 
@@ -953,9 +953,9 @@ unittest
     auto a = all(t.evaluation, one);
     a.caveats = Caveats(null, true);
     const page = materialize(t.evaluation, a, ["channel", "time"], 1, 2);
-    assert(fieldNames(page.value) == ["record", "col.channel", "col.time"]);
-    assert(column(page.value, "record") == ["1", "2"] && column(page.value, "col.channel") == ["can0", "can1"]);
-    assert(column(page.value, "col.time") == ["102000000000", "103000000000"], "on the common axis");
+    assert(fieldNames(page.value) == ["record", "values.channel", "values.time"]);
+    assert(column(page.value, "record") == ["1", "2"] && column(page.value, "values.channel") == ["can0", "can1"]);
+    assert(column(page.value, "values.time") == ["102000000000", "103000000000"], "on the common axis");
     assert(page.caveats == a.caveats);
     const whole = materialize(t.evaluation, a, null, 0, 10).value;
     assert(whole.rowCount == 4 && fieldNames(whole)[0] == "record" && whole.fields.length > 2);
@@ -986,8 +986,8 @@ unittest
     a.caveats = Caveats(null, true);
     const groups = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
     const some = slice(groups, 1, 2);
-    assert(column(some.value, "col.channel") == ["can0"] && some.caveats == a.caveats);
-    assert(column(slice(groups, 1, 9).value, "col.channel") == ["can0", "can2"], "to its end");
+    assert(column(some.value, "values.channel") == ["can0"] && some.caveats == a.caveats);
+    assert(column(slice(groups, 1, 9).value, "values.channel") == ["can0", "can2"], "to its end");
     assert(slice(groups, 2, 1).value.rowCount == 0 && slice(groups, 2, 2).value.rowCount == 0, "to before from: none");
 }
 
@@ -999,7 +999,7 @@ unittest
     a.caveats = Caveats(null, true);
     const groups = groupBy(t.evaluation, a, Grouping.byColumns(["channel"]));
     const some = sliceByCount(groups, 1, 5);
-    assert(column(some.value, "col.channel") == ["can0", "can2"] && some.caveats == a.caveats);
+    assert(column(some.value, "values.channel") == ["can0", "can2"] && some.caveats == a.caveats);
     assert(fieldNames(some.value) == fieldNames(groups.value));
     assert(sliceByCount(groups, 3, 1).value.rowCount == 0 && sliceByCount(groups, 0, 0).value.rowCount == 0);
 }

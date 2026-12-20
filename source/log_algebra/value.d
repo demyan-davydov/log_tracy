@@ -272,8 +272,8 @@ version (unittest)
         import log_algebra.spans : Span;
         import utils.interval_set : Interval;
 
-        const all = SpanSet.of([Span(DocumentId(3), 0, 5), Span(DocumentId(3), 6, 4),
-            Span(DocumentId(3), 12, 1)], [LogReading(LogRef(DocumentId(3), 2), 100)], Key.none);
+        const all = SpanSet.of([Span(log: DocumentId(3), from: 0, to: 5), Span(log: DocumentId(3), from: 6, to: 10),
+            Span(log: DocumentId(3), from: 12, to: 13)], [LogReading(LogRef(DocumentId(3), 2), 100)], Key.none);
         return TestSpans(all, all.withSpans(all.spans[0 .. 2]));
     }
 }
@@ -380,8 +380,8 @@ version (unittest)
     // A table of values: a record, a time, a text
     private Table testTable()
     {
-        auto builder = TableBuilder([Field("record", CellType.integer), Field("col.time", CellType.time),
-            Field("col.payload", CellType.text)]);
+        auto builder = TableBuilder([Field("record", CellType.integer), Field("values.time", CellType.time),
+            Field("values.payload", CellType.text)]);
         builder.addRow([Cell(1L), Cell(5L), Cell("connected")]);
         builder.addRow([Cell(2L), Cell(NoValue()), Cell("retry")]);
         return builder.build();

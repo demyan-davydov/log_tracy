@@ -38,9 +38,9 @@
   - время: `set.firstTimeUtc()` / `lastTimeUtc()` — объект `Time`, его `valueOf` дает
     миллисекунды, поэтому `t2 - t1` — длительность в мс; `null`, если у лога только время с
     загрузки;
-  - время с загрузки: `firstBootTimeMs()` / `lastBootTimeMs()` — число, только у лога, ось
+  - время с загрузки: `firstBootMs()` / `lastBootMs()` — число, только у лога, ось
     которого — время с загрузки (dmesg);
-  - запись `set.at(k)`, таблица `set.materialize(columns)` (не больше `tableRows` строк, пробно
+  - запись `set.at(k)`, таблица `set.select(columns)` (не больше `tableRows` строк, пробно
     1000) и `table.slice`, дробное число (`Real`), `isTimeComparable(a, b)`;
   - в ответе строки записей — в зоне пользователя, как у других инструментов; время программы и
     времена таблиц — в UTC;
@@ -90,7 +90,7 @@
 - Значения, поставленные «на пробу», не записывать в документы как решения.
 - `log_script` ничего не знает об MCP.
 - Решенные вопросы не поднимать снова. Имена — без `get`/`set`, с единицей, если это число
-  (`firstBootTimeMs`); `is` у предиката (`isTimeComparable`).
+  (`firstBootMs`); `is` у предиката (`isTimeComparable`).
 - Документы обновлять вместе с кодом: «Ход работы» в `scripts.md`, `architecture.md`,
   `docs/stories/mcp.md`, `docs/mcp-debug.md`, `docs/backlog.md`.
 

@@ -396,7 +396,7 @@ unittest
 {
     const trimmed = Caveats(null, false, [DocumentId(2)]);
     auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
-        "f": run(`return 2.5;`).value, "rows": run(`return openLogById(1).records().materialize(["tag"]);`).value];
+        "f": run(`return 2.5;`).value, "rows": run(`return openLogById(1).records().select(["tag"]);`).value];
     const elapsed = runSaved(`return openLogById(1).records().lastTimeUtc() - investigation.t;`, kept);
     assert(numberOf(elapsed) == 3 && elapsed.value.caveats.trimmed == [DocumentId(2)]);
     assert(scalarOf!Moment(runSaved(`return investigation.t;`, kept)).ns == logcatTime(120));

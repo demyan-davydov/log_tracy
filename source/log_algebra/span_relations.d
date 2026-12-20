@@ -15,8 +15,8 @@ ptrdiff_t[] overlapping(const(TimeInterval)[] s, const(TimeInterval)[] t) pure n
     foreach (i, span; s)
     {
         // Of the spans of t that start by its end, the one that ends last
-        const k = byStart.lastStartingBy(span.to);
-        witness[i] = k >= 0 && byStart.latestEnd[k].to >= span.from ? byStart.latestEnd[k].index : -1;
+        const k = byStart.lastStartingBy(span.last);
+        witness[i] = k >= 0 && byStart.latestEnd[k].last >= span.first ? byStart.latestEnd[k].index : -1;
     }
     return witness;
 }
@@ -29,8 +29,8 @@ ptrdiff_t[] containing(const(TimeInterval)[] s, const(TimeInterval)[] t) pure no
     foreach (i, span; s)
     {
         // Of the spans of t that start at its start or later, the one that ends first
-        const k = byStart.firstStartingFrom(span.from);
-        witness[i] = k < t.length && byStart.earliestEnd[k].to <= span.to ? byStart.earliestEnd[k].index : -1;
+        const k = byStart.firstStartingFrom(span.first);
+        witness[i] = k < t.length && byStart.earliestEnd[k].last <= span.last ? byStart.earliestEnd[k].index : -1;
     }
     return witness;
 }
@@ -43,8 +43,8 @@ ptrdiff_t[] during(const(TimeInterval)[] s, const(TimeInterval)[] t) pure nothro
     foreach (i, span; s)
     {
         // Of the spans of t that start by its start, the one that ends last
-        const k = byStart.lastStartingBy(span.from);
-        witness[i] = k >= 0 && byStart.latestEnd[k].to >= span.to ? byStart.latestEnd[k].index : -1;
+        const k = byStart.lastStartingBy(span.first);
+        witness[i] = k >= 0 && byStart.latestEnd[k].last >= span.last ? byStart.latestEnd[k].index : -1;
     }
     return witness;
 }
@@ -55,7 +55,7 @@ private struct Prefix
 {
     static struct End
     {
-        long to;
+        long last; // the last time of the span, in it
         ptrdiff_t index; // in t
     }
 
@@ -70,19 +70,19 @@ private struct Prefix
         auto order = new size_t[t.length];
         foreach (i; 0 .. t.length)
             order[i] = i;
-        order.sort!((a, b) => t[a].from < t[b].from);
+        order.sort!((a, b) => t[a].first < t[b].first);
         Prefix p;
         p.starts = new long[t.length];
         p.latestEnd = new End[t.length];
         p.earliestEnd = new End[t.length];
         foreach (k, i; order)
         {
-            p.starts[k] = t[i].from;
-            p.latestEnd[k] = k > 0 && p.latestEnd[k - 1].to >= t[i].to ? p.latestEnd[k - 1] : End(t[i].to, i);
+            p.starts[k] = t[i].first;
+            p.latestEnd[k] = k > 0 && p.latestEnd[k - 1].last >= t[i].last ? p.latestEnd[k - 1] : End(t[i].last, i);
         }
         foreach_reverse (k, i; order)
-            p.earliestEnd[k] = k + 1 < t.length && p.earliestEnd[k + 1].to <= t[i].to ? p.earliestEnd[k + 1]
-                : End(t[i].to, i);
+            p.earliestEnd[k] = k + 1 < t.length && p.earliestEnd[k + 1].last <= t[i].last ? p.earliestEnd[k + 1]
+                : End(t[i].last, i);
         return p;
     }
 

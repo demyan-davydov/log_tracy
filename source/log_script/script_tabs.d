@@ -1,9 +1,10 @@
 //! The tabs of the user in a program: tab(id) is the tab of the log `id` (the id list_tabs gives it). filter() is the
 //! filter of its rules as a predicate (log_algebra/predicate, PredicateKind.rules: the records the tab shows);
-//! selectedIndexes() and anchorIndexes() the records the user selected and anchored there as intervals, a limited
-//! number of them (hasMore: there are more), read once a run (a snapshot: what the user changes after does not show
-//! in that run); activeIndex() is the record of the row picked last. It and filter() are read anew at each call,
-//! so activeIndex() may be of a selection later than the snapshot. Numbers only: the log is not taken; its records are
+//! selected() and anchored() the records the user selected and anchored there as pairs [from, to), a limited number
+//! of them (hasMore: there are more), read once a run (a snapshot: what the user changes after does not show in that
+//! run); active() is the record of the row picked last. It and filter() are read anew at each call, so active() may
+//! be of a selection later than the snapshot. selectedIndexes, anchorIndexes, activeIndex and {first, end} objects
+//! until 2026-12-20: the names of the window, and a shape no other range had (docs/stories/top-messages-pages.md). Numbers only: the log is not taken; its records are
 //! openLogById(id).recordsAt(intervals) (script_logs). The host reads the tabs (TabHost); log_script knows no MCP.
 module log_script.script_tabs;
 
@@ -71,12 +72,12 @@ package Value tabFilterMethod(Context context, ref JsTab self, scope Value[] arg
     });
 }
 
-// The intervals of the records selected in a tab, [first, end) each: an array with `hasMore` (more are selected than
+// The intervals of the records selected in a tab, pairs [from, to): an array with `hasMore` (more are selected than
 // it gives) and `count` (the records selected). Read once a run
-package Value tabSelectedIndexesMethod(Context context, ref JsTab self, scope Value[] args)
+package Value tabSelectedMethod(Context context, ref JsTab self, scope Value[] args)
 {
-    return guarded(context, "selectedIndexes", (ref ScriptRun run) {
-        noArguments(args, "selectedIndexes");
+    return guarded(context, "selected", (ref ScriptRun run) {
+        noArguments(args, "selected");
         if (auto known = self.log in run.tabSelections)
             return intervalsValue(context, *known);
         const part = run.host.tabs.selection(self.log);
@@ -85,11 +86,11 @@ package Value tabSelectedIndexesMethod(Context context, ref JsTab self, scope Va
     });
 }
 
-// The intervals of the records anchored in a tab, as selectedIndexes gives those selected. Read once a run
-package Value tabAnchorIndexesMethod(Context context, ref JsTab self, scope Value[] args)
+// The intervals of the records anchored in a tab, as selected gives those selected. Read once a run
+package Value tabAnchoredMethod(Context context, ref JsTab self, scope Value[] args)
 {
-    return guarded(context, "anchorIndexes", (ref ScriptRun run) {
-        noArguments(args, "anchorIndexes");
+    return guarded(context, "anchored", (ref ScriptRun run) {
+        noArguments(args, "anchored");
         if (auto known = self.log in run.tabAnchors)
             return intervalsValue(context, *known);
         const part = run.host.tabs.anchors(self.log);
@@ -99,10 +100,10 @@ package Value tabAnchorIndexesMethod(Context context, ref JsTab self, scope Valu
 }
 
 // The record of the row the user picked last in the tab (its tables follow one another's), null if none
-package Value tabActiveIndexMethod(Context context, ref JsTab self, scope Value[] args)
+package Value tabActiveMethod(Context context, ref JsTab self, scope Value[] args)
 {
-    return guarded(context, "activeIndex", (ref ScriptRun run) {
-        noArguments(args, "activeIndex");
+    return guarded(context, "active", (ref ScriptRun run) {
+        noArguments(args, "active");
         size_t record;
         return run.host.tabs.current(self.log, record) ? context.make(cast(double) record) : context.make(null);
     });
@@ -113,20 +114,20 @@ package Value tabToJsonMethod(Context context, ref JsTab self, scope Value[] arg
     import log_algebra.core_error : badArgument;
 
     return guarded(context, "toJSON", (ref ScriptRun run) {
-        throw badArgument("toJSON", "a tab is not written out as JSON", "return its numbers: tab(7).selectedIndexes()");
+        throw badArgument("toJSON", "a tab is not written out as JSON", "return its numbers: tab(7).selected()");
         return Value.init;
     });
 }
 
-// `part` as a program gets it: an array of {first, end}, with hasMore and count
+// `part` as a program gets it: an array of pairs [from, to), with hasMore and count
 private Value intervalsValue(ref Context context, const TabPart part)
 {
     auto all = context.newArray();
     foreach (i, interval; part.intervals)
     {
-        auto item = context.newObject();
-        item["first"] = context.make(cast(double) interval.first);
-        item["end"] = context.make(cast(double) interval.last + 1);
+        auto item = context.newArray();
+        item[0] = context.make(cast(double) interval.first);
+        item[1] = context.make(cast(double) interval.last + 1);
         all[i] = item;
     }
     all["hasMore"] = context.make(cast(bool) part.hasMore); // not const: make takes a bool
@@ -225,33 +226,33 @@ unittest
         && refused.hint.canFind("switch it off in the tab"), refused.message ~ " / " ~ refused.hint);
 }
 
-@("tab: selectedIndexes() and anchorIndexes() give the intervals [first, end) with hasMore and count, read once a run")
+@("tab: selected() and anchored() give the intervals as pairs [from, to) with hasMore and count, read once a run")
 unittest
 {
     auto tabs = new TestTabs;
     tabs.selected = TabPart([Interval(0, 0), Interval(2, 3)], true, 40);
     tabs.anchored = TabPart([Interval(1, 1)], false, 1);
-    const selected = runTabs(`const s = tab(1).selectedIndexes(); return JSON.stringify([s.length, s[0].first, `
-            ~ `s[0].end, s[1].first, s[1].end, s.hasMore, s.count]);`, tabs);
+    const selected = runTabs(`const s = tab(1).selected(); return JSON.stringify([s.length, s[0][0], `
+            ~ `s[0][1], s[1][0], s[1][1], s.hasMore, s.count]);`, tabs);
     assert(selected.ok && selected.result.text == "[2,0,1,2,4,true,40]",
         selected.ok ? selected.result.text : selected.error.message);
-    const anchored = runTabs(`const a = tab(1).anchorIndexes(); return JSON.stringify([a, a.hasMore, a.count]);`, tabs);
-    assert(anchored.ok && anchored.result.text == `[[{"first":1,"end":2}],false,1]`,
+    const anchored = runTabs(`const a = tab(1).anchored(); return JSON.stringify([a, a.hasMore, a.count]);`, tabs);
+    assert(anchored.ok && anchored.result.text == `[[[1,2]],false,1]`,
         anchored.ok ? anchored.result.text : anchored.error.message);
 
     tabs.read = 0;
-    const twice = runTabs(`const a = tab(1).selectedIndexes(); const b = tab(1).selectedIndexes(); `
-            ~ `tab(1).anchorIndexes(); tab(1).anchorIndexes(); return a.length + b.length;`, tabs);
+    const twice = runTabs(`const a = tab(1).selected(); const b = tab(1).selected(); `
+            ~ `tab(1).anchored(); tab(1).anchored(); return a.length + b.length;`, tabs);
     assert(twice.ok && numberOf(twice) == 4 && tabs.read == 2, "a snapshot: each read once a run");
     tabs.read = 0;
-    runTabs(`return tab(1).selectedIndexes().length;`, tabs);
+    runTabs(`return tab(1).selected().length;`, tabs);
     assert(tabs.read == 1, "another run reads it anew");
 
     tabs.selected = TabPart.init;
-    const none = runTabs(`const s = tab(1).selectedIndexes(); return JSON.stringify([s.length, s.hasMore, s.count]);`,
+    const none = runTabs(`const s = tab(1).selected(); return JSON.stringify([s.length, s.hasMore, s.count]);`,
         tabs);
     assert(none.ok && none.result.text == "[0,false,0]", none.ok ? none.result.text : none.error.message);
-    assert(errorOf(runTabs(`tab(1).selectedIndexes(3); return 1;`, tabs)).kind == ScriptErrorKind.badArgument,
+    assert(errorOf(runTabs(`tab(1).selected(3); return 1;`, tabs)).kind == ScriptErrorKind.badArgument,
         "no arguments");
 }
 
@@ -260,21 +261,21 @@ unittest
 {
     auto tabs = new TestTabs;
     tabs.selected = TabPart([Interval(0, 0), Interval(2, 3)], true, 30);
-    const records = runTabs(`return openLogById(1).recordsAt(tab(1).selectedIndexes());`, tabs);
+    const records = runTabs(`return openLogById(1).recordsAt(tab(1).selected());`, tabs);
     assert(recordsOf(records) == [0, 2, 3], records.ok ? "" : records.error.message);
 }
 
-@("tab: activeIndex() is the record of the row the user picked last; null if none")
+@("tab: active() is the record of the row the user picked last; null if none")
 unittest
 {
     auto tabs = new TestTabs;
     tabs.current_ = 2;
-    const active = runTabs(`return JSON.stringify(tab(1).activeIndex());`, tabs);
+    const active = runTabs(`return JSON.stringify(tab(1).active());`, tabs);
     assert(active.ok && active.result.text == "2", active.ok ? active.result.text : active.error.message);
     tabs.current_ = -1;
-    const none = runTabs(`return JSON.stringify(tab(1).activeIndex());`, tabs);
+    const none = runTabs(`return JSON.stringify(tab(1).active());`, tabs);
     assert(none.ok && none.result.text == "null", none.ok ? none.result.text : none.error.message);
-    assert(errorOf(runTabs(`tab(1).activeIndex(1); return 1;`, tabs)).kind == ScriptErrorKind.badArgument);
+    assert(errorOf(runTabs(`tab(1).active(1); return 1;`, tabs)).kind == ScriptErrorKind.badArgument);
 }
 
 @("tab: a tab of no log, a host that reads no tabs, an argument too many, a method gone are wrong arguments")
@@ -286,8 +287,8 @@ unittest
         const error = errorOf(runTabs(code ~ " return 1;", tabs));
         assert(error.kind == ScriptErrorKind.badArgument, code ~ ": " ~ error.message);
     }
-    const none = errorOf(runTabs(`tab(1).selectedIndexes(); return 1;`, null));
+    const none = errorOf(runTabs(`tab(1).selected(); return 1;`, null));
     assert(none.kind == ScriptErrorKind.badArgument && none.where == "tab", none.message);
-    assert(!runTabs(`tab(1).selected(); return 1;`, tabs).ok && !runTabs(`tab(1).anchors(); return 1;`, tabs).ok,
-        "selected() and anchors() are gone: recordsAt() takes the intervals");
+    assert(!runTabs(`tab(1).selectedIndexes(); return 1;`, tabs).ok && !runTabs(`tab(1).anchors(); return 1;`, tabs).ok,
+        "selectedIndexes() and anchors() are gone");
 }

@@ -64,7 +64,8 @@ test("marksScript: opens the log, waits for it, reads the text of every record m
     assert.match(script, /openLog\("\/logs\/kestrel.dlt"\)/);
     assert.match(script, /waitLoaded/);
     assert.match(script, /\[10,20\]/, "each record once, in order");
-    assert.match(script, /materialize\(\["payload"\]\)/);
+    assert.match(script, /select\(\["payload"\]\)/);
+    assert.match(script, /row\.values\.payload/, "a column of a row under values");
 });
 
 test("marksVerdict: the count, the format and every text marked as the log has them", () => {

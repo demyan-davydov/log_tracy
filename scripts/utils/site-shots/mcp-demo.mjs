@@ -35,14 +35,14 @@ await call("create_investigation", { name: investigation, goal: "Find out why mu
 
 const run = script => call("run_script", { investigation, script, max_chars: 140 });
 const opened = await run(`const log = openLog("${log}"); investigation.log = log;
-const errs = log.records().where(col("level").range("fatal","error"));
+const errs = log.records().where(col("level").between("fatal", "error"));
 return {logId: log.id(), errors: errs.topMessages(10, {per: "app"})};`);
 await run(`const all = investigation.log.records();
 const failed = all.where(col("payload").contains("NoSuchContainer"));
 return {failed: failed.count(), first: failed.at(0)};`);
 await run(`const all = investigation.log.records();
 const story = all.where(col("app").matches(re("PWRM|USBM|MIDX")));
-return story.materialize(["app", "level", "payload"]);`);
+return story.select(["app", "level", "payload"]);`);
 
 const logId = opened.opened[0].logId;
 const findings = [

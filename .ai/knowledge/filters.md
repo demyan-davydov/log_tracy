@@ -92,8 +92,8 @@
     window (`UiTextException`). A condition as a model writes it is read apart, in
     `log_core/condition_values`, with English errors (`ConditionValueError`):
     `modelCondition` of a `ModelCondition` (a value is a text or a JSON number, read by the kind of the column:
-    seconds of a duration, a decimal number in a hex column, a level by name) over
-    `readBound`, `secondsToUnits`, `hexDigits`; the predicates of the record sets
+    milliseconds of a duration, a decimal number in a hex column, a level by name; an open bound of a range for
+    `ge`/`le`) over `readBound`, `millisecondsToUnits`, `hexDigits`; the predicates of the record sets
     (`log_algebra/predicate`) call it. A column is found by its id by
     `log_core/column_lookup` (`columnIndex`; `columnIdsText` lists them for an error);
     a level by name and a label of an enum are found by `levelByName` and `labelIndex` (`rule_filter`),

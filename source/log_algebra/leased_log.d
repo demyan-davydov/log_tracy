@@ -313,8 +313,8 @@ final class LeasedLog : LogSource
         {
             import std.range : assumeSorted;
 
-            auto after = intervals.assumeSorted!((a, b) => a.to < b.to).upperBound(TimeInterval(0, ns - 1));
-            return !after.empty && after.front.from <= ns && ns <= after.front.to;
+            auto after = intervals.assumeSorted!((a, b) => a.last < b.last).upperBound(TimeInterval(0, ns - 1));
+            return !after.empty && after.front.first <= ns && ns <= after.front.last;
         }
 
         uint[] found;
@@ -335,7 +335,7 @@ final class LeasedLog : LogSource
         import log_algebra.core_error : internalFault;
 
         foreach (i, interval; intervals)
-            if (interval.from > interval.to || (i > 0 && interval.from <= intervals[i - 1].to))
+            if (interval.first > interval.last || (i > 0 && interval.first <= intervals[i - 1].last))
                 throw internalFault(where, "windows of time not in order and apart");
     }
 

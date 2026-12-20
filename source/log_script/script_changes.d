@@ -1,8 +1,8 @@
 //! changes(set, {per, top}) of a program: what changes in a set over its course (log_algebra/changes), as
 //! a plain object of rows an answer writes: started, stopped, changed of the messages; silent, paused, restarted of
-//! the programs (the values of `per`). Its record numbers are plain numbers where twenty leads stay short (first,
-//! last, appFirst, appLast, at of changed), records where a program reads on from them (last of silent,
-//! resumedAt, lastOfOld, firstOfNew).
+//! the apps (the values of `per`, under values of each row: row.values.app). Its record numbers are plain numbers
+//! where twenty leads stay short (first, last, appFirst, appLast, at of changed; last of silent too, as first and last
+//! of every row), records where a program reads on from them (resumedAt, lastOfOld, firstOfNew).
 module log_script.script_changes;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -73,11 +73,17 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
             (ref const ComputedRecords _) => plainNull(context, run, caveats));
     }
 
+    // a row with the values of `per` under values, as a record has them (row.values.app): beside its own fields, which
+    // a column of the same id can't hide; no values without per, as a row of a table without columns
     Value item(const(Cell)[] who)
     {
         auto o = context.newObject();
+        if (per.length == 0)
+            return o;
+        auto values = context.newObject();
         foreach (i, id; per)
-            o[id] = cell(who[i]);
+            values[id] = cell(who[i]);
+        o["values"] = values;
         return o;
     }
 
@@ -109,7 +115,7 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
     }
 
     auto o = context.newObject();
-    o["records"] = number(c.records);
+    o["count"] = number(c.records); // records until 2026-12-20: records is a set everywhere else
     o["started"] = array!((ref const NewsRow r) => news(r, "appFirst", r.appFirst))(c.started);
     o["stopped"] = array!((ref const NewsRow r) => news(r, "appLast", r.appLast))(c.stopped);
     o["changed"] = array!((ref const ChangedRow r) {
@@ -132,7 +138,7 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
         auto row = item(r.who);
         row["count"] = number(r.count);
         row["silentForMs"] = number(round(r.silentForNs / 1e6));
-        row["last"] = record(r.last);
+        row["last"] = number(r.last); // a number, as last of every row (a record until 2026-12-20)
         return row;
     })(c.silent);
     o["paused"] = array!((ref const PausedRow r) {
@@ -262,7 +268,7 @@ unittest
         ~ `.findIndex(r => r.template.includes("` ~ word ~ `"));`));
     assert(where("started", "timed out") == 0, "the warning that started");
     assert(where("stopped", "done") >= 0, "the answers that stopped");
-    assert(numberOf(runOverNews(ch ~ `return ch.started.filter(r => r.tag === "Gps").length;`)) == 0,
+    assert(numberOf(runOverNews(ch ~ `return ch.started.filter(r => r.values.tag === "Gps").length;`)) == 0,
         "a program that starts many messages at once is in a phase");
 }
 
@@ -294,11 +300,11 @@ unittest
     import log_script.script_run : numberOf;
 
     enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); `;
-    assert(numberOf(runOverNews(ch ~ `return ch.silent.length === 1 && ch.silent[0].tag === "Cam" ? 1 : 0;`,
+    assert(numberOf(runOverNews(ch ~ `const s = ch.silent; return s.length === 1 && s[0].values.tag === "Cam" && typeof s[0].last === "number" ? 1 : 0;`,
         quietLog())) == 1);
-    assert(numberOf(runOverNews(ch ~ `return ch.paused.length === 1 && ch.paused[0].tag === "Wifi" `
+    assert(numberOf(runOverNews(ch ~ `return ch.paused.length === 1 && ch.paused[0].values.tag === "Wifi" `
         ~ `&& ch.paused[0].resumedAt.record === 1402 ? 1 : 0;`, quietLog())) == 1);
-    assert(numberOf(runOverNews(ch ~ `const r = ch.restarted; return r.length === 1 && r[0].tag === "Audio" `
+    assert(numberOf(runOverNews(ch ~ `const r = ch.restarted; return r.length === 1 && r[0].values.tag === "Audio" `
         ~ `&& r[0].wasPid === 1234 && r[0].pid === 5678 && r[0].firstOfNew.record === 1003 ? 1 : 0;`, quietLog())) == 1);
 }
 
@@ -307,7 +313,7 @@ unittest
 {
     import log_script.script_run : numberOf;
 
-    enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); const dns = ch.stopped.filter(r => r.tag === "Dns"); `;
+    enum ch = `const ch = changes(openLogById(1).records(), {per: "tag"}); const dns = ch.stopped.filter(r => r.values.tag === "Dns"); `;
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
     assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 112, "the replies of all four hosts, 28 each");
@@ -321,7 +327,7 @@ unittest
     import log_script.script_run : numberOf;
 
     enum row = `const r = changes(openLogById(1).records(), {per: "tag"}).changed.find(r => r.template.includes("rpm low")); `;
-    assert(numberOf(runOverNews(row ~ `return r.tag === "Fan" && r.count === 100 && r.level === undefined `
+    assert(numberOf(runOverNews(row ~ `return r.values.tag === "Fan" && r.count === 100 && r.level === undefined `
         ~ `&& r.at >= 800 && r.at < 1000 && r.before > r.expected && Number.isInteger(r.expected) ? 1 : 0;`,
         burstLog())) == 1);
 }
@@ -336,5 +342,7 @@ unittest
         burstLog())) == 1);
     assert(numberOf(runOverNews(ch ~ `return ch.silent.length + ch.paused.length + ch.restarted.length;`,
         burstLog())) == 0);
-    assert(numberOf(runOverNews(ch ~ `return ch.records;`, burstLog())) == 2000);
+    assert(numberOf(runOverNews(ch ~ `return ch.count;`, burstLog())) == 2000);
+    assert(numberOf(runOverNews(ch ~ `return [...ch.started, ...ch.stopped, ...ch.changed].some(r => "values" in r) ? 0 : 1;`,
+        burstLog())) == 1, "no per: no values");
 }

@@ -150,8 +150,8 @@ if (!l.waitLoaded()) throw new Error("the log didn't load in a minute");
 const records = ${JSON.stringify(records)};
 const texts = [];
 for (const r of records) {
-    const row = l.records(r, r + 1).materialize(["payload"]).at(0);
-    texts.push([r, row ? row["col.payload"] : null]);
+    const row = l.records(r, r + 1).select(["payload"]).at(0);
+    texts.push([r, row ? row.values.payload : null]);
 }
 return {count: l.count(), log: l, texts: JSON.stringify(texts)};`;
 }

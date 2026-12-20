@@ -176,3 +176,65 @@ Sonnet, 16 логов по 2 прогона, сборка ветки (не за�
 правил, границ `range` и экспорта в .dlf; `JSON.stringify` набора считает как `count()` и `at()`, не держа его
 номеров; набор, запись или таблица на месте опций — отказ «the options are an object»; колонка или их массив —
 одна `columnIdsOf`; в описании тип `Col` у всех параметров колонок.
+
+## План инспекции имён API (2026-12-20, после ревью архитектуры и ясности)
+
+Цель — «скучный» API: одно и то же — одна форма и одно имя. Старые имена не остаются псевдонимами, кроме тех,
+что агенты пишут по привычке (`neq`, `gte`, `lte`); причина каждого переименования — в комментарии и коммите.
+После правок — одна серия mcp-eval.
+
+1. Диапазоны. Правило для API программы и ответов: `first`/`last` — оба конца включены, `from`/`to` — `to` не
+   включён. Интервалы номеров везде парами `[[from, to], …]`, как в ответах MCP и `add_finding`: `recordsAt`,
+   интервалы вкладки. `Span` — `{from, to}` номеров записей, его время — `startTime`, `durationMs`; так же поля
+   `durations()` и ответа спанов. В D: `log_algebra/spans.Span` → `{from, to}`, `domain/time_search.TimeInterval`
+   (оба конца включены) → `{first, last}`; опись остальных форм диапазонов в D — в бэклог.
+2. Колонки в строках таблиц — `row.values.app`, как `r.values` у записи: строки `groupBy`, `topMessages` с `per`,
+   `select`, `changes()`; поля строки — на своём уровне, совпадений нет. `sortBy` принимает путь `"values.app"`.
+   Решено пользователем.
+3. `changes()`: `records` → `count`; `last` — номер везде (в `silent` была запись); поля `silent`, `paused`,
+   `restarted` описаны.
+4. Время: `firstTimeUtc` и др. остаются (имя обещает приведение, `docs/stories/scripts.md`); `firstBootTimeMs`,
+   `lastBootTimeMs` → `firstBootMs`, `lastBootMs`.
+5. `Ms` у параметров и полей длительностей: `{timeout}` → `{timeoutMs}`, `durationMs`; у `clockOffsets` — «ms» в
+   комментарии. Проверить: длительность в условии по колонке задаётся в секундах, а значения в JS — в мс.
+6. `rank(r)` → `indexOf(r)`, −1 если нет, как у массива; слово rank в `topMessages` остаётся.
+7. `col().range(min, max)` → `between(min, max)`, оба конца включены; `ge`, `le` (с `gte`, `lte` по привычке);
+   строгих `lt`/`gt` нет (нужен новый вид проверки в общем коде фильтров).
+8. В примерах описания — `text("…")`.
+9. Слово `app` остаётся.
+10. Меньше сущностей: `materialize` → `select(columns?)`; `distinct` остаётся (его предлагает отказ по пределу
+    прохода); вкладка отдаёт числа, как и раньше (набор нарушил бы «чтение вкладки не берёт лог» и молча урезал бы
+    выделение), только имена и форма пар.
+11. `topMessages(n, {from})`: строка в Conventions про одиночный `from` (позиция начала), `t.total` объявлен в
+    `Table`.
+12. Попутно: «of the programs» в `script_changes.d`; скрипты стенда (`mcp-eval.mjs`, `mcp-smoke.mjs`,
+    `site-shots/mcp-demo.mjs`, `script-passes.mjs`), тесты, подсказки, `list_tabs.md`, знания.
+
+### Сделано по плану инспекции (2026-12-20, не закоммичено)
+
+- `changes()`: `count` вместо `records`; `last` у `silent` — номер; значения `per` в `row.values`; поля `silent`,
+  `paused`, `restarted` описаны.
+- `{timeoutMs}`, `firstBootMs`/`lastBootMs`, `indexOf(r)` (−1, если нет), `select(columns?)` вместо `materialize`.
+- `col().between(min, max)` вместо `range`, `ge`/`le` (с `gte`/`lte`); открытая граница диапазона — `ModelValue.open`.
+  Длительность в условии по колонке теперь в миллисекундах (`millisecondsToUnits`): раньше условие ждало секунды, а
+  значения той же колонки программа получала в миллисекундах.
+- Колонки в строках таблиц — `row.values.app`; внутреннее имя поля `values.<id>` (было `col.<id>`), так что
+  `sortBy("values.app")` работает без перевода, а заголовок ответа показывает путь, который пишет агент. В ответе MCP
+  строка тоже с `values`.
+- Спан: `{from, to, startTime, durationMs, status, depth}` в JS, в `durations()` и в ответе; `Span` в D — `{from, to}`
+  и `count()`; `TimeInterval` — `{first, last}`.
+- `recordsAt` и вкладка — пары `[from, to]`; `tab(id).selected()`, `anchored()`, `active()`.
+- `timeExtentUtc()`: `first`/`last` вместо `from`/`to` (`to` там был последней записью, против правила).
+- Правило имён записано в `.ai/knowledge/architecture.md`.
+
+### Ревью инспекции (2026-12-20, исправлено, не закоммичено)
+
+- Ответ писал длительность колонки и время от загрузки в секундах (`1.5000`), а условие ждёт мс: теперь ответ пишет
+  `1500 ms` (`durationMsText`, `timeText` для `SinceBoot`), как таблицы и спаны.
+- Незнакомый ключ опций — отказ с перечнем тех, что вызов принимает (`optionsOf`): `{timeout: 100}` по старой привычке
+  молча ждал минуту.
+- `site-shots/mcp-demo.mjs`: `range` → `between`; подсказка `durations()` с новыми полями; устаревшие `//!`,
+  `architecture.md` (`rank`, `script_changes`); причины переименований `timeoutMs`, `select`, `firstBootMs`;
+  `Prefix.End.last`; открытая граница описана и проверена в `modelCondition`; литералы `Span` в тестах — именованные;
+  пары — `[from, to)`; `values` в строке только при колонках, у `changes()` без `per` его нет.
+- Отклонено: одна сборка объекта `values` вместо трёх (разные типы значений, общее — `columnOfField`).

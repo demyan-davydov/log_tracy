@@ -166,8 +166,8 @@ async function main(options) {
         if (start.data.kind !== "time" || !start.data.saved?.fields.includes("start")) throw new Error(`firstTimeUtc() kept no time: ${start.text}`);
         const span = await script({ script: `return openLogById(${id}).records().lastTimeUtc() - investigation.start;` });
         if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - investigation.start is ${span.text}`);
-        const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).materialize(["level"]);`, limit: 2 });
-        if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`materialize kept no table: ${rows.text}`);
+        const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).select(["level"]);`, limit: 2 });
+        if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`select kept no table: ${rows.text}`);
         const rest = await script({ script: `return investigation.rows.slice(2, 5);` });
         if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of investigation.rows is wrong: ${rest.text}`);
         console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);

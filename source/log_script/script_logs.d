@@ -2,7 +2,7 @@
 //! format detected, openLog(path, format) in the format of that id; openLogById(id) takes the log of that id (a tab of
 //! the user, a log of an investigation); the host holds each for the investigation of the run (ScriptHost.openLog,
 //! openLogById). Its records are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of
-//! an array of {first, end}, as tab(id).selectedIndexes() gives them), and its properties are its methods:
+//! an array of pairs [from, to), as tab(id).selected() gives them), and its properties are its methods:
 //! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind (its files sent,
 //! attachments and openAttachment, are script_attachments') and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
@@ -35,9 +35,9 @@ package struct JsLog
 }
 
 //! The methods of a set a log doesn't have: called on a log, each says its records are records()
-package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "timeExtentUtc", "firstBootTimeMs",
-    "lastBootTimeMs", "at", "materialize", "first", "last", "union", "intersection", "difference", "after", "before",
-    "rank", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
+package immutable string[] setOnlyMethods = ["where", "slice", "firstTimeUtc", "lastTimeUtc", "timeExtentUtc", "firstBootMs",
+    "lastBootMs", "at", "select", "first", "last", "union", "intersection", "difference", "after", "before",
+    "indexOf", "snapshot", "timeRange", "timeRangeBootMs", "groupBy", "distinct", "topMessages", "extract", "histogram", "around",
     "within", "precededBy", "followedBy", "notPrecededBy", "notFollowedBy", "clockOffsets", "blocks", "gapRuns",
     "waitFirst", "toArray"] ~ arrayMethods;
 
@@ -86,7 +86,7 @@ package Value loadingMethod(Context context, ref JsLog self, scope Value[] args)
 package Value waitLoadedMethod(Context context, ref JsLog self, scope Value[] args)
 {
     return guarded(context, "waitLoaded", (ref ScriptRun run) {
-        enum usage = "log.waitLoaded(), log.waitLoaded({timeout: 30000}): milliseconds, 60000 at most";
+        enum usage = "log.waitLoaded(), log.waitLoaded({timeoutMs: 30000}): milliseconds, 60000 at most";
         if (args.length > 1)
             throw badArgument("waitLoaded", "it takes the options alone", usage);
         return waited(context, run, self.id, Nullable!size_t.init, args, "waitLoaded", usage);
@@ -96,7 +96,7 @@ package Value waitLoadedMethod(Context context, ref JsLog self, scope Value[] ar
 package Value waitRecordsMethod(Context context, ref JsLog self, scope Value[] args)
 {
     return guarded(context, "waitRecords", (ref ScriptRun run) {
-        enum usage = "log.waitRecords(1000), log.waitRecords(1000, {timeout: 30000}): until it has records "
+        enum usage = "log.waitRecords(1000), log.waitRecords(1000, {timeoutMs: 30000}): until it has records "
             ~ "up to #999, milliseconds, 60000 at most";
         if (args.length < 1 || args.length > 2)
             throw badArgument("waitRecords", "it takes how many records and the options", usage);
@@ -148,8 +148,9 @@ package Value logRecordsMethod(Context context, ref JsLog self, scope Value[] ar
 //! The most intervals recordsAt takes: a set of more is built of where() or of a set before. A trial value
 enum size_t maxRecordsAtIntervals = 10_000;
 
-// The records of a log in the intervals of an array of {first, end} (numbered [first, end) each), in any order,
-// overlapping or not: one set, their union
+// The records of a log in the intervals of an array of pairs [from, to) (to excluded), in any order, overlapping or
+// not: one set, their union. Pairs as the intervals of an answer and of add_finding are; {first, end} objects until
+// 2026-12-20 (docs/stories/top-messages-pages.md)
 package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] args)
 {
     import std.algorithm.sorting : sort;
@@ -157,10 +158,10 @@ package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] arg
     import utils.interval_set : Interval;
 
     return guarded(context, "recordsAt", (ref ScriptRun run) {
-        enum usage = "log.recordsAt(tab(7).selectedIndexes()), log.recordsAt([{first: 10, end: 20}]): the records "
-            ~ "numbered [first, end) of each interval";
+        enum usage = "log.recordsAt(tab(7).selected()), log.recordsAt([[10, 20], [30, 31]]): the records "
+            ~ "numbered [from, to) of each pair";
         if (args.length != 1 || !args[0].isArray)
-            throw badArgument("recordsAt", "it takes one array of intervals, {first, end} each", usage);
+            throw badArgument("recordsAt", "it takes one array of intervals, pairs [from, to) each", usage);
         auto given = args[0];
         const n = cast(size_t) given.length;
         if (n > maxRecordsAtIntervals)
@@ -170,16 +171,15 @@ package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] arg
         foreach (i; 0 .. n)
         {
             auto item = given[i];
-            if (!item.isObject)
-                throw badArgument("recordsAt", "an interval is an object {first, end}", usage);
-            auto firstValue = item["first"], endValue = item["end"];
-            const first = position(firstValue, "recordsAt", "first", usage);
-            const end = position(endValue, "recordsAt", "end", usage);
-            if (end < first)
-                throw badArgument("recordsAt", format!"the interval {first: %s, end: %s} ends before it begins"(first,
-                    end), usage);
-            if (end > first)
-                intervals ~= Interval(first, end - 1);
+            if (!item.isArray || item.length != 2)
+                throw badArgument("recordsAt", "an interval is a pair [from, to), an array of two numbers", usage);
+            auto fromValue = item[0], toValue = item[1];
+            const from = position(fromValue, "recordsAt", "from", usage);
+            const to = position(toValue, "recordsAt", "to", usage);
+            if (to < from)
+                throw badArgument("recordsAt", format!"the interval [%s, %s) ends before it begins"(from, to), usage);
+            if (to > from)
+                intervals ~= Interval(from, to - 1);
         }
         run.host.logs.outline(self.id, "recordsAt");
         intervals.sort!((a, b) => a.first < b.first);
@@ -514,13 +514,13 @@ unittest
     auto t = TestEvaluation(testStores());
     auto asked = new AskedLogs;
     auto outcome = asked.run(t,
-            `const s = openLogById(1).records(); return openLogById(1).waitLoaded() && openLogById(1).waitRecords(10, {timeout: 500}) ? s.count() : -1;`);
+            `const s = openLogById(1).records(); return openLogById(1).waitLoaded() && openLogById(1).waitRecords(10, {timeoutMs: 500}) ? s.count() : -1;`);
     assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
     assert(asked.waited == ["1 -1 60000", "1 10 500"], "described before the waits, read after them");
     asked.answer = false;
-    outcome = asked.run(t, `return openLogById(1).waitLoaded({timeout: 0}) ? 1 : 0;`);
+    outcome = asked.run(t, `return openLogById(1).waitLoaded({timeoutMs: 0}) ? 1 : 0;`);
     assert(outcome.ok && numberOf(outcome) == 0);
-    foreach (code; [`openLogById(1).waitLoaded({timeout: 60001});`, `openLogById(1).waitLoaded({timeout: -1});`,
+    foreach (code; [`openLogById(1).waitLoaded({timeoutMs: 60001});`, `openLogById(1).waitLoaded({timeoutMs: -1});`,
             `openLogById(1).waitLoaded(500);`, `openLogById(1).waitRecords();`, `openLogById(1).waitRecords(1.5);`])
         assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
 }
@@ -552,19 +552,18 @@ unittest
     assert(numberOf(run(`return openLogById(1).id();`)) == 1);
 }
 
-@("Log.recordsAt: the records of intervals [first, end) in any order, joined; empty ones none; wrong intervals refused")
+@("Log.recordsAt: the records of pairs [from, to) in any order, joined; empty ones none; wrong intervals refused")
 unittest
 {
     import std.conv : to;
 
-    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 2, end: 4}, {first: 0, end: 1}]);`)) == [0, 2, 3]);
-    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 0, end: 2}, {first: 1, end: 3}]);`)) == [0, 1, 2],
-        "overlapping: once");
-    assert(recordsOf(run(`return openLogById(1).recordsAt([{first: 1, end: 1}]);`)).length == 0, "empty: none");
+    assert(recordsOf(run(`return openLogById(1).recordsAt([[2, 4], [0, 1]]);`)) == [0, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).recordsAt([[0, 2], [1, 3]]);`)) == [0, 1, 2], "overlapping: once");
+    assert(recordsOf(run(`return openLogById(1).recordsAt([[1, 1]]);`)).length == 0, "empty: none");
     assert(recordsOf(run(`return openLogById(1).recordsAt([]);`)).length == 0);
-    foreach (code; [`recordsAt()`, `recordsAt(3)`, `recordsAt([{first: 3, end: 1}])`, `recordsAt([{first: -1, end: 1}])`,
-            `recordsAt([{first: 0}])`, `recordsAt([5])`,
-            `recordsAt(Array.from({length: ` ~ (maxRecordsAtIntervals + 1).to!string ~ `}, (_, i) => ({first: i, end: i + 1})))`])
+    foreach (code; [`recordsAt()`, `recordsAt(3)`, `recordsAt([[3, 1]])`, `recordsAt([[-1, 1]])`, `recordsAt([[0]])`,
+            `recordsAt([5])`, `recordsAt([{first: 0, end: 1}])`, `recordsAt([[0, 1, 2]])`,
+            `recordsAt(Array.from({length: ` ~ (maxRecordsAtIntervals + 1).to!string ~ `}, (_, i) => [i, i + 1]))`])
     {
         const error = errorOf(run(`openLogById(1).` ~ code ~ `; return 1;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "recordsAt", code ~ ": " ~ error.message);
@@ -586,7 +585,7 @@ unittest
 @("Log: a method of a set is a wrong argument that says its records are records()")
 unittest
 {
-    foreach (op; ["where", "slice", "groupBy", "firstTimeUtc", "at", "within", "timeRange", "materialize"])
+    foreach (op; ["where", "slice", "groupBy", "firstTimeUtc", "at", "within", "timeRange", "select"])
     {
         const error = errorOf(run(`return openLogById(1).` ~ op ~ `(1);`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == op

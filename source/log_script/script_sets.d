@@ -1,7 +1,7 @@
 //! The methods of a record set of a program that give a set of the same log: first and last of a
 //! predicate; union, intersection and difference with another set; the records after or before a
 //! record, numbered [from, to), from a time to a time (timeRange, timeRangeBootMs); and the position
-//! of a record in a set (rank). Their calls go through the adapter of script_api (guarded) like the others.
+//! of a record in a set (indexOf). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_sets;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -134,19 +134,20 @@ package Value snapshotMethod(Context context, ref JsRecords self, scope Value[] 
     });
 }
 
-package Value rankMethod(Context context, ref JsRecords self, scope Value[] args)
+// set.indexOf(r), as an array's: -1 if r is not in it. It was rank(r), null if not in it: a set is an array, and
+// rank is the place of a message in topMessages (2026-12-20, docs/stories/top-messages-pages.md)
+package Value indexOfMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.operations : rank;
 
-    return guarded(context, "rank", (ref ScriptRun run) {
-        enum usage = "set.rank(r): the position of the record r in the set, null if it is not in it";
+    return guarded(context, "indexOf", (ref ScriptRun run) {
+        enum usage = "set.indexOf(r): the position of the record r in the set, -1 if it is not in it";
         if (args.length != 1)
-            throw badArgument("rank", "it takes a record", usage);
-        const record = recordOf(run, args[0], self.node.log, "rank", usage);
-        const found = rank(force(run, self.node, "rank"), record.value);
+            throw badArgument("indexOf", "it takes a record", usage);
+        const record = recordOf(run, args[0], self.node.log, "indexOf", usage);
+        const found = rank(force(run, self.node, "indexOf"), record.value);
         const caveats = found.caveats.join(record.caveats);
-        return found.value.isNull ? plainNull(context, run, caveats)
-            : plain(context, run, cast(double) found.value.get.value, caveats);
+        return plain(context, run, found.value.isNull ? -1.0 : cast(double) found.value.get.value, caveats);
     });
 }
 
@@ -470,19 +471,19 @@ unittest
         refusedWithHint("return openLogById(1).records(" ~ args ~ ");", "records");
 }
 
-@("rank: the position of a record in a set, null if not in it")
+@("indexOf: the position of a record in a set, -1 if not in it, as an array's")
 unittest
 {
-    assert(numberOf(run(`return openLogById(1).records().rank(2);`)) == 2);
-    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(openLogById(1).records().at(3));`)) == 1);
-    assert(isNone(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(0);`)));
-    assert(isNone(run(`return openLogById(1).records().rank(4294967295);`)));
+    assert(numberOf(run(`return openLogById(1).records().indexOf(2);`)) == 2);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).indexOf(openLogById(1).records().at(3));`)) == 1);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).indexOf(0);`)) == -1);
+    assert(numberOf(run(`return openLogById(1).records().indexOf(4294967295);`)) == -1);
 }
 
-@("recordOf: the caveats of the set and of the record kept by after, before, records, rank")
+@("recordOf: the caveats of the set and of the record kept by after, before, records, indexOf")
 unittest
 {
-    foreach (code; [`return openLogById(2).records().after(2);`, `return openLogById(2).records(0, 9);`, `const r = openLogById(2).records().rank(3); return r;`])
+    foreach (code; [`return openLogById(2).records().after(2);`, `return openLogById(2).records(0, 9);`, `const r = openLogById(2).records().indexOf(3); return r;`])
     {
         const trimmed = run(code);
         assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1, code);
@@ -494,7 +495,7 @@ unittest
 @("recordOf: a record of the log of the set or its number, a whole number from 0")
 unittest
 {
-    foreach (op; ["after", "before", "rank"])
+    foreach (op; ["after", "before", "indexOf"])
         foreach (args; [``, `-1`, `1.5`, `"1"`, `1, 2`, `4294967296`, `null`, `col("tag").eq("Net")`, `openLogById(3).records().at(0)`])
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
     foreach (args; [`-1, 2`, `openLogById(3).records().at(0), 2`, `0, 4294967297`, `4294967296, 4294967297`])
@@ -568,7 +569,7 @@ unittest
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2250);`)) == [0], "to excluded");
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2251);`)) == [0, 1]);
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500.5, 2249.5);`)) == []);
-    assert(recordsOf(run(`const t = openLogById(3).records().lastBootTimeMs(); return openLogById(3).records().timeRangeBootMs(t, t + 1);`))
+    assert(recordsOf(run(`const t = openLogById(3).records().lastBootMs(); return openLogById(3).records().timeRangeBootMs(t, t + 1);`))
         == [1]);
 }
 

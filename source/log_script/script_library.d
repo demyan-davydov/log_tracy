@@ -69,6 +69,6 @@ enum string familiarFormsCode = q{
     strict(record, "record", "the value of a column is record.values.<id> (record.values.payload), its number "
         + "record.record");
     strict(table, "table", "a table is an array of rows itself: for...of, table.at(0), table.rows; the fields of a "
-        + "row: row.count, row.first, row[\"col.app\"]");
+        + "row: row.count, row.first, row.values.app");
 })
 };

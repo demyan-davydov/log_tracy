@@ -141,7 +141,7 @@ ptable  ←  ptable_text  ←  ui
   or past a time; on the axis, the first
   Time column, `axis`: `edgeTime` (of the first or the last record with a time of a run, `Edge`:
   its whole blocks by the summary, the records around them by `timeOf`), and `spanRuns`,
-  the runs holding windows of time (`TimeInterval`, both of its times in: a window [from, end) is
+  the runs holding windows of time (`TimeInterval {first, last}`, both of its times in: a window [from, end) is
   kept [from, end - 1]), found by search only by a summary of
   records in order, `TimeRun.sure` where every record has a time; out of order the blocks that
   cross a window; without a summary all to check: no sample trusted), over the time summary
@@ -322,7 +322,8 @@ ptable  ←  ptable_text  ←  ui
   subtract the first one's; `unite` / `intersect` / `subtract` / `complement` of computed sets are under
   `version (unittest)`, for the tests alone: what the trees of `node_scan` are held to),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
-  `col.<id>` a field, typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
+  `values.<id>` a field (`columnFieldPrefix`; a row of a program and of an answer has them under `values`, as a
+  record: `columnOfField`), typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
   from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
@@ -394,6 +395,12 @@ ptable  ←  ptable_text  ←  ui
   sorted array of a hole a word, a group a run of it, a large group by its sorted edges), no pair of all the
   messages nor of a group weighed; `willBuild` before, `stopIfCancelled` as it goes), `changes_changed`, `changes_quiet`
   (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`.
+- The API of a program keeps one shape and one name for one thing (`docs/stories/top-messages-pages.md`): a range of
+  `from`/`to` excludes `to`, of `first`/`last` has both (`Span {from, to}`, `TimeInterval {first, last}` of D too);
+  intervals of records are pairs `[from, to)` as arrays (answers, `add_finding`, `recordsAt`, `tab(id).selected()`); the values
+  of columns are under `values` (a record, a row of a table, an answer); a duration is named so (`durationMs`,
+  `timeoutMs`) and given in milliseconds, in a condition too; an old name stays only as a form models write (`neq`,
+  `gte`, `lte`), and a rename keeps its reason in a comment.
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
   built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
@@ -442,13 +449,13 @@ ptable  ←  ptable_text  ←  ui
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
   number, a time and a table of values as they were, a table of sets rebound set by set; the sets and tables it gives count in `valueBytes`.
-  `set.slice(from, to)` pages a set, as an array's slice (below 0 from the end). Stage 4: `set.at(k)`, `set.materialize(columns)` (a
+  `set.slice(from, to)` pages a set, as an array's slice (below 0 from the end). Stage 4: `set.at(k)`, `set.select(columns)` (a
   table, `tableRows` rows at most, the log's columns at most; a time since boot a duration:
   `cells.columnFields`), `set.firstTimeUtc()` / `lastTimeUtc()` (a time
   of the axis, an object whose `valueOf` is milliseconds (`log_algebra/value.milliseconds`): `t2 - t1`; null for a log whose time is
-  since boot alone), `set.timeExtentUtc()` (`{min, max, from, to}`: the least and the most time, exact, and
+  since boot alone), `set.timeExtentUtc()` (`{min, max, first, last}`: the least and the most time, exact, and
   the first and the last record of the log read, not of the set: what tells the model the log grew or lost
-  its head; null for a log whose time is since boot alone), `firstBootTimeMs()` / `lastBootTimeMs()` (a plain number of a log of time
+  its head; null for a log whose time is since boot alone), `firstBootMs()` / `lastBootMs()` (a plain number of a log of time
   since boot, or by its column of a time since boot: `log_core/column_lookup.bootDurationColumn`, the
   timestamp of DLT, read by a `where` of the column (and a slice for the first or the last) and one cell
   of `materialize`, no operation of its own; `timeRangeBootMs` likewise, [from, to), both bounds up to whole units of the column),
@@ -468,10 +475,10 @@ ptable  ←  ptable_text  ←  ui
   it (`ScriptHost.openLogById`: a tab of the user, a log of an investigation); a log is a value of the answer and of the
   fields of an investigation (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
-  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selectedIndexes()` and
-  `anchorIndexes()` the intervals of the records selected and anchored (`TabHost.selection`, `anchors`:
+  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selected()` and
+  `anchored()` the intervals of the records selected and anchored as pairs [from, to) (`TabHost.selection`, `anchors`:
   `UserTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
-  `tabAnchors`: a snapshot), and `activeIndex()` the record of the current row (`TabHost.current`); numbers
+  `tabAnchors`: a snapshot), and `active()` the record of the current row (`TabHost.current`); numbers
   only, the log not taken. `log.recordsAt(intervals)` (`script_logs`) makes any intervals a set of the log, a
   balanced union of ranges (a selection cut is told by `hasMore` of the array alone, no caveat follows the set).
   `script_attachments`: `log.attachments()` (an array of plain objects, `AttachedFile`, the fields known only) and
@@ -494,11 +501,11 @@ ptable  ←  ptable_text  ←  ui
   (`LogClock.zoned`; only a log whose clock `takesZone`), told to the host
   (`ScriptHost.zoneGiven`, a delegate) before the log reads its times by it (`LogSource.reclock`:
   from then on); `log.timeZone()` reads it (`LogClock.zoneMinutes`). Whatever a program reads a
-  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `timeExtentUtc`, `firstBootTimeMs`, `timeRange`) asks the
+  time or a clock of (`isTimeComparable`, `firstTimeUtc`, `timeExtentUtc`, `firstBootMs`, `timeRange`) asks the
   log for its clock now (`script_api.clockNow`): a set keeps none.
   `script_sets`: the methods that give a set of the same log, each one call of
   `log_algebra/operations` or `time_operations.range` (`first` / `last`, `union` / `intersection` /
-  `difference`, `after` / `before`, `records` (none: the set itself), `rank`, `timeRange` / `timeRangeBootMs`); a record
+  `difference`, `after` / `before`, `records` (none: the set itself), `indexOf` (−1 if not in it), `timeRange` / `timeRangeBootMs`); a record
   of an argument is a record of the set's log or its number, a time a `Time`, milliseconds UTC or
   a `Date`. What the engine checks (sets of two logs, bounds out of order) is checked there only:
   `guarded` names every error by the call of the program (`union`, not the engine's `unite`).
@@ -507,12 +514,13 @@ ptable  ←  ptable_text  ←  ui
   record of the set or an origin) and the methods of a table (`count`, `at`: a row an object of
   JS, a set of a cell a `RecordSet`, a time a `Time`, a duration milliseconds; `sortBy`, `slice`).
   A time of an argument (`momentOf`, `bootNsOf`, `nsOf`), the columns of an argument (`columnsOf`),
-  the bound of rows of a table made of every record (`withinTableRows`: `materialize`, `extract`)
+  the bound of rows of a table made of every record (`withinTableRows`: `select`, `extract`)
   and a table of rows made anew (`tableOfRows`, its array of rows counted) are in `script_kinds`.
   A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
   `script_changes`: the global `changes(set, {per, top})`, one call of `log_algebra/changes` (what
-  started, stopped, changed of the messages, silent, paused, restarted of the programs: three passes, the
+  started, stopped, changed of the messages, silent, paused, restarted of the apps (the values of `per` under
+  `row.values`): three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
   2026-12-19, which keeps the forms of JS (`familiarForms`) alone: a table and a record set as arrays
@@ -535,8 +543,8 @@ ptable  ←  ptable_text  ←  ui
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
   `{key, group, column, maxSpanMs}`, `gapRuns`; the class `SpanSet` of `script_kinds`, `JsSpans`,
-  its spans counted in `valueBytes`: `count`, `at` (a span a plain object of JS: first, length (no `last`),
-  start a `Time` or milliseconds since boot, duration, status, depth), `slice`, `unclosed`,
+  its spans counted in `valueBytes`: `count`, `at` (a span a plain object of JS: from, to (its records [from, to)),
+  startTime a `Time` or milliseconds since boot, durationMs, status, depth; `Span` of D is `{from, to}` too), `slice`, `unclosed`,
   `orphans`, `overLimit`, `atDepth`, `starts` / `ends`, `durations` (refused above `tableRows`),
   `overlapping` / `containing` / `during`, `windows`), and `withinSpans`, the branch of `within`
   `script_times` takes for spans (refused for spans of another log, with the hint to `windows()`).

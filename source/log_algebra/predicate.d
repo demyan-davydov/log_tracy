@@ -52,7 +52,8 @@ struct Predicate
         return p;
     }
 
-    //! @returns the check that the column `column` is from `min` to `max`, both included
+    //! @returns the check that the column `column` is from `min` to `max`, both included; a bound open
+    //!   (ModelValue.open: ge, le of a program) is none, the least or the most value
     static Predicate range(string column, ModelValue min, ModelValue max)
     {
         Predicate p;

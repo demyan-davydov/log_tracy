@@ -237,6 +237,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
 // The answer of a table: its fields, its first rows within the budget, how many more; of a page, the rows of its list
 ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in AnswerShape shape)
 {
+    import log_algebra.cells : columnOfField;
     import log_algebra.table : CellType, NoValue;
     import log_algebra.computed_records : ComputedRecords;
     import log_algebra.value : milliseconds;
@@ -303,13 +304,19 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
         if (rows.full)
             break;
         string[] texts;
-        JSONValue item = JSONValue(string[string].init);
+        // as a program reads the row: the values of its columns under values (log_script.script_tables.rowValue)
+        JSONValue item = JSONValue(string[string].init), values = JSONValue(string[string].init);
         foreach (k, ref field; table.fields)
         {
             JSONValue value;
             texts ~= cellText(table.cell(i, k), field.type, value);
-            item[field.name] = value;
+            if (const column = columnOfField(field.name))
+                values[column] = value;
+            else
+                item[field.name] = value;
         }
+        if (values.object.length)
+            item["values"] = values;
         if (!rows.add(texts.join(" | "), item))
             break;
     }
@@ -380,7 +387,7 @@ package ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeW
             break;
         import log_algebra.time_windows : TimeWindows;
 
-        const from = isoUtcText(w.from), to = isoUtcText(TimeWindows.endOf(w));
+        const from = isoUtcText(w.first), to = isoUtcText(TimeWindows.endOf(w));
         if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
             break;
     }
@@ -424,10 +431,9 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
     {
         if (rows.full)
             break;
-        const records = span.length == 1 ? format!"#%s"(span.first)
-            : recordsText(span.first, span.first + span.length);
-        JSONValue item = ["first": JSONValue(cast(long) span.first),
-            "length": JSONValue(cast(long) span.length), "status": JSONValue(span.block.status.to!string),
+        const records = span.count == 1 ? format!"#%s"(span.from) : recordsText(span.from, span.to);
+        // as a program reads a span (log_script.script_spans): its records [from, to), startTime, durationMs
+        JSONValue item = ["from": JSONValue(cast(long) span.from), "to": JSONValue(cast(long) span.to), "status": JSONValue(span.block.status.to!string),
             "depth": JSONValue(cast(long) span.block.depth)];
         string time = "no time";
         if (span.time.known)
@@ -438,14 +444,14 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
             if (sinceBoot)
             {
                 start = decimalText(at, 1_000_000) ~ " ms";
-                item["start"] = milliseconds(at);
+                item["startTime"] = milliseconds(at);
             }
             else
             {
                 start = isoUtcText(at);
-                item["start"] = start;
+                item["startTime"] = start;
             }
-            item["duration"] = milliseconds(duration);
+            item["durationMs"] = milliseconds(duration);
             time = start ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
         }
         if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))

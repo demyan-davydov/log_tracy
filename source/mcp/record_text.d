@@ -1,7 +1,7 @@
 //! The text of a record for the model: its number, then the value of each column chosen
 //! (log_core/column_values) as text, `|` between them, on one line. Times in ISO 8601 (an
 //! absolute one in the local zone with its offset, a time of unknown zone as it is),
-//! levels and enumerations by name, durations in seconds; a long text cut with what is left
+//! levels and enumerations by name, durations and times since boot in milliseconds ("1500 ms"); a long text cut with what is left
 //! said, line breaks written `\n`: the record as a line and as data (recordText).
 module mcp.record_text;
 
@@ -11,7 +11,7 @@ import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
-import mcp.time_text : durationText, timeText;
+import mcp.time_text : durationMsText, timeText;
 
 //! Writes the values of the columns of a record as one line of text: a column value writer
 //! (log_core/column_values.isColumnValueWriter)
@@ -103,7 +103,7 @@ struct RecordLine
 
         const info = &_columns[column];
         if (info.kind == ColumnKind.Duration)
-            put(durationText(value, info.unitsPerSecond));
+            put(durationMsText(value, info.unitsPerSecond));
         else if (info.kind == ColumnKind.Enum && value >= 0 && value < info.labels.length)
             put(info.labels[value]);
         else
@@ -214,7 +214,7 @@ unittest
     line.hex(5, "FF"w);
     line.nothing(6);
     line.text(7, "Track changed"w);
-    assert(line.line == "#1200 | 2025-11-03T09:19:51.000+00:00 | 1.2345 | ECU1 | warn | trace | FF | - | Track changed");
+    assert(line.line == "#1200 | 2025-11-03T09:19:51.000+00:00 | 1234.5 ms | ECU1 | warn | trace | FF | - | Track changed");
 
     line.start(1201);
     line.time(0, moment, TimeKind.Absolute);
@@ -225,7 +225,7 @@ unittest
     line.hex(5, "0"w);
     line.number(6, -3);
     line.text(7, "a"w);
-    assert(line.line == "#1201 | 2025-11-03T09:19:51.000+00:00 | 0.0000 |  | none | 9 | 0 | -3 | a");
+    assert(line.line == "#1201 | 2025-11-03T09:19:51.000+00:00 | 0.0 ms |  | none | 9 | 0 | -3 | a");
 }
 
 @("cutText: a lone \\r, \\r at the start and \\r\\r\\n each a break of their own, \\r\\n one")

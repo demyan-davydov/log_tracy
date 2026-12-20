@@ -35,12 +35,12 @@ import log_script.script_investigation : installInvestigation, InvestigationHost
 import log_core.condition_values : ModelValue;
 import log_core.rule_filter : Check;
 import log_script.script_error : ScriptError, ScriptErrorKind, ScriptFaults, stoppedError;
-import log_script.script_kinds : atMethod, firstBootTimeMethod, firstTimeUtcMethod, timeExtentUtcMethod, JsMoment, JsRecord, JsTable,
-    JsSpans, JsWindows, lastBootTimeMethod, lastTimeUtcMethod, materializeMethod, record, recordNumberProperty,
+import log_script.script_kinds : atMethod, firstBootMsMethod, firstTimeUtcMethod, timeExtentUtcMethod, JsMoment, JsRecord, JsTable,
+    JsSpans, JsWindows, lastBootMsMethod, lastTimeUtcMethod, selectMethod, record, recordNumberProperty,
     recordToJsonMethod, recordValuesProperty, refusedToJsonMethod, table, timeToJsonMethod, toArrayMethod, valueOfMethod;
 import log_script.script_limits : ScriptLimits;
 import log_script.script_sets : afterMethod, beforeMethod, differenceMethod, firstMethod, intersectionMethod,
-    lastMethod, rankMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
+    lastMethod, indexOfMethod, recordsMethod, snapshotMethod, timeRangeBootMsMethod, timeRangeMethod, unionMethod;
 import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, duringMethod, durationsMethod,
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
@@ -55,8 +55,8 @@ import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingM
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
     logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import log_script.script_attachments : AttachmentHost, attachmentsMethod, openAttachmentMethod;
-import log_script.script_tabs : JsTab, TabHost, tabActiveIndexMethod, tabAnchorIndexesMethod, tabFilterMethod,
-    tabFunction, TabPart, tabSelectedIndexesMethod, tabToJsonMethod;
+import log_script.script_tabs : JsTab, TabHost, tabActiveMethod, tabAnchoredMethod, tabFilterMethod,
+    tabFunction, TabPart, tabSelectedMethod, tabToJsonMethod;
 import log_script.script_wait : waitFirstMethod;
 import quickjs_ng;
 import std.typecons : Nullable, Rebindable;
@@ -182,12 +182,12 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.records = context.defineClass!JsRecords("RecordSet")
         .method!whereMethod("where").method!countMethod("count").method!sliceMethod("slice")
         .method!firstTimeUtcMethod("firstTimeUtc").method!lastTimeUtcMethod("lastTimeUtc")
-        .method!firstBootTimeMethod("firstBootTimeMs").method!lastBootTimeMethod("lastBootTimeMs")
-        .method!atMethod("at").method!materializeMethod("materialize").method!toArrayMethod("toArray")
+        .method!firstBootMsMethod("firstBootMs").method!lastBootMsMethod("lastBootMs")
+        .method!atMethod("at").method!selectMethod("select").method!toArrayMethod("toArray")
         .method!setLogMethod("log").method!firstMethod("first").method!lastMethod("last").method!unionMethod("union")
         .method!intersectionMethod("intersection").method!differenceMethod("difference")
         .method!afterMethod("after").method!beforeMethod("before").method!recordsMethod("records")
-        .method!rankMethod("rank").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
+        .method!indexOfMethod("indexOf").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!timeExtentUtcMethod("timeExtentUtc").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
@@ -236,13 +236,15 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.column = context.defineClass!JsColumn("Column")
         // neq and in: models write them (docs/experiments/2026-12-18-mcp-assist.md, runs 6 and 7)
         .method!eqMethod("eq").method!neMethod("ne").method!neMethod("neq").method!inMethod("in")
-        .method!containsMethod("contains").method!rangeMethod("range").method!matchesMethod("matches").build();
+        .method!containsMethod("contains").method!betweenMethod("between").method!geMethod("ge").method!leMethod("le")
+        // gte and lte: models write them (docs/stories/top-messages-pages.md)
+        .method!geMethod("gte").method!leMethod("lte").method!matchesMethod("matches").build();
     run.classes.regex = context.defineClass!JsRegex("Regex").build();
     run.classes.predicate = context.defineClass!JsPredicate("Predicate")
         .method!andMethod("and").method!orMethod("or").method!notMethod("not").build();
     run.classes.tab = context.defineClass!JsTab("Tab").method!tabFilterMethod("filter")
-        .method!tabSelectedIndexesMethod("selectedIndexes").method!tabAnchorIndexesMethod("anchorIndexes")
-        .method!tabActiveIndexMethod("activeIndex").method!tabToJsonMethod("toJSON").build();
+        .method!tabSelectedMethod("selected").method!tabAnchoredMethod("anchored")
+        .method!tabActiveMethod("active").method!tabToJsonMethod("toJSON").build();
     context.setGlobalFunction!openLogFunction("openLog");
     context.setGlobalFunction!openLogByIdFunction("openLogById");
     context.setGlobalFunction!tabFunction("tab");
@@ -489,6 +491,19 @@ package ref Value optionsOf(return ref Value v, string names, string op, string 
     enum plainObject = 1; // JS_CLASS_OBJECT of QuickJS: an object literal, not an array nor a value of a class
     if (!v.isObject || JS_GetClassID(v.raw) != plainObject)
         throw badArgument(op, "the options are an object: " ~ names, usage);
+    // A name it does not take is refused, not left unread: an old name ({timeout} until 2026-12-20) or a misspelt one
+    // would change nothing and say nothing (waitLoaded waiting a minute)
+    import log_script.script_return : ownNames;
+    import std.algorithm.iteration : map, splitter;
+    import std.algorithm.searching : canFind;
+    import std.string : strip;
+
+    auto context = v.context;
+    string[] given;
+    if (ownNames(context, v, given))
+        foreach (name; given)
+            if (!names.strip("{}").splitter(",").map!(n => n.strip).canFind(name))
+                throw badArgument(op, "it takes no option " ~ name ~ ": its options are " ~ names, usage);
     return v;
 }
 
@@ -635,14 +650,42 @@ private Value containsMethod(Context context, ref JsColumn self, scope Value[] a
         (ref ScriptRun run) => checked(context, run, self.id, Check.Contains, args, "contains"));
 }
 
-private Value rangeMethod(Context context, ref JsColumn self, scope Value[] args)
+// col(id).between(min, max), both included. It was range(min, max): a range of the conventions excludes its end
+// (2026-12-20, docs/stories/top-messages-pages.md)
+private Value betweenMethod(Context context, ref JsColumn self, scope Value[] args)
 {
-    return guarded(context, "range", (ref ScriptRun run) {
+    return guarded(context, "between", (ref ScriptRun run) {
         if (args.length != 2)
-            throw badArgument("range", "a range has two bounds", `col("level").range("error", "warn")`);
-        const p = Predicate.range(self.id, valueOf(run, args[0], "range"), valueOf(run, args[1], "range"));
-        return predicate(context, run, JsPredicate(p, 1, 1), "range");
+            throw badArgument("between", "it takes two bounds, both included", `col("level").between("error", "warn")`);
+        return bounded(context, run, self.id, valueOf(run, args[0], "between"), valueOf(run, args[1], "between"),
+            "between");
     });
+}
+
+// col(id).ge(v): v or above (a level: v or less severe, as levels go fatal, error, warn, info, debug, verbose)
+private Value geMethod(Context context, ref JsColumn self, scope Value[] args)
+{
+    return guarded(context, "ge", (ref ScriptRun run) {
+        if (args.length != 1)
+            throw badArgument("ge", "it takes one bound, included", `col("pid").ge(1000)`);
+        return bounded(context, run, self.id, valueOf(run, args[0], "ge"), ModelValue(open: true), "ge");
+    });
+}
+
+// col(id).le(v): v or below (a level: v or more severe)
+private Value leMethod(Context context, ref JsColumn self, scope Value[] args)
+{
+    return guarded(context, "le", (ref ScriptRun run) {
+        if (args.length != 1)
+            throw badArgument("le", "it takes one bound, included", `col("level").le("warn")`);
+        return bounded(context, run, self.id, ModelValue(open: true), valueOf(run, args[0], "le"), "le");
+    });
+}
+
+// The predicate that `column` is from `min` to `max`, both included (an open one: no bound)
+private Value bounded(ref Context context, ref ScriptRun run, string column, ModelValue min, ModelValue max, string op)
+{
+    return predicate(context, run, JsPredicate(Predicate.range(column, min, max), 1, 1), op);
 }
 
 private Value matchesMethod(Context context, ref JsColumn self, scope Value[] args)
@@ -960,7 +1003,7 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("net", {ignoreCase: true}));`)) == [0, 1]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").ne("net", {ignoreCase: true}));`)) == [2, 3]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("payload").contains("id="));`)) == [0, 2]);
-    assert(recordsOf(run(`return openLogById(1).records().where(col("level").range("error", "warn"));`)) == [1, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("level").between("error", "warn"));`)) == [1, 2]);
     assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
 }
 
@@ -1025,6 +1068,35 @@ unittest
         const fine = s.then === undefined && r.then === undefined && t.then === undefined && s.length === 4
             && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.record === 0 && t.at(0).count === 2;
         return fine ? 1 : 0;`)) == 1, "what they have, what any object has, and then of an awaited value");
+}
+
+@("options: a name a call does not take is a wrong argument naming those it takes (an old name too: timeout)")
+unittest
+{
+    foreach (code, where; [`openLogById(1).waitLoaded({timeout: 100})`: "waitLoaded",
+            `openLogById(1).records().topMessages(5, {lest: true})`: "topMessages",
+            `text("a", {ignorecase: true})`: "text", `openLogById(1).records().groupBy("tag").sortBy("count", {desc: true})`: "sortBy"])
+    {
+        const error = errorOf(run(code ~ "; return 1;"));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == where && error.message.canFind("{"),
+            code ~ ": " ~ error.message);
+    }
+    assert(numberOf(run(`return openLogById(1).records().topMessages(5, {least: true, from: 0}).count();`)) > 0,
+        "those it takes");
+}
+
+@("between, ge, le: bounds included, ge and le of one (gte, lte as models write them); a duration in milliseconds")
+unittest
+{
+    assert(recordsOf(run(`return openLogById(1).records().where(col("pid").ge(1234));`)) == [0, 1, 2, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("level").le("warn"));`)) == [1, 2], "fatal to warn");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("level").gte("info"));`)) == [0, 3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("level").lte("error"));`)) == [2]);
+    // DLT: the timestamp of records 1 and 2 at 1.5 s and 2.25 s since the start of the ECU, as a program reads it: ms
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().where(col("timestamp").between(1000, 2000));`)) == [1]);
+    assert(recordsOf(runOnDlt(`return openLogById(1).records().where(col("timestamp").ge(2250));`)) == [2]);
+    assert(numberOf(runOnDlt(`const r = openLogById(1).records();
+        return r.where(col("timestamp").le(r.at(1).values.timestamp)).count();`)) == 1);
 }
 
 @("in, toArray: no value of a program is left in the memory of D, whose collector would free it after its runtime")
@@ -1097,8 +1169,8 @@ unittest
 @("changes: a library function of every program, over a set and its parts")
 unittest
 {
-    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).records;`)) == 4);
-    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).records;`)) == 0);
+    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).count;`)) == 4);
+    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).count;`)) == 0);
 }
 
 @("where: a function of JS is refused as such, the hint showing the predicate that takes its place")
@@ -1126,7 +1198,7 @@ unittest
     foreach (code; [`return openLogById("1");`, `return openLogById(0);`, `return openLogById(1.5);`, `return openLogById();`,
             `return openLogById(1).records().where(1);`, `return openLogById(1).records().where();`, `return col(5);`, `return col("tag").eq({});`,
             `return col("tag").eq("a").and(1);`, `return text(1);`, `return col("tag").matches("a");`,
-            `return col("tag").range(1);`])
+            `return col("tag").between(1);`, `return col("tag").ge();`, `return col("tag").le(1, 2, 3);`])
     {
         const error = errorOf(run(code));
         assert(error.kind == ScriptErrorKind.badArgument, code ~ ": " ~ error.message);

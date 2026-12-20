@@ -31,17 +31,17 @@ struct TimeWindows
         import std.exception : assumeUnique;
 
         auto sorted = intervals.dup;
-        sorted.sort!((a, b) => a.from < b.from);
+        sorted.sort!((a, b) => a.first < b.first);
         TimeInterval[] joined;
         foreach (interval; sorted)
         {
             import utils.saturated : saturatedAdd;
 
-            assert(interval.from <= interval.to);
-            if (joined.length && interval.from <= saturatedAdd(joined[$ - 1].to, 1))
+            assert(interval.first <= interval.last);
+            if (joined.length && interval.first <= saturatedAdd(joined[$ - 1].last, 1))
             {
-                if (interval.to > joined[$ - 1].to)
-                    joined[$ - 1].to = interval.to;
+                if (interval.last > joined[$ - 1].last)
+                    joined[$ - 1].last = interval.last;
             }
             else
                 joined ~= interval;
@@ -81,7 +81,7 @@ struct TimeWindows
     {
         import utils.saturated : saturatedAdd;
 
-        return saturatedAdd(window.to, 1);
+        return saturatedAdd(window.last, 1);
     }
 
     //! @returns the readings of the logs whose times made them, with their clocks
@@ -100,10 +100,10 @@ struct TimeWindows
         own.reserve(_intervals.length);
         foreach (w; _intervals)
         {
-            const window = TimeInterval(w.from == long.min ? long.min : clock.ofAxis(w.from),
-                w.to == long.max ? long.max : clock.ofAxis(w.to));
-            if (own.length && window.from <= own[$ - 1].to)
-                own[$ - 1].to = window.to > own[$ - 1].to ? window.to : own[$ - 1].to;
+            const window = TimeInterval(w.first == long.min ? long.min : clock.ofAxis(w.first),
+                w.last == long.max ? long.max : clock.ofAxis(w.last));
+            if (own.length && window.first <= own[$ - 1].last)
+                own[$ - 1].last = window.last > own[$ - 1].last ? window.last : own[$ - 1].last;
             else
                 own ~= window;
         }
