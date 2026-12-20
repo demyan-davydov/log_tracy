@@ -87,10 +87,11 @@ export function droppedText(info) {
 
 // The Summary of the page for `info` of backend.documentInfo ({name, path, stream,
 // format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
-// lines with no labels, the values tell what they are: the path (a stream's address) on the first; the
-// time range of the log comes apart (timeRangeText of backend.timeRange) on the second; on the third `size` (and the records kept), `dropped` (droppedText, its own element), `format`
+// lines with no labels, the values tell what they are: the path (a stream's address) on the first; on the
+// second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
 // ({name, current, detected} to open the log anew in another; null for a log with no format, its file
-// lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX. null if the
+// lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; the time
+// range of the log comes apart (timeRangeText of backend.timeRange) on the last. null if the
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with
 // it. `status`: of the main view (source/ui/main_view_fsm.d); while the file loads the records are
 // those found so far, after a failed load those of the part loaded

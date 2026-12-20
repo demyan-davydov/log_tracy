@@ -133,18 +133,18 @@ function renderPane(splitters) {
                     <splitter />
                     <div class="attachment-view">
                         {/* The Summary (file-info.js fileSummary), shown while it is selected in the list, three lines
-                            with no labels: the path (cut in its middle, whole in the tooltip); the time range of the log
-                            (timeRangeText, no line while it isn't known); the size, the format (a button with the list of the formats)
-                            and the FIBEX (a button with its list, then what decodes the log), the pieces wrapped
-                            whole on a narrow page; a note of the FIBEX under them. The "·" of a piece has the same margin on both
+                            with no labels: the path (cut in its middle, whole in the tooltip); the size, the format (a button
+                            with the list of the formats) and the FIBEX (a button with its list, then what decodes the log), the
+                            pieces wrapped whole on a narrow page, a note of the FIBEX under them; last the time range of the log
+                            (timeRangeText, no line while it isn't known). The "·" of a piece has the same margin on both
                             sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
                             The pieces stand on one line of the markup with no gap between them: a line break between inline
                             elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
                         <div class="file-info">
                             <div class="file-path" />
-                            <div class="file-range details empty" />
                             <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
                             <div class="fibex-note" />
+                            <div class="file-range details empty" />
                         </div>
                         <div class="attachment-head">
                             {/* One line, its pieces wrapped whole on a narrow page: what the file is and its

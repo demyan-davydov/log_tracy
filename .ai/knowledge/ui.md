@@ -349,13 +349,14 @@ behaviour: `.ai/knowledge/sciter.md`.
   (`filesCaption`, none at 0) and the files, which alone scroll; the selection is `summary` (`attachment-list.js`)
   or the id of a file, never none (`selectionAfter` goes back to the Summary, `selectionByKey` goes through the
   Summary then the files). The panel shows the Summary or the file by `style.display` and moves the keys from a
-  part that hides to the list. The Summary: `file-info.js` (`fileSummary`, three lines: the path; the time range of the log
-  (`timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
-  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration; no line while it isn't known); the size,
+  part that hides to the list. The Summary: `file-info.js` (`fileSummary`, three lines: the path; the size,
   the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it, a read going on or why one failed;
   the format and the FIBEX are `<button type="menu">`s with a list each: "Reopen as" the formats,
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
-  their lists made anew only when they change), rendered in place by `DocumentPane.updateFileInfo` while the page
+  their lists made anew only when they change; the last line is the time range of the log:
+  `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
+  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration;
+  no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
   is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
