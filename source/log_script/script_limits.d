@@ -15,7 +15,7 @@ struct ScriptLimits
     size_t predicateNodes = 1000; //!< nodes of one predicate
     size_t predicateDepth = 64; //!< its depth
     size_t setDepth = 256; //!< steps a set is built of before it is fixed (snapshot): its tree is run by recursion
-    size_t tableRows = 1000; //!< of a table a program makes of a set (materialize)
+    size_t tableRows = 1000; //!< of a table a program makes of a set (select)
     //! groups (keys, steps of time) one pass of the engine may find: a million
     size_t passGroups = 1_000_000;
     //! bytes one pass of the engine may build (PassGrowth), apart from valueBytes: a peak of a run is

@@ -13,7 +13,7 @@ import mcp.session : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
 
-//! The most anchors of a tab list_tabs names; a program reads more (tab(id).anchorIndexes())
+//! The most anchors of a tab list_tabs names; a program reads more (tab(id).anchored())
 private enum size_t anchorsListed = 20;
 private enum size_t intervalsListed = 20; // of the records selected in a tab
 
@@ -96,19 +96,19 @@ private string tabText(const ref TabInfo tab)
         text ~= "\nSearch of the tab (what it highlights): " ~ search;
     const selection = tab.tab.selection;
     if (selection.hasMore)
-        text ~= format!("\nSelected: %s records; the first intervals: %s and more: tab(id).selectedIndexes() gives "
+        text ~= format!("\nSelected: %s records; the first intervals: %s and more: tab(id).selected() gives "
             ~ "up to %s intervals (hasMore if there are more)")(grouped(selection.count),
             intervalsText(selection.intervals), UserTabs.intervalsLimit);
     else if (selection.intervals.length)
         text ~= format!"\nSelected: %s (%s records)"(intervalsText(selection.intervals), grouped(selection.count));
     if (selection.hasCurrent)
-        text ~= format!"\nCurrent: #%s, the record picked last (tab(id).activeIndex())"(selection.current);
+        text ~= format!"\nCurrent: #%s, the record picked last (tab(id).active())"(selection.current);
     const anchors = sortedAnchors(tab);
     if (anchors.length)
     {
         text ~= format!"\nAnchors: %(#%s, %)"(anchors.length > anchorsListed ? anchors[0 .. anchorsListed] : anchors);
         if (anchors.length > anchorsListed)
-            text ~= format!" and %s more (tab(id).anchorIndexes() gives up to %s intervals, hasMore if there are more)"(
+            text ~= format!" and %s more (tab(id).anchored() gives up to %s intervals, hasMore if there are more)"(
                 anchors.length - anchorsListed, UserTabs.intervalsLimit);
     }
     return text;
@@ -301,7 +301,7 @@ unittest
     state.share(true);
     const listed = call(f.tools, "list_tabs");
     assert(listed.text.canFind("\nSelected: 100,000 records; the first intervals: [0, 2), [10, 12)"), listed.text);
-    assert(listed.text.canFind(", [190, 192) and more: tab(id).selectedIndexes() gives up to "),
+    assert(listed.text.canFind(", [190, 192) and more: tab(id).selected() gives up to "),
         listed.text);
     auto data = listed.structured["tabs"][0];
     assert(data["selected"].array.length == 20 && data["selectedHasMore"].boolean, data.toString);

@@ -11,7 +11,7 @@ import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.key : Key;
 import log_algebra.spans : SpanSet;
-import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun;
+import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, predicateOfValue, ScriptRun;
 import log_script.script_kinds : durationOf, JsSpans, keyOf, spans;
 import quickjs_ng;
 
@@ -26,8 +26,8 @@ package Value blocksMethod(Context context, ref JsRecords self, scope Value[] ar
         if (args.length < 2 || args.length > 3)
             throw badArgument(op, "it takes the conditions of the opening and the closing records and may take "
                 ~ "{key, group, column, maxSpanMs}", usage);
-        auto open = run.classes.predicate.tryUnwrap(args[0]);
-        auto close = run.classes.predicate.tryUnwrap(args[1]);
+        auto open = predicateOfValue(run, args[0], op);
+        auto close = predicateOfValue(run, args[1], op);
         if (open.isNull || close.isNull)
             throw badArgument(op, "the opening and the closing records are conditions, as where takes", usage);
         auto key = Key.none;
@@ -82,7 +82,7 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
     return guarded(context, "at", (ref ScriptRun run) {
         import log_script.script_api : atIndex, atPosition;
 
-        enum usage = "spans.at(0): the first span, {first, length, start, duration, status, depth}; spans.at(-1): "
+        enum usage = "spans.at(0): the first span, {from, to, startTime, durationMs, status, depth}; spans.at(-1): "
             ~ "the last";
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
@@ -93,26 +93,27 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
         const k = index.get;
         const span = all[k];
         auto found = context.newObject();
-        found["first"] = context.make(cast(double) span.first);
-        found["length"] = context.make(cast(double) span.length);
+        // its records [from, to), as every range of a program (first, length until 2026-12-20)
+        found["from"] = context.make(cast(double) span.from);
+        found["to"] = context.make(cast(double) span.to);
         if (span.time.known)
         {
             // Its start by the clock the run reads its log by (LogClock.valueTime): on the common
             // axis, a Time; of a log whose time is since boot alone, milliseconds since boot (as
-            // firstBootTimeMs)
+            // firstBootMs)
             const clock = run.host.logs.of(span.log, "at").reading.clock;
             const start = clock.valueTime(span.time.start);
             if (clock.bootTimeOnly)
-                found["start"] = context.make(start / 1e6);
+                found["startTime"] = context.make(start / 1e6);
             else
-                found["start"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(start),
+                found["startTime"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(start),
                     self.spans.caveats)));
-            found["duration"] = context.make(minus(span.time.end, span.time.start) / 1e6);
+            found["durationMs"] = context.make(minus(span.time.end, span.time.start) / 1e6);
         }
         else
         {
-            found["start"] = context.null_;
-            found["duration"] = context.null_;
+            found["startTime"] = context.null_;
+            found["durationMs"] = context.null_;
         }
         found["status"] = context.make(span.block.status.to!string);
         found["depth"] = context.make(cast(double) span.block.depth);
@@ -194,8 +195,8 @@ package Value durationsMethod(Context context, ref JsSpans self, scope Value[] a
 
     return guarded(context, "durations", (ref ScriptRun run) {
         enum op = "durations";
-        const usage = "spans.durations(): a table of the spans: log, first, length, start, duration in milliseconds, "
-            ~ "status, depth, the fields of their key";
+        const usage = "spans.durations(): a table of the spans: log, from, to, startTime, durationMs, status, depth, "
+            ~ "the fields of their key (row.values)";
         if (args.length != 0)
             throw badArgument(op, "it takes no arguments", usage);
         const count = self.spans.value.spans.length, rows = run.limits.tableRows;
@@ -446,15 +447,15 @@ unittest
     enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     assert(numberOf(runOver(logs, blocks ~ `return s.count();`)) == 3);
     assert(spansOf(runOver(logs, blocks ~ `return s.slice(1, 6);`)) == [Interval(1, 2), Interval(4, 4)]);
-    assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.first == 1 && b.length == 2 && b.last === undefined `
-        ~ `&& b.duration == 1000 && b.status == "closed" && b.depth == 1 && b.start.valueOf() == 2000 ? 1 : 0;`)) == 1);
+    assert(numberOf(runOver(logs, blocks ~ `const b = s.at(1); return b.from == 1 && b.to == 3 && b.first === undefined `
+        ~ `&& b.durationMs == 1000 && b.status == "closed" && b.depth == 1 && b.startTime.valueOf() == 2000 ? 1 : 0;`)) == 1);
     assert(numberOf(runOver(logs, blocks ~ `return s.at(2).status == "orphanClose" && s.at(3) === null ? 1 : 0;`))
         == 1);
     assert(numberOf(runOver(logs, `const b = openLogById(2).records().blocks(text(re("start")), text(re("end"))).at(0); `
-        ~ `return b.start === null && b.duration === null ? 1 : 0;`)) == 1, "a log without time: none");
+        ~ `return b.startTime === null && b.durationMs === null ? 1 : 0;`)) == 1, "a log without time: none");
     auto boot = [DocumentId(1): storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
         new DmesgFormat(DmesgFormat.Variant.Monotonic))];
-    assert(numberOf(runOver(boot, `const b = openLogById(1).records().gapRuns(5000).at(0); return b.start == 1500 && b.duration == 750 `
+    assert(numberOf(runOver(boot, `const b = openLogById(1).records().gapRuns(5000).at(0); return b.startTime == 1500 && b.durationMs == 750 `
         ~ `? 1 : 0;`)) == 1, "since boot: milliseconds since boot");
     assert(numberOf(runOver(logs, blocks ~ `return s.at(-1).status == s.at(s.count() - 1).status && s.at(-9) === null`
         ~ ` ? 1 : 0;`)) == 1, "below 0 from the end");
@@ -499,9 +500,9 @@ unittest
     enum blocks = `const s = openLogById(1).records().blocks(text(re("AA")), text(re("BB"))); `;
     const o = runOver(logs, blocks ~ `return s.durations();`);
     assert(o.ok, o.error.message);
-    o.value.value.match!((const Table t) { assert(t.rowCount == 3 && t.fields[4].name == "duration"); },
+    o.value.value.match!((const Table t) { assert(t.rowCount == 3 && t.fields[4].name == "durationMs"); },
         (_) { assert(false, "no table"); });
-    assert(numberOf(runOver(logs, blocks ~ `const t = s.durations(); return t.at(1).duration == 1000 ? 1 : 0;`))
+    assert(numberOf(runOver(logs, blocks ~ `const t = s.durations(); return t.at(1).durationMs == 1000 ? 1 : 0;`))
         == 1);
     ScriptLimits limits;
     limits.tableRows = 2;

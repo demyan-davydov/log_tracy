@@ -1,5 +1,5 @@
 //! The values of the columns of a record as cells of a table of the record sets: a field
-//! `col.<id>` per column, of a type by its kind. The cells are read back from the bytes of a key
+//! `values.<id>` per column, of a type by its kind. The cells are read back from the bytes of a key
 //! (log_core/column_key: the values as they are shown, the one writer of them): times of the log
 //! on the common axis by its clock (the Time column is the time of the record: the axis), a
 //! duration in nanoseconds, a level, a text, the hex digits and the label of an enum as texts.
@@ -13,7 +13,18 @@ import log_core.log_format : ColumnInfo;
 import log_core.log_message : LogMessage;
 import utils.utf : utf8Of;
 
-//! @returns the fields of the values of `columns`: `col.<id>` each, of the type of its kind (a
+//! The start of the name of the field of a column: a row has the values of its columns under values, as a record
+//! has them (row.values.app; col.app until 2026-12-20: a column of the same id as a field of the row clashed)
+enum columnFieldPrefix = "values.";
+
+//! @returns the id of the column of the field `name`, or null for a field of the row itself (count, first)
+string columnOfField(string name) pure nothrow @nogc
+{
+    return name.length > columnFieldPrefix.length && name[0 .. columnFieldPrefix.length] == columnFieldPrefix
+        ? name[columnFieldPrefix.length .. $] : null;
+}
+
+//! @returns the fields of the values of `columns`: `values.<id>` each, of the type of its kind (a
 //!   time since boot a duration)
 immutable(Field)[] columnFields(const(ColumnInfo)[] columns) pure nothrow
 {
@@ -45,7 +56,7 @@ immutable(Field)[] columnFields(const(ColumnInfo)[] columns) pure nothrow
             type = CellType.text;
             break;
         }
-        fields[i] = Field("col." ~ column.id, type);
+        fields[i] = Field(columnFieldPrefix ~ column.id, type);
     }
     return assumeUnique(fields);
 }
@@ -154,17 +165,17 @@ unittest
     import log_core.log_format : ColumnKind;
 
     const boot = ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.SinceBoot);
-    assert(columnFields([boot]) == [Field("col.time", CellType.duration)]);
+    assert(columnFields([boot]) == [Field("values.time", CellType.duration)]);
     const local = ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.LocalNoYear);
-    assert(columnFields([local]) == [Field("col.time", CellType.time)], "a local time is a time, as UTC as it can be");
+    assert(columnFields([local]) == [Field("values.time", CellType.time)], "a local time is a time, as UTC as it can be");
 }
 
-@("columnFields: col.<id> a column, of a type by its kind")
+@("columnFields: values.<id> a column, of a type by its kind")
 unittest
 {
-    assert(columnFields(testColumns) == [Field("col.time", CellType.time), Field("col.level", CellType.text),
-        Field("col.tag", CellType.text), Field("col.pid", CellType.integer), Field("col.id", CellType.text),
-        Field("col.ts", CellType.duration), Field("col.mode", CellType.text), Field("col.payload", CellType.text)]);
+    assert(columnFields(testColumns) == [Field("values.time", CellType.time), Field("values.level", CellType.text),
+        Field("values.tag", CellType.text), Field("values.pid", CellType.integer), Field("values.id", CellType.text),
+        Field("values.ts", CellType.duration), Field("values.mode", CellType.text), Field("values.payload", CellType.text)]);
 }
 
 @("columnCells: the value of each column as its kind reads it, the time on the common axis by the clock")

@@ -1,7 +1,7 @@
-//! The methods of a record set of a program that give a set of the same log: first and last of a
+//! The methods of a record set of a program that give a set of the same log: firstWhere and lastWhere of a
 //! predicate; union, intersection and difference with another set; the records after or before a
 //! record, numbered [from, to), from a time to a time (timeRange, timeRangeBootMs); and the position
-//! of a record in a set (rank). Their calls go through the adapter of script_api (guarded) like the others.
+//! of a record in a set (indexOf). Their calls go through the adapter of script_api (guarded) like the others.
 module log_script.script_sets;
 
 import log_algebra.caveats : Caveated, Caveats;
@@ -10,28 +10,32 @@ import log_algebra.core_error : badArgument;
 import log_algebra.value : Moment;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, clockNow, force, functionAsPredicate, guarded, JsRecords, keepNumbers, plain,
+import log_script.script_api : checkPredicate, clockNow, force, functionAsPredicate, guarded, JsRecords, keepNumbers, plain, predicateOfValue,
     plainNull, position, records, ScriptRun;
 import log_script.script_kinds : bootColumnOf, bootNsOf, bootRange, momentOf;
 import quickjs_ng;
 
-package Value firstMethod(Context context, ref JsRecords self, scope Value[] args)
+// set.firstWhere(p, n) and lastWhere(p, n): the first or last records p matches. They were first(p, n) and last(p, n),
+// while first and last of a set's answer, of a row and of JSON.stringify are record numbers: models wrote
+// row.records.first for a number (408 programs of 4652 of the series of Sonnet, 14 of 45 errors of one) and
+// first(p) in 87; first and last are the numbers now (setFirstProperty), 2026-12-20, docs/stories/top-messages-pages.md
+package Value firstWhereMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    return guarded(context, "first", (ref ScriptRun run) {
-        enum usage = `set.first(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
-        auto of = matching(run, args, "first", usage);
-        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "first"), 0,
+    return guarded(context, "firstWhere", (ref ScriptRun run) {
+        enum usage = `set.firstWhere(col("tag").eq("net"), 3): the first 3 records of the set it matches`;
+        auto of = matching(run, args, "firstWhere", usage);
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "firstWhere"), 0,
             of.count));
     });
 }
 
-package Value lastMethod(Context context, ref JsRecords self, scope Value[] args)
+package Value lastWhereMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    return guarded(context, "last", (ref ScriptRun run) {
-        enum usage = `set.last(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
-        auto of = matching(run, args, "last", usage);
-        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "last"), 0, of.count,
-            true));
+    return guarded(context, "lastWhere", (ref ScriptRun run) {
+        enum usage = `set.lastWhere(col("tag").eq("net"), 3): the last 3 records of the set it matches`;
+        auto of = matching(run, args, "lastWhere", usage);
+        return records(context, run, RecordNode.sliceByCount(matched(run, self.node, of.predicate, "lastWhere"), 0,
+            of.count, true));
     });
 }
 
@@ -98,20 +102,23 @@ package Value recordsMethod(Context context, ref JsRecords self, scope Value[] a
 {
     return guarded(context, "records", (ref ScriptRun run) {
         enum usage = "set.records(100, 200): the records of the set numbered [100, 200), 200 excluded; "
-            ~ "set.records(n, n + 1): the record n; set.records(): the set itself";
+            ~ "set.records(100): from 100 on; set.records(n, n + 1): the record n; set.records(): the set itself";
         return records(context, run, args.length == 0 ? self.node : numbered(run, self.node, args, usage));
     });
 }
 
-//! @returns the records of `node` numbered [from, to), to excluded, by the two arguments of
-//!   records(from, to) of a set or of a log (script_logs)
-//! @throws CoreException (badArgument) for other than two numbers or records of its log, `to`
+//! @returns the records of `node` numbered [from, to), to excluded, by the arguments of records(from, to) of a set
+//!   or of a log (script_logs); from alone: to the end, as slice(from) (a model wrote records(300), 1 of 45 errors of
+//!   a series, docs/stories/top-messages-pages.md)
+//! @throws CoreException (badArgument) for other than one or two numbers or records of its log, `to`
 //!   not after `from`
 package RecordNode numbered(ref ScriptRun run, const RecordNode node, scope Value[] args, string usage)
 {
-    if (args.length != 2)
-        throw badArgument("records", "it takes no arguments, or from and to: [from, to), to excluded", usage);
+    if (args.length != 1 && args.length != 2)
+        throw badArgument("records", "it takes no arguments, from, or from and to: [from, to), to excluded", usage);
     const from = recordOf(run, args[0], node.log, "records", usage);
+    if (args.length == 1)
+        return RecordNode.range(node, from.value, uint.max + 1UL, from.caveats); // as after(r): to past every number
     const to = recordOf!ulong(run, args[1], node.log, "records", usage); // up to the end of the last record
     if (to.value <= from.value)
         throw badArgument("records", "to is not after from: [from, to), to excluded", usage);
@@ -134,19 +141,20 @@ package Value snapshotMethod(Context context, ref JsRecords self, scope Value[] 
     });
 }
 
-package Value rankMethod(Context context, ref JsRecords self, scope Value[] args)
+// set.indexOf(r), as an array's: -1 if r is not in it. It was rank(r), null if not in it: a set is an array, and
+// rank is the place of a message in topMessages (2026-12-20, docs/stories/top-messages-pages.md)
+package Value indexOfMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.operations : rank;
 
-    return guarded(context, "rank", (ref ScriptRun run) {
-        enum usage = "set.rank(r): the position of the record r in the set, null if it is not in it";
+    return guarded(context, "indexOf", (ref ScriptRun run) {
+        enum usage = "set.indexOf(r): the position of the record r in the set, -1 if it is not in it";
         if (args.length != 1)
-            throw badArgument("rank", "it takes a record", usage);
-        const record = recordOf(run, args[0], self.node.log, "rank", usage);
-        const found = rank(force(run, self.node, "rank"), record.value);
+            throw badArgument("indexOf", "it takes a record", usage);
+        const record = recordOf(run, args[0], self.node.log, "indexOf", usage);
+        const found = rank(force(run, self.node, "indexOf"), record.value);
         const caveats = found.caveats.join(record.caveats);
-        return found.value.isNull ? plainNull(context, run, caveats)
-            : plain(context, run, cast(double) found.value.get.value, caveats);
+        return plain(context, run, found.value.isNull ? -1.0 : cast(double) found.value.get.value, caveats);
     });
 }
 
@@ -243,7 +251,7 @@ private Caveated!ComputedRecords withCaveats(const Caveated!ComputedRecords set,
     return Caveated!ComputedRecords(set.value, set.caveats.join(caveats));
 }
 
-// The records of `set` the predicate of first or last matches, all of them without one
+// The records of `set` the predicate of firstWhere or lastWhere matches, all of them without one
 private RecordNode matched(ref ScriptRun run, const RecordNode set,
     imported!"std.typecons".Nullable!(imported!"log_algebra.predicate".Predicate) predicate, string op)
 {
@@ -253,7 +261,7 @@ private RecordNode matched(ref ScriptRun run, const RecordNode set,
     return RecordNode.where(set, predicate.get);
 }
 
-// The arguments of first and last: a predicate, none as a model may write it (first(), first(5): of all the set),
+// The arguments of firstWhere and lastWhere: a predicate, or none (firstWhere(5): of all the set),
 // and a count, 1 if left out
 private auto matching(ref ScriptRun run, scope Value[] args, string op, string usage)
 {
@@ -265,7 +273,7 @@ private auto matching(ref ScriptRun run, scope Value[] args, string op, string u
             args.length == 1 ? position(args[0], op, "a count", usage) : 1);
     if (args.length == 1 || args.length == 2)
     {
-        auto found = run.classes.predicate.tryUnwrap(args[0]);
+        auto found = predicateOfValue(run, args[0], op);
         if (!found.isNull)
         {
             size_t count = args.length == 2 && !args[1].isUndefined ? position(args[1], op, "a count", usage) : 1;
@@ -299,51 +307,64 @@ version (unittest)
     }
 }
 
-@("first: the first records a predicate matches, one by default")
+@("first and last of a set: the numbers of its first and last records, null of none, as its answer and a row have them")
 unittest
 {
-    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"));`)) == [2]);
-    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), 5);`)) == [2, 3], "fewer if fewer match");
-    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Usb"));`)) == [], "none if none match");
-    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), 0);`)) == [], "none of none asked");
-    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).first(text(re("id")));`)) == [2], "of a set");
-    assert(recordsOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"), undefined);`)) == [2], "undefined as left out");
+    enum disk = `const d = openLogById(1).records().where(col("tag").eq("Disk")); `;
+    assert(numberOf(run(disk ~ `return d.first === 2 && d.last === 3 ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`const none = openLogById(1).records().where(col("tag").eq("Usb"));
+        return none.first === null && none.last === null ? 1 : 0;`)) == 1);
+    assert(numberOf(run(`const t = openLogById(1).records().groupBy("tag");
+        return t.rows.every(r => r.records.first === r.first && r.records.last === r.last) ? 1 : 0;`)) == 1);
+    const old = errorOf(run(`return openLogById(1).records().first(col("tag").eq("Disk"));`));
+    assert(old.kind == ScriptErrorKind.script && old.hint.canFind("firstWhere"), old.message ~ " / " ~ old.hint);
 }
 
-@("last: the last records a predicate matches, one by default")
+@("firstWhere: the first records a predicate matches, one by default")
 unittest
 {
-    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"));`)) == [1]);
-    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"), 2);`)) == [0, 1]);
-    assert(recordsOf(run(`return openLogById(1).records().last(col("tag").eq("Net"), 0);`)) == [], "none of none asked");
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(col("tag").eq("Disk"));`)) == [2]);
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(col("tag").eq("Disk"), 5);`)) == [2, 3], "fewer if fewer match");
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(col("tag").eq("Usb"));`)) == [], "none if none match");
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(col("tag").eq("Disk"), 0);`)) == [], "none of none asked");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).firstWhere(text(re("id")));`)) == [2], "of a set");
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(col("tag").eq("Disk"), undefined);`)) == [2], "undefined as left out");
 }
 
-@("matching: the caveats of the set kept by first and last")
+@("lastWhere: the last records a predicate matches, one by default")
 unittest
 {
-    foreach (op; ["first", "last"])
+    assert(recordsOf(run(`return openLogById(1).records().lastWhere(col("tag").eq("Net"));`)) == [1]);
+    assert(recordsOf(run(`return openLogById(1).records().lastWhere(col("tag").eq("Net"), 2);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().lastWhere(col("tag").eq("Net"), 0);`)) == [], "none of none asked");
+}
+
+@("matching: the caveats of the set kept by firstWhere and lastWhere")
+unittest
+{
+    foreach (op; ["firstWhere", "lastWhere"])
     {
         const trimmed = run(`return openLogById(2).records().` ~ op ~ `(text(re(".")), 9);`);
         assert(recordsOf(trimmed) == [2, 3] && trimmed.value.caveats.trimmed.length == 1, op);
     }
 }
 
-@("matching: first and last take a predicate or none, and a whole count from 0 only")
+@("matching: firstWhere and lastWhere take a predicate or none, and a whole count from 0 only")
 unittest
 {
-    foreach (op; ["first", "last"])
+    foreach (op; ["firstWhere", "lastWhere"])
         foreach (args; [`-1`, `"2"`, `1, 2`, `col("tag").eq("Net"), -1`, `col("tag").eq("Net"), 1.5`,
                 `col("tag").eq("Net"), "2"`, `col("tag").eq("Net"), 1, 2`, `col("tag").eq("Net"), null`])
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
 }
 
-@("first, last: without a predicate the first or last records of the set, one by default, as a model writes them")
+@("firstWhere, lastWhere: without a predicate the first or last records of the set, one by default")
 unittest
 {
-    assert(recordsOf(run(`return openLogById(1).records().first();`)) == [0]);
-    assert(recordsOf(run(`return openLogById(1).records().first(2);`)) == [0, 1]);
-    assert(recordsOf(run(`return openLogById(1).records().last();`)) == [3]);
-    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).last(5);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere();`)) == [0]);
+    assert(recordsOf(run(`return openLogById(1).records().firstWhere(2);`)) == [0, 1]);
+    assert(recordsOf(run(`return openLogById(1).records().lastWhere();`)) == [3]);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).lastWhere(5);`)) == [0, 1]);
 }
 
 @("a set as an array of its records, a small one: for...of, spread, map, filter, find, some, reduce, length")
@@ -444,7 +465,7 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().after(3);`)) == []);
     assert(recordsOf(run(`return openLogById(1).records().after(4294967295);`)) == [], "past the end");
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Net")).after(0);`)) == [1], "of a set");
-    assert(recordsOf(run(`return openLogById(1).records().after(1).first(col("tag").eq("Disk"));`)) == [2], "chained");
+    assert(recordsOf(run(`return openLogById(1).records().after(1).firstWhere(col("tag").eq("Disk"));`)) == [2], "chained");
 }
 
 @("before: the records of a set before a record, by its number or as a record")
@@ -466,23 +487,25 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).records(0, 3);`)) == [2], "of a set");
     assert(recordsOf(run(`return openLogById(1).records(7, 9);`)) == []);
     assert(recordsOf(run(`return openLogById(1).records(2, 4294967296);`)) == [2, 3], "to past the last number there is");
-    foreach (args; [`1`, `1, 2, 3`, `2, 1`, `2, 2`])
+    assert(recordsOf(run(`return openLogById(1).records(1);`)) == [1, 2, 3], "from alone: to the end, as slice(from)");
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).records(3);`)) == [3]);
+    foreach (args; [`1, 2, 3`, `2, 1`, `2, 2`])
         refusedWithHint("return openLogById(1).records(" ~ args ~ ");", "records");
 }
 
-@("rank: the position of a record in a set, null if not in it")
+@("indexOf: the position of a record in a set, -1 if not in it, as an array's")
 unittest
 {
-    assert(numberOf(run(`return openLogById(1).records().rank(2);`)) == 2);
-    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(openLogById(1).records().at(3));`)) == 1);
-    assert(isNone(run(`return openLogById(1).records().where(col("tag").eq("Disk")).rank(0);`)));
-    assert(isNone(run(`return openLogById(1).records().rank(4294967295);`)));
+    assert(numberOf(run(`return openLogById(1).records().indexOf(2);`)) == 2);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).indexOf(openLogById(1).records().at(3));`)) == 1);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("Disk")).indexOf(0);`)) == -1);
+    assert(numberOf(run(`return openLogById(1).records().indexOf(4294967295);`)) == -1);
 }
 
-@("recordOf: the caveats of the set and of the record kept by after, before, records, rank")
+@("recordOf: the caveats of the set and of the record kept by after, before, records, indexOf")
 unittest
 {
-    foreach (code; [`return openLogById(2).records().after(2);`, `return openLogById(2).records(0, 9);`, `const r = openLogById(2).records().rank(3); return r;`])
+    foreach (code; [`return openLogById(2).records().after(2);`, `return openLogById(2).records(0, 9);`, `const r = openLogById(2).records().indexOf(3); return r;`])
     {
         const trimmed = run(code);
         assert(trimmed.ok && trimmed.value.caveats.trimmed.length == 1, code);
@@ -494,7 +517,7 @@ unittest
 @("recordOf: a record of the log of the set or its number, a whole number from 0")
 unittest
 {
-    foreach (op; ["after", "before", "rank"])
+    foreach (op; ["after", "before", "indexOf"])
         foreach (args; [``, `-1`, `1.5`, `"1"`, `1, 2`, `4294967296`, `null`, `col("tag").eq("Net")`, `openLogById(3).records().at(0)`])
             refusedWithHint("return openLogById(1).records()." ~ op ~ "(" ~ args ~ ");", op);
     foreach (args; [`-1, 2`, `openLogById(3).records().at(0), 2`, `0, 4294967297`, `4294967296, 4294967297`])
@@ -568,7 +591,7 @@ unittest
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2250);`)) == [0], "to excluded");
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500, 2251);`)) == [0, 1]);
     assert(recordsOf(run(`return openLogById(3).records().timeRangeBootMs(1500.5, 2249.5);`)) == []);
-    assert(recordsOf(run(`const t = openLogById(3).records().lastBootTimeMs(); return openLogById(3).records().timeRangeBootMs(t, t + 1);`))
+    assert(recordsOf(run(`const t = openLogById(3).records().lastBootMs(); return openLogById(3).records().timeRangeBootMs(t, t + 1);`))
         == [1]);
 }
 
@@ -623,9 +646,9 @@ unittest
 unittest
 {
     enum all = `const all = openLogById(1).records(); const ids = all.where(col("payload").contains("id=")); `; // 0, 2
-    assert(recordsOf(run(all ~ `return ids.first(col("tag").eq("Disk"), 5).union(ids.first(text(re("."))));`)) == [0, 2]);
+    assert(recordsOf(run(all ~ `return ids.firstWhere(col("tag").eq("Disk"), 5).union(ids.firstWhere(text(re("."))));`)) == [0, 2]);
     assert(recordsOf(run(all ~ `return all.after(0).slice(0, 2).where(col("tag").eq("Net"));`)) == [1]);
-    assert(recordsOf(run(all ~ `return all.last(col("tag").eq("Net"), 2).before(1);`)) == [0]);
+    assert(recordsOf(run(all ~ `return all.lastWhere(col("tag").eq("Net"), 2).before(1);`)) == [0]);
     assert(numberOf(run(all ~ `return ids.count() * 10 + ids.at(1).toJSON().record;`)) == 22);
     assert(numberOf(run(all ~ `const x = ids.where(text(re("."))); return x.at(0).toJSON().record + x.at(1).toJSON().record`
         ~ ` + x.count();`)) == 4, "asked for a part, then more");

@@ -249,7 +249,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! The records selected in a tab, UserTabs.intervalsLimit intervals at most (TabHost.selection)
     TabPart selection(DocumentId tab)
     {
-        const part = asked("selectedIndexes", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.intervalsLimit,
+        const part = asked("selected", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.intervalsLimit,
             _cancelled));
         return TabPart(part.intervals, part.hasMore, part.count);
     }
@@ -257,14 +257,14 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! The records anchored in a tab, UserTabs.intervalsLimit intervals at most (TabHost.anchors)
     TabPart anchors(DocumentId tab)
     {
-        return intervalsOf(asked("anchorIndexes", tabUsage, () => _logs.userTabs.anchors(tab, _cancelled)),
+        return intervalsOf(asked("anchored", tabUsage, () => _logs.userTabs.anchors(tab, _cancelled)),
             UserTabs.intervalsLimit);
     }
 
     //! The record of the current row of a tab (TabHost.current)
     bool current(DocumentId tab, out size_t record)
     {
-        const part = asked("activeIndex", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.currentOnly, _cancelled));
+        const part = asked("active", tabUsage, () => _logs.userTabs.selection(tab, UserTabs.currentOnly, _cancelled));
         record = part.current;
         return part.hasCurrent;
     }

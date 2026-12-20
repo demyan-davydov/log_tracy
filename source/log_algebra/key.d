@@ -174,7 +174,7 @@ final class CompiledKey
     }
 
     //! @returns the fields of the cells of a key (log_algebra/cells.keyCells of its bytes): of a
-    //!   key of columns `col.<id>` each, of an extract `value`, of no key none. What every
+    //!   key of columns `values.<id>` each, of an extract `value`, of no key none. What every
     //!   operation that shows a key names its fields by (groupBy, durations)
     immutable(Field)[] fields() const pure nothrow
     {
@@ -437,13 +437,13 @@ unittest
     assert(compile(Key.none, null, LogClock.init, "blocks").openBytes(msgs[0], bytes) && bytes.bytes.length == 0);
 }
 
-@("CompiledKey.fields: the fields of the cells of a key: col.<id> of its columns, value of an extract, none of no key")
+@("CompiledKey.fields: the fields of the cells of a key: values.<id> of its columns, value of an extract, none of no key")
 unittest
 {
     import log_algebra.table : CellType, Field;
 
     assert(compile(Key.byColumns(["time", "channel"]), canColumns, LogClock.init, "x").fields
-        == [Field("col.time", CellType.time), Field("col.channel", CellType.text)]);
+        == [Field("values.time", CellType.time), Field("values.channel", CellType.text)]);
     const re = PortableRegex.parse(`(\d+)`);
     assert(compile(Key.byExtract(re, re, 1), null, LogClock.init, "x").fields == [Field("value", CellType.text)]);
     assert(compile(Key.none, null, LogClock.init, "x").fields.length == 0);

@@ -154,7 +154,8 @@ private int runMcpRelay()
 /// stdout, the documents of its own, no window, no Sciter, no settings. A release build says
 /// it has none
 /// @returns the exit code of the process
-private int runMcpHeadless()
+/// `askGoal`: run_script asks every call its goal (--goal; ScriptSettings.askGoal), for the stand only
+private int runMcpHeadless(bool askGoal)
 {
 	debug
 	{
@@ -165,7 +166,8 @@ private int runMcpHeadless()
 		stderr.writeln("Log Tracy ", appVersion, ": MCP over stdio, without a window");
 		// The log goes to stderr, which the client reads (a client that doesn't would stop the
 		// writes once the pipe is full: docs/mcp-debug.md)
-		serveHeadless(stdin, protocol, toDelegate(&openDocument), appVersion, (string line) { stderr.writeln("mcp ", line); });
+		serveHeadless(stdin, protocol, toDelegate(&openDocument), appVersion, (string line) { stderr.writeln("mcp ", line); },
+			askGoal);
 		stderr.writeln("MCP session ended");
 		return 0;
 	}
@@ -274,7 +276,7 @@ int main(string[] args)
 	foreach (arg; args.length > 1 ? args[1 .. $] : null)
 	{
 		if (arg == "--mcp")
-			return args.canFind("--headless") ? runMcpHeadless() : runMcpRelay();
+			return args.canFind("--headless") ? runMcpHeadless(args.canFind("--goal")) : runMcpRelay();
 		if (arg == "--mcp-http")
 			return runMcpHttp(null);
 		if (arg.startsWith("--mcp-http="))

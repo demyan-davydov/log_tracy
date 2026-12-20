@@ -11,7 +11,7 @@ import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
 import log_algebra.value : RecordRef;
-import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
+import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, regexOfValue, ScriptRun,
     textOf;
 import log_script.script_kinds : bootNsOf, cellValue, columnIdsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
@@ -88,11 +88,11 @@ package Value extractMethod(Context context, ref JsRecords self, scope Value[] a
             ~ `record and the value of the group; {column: "payload"}: in a column, not the text of the record`;
         if (args.length < 2 || args.length > 3)
             throw badArgument(op, "it takes a regular expression and its group", usage);
-        auto re = run.classes.regex.tryUnwrap(args[0]);
+        auto re = regexOfValue(run, args[0], op);
         if (re.isNull)
             throw badArgument(op, "it takes a regular expression and its group", usage);
         auto column = args.length == 3 ? optionsOf(args[2], "{column}", op, usage)["column"] : context.undefined;
-        const key = regexKeyOf(run, re.get.regex, args[1], column, op, usage);
+        const key = regexKeyOf(run, re.get, args[1], column, op, usage);
         const set = force(run, self.node, op);
         withinTableRows(run, set, op);
         return table(context, run, extract(run.host.logs, set, key));
@@ -172,7 +172,7 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
     return guarded(context, "at", (ref ScriptRun run) {
         import log_script.script_api : atIndex, atPosition;
 
-        enum usage = `table.at(0): the first row of the table, an object of its fields: row["col.app"], row.count; `
+        enum usage = `table.at(0): the first row of the table, an object of its fields: row.values.app, row.count; `
             ~ `table.at(-1): the last`;
         if (args.length != 1)
             throw badArgument("at", "it takes a position", usage);
@@ -180,13 +180,35 @@ package Value tableAtMethod(Context context, ref JsTable self, scope Value[] arg
         const index = atIndex(atPosition(args[0], usage), t.value.rowCount);
         if (index.isNull)
             return plainNull(context, run, t.caveats);
-        const k = index.get;
-        auto row = context.newObject();
-        foreach (i, ref field; t.value.fields)
-            row[field.name] = cellValue(context, run, t.value.cell(k, i), field.type, t.caveats);
-        addEnds(context, run, row, t, k);
+        auto row = rowValue(context, run, t, index.get);
+        addEnds(context, run, row, t, index.get);
         return row;
     });
+}
+
+// Row `k` of `t` as the program reads it: the fields of the row by their names, the values of its columns under
+// values (row.values.app), as a record has them
+private Value rowValue(ref Context context, ref ScriptRun run, const Caveated!Table t, size_t k)
+{
+    import log_algebra.cells : columnOfField;
+
+    auto row = context.newObject();
+    Value values; // made at the first column: a table of none (histogram) has no values
+    foreach (i, ref field; t.value.fields)
+    {
+        auto value = cellValue(context, run, t.value.cell(k, i), field.type, t.caveats);
+        if (const column = columnOfField(field.name))
+        {
+            if (!values.isValid)
+                values = context.newObject();
+            values[column] = value;
+        }
+        else
+            row[field.name] = value;
+    }
+    if (values.isValid)
+        row["values"] = values;
+    return row;
 }
 
 // The numbers of the first and the last record of the set of row `k` of `t` as `first` and `last` of `row`, as a
@@ -279,7 +301,7 @@ version (unittest)
     }
 }
 
-@("a column given as col(id) wherever an id of a column is taken: groupBy, distinct, per, materialize, column")
+@("a column given as col(id) wherever an id of a column is taken: groupBy, distinct, per, select, column")
 unittest
 {
     enum same = `const r = openLogById(1).records();
@@ -288,9 +310,9 @@ unittest
             && eq(r.distinct(col("tag")), r.distinct("tag"))
             && eq(r.topMessages(3, {per: col("tag")}), r.topMessages(3, {per: "tag"}))
             && eq(r.topMessages(3, {per: [col("tag")]}), r.topMessages(3, {per: ["tag"]}))
-            && eq(r.materialize([col("tag")]), r.materialize(["tag"]))
+            && eq(r.select([col("tag")]), r.select(["tag"]))
             && eq(r.extract(re("id=(\\d+)"), 1, {column: col("payload")}), r.extract(re("id=(\\d+)"), 1, {column: "payload"}))
-            && changes(r, {per: col("tag")}).records === changes(r, {per: "tag"}).records ? 1 : 0;`;
+            && changes(r, {per: col("tag")}).count === changes(r, {per: "tag"}).count ? 1 : 0;`;
     assert(numberOf(run(same)) == 1);
 }
 
@@ -298,9 +320,9 @@ unittest
 unittest
 {
     const t = tableOf(run(`return openLogById(1).records().groupBy("tag");`));
-    assert(fieldsOf(t) == ["col.tag", "count", "records"]);
+    assert(fieldsOf(t) == ["values.tag", "count", "records"]);
     assert(t.rowCount == 2 && rowOf(t, 0) == ["Net", "2", "[0, 1]"] && rowOf(t, 1) == ["Disk", "2", "[2, 3]"]);
-    const of = tableOf(run(`return openLogById(1).records().where(col("level").range("error", "warn")).groupBy("tag");`));
+    const of = tableOf(run(`return openLogById(1).records().where(col("level").between("error", "warn")).groupBy("tag");`));
     assert(of.rowCount == 2 && rowOf(of, 0) == ["Net", "1", "[1]"] && rowOf(of, 1) == ["Disk", "1", "[2]"], "of a set");
 }
 
@@ -308,7 +330,7 @@ unittest
 unittest
 {
     const t = tableOf(run(`return openLogById(1).records().groupBy(["tag", "tid"]);`));
-    assert(fieldsOf(t) == ["col.tag", "col.tid", "count", "records"]);
+    assert(fieldsOf(t) == ["values.tag", "values.tid", "count", "records"]);
     assert(t.rowCount == 2 && rowOf(t, 0) == ["Net", "1250", "2", "[0, 1]"], rowOf(t, 0).to!string);
 }
 
@@ -329,7 +351,7 @@ unittest
 unittest
 {
     const t = tableOf(run(`return openLogById(1).records().distinct("tag");`));
-    assert(fieldsOf(t) == ["col.tag", "count"] && t.rowCount == 2 && rowOf(t, 1) == ["Disk", "2"]);
+    assert(fieldsOf(t) == ["values.tag", "count"] && t.rowCount == 2 && rowOf(t, 1) == ["Disk", "2"]);
     const extracted = tableOf(run(`return openLogById(1).records().distinct(re("id=(\\d+)"), 1);`));
     assert(fieldsOf(extracted) == ["value", "count"] && extracted.rowCount == 3);
 }
@@ -381,7 +403,7 @@ unittest
     const least = tableOf(run(`return openLogById(1).records().topMessages(1, {least: true});`));
     assert(least.rowCount == 1 && rowOf(least, 0)[0] == "connected id=#");
     const per = tableOf(run(`return openLogById(1).records().topMessages(9, {per: ["tag"]});`));
-    assert(fieldsOf(per) == ["template", "col.tag", "count", "records", "filled", "varying"] && per.rowCount == 4
+    assert(fieldsOf(per) == ["template", "values.tag", "count", "records", "filled", "varying"] && per.rowCount == 4
         && rowOf(per, 2) == ["failed id=#", "Disk", "1", "[2]", "failed id=7", ""]);
     const one = tableOf(run(`return openLogById(1).records().topMessages(9, {per: "tag"});`));
     assert(fieldsOf(one) == fieldsOf(per) && one.rowCount == 4 && rowOf(one, 2) == rowOf(per, 2), "a column as a string");
@@ -575,17 +597,17 @@ unittest
 @("table.slice: its rows by position, fewer at its end")
 unittest
 {
-    const table = tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(2, 7);`));
+    const table = tableOf(run(`return openLogById(1).records().select(["tag"]).slice(2, 7);`));
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 2, _ => false));
-    assert(tableOf(run(`return openLogById(1).records().materialize(["tag"]).slice(9, 10);`)).rowCount == 0);
-    assert(errorOf(run(`return openLogById(1).records().materialize(["tag"]).slice("a", 1);`)).where == "slice");
+    assert(tableOf(run(`return openLogById(1).records().select(["tag"]).slice(9, 10);`)).rowCount == 0);
+    assert(errorOf(run(`return openLogById(1).records().select(["tag"]).slice("a", 1);`)).where == "slice");
 }
 
 @("table.count: how many rows a table has")
 unittest
 {
     assert(numberOf(run(`return openLogById(1).records().groupBy("tag").count();`)) == 2);
-    assert(numberOf(run(`return openLogById(1).records().slice(0, 0).materialize().count();`)) == 0);
+    assert(numberOf(run(`return openLogById(1).records().slice(0, 0).select().count();`)) == 0);
     assert(errorOf(run(`return openLogById(1).records().groupBy("tag").count(1);`)).where == "count");
 }
 
@@ -593,16 +615,16 @@ unittest
 unittest
 {
     enum tags = `const t = openLogById(1).records().groupBy("tag");`;
-    assert(numberOf(run(tags ~ `const g = t.at(0); return g["col.tag"] === "Net" && g.count === 2 ? 1 : 0;`)) == 1);
+    assert(numberOf(run(tags ~ `const g = t.at(0); return g.values.tag === "Net" && g.count === 2 ? 1 : 0;`)) == 1);
     assert(recordsOf(run(tags ~ `return t.at(1).records;`)) == [2, 3], "a set of the group");
-    assert(recordsOf(run(tags ~ `return t.at(1).records.first(text(re("id")));`)) == [2], "a set like any other");
+    assert(recordsOf(run(tags ~ `return t.at(1).records.firstWhere(text(re("id")));`)) == [2], "a set like any other");
     assert(isNone(run(tags ~ `return t.at(2);`)), "null past the end");
     assert(recordsOf(run(tags ~ `return t.at(-1).records;`)) == [2, 3] && isNone(run(tags ~ `return t.at(-3);`)),
         "below 0 from the end");
     assert(numberOf(run(`const t = openLogById(1).records().groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
         "null of no value");
-    assert(numberOf(run(`const r = openLogById(1).records().materialize(["time"]).at(1);
-        return r.record === 1 && +r["col.time"] === +openLogById(1).records().slice(1, 2).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
+    assert(numberOf(run(`const r = openLogById(1).records().select(["time"]).at(1);
+        return r.record === 1 && +r.values.time === +openLogById(1).records().slice(1, 2).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
     assert(fractionOf(run(`return openLogById(3).records().histogram(1000).at(0).time;`)) == 1500, "a time since boot: milliseconds");
     assert(numberOf(run(tags ~ `let n = 0; for (let i = 0; i < t.count(); ++i) n += t.at(i).records.count();
         return n;`)) == 4, "the groups walked through");
@@ -631,8 +653,8 @@ unittest
     assert(numberOf(run(tags ~ `let n = 0; for (const g of t) n += g.count; return n;`)) == 4, "for...of");
     assert(numberOf(run(tags ~ `return [...t].length;`)) == 2, "spread");
     assert(numberOf(run(tags ~ `return t.map(g => g.count).join() === "2,2" ? 1 : 0;`)) == 1);
-    assert(numberOf(run(tags ~ `return t.filter(g => g["col.tag"] === "Disk").length;`)) == 1);
-    assert(numberOf(run(tags ~ `return t.find(g => g["col.tag"] === "Disk").count;`)) == 2);
+    assert(numberOf(run(tags ~ `return t.filter(g => g.values.tag === "Disk").length;`)) == 1);
+    assert(numberOf(run(tags ~ `return t.find(g => g.values.tag === "Disk").count;`)) == 2);
     assert(numberOf(run(tags ~ `return t.some(g => g.count > 1) && t.every(g => g.count === 2) ? 1 : 0;`)) == 1);
     assert(numberOf(run(tags ~ `return t.reduce((n, g) => n + g.count, 0);`)) == 4);
     assert(numberOf(run(tags ~ `let n = 0; t.forEach(g => n += g.count); return n;`)) == 4);
@@ -650,8 +672,8 @@ unittest
     assert(numberOf(run(tags ~ `return t.slice(0).rows !== t.rows ? 1 : 0;`)) == 1, "of each table its own");
     assert(numberOf(run(tags ~ `t.rows = []; return t.rows.length;`)) == 2, "not replaced by an assignment");
     // a change of the array stays in it, as of a field; the table itself, its for...of and at() keep its order
-    assert(numberOf(run(tags ~ `t.rows.reverse(); return t.rows[0]["col.tag"] === [...t][1]["col.tag"]`
-        ~ ` && t.at(0)["col.tag"] === [...t][0]["col.tag"] ? 1 : 0;`)) == 1, "sorted kept, the table as it was");
+    assert(numberOf(run(tags ~ `t.rows.reverse(); return t.rows[0].values.tag === [...t][1].values.tag`
+        ~ ` && t.at(0).values.tag === [...t][0].values.tag ? 1 : 0;`)) == 1, "sorted kept, the table as it was");
     assert(numberOf(run(tags ~ `Object.freeze(t); return t.rows.length;`)) == 2, "of a frozen table read, not kept");
     assert(numberOf(run(`const r = openLogById(1).records().at(0); Object.freeze(r); return Object.keys(r.values).length;`)) > 0,
         "a frozen record's values read, not kept");
@@ -663,7 +685,7 @@ unittest
     enum tags = `const t = openLogById(1).records().groupBy("tag");`;
     assert(numberOf(run(tags ~ `const g = t.at(1); return g.first * 10 + g.last;`)) == 23);
     assert(numberOf(run(`const r = openLogById(1).records().topMessages(1).at(0); return r.first <= r.last ? 1 : 0;`)) == 1);
-    assert(numberOf(run(`const r = openLogById(1).records().materialize(["tag"]).at(0); return "first" in r ? 0 : 1;`)) == 1,
+    assert(numberOf(run(`const r = openLogById(1).records().select(["tag"]).at(0); return "first" in r ? 0 : 1;`)) == 1,
         "a table without sets: none");
 }
 
@@ -676,6 +698,9 @@ unittest
     const up = tableOf(run(ids ~ `return t.sortBy("value");`));
     assert(rowOf(up, 0)[0] == "42" && rowOf(up, 1)[0] == "7" && rowOf(up, 2)[0] == "-");
     assert(tableOf(run(ids ~ `return t.sortBy("value", {descending: true});`)).rowOf(0)[0] == "7");
+    // a column by its path in the row: row.values.tag
+    assert(numberOf(run(`return openLogById(1).records().groupBy("tag").sortBy("values.tag").at(0).values.tag === "Disk" ? 1 : 0;`))
+        == 1);
 }
 
 @("table.sortBy: a field of values, {descending}")

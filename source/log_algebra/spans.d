@@ -50,22 +50,30 @@ struct Block
 struct Span
 {
     DocumentId log;
-    size_t first; //!< its first record; of a span of none, where it stands
-    size_t length; //!< how many records it reaches over from its first: positions of its log, [first, first + length)
+    // Its records [from, to), as every range of from and to (first and last: both in). It was {first, length} until
+    // 2026-12-20, beside ranges of [from, to) a program gives: an offset and a length read as two ends
+    size_t from; //!< its first record; of a span of none, where it stands
+    size_t to; //!< the record after its last (from of a span of none)
     SpanTime time;
     Block block;
 
-    //! @returns its last record, first + length - 1; of a span of none, the one before where it stands
-    size_t last() const pure nothrow @nogc @safe
+    //! @returns how many records it reaches over, to - from
+    size_t count() const pure nothrow @nogc @safe
     {
-        return first + length - 1;
+        return to - from;
     }
 
-    //! @returns its records as an interval, first and last both in; of a span of none, no interval:
-    //!   look at its length first
+    //! @returns its last record, to - 1; of a span of none, the one before where it stands
+    size_t last() const pure nothrow @nogc @safe
+    {
+        return to - 1;
+    }
+
+    //! @returns its records as an interval, from and last both in; of a span of none, no interval: look at its count
+    //!   first
     Interval records() const pure nothrow @nogc @safe
     {
-        return Interval(first, last);
+        return Interval(from, last);
     }
 }
 
@@ -173,7 +181,7 @@ struct SpanSet
 
         auto sorted = spans.dup;
         sorted.sort!((a, b) => a.log.toInt != b.log.toInt ? a.log.toInt < b.log.toInt
-            : a.first != b.first ? a.first < b.first : a.length > b.length, SwapStrategy.stable);
+            : a.from != b.from ? a.from < b.from : a.to > b.to, SwapStrategy.stable);
         return SpanSet(assumeUnique(sorted));
     }
 
@@ -220,9 +228,9 @@ struct SpanSet
         Interval[] merged;
         foreach (ref span; ofLog(log)._spans) // by their first record
         {
-            if (span.length == 0)
+            if (span.count == 0)
                 continue; // no record
-            if (merged.length && (merged[$ - 1].last == size_t.max || span.first <= merged[$ - 1].last + 1))
+            if (merged.length && (merged[$ - 1].last == size_t.max || span.from <= merged[$ - 1].last + 1))
             {
                 if (span.last > merged[$ - 1].last)
                     merged[$ - 1].last = span.last;
@@ -240,8 +248,8 @@ version (unittest)
     {
         Span s;
         s.log = DocumentId(log);
-        s.first = first;
-        s.length = last - first + 1;
+        s.from = first;
+        s.to = last + 1;
         s.block.status = status;
         return s;
     }
@@ -347,7 +355,7 @@ unittest
 @("SpanSet.mergedIntervals: a span of none adds no record, at the first record of the log too")
 unittest
 {
-    const none = Span(DocumentId(1), 0, 0), between = Span(DocumentId(1), 6, 0);
+    const none = Span(log: DocumentId(1), from: 0, to: 0), between = Span(log: DocumentId(1), from: 6, to: 6);
     assert(setOf([none, span(1, 5, 5), between, span(1, 7, 8)]).mergedIntervals(DocumentId(1))
         == [Interval(5, 5), Interval(7, 8)], "nothing joins over a span of none");
     assert(setOf([none]).mergedIntervals(DocumentId(1)) == null);

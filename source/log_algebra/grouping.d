@@ -287,7 +287,7 @@ unittest
     assert(errorOf(Grouping.byTemplate(["channel", "channel"])) == CoreErrorKind.badArgument);
 }
 
-@("CompiledGrouping: by columns, a key of their values and a cell a column, col.<id>")
+@("CompiledGrouping: by columns, a key of their values and a cell a column, values.<id>")
 unittest
 {
     import formats.can.candump : CandumpFormat;
@@ -297,7 +297,7 @@ unittest
     const g = compile(Grouping.byColumns(["channel"]), columns, LogClock.init, "groupBy");
     const a = keyBytes(g, msgs[0]), b = keyBytes(g, msgs[1]), c = keyBytes(g, msgs[2]);
     assert(!a.isNull && !b.isNull && a == c && a != b);
-    assert(g.fields == [Field("col.channel", CellType.text)]);
+    assert(g.fields == [Field("values.channel", CellType.text)]);
     const cells = keyCells(b.get);
     assert(cells.length == 1 && textOf(cells[0]) == "can1");
 }
@@ -311,7 +311,7 @@ unittest
     const(imported!"log_core.log_format".ColumnInfo)[] columns;
     auto msgs = decoded("(1.0) can0 123#00\n", columns, new CandumpFormat());
     const g = compile(Grouping.byColumns(["time"]), columns, LogClock(TimeKind.None, 5, true), "groupBy");
-    assert(g.fields == [Field("col.time", CellType.time)]);
+    assert(g.fields == [Field("values.time", CellType.time)]);
     assert(keyCells(keyBytes(g, msgs[0]).get)[0].match!((long ns) => ns, _ => 0L) == 1_000_000_005);
 }
 
@@ -346,7 +346,7 @@ unittest
     const per = compile(Grouping.byTemplate(["channel"]), can, LogClock.init, "topMessages");
     const x = keyBytes(per, frames[0]), y = keyBytes(per, frames[1]);
     assert(x != y, "the same text of two senders");
-    assert(per.fields == [Field("template", CellType.text), Field("col.channel", CellType.text)]);
+    assert(per.fields == [Field("template", CellType.text), Field("values.channel", CellType.text)]);
     const cells = keyCells(y.get);
     assert(cells.length == 2 && textOf(cells[1]) == "can1");
 }

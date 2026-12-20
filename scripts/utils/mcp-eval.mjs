@@ -34,6 +34,8 @@ run only:
   --timeout <min>     the longest a run may take (default: 30)
   --out <folder>      where the runs are kept (default: build/mcp-eval/<date and time>)
   --delegate          the agent may hand questions to investigators: agents of its own model with a context of their own
+  --goal              run_script asks each call its goal (question, expect, hypothesis), to read the intent of the agent
+                      against its programs: a field of the stand, not of the tool users get
 score only:
   --entries           the entries found, missed and alarmed on by their ids (they tell the answers)
 
@@ -55,11 +57,11 @@ count for nothing), the decoys called harmless, whether "has problems" is right,
 const commands = ["check", "run", "score"];
 
 /// What the command line asks: `{ command, logs, answers, program, help, model, effort, runs, only, budget, timeout,
-/// out, delegate, series, entries }`
+/// out, delegate, goal, series, entries }`
 export function parseEvalArgs(argv) {
     const options = { command: null, logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null,
         help: false, model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null,
-        delegate: false, series: [], entries: false };
+        delegate: false, goal: false, series: [], entries: false };
     const folders = { "--logs": "logs", "--answers": "answers", "--out": "out" };
     const words = { "--program": "program", "--model": "model", "--effort": "effort" };
     const numbers = { "--runs": "runs", "--budget": "budget", "--timeout": "timeout" };
@@ -67,6 +69,7 @@ export function parseEvalArgs(argv) {
         const arg = argv[i];
         if (arg === "--help") options.help = true;
         else if (arg === "--delegate") options.delegate = true;
+        else if (arg === "--goal") options.goal = true;
         else if (arg === "--entries") options.entries = true;
         else if (arg in folders || arg in words || arg in numbers || arg === "--only") {
             if (i + 1 >= argv.length)
@@ -150,8 +153,8 @@ if (!l.waitLoaded()) throw new Error("the log didn't load in a minute");
 const records = ${JSON.stringify(records)};
 const texts = [];
 for (const r of records) {
-    const row = l.records(r, r + 1).materialize(["payload"]).at(0);
-    texts.push([r, row ? row["col.payload"] : null]);
+    const row = l.records(r, r + 1).select(["payload"]).at(0);
+    texts.push([r, row ? row.values.payload : null]);
 }
 return {count: l.count(), log: l, texts: JSON.stringify(texts)};`;
 }
@@ -311,10 +314,11 @@ export function claudeArgs({ question, config, model, effort, budget, delegate =
         String(budget), question];
 }
 
-/// The config of MCP of a run in the folder `run`: the copy of the program there, in the sandbox of the folder
-export function serverConfig({ run, program }) {
+/// The config of MCP of a run in the folder `run`: the copy of the program there, in the sandbox of the folder; with
+/// `goal`, run_script asks each call its goal (--goal)
+export function serverConfig({ run, program, goal = false }) {
     return { mcpServers: { "log-tracy": { command: "/usr/bin/sandbox-exec",
-        args: ["-f", join(run, "sandbox.sb"), program, "--mcp", "--headless"],
+        args: ["-f", join(run, "sandbox.sb"), program, "--mcp", "--headless", ...(goal ? ["--goal"] : [])],
         env: { TMPDIR: join(run, "tmp"), HOME: run } } } };
 }
 
@@ -521,7 +525,7 @@ async function runOne({ program, log, dir, options }) {
         mkdirSync(join(run, "work"));
         writeFileSync(join(run, "sandbox.sb"), sandboxProfile(run));
         const config = join(run, "mcp.json");
-        writeFileSync(config, JSON.stringify(serverConfig({ run, program: copy })));
+        writeFileSync(config, JSON.stringify(serverConfig({ run, program: copy, goal: options.goal })));
         const args = claudeArgs({ question: agentQuestion(ownLog), config, model: options.model, effort: options.effort,
             budget: options.budget, delegate: options.delegate });
         mkdirSync(dir, { recursive: true });
@@ -575,7 +579,7 @@ async function runAll(options) {
     mkdirSync(out, { recursive: true });
     const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
     writeFileSync(join(out, "meta.json"), JSON.stringify({
-        started: new Date().toISOString(), model: options.model, effort: options.effort, delegate: options.delegate, runs: options.runs,
+        started: new Date().toISOString(), model: options.model, effort: options.effort, delegate: options.delegate, goal: options.goal, runs: options.runs,
         budget: options.budget, timeout: options.timeout, claude: execFileSync("claude", ["--version"], { encoding: "utf8" }).trim(),
         commit: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain").length > 0, program,
         programSha256: sha256(program), question: agentQuestion("<log>"), schema: reportSchema,

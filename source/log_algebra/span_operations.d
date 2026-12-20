@@ -201,7 +201,7 @@ Caveated!TimeWindows spanWindows(LogSources logs, const Caveated!SpanSet s)
             if (source.log.log == span.log && span.time.known)
             {
                 const time = axisTime(span, source.clock);
-                intervals ~= TimeWindows.through(time.from, time.to); // its last record in, seen by the model
+                intervals ~= TimeWindows.through(time.first, time.last); // its last record in, seen by the model
             }
     return Caveated!TimeWindows(TimeWindows.of(intervals, sources), s.caveats);
 }
@@ -241,9 +241,9 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
     uint[] numbers;
     foreach (ref span; s.value.ofLog(log).spans)
     {
-        if (span.length == 0)
+        if (span.count == 0)
             continue; // no first or last record
-        const record = first ? span.first : span.last;
+        const record = first ? span.from : span.last;
         if (record < reading.snapshot)
             numbers ~= cast(uint) record;
     }
@@ -252,10 +252,11 @@ private Caveated!ComputedRecords bounds(string op, LogSources logs, const Caveat
         s.caveats.join(Caveats.losing(all, reading)));
 }
 
-//! @returns a row a span of `s`, in its order: log, first record and length, start (by the clock of
-//!   the evaluation, LogClock.valueTime: on the common axis, since boot of logs whose time is since
-//!   boot alone), duration, status, depth; no start and
-//!   duration for a span without time; then the cells of the key its spans were made by
+//! @returns a row a span of `s`, in its order: log, its records from and to ([from, to)), startTime (by the clock
+//!   of the evaluation, LogClock.valueTime: on the common axis, since boot of logs whose time is since boot alone),
+//!   durationMs, status, depth; no startTime and durationMs for a span without time; then the cells of the key its
+//!   spans were made by. The fields are named as a program reads them: durationMs holds nanoseconds, as every
+//!   duration cell does, and becomes milliseconds where a program or an answer reads it
 //!   (SpanSet.key; none: no fields), as groupBy has them: read from the first record of the span
 //!   (of a closing alone, by the closing expression); no value, marked, where that record is gone.
 //!   The caveats of `s`
@@ -272,9 +273,11 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s)
     bool sinceBoot = s.value.readings.length > 0;
     foreach (ref reading; s.value.readings)
         sinceBoot = sinceBoot && logs.of(reading.log.log, "durations").reading.clock.bootTimeOnly;
-    const fields = [Field("log", CellType.integer), Field("first", CellType.integer),
-        Field("length", CellType.integer), Field("start", sinceBoot ? CellType.duration : CellType.time),
-        Field("duration", CellType.duration), Field("status", CellType.text), Field("depth", CellType.integer)];
+    // its records [from, to) and its time by what it is (startTime, durationMs), as every range and time of a program
+    // (first, length, start, duration until 2026-12-20: docs/stories/top-messages-pages.md)
+    const fields = [Field("log", CellType.integer), Field("from", CellType.integer),
+        Field("to", CellType.integer), Field("startTime", sinceBoot ? CellType.duration : CellType.time),
+        Field("durationMs", CellType.duration), Field("status", CellType.text), Field("depth", CellType.integer)];
     const key = s.value.key;
     SpanKeys keys;
     if (key.kind != KeyKind.none)
@@ -284,8 +287,8 @@ Caveated!Table durations(LogSources logs, const Caveated!SpanSet s)
     {
         const clock = logs.of(span.log, "durations").reading.clock;
         const start = span.time.start;
-        Cell[] row = [Cell(long(span.log.toInt)), Cell(cast(long) span.first),
-            Cell(cast(long) span.length), start == noTime ? Cell(NoValue()) : Cell(clock.valueTime(start)),
+        Cell[] row = [Cell(long(span.log.toInt)), Cell(cast(long) span.from), Cell(cast(long) span.to),
+            start == noTime ? Cell(NoValue()) : Cell(clock.valueTime(start)),
             span.time.known ? Cell(minus(span.time.end, start)) : Cell(NoValue()), Cell(span.block.status.to!string),
             Cell(long(span.block.depth))];
         if (key.kind != KeyKind.none)
@@ -311,7 +314,7 @@ private struct SpanKeys
         import log_algebra.table : NoValue;
 
         const ofLog = span.log in byRecord;
-        const both = ofLog is null || span.length == 0 ? null : cast(uint) span.first in *ofLog;
+        const both = ofLog is null || span.count == 0 ? null : cast(uint) span.from in *ofLog;
         if (both is null)
         {
             auto none = new Cell[fields.length];
@@ -354,8 +357,8 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
         s.readingOf(log, source.reading.clock, reading);
         uint[] firsts;
         foreach (ref span; s.ofLog(log).spans)
-            if (span.length && span.first < reading.snapshot)
-                firsts ~= cast(uint) span.first;
+            if (span.count && span.from < reading.snapshot)
+                firsts ~= cast(uint) span.from;
         const width = fields.length;
         // A row: the cells of the key as an opening record, then as a closing one; no value for
         // a role it has no key in. Called on the threads of the fold: a buffer of each thread
@@ -694,16 +697,17 @@ unittest
 
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 AA", "3 can0 BB", "4 can1 BB"])]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"), Key.byColumns(["channel"]));
-    const none = Caveated!SpanSet(s.value.withSpans(s.value.spans ~ [Span(one, 0, 0), Span(one, 3, 0)]), s.caveats);
+    const none = Caveated!SpanSet(s.value.withSpans(s.value.spans ~ [Span(log: one, from: 0, to: 0), Span(log: one, from: 3, to: 3)]), s.caveats);
     assert(starts(t.evaluation, none, one).value.numbers.array == [0, 1], "the first of none would be its place");
     assert(ends(t.evaluation, none, one).value.numbers.array == [2, 3], "the last of none would be before it");
     const table = durations(t.evaluation, none).value;
-    long length(size_t row) => table.cell(row, table.fieldIndex("length")).match!((long v) => v, _ => -1);
+    long length(size_t row) => table.cell(row, table.fieldIndex("to")).match!((long v) => v, _ => -1)
+        - table.cell(row, table.fieldIndex("from")).match!((long v) => v, _ => -1);
     assert(table.rowCount == 4 && length(1) == 0 && length(3) == 0);
-    assert(textsOf(table, "col.channel") == ["can0", "-", "can1", "-"], "no record to read a key from");
+    assert(textsOf(table, "values.channel") == ["can0", "-", "can1", "-"], "no record to read a key from");
 }
 
-@("durations: a row a span: its log, records, start on the common axis, length, status, depth")
+@("durations: a row a span: its log, from, to, startTime on the common axis, durationMs, status, depth")
 unittest
 {
     import log_algebra.table : Cell;
@@ -715,10 +719,10 @@ unittest
     long number(size_t row, string field) => table.cell(row, table.fieldIndex(field)).match!((long v) => v, _ => -1);
     string text(size_t row, string field) => table.cell(row, table.fieldIndex(field)).match!((string v) => v, _ => null);
     assert(table.rowCount == 2);
-    assert(number(0, "log") == 1 && number(0, "first") == 0 && number(0, "length") == 2);
-    assert(number(0, "start") == 101 * second && number(0, "duration") == 3 * second);
+    assert(number(0, "log") == 1 && number(0, "from") == 0 && number(0, "to") == 2);
+    assert(number(0, "startTime") == 101 * second && number(0, "durationMs") == 3 * second);
     assert(text(0, "status") == "closed" && number(0, "depth") == 0);
-    assert(text(1, "status") == "orphanClose" && number(1, "duration") == 0);
+    assert(text(1, "status") == "orphanClose" && number(1, "durationMs") == 0);
 }
 
 version (unittest)
@@ -820,7 +824,7 @@ unittest
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
     assert(s.value.spans[0].time.start == 30 * second && s.value.spans[0].time.end == 50 * second);
     const table = durations(t.evaluation, s).value;
-    assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == 20 * second);
+    assert(table.cell(0, table.fieldIndex("durationMs")).match!((long v) => v, _ => -1) == 20 * second);
 }
 
 @("gapRuns: on a growing log, its runs may go on: undecided, whatever the set")
@@ -873,13 +877,13 @@ unittest
     auto t = TestEvaluation([one: frames(["1 can0 AA"])]);
     Span span;
     span.log = one;
-    span.first = 0;
-    span.length = 1;
+    span.from = 0;
+    span.to = 1;
     span.time.start = long.min + 1;
     span.time.end = long.max;
     const spans = Caveated!SpanSet(SpanSet.of([span], [all(t.evaluation, one).value.reading], Key.none));
     const table = durations(t.evaluation, spans).value;
-    assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == long.max);
+    assert(table.cell(0, table.fieldIndex("durationMs")).match!((long v) => v, _ => -1) == long.max);
 }
 
 
@@ -919,12 +923,12 @@ unittest
     const key = Key.byColumns(["channel"]);
     const s = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"), key);
     const table = durations(t.evaluation, s).value;
-    assert(table.fieldIndex("col.channel") == table.fields.length - 1, "the key last");
-    assert(textsOf(table, "col.channel") == ["can0", "can1"]);
-    assert(textsOf(durations(t.evaluation, atDepth(s, 0, 0)).value, "col.channel") == ["can0", "can1"],
+    assert(table.fieldIndex("values.channel") == table.fields.length - 1, "the key last");
+    assert(textsOf(table, "values.channel") == ["can0", "can1"]);
+    assert(textsOf(durations(t.evaluation, atDepth(s, 0, 0)).value, "values.channel") == ["can0", "can1"],
         "spans picked keep the key of their set");
     const unkeyed = blocks(t.evaluation, all(t.evaluation, one), data("AA"), data("BB"));
-    assert(durations(t.evaluation, unkeyed).value.fieldIndex("col.channel") < 0, "no key, no field of it");
+    assert(durations(t.evaluation, unkeyed).value.fieldIndex("values.channel") < 0, "no key, no field of it");
 }
 
 @("durations: of runs by gaps with a key, the key of the opening role of their first records")
@@ -932,7 +936,7 @@ unittest
 {
     auto t = TestEvaluation([one: frames(["1 can0 AA", "2 can1 AA", "30 can0 AA"])]);
     const s = gapRuns(t.evaluation, all(t.evaluation, one), Elapsed(5 * second), Key.byColumns(["channel"]));
-    assert(textsOf(durations(t.evaluation, s).value, "col.channel") == ["can0", "can1", "can0"]);
+    assert(textsOf(durations(t.evaluation, s).value, "values.channel") == ["can0", "can1", "can0"]);
 }
 
 @("durations: a key extracted, a closing alone read by the closing expression")
@@ -1036,7 +1040,7 @@ unittest
     const table = made.value;
     const key = table.fields.length - 1;
     assert(table.rowCount == 2 && made.caveats.trimmed == [one]);
-    assert(table.cell(0, table.fieldIndex("duration")).match!((long v) => v, _ => -1) == 2 * second);
+    assert(table.cell(0, table.fieldIndex("durationMs")).match!((long v) => v, _ => -1) == 2 * second);
     assert(table.cell(0, key).match!((NoValue _) => true, _ => false));
     assert(table.cell(1, key).match!((string v) => v, _ => "") == "can0");
 }
@@ -1092,7 +1096,7 @@ unittest
         new DmesgFormat(DmesgFormat.Variant.Monotonic));
     auto t = TestEvaluation([one: dmesg]);
     const table = durations(t.evaluation, gapRuns(t.evaluation, all(t.evaluation, one), Elapsed(10 * second))).value;
-    const start = table.fieldIndex("start");
+    const start = table.fieldIndex("startTime");
     assert(table.fields[start].type == CellType.duration);
     assert(table.cell(0, start).match!((long v) => v, _ => -1) == 1_500_000_000);
 }

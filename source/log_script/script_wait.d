@@ -1,4 +1,4 @@
-//! A program waiting for records: set.waitFirst({timeout}), the first record of a set, waited for if it has
+//! A program waiting for records: set.waitFirst({timeoutMs}), the first record of a set, waited for if it has
 //! none yet. Each time the log has grown only what was written since is looked at (a range from there, of a cache
 //! for that one run: TreeCache.ofTail). The tree of that range is no value of the program, and not counted in its
 //! uses: a set it is built on is not shared for it, read over those records alone; the
@@ -22,14 +22,15 @@ import std.typecons : Nullable;
 //! The longest one wait of a program
 private enum Duration longestWait = 60.seconds;
 
-//! @returns the timeout of a wait by its options, `options` empty or {timeout} in milliseconds; the longest
-//!   wait if left out
+//! @returns the timeout of a wait by its options, `options` empty or {timeoutMs} in milliseconds; the longest
+//!   wait if left out. It was {timeout}: a duration is named with its unit, as durationMs and the other options in ms
+//!   (2026-12-20, docs/stories/top-messages-pages.md)
 //! @throws CoreException (badArgument) for other options or a timeout past the longest
 package Duration timeoutOf(scope Value[] options, string op, string usage)
 {
     if (options.length == 0)
         return longestWait;
-    auto given = optionsOf(options[0], "{timeout}", op, usage)["timeout"];
+    auto given = optionsOf(options[0], "{timeoutMs}", op, usage)["timeoutMs"];
     if (given.isUndefined)
         return longestWait;
     const ms = position(given, op, "the timeout in milliseconds", usage);
@@ -41,7 +42,7 @@ package Duration timeoutOf(scope Value[] options, string op, string usage)
 package Value waitFirstMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     return guarded(context, "waitFirst", (ref ScriptRun run) {
-        enum op = "waitFirst", usage = "set.waitFirst(), set.waitFirst({timeout: 30000}): milliseconds, 60000 at most";
+        enum op = "waitFirst", usage = "set.waitFirst(), set.waitFirst({timeoutMs: 30000}): milliseconds, 60000 at most";
         if (args.length > 1)
             throw badArgument(op, "it takes the options alone", usage);
         const timeout = timeoutOf(args, op, usage);

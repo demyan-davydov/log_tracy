@@ -166,8 +166,8 @@ async function main(options) {
         if (start.data.kind !== "time" || !start.data.saved?.fields.includes("start")) throw new Error(`firstTimeUtc() kept no time: ${start.text}`);
         const span = await script({ script: `return openLogById(${id}).records().lastTimeUtc() - investigation.start;` });
         if (span.data.kind !== "number" || !(span.data.value >= 0)) throw new Error(`lastTimeUtc() - investigation.start is ${span.text}`);
-        const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).materialize(["level"]);`, limit: 2 });
-        if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`materialize kept no table: ${rows.text}`);
+        const rows = await script({ script: `return investigation.rows = openLogById(${id}).records().slice(0, 5).select(["level"]);`, limit: 2 });
+        if (rows.data.kind !== "table" || rows.data.count !== 5 || !rows.data.saved?.fields.includes("rows")) throw new Error(`select kept no table: ${rows.text}`);
         const rest = await script({ script: `return investigation.rows.slice(2, 5);` });
         if (rest.data.kind !== "table" || rest.data.count !== 3) throw new Error(`the rest of investigation.rows is wrong: ${rest.text}`);
         console.log(`run_script, a time and a table: ${start.text.split("\n")[0]}, ${span.data.value} ms to the last, ${rows.data.count} rows`);
@@ -179,7 +179,7 @@ async function main(options) {
         if (reset.data.value !== 0) throw new Error(`timeZone() of a log of UTC after setTimeZone(null) is ${reset.text}`);
         console.log(`run_script, a zone: UTC-1 moves the first time by ${Math.round(zoned.data.value)} ms, null gives back ${reset.text}`);
         const chain = await script({ script: `const all = openLogById(${id}).records();
-            return all.timeRange(all.firstTimeUtc(), +all.lastTimeUtc() + 0.001).after(0).first(col("level").eq("error"), 2)
+            return all.timeRange(all.firstTimeUtc(), +all.lastTimeUtc() + 0.001).after(0).firstWhere(col("level").eq("error"), 2)
                 .union(all.records(0, 1));`, limit: 3 });
         if (chain.data.kind !== "records") throw new Error(`run_script answered no record set of a chain: ${chain.text}`);
         console.log(`run_script, sets of one log: ${chain.text.split("\n")[0]}`);

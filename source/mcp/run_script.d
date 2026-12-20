@@ -36,7 +36,23 @@ struct ScriptSettings
     ScriptLimits limits; //!< of memory, stack, strings, predicates
     size_t rows = 20; //!< of a record set shown, unless the call says
     size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
+    //! of the stand only (--mcp --headless --goal, mcp-eval run --goal): a call says why it runs, `goal` (goalSchema),
+    //! to tell the intent of a model from what its program does; not of the tool users get
+    bool askGoal;
 }
+
+//! The argument `goal` of a call while ScriptSettings.askGoal: three things each said, so that "looking at the log"
+//! is no goal
+enum string goalSchema = `{"type": "object", "properties": {
+    "question": {"type": "string", "minLength": 1, "description": "The one question this program answers, of this log: 'does audiod start again after its crash at #620110?', not 'look at errors'"},
+    "expect": {"type": "string", "minLength": 1, "description": "The answer you expect, as you will see it: a count, a record, the text of a message ('one record \"audiod started\" after #620110'), not 'something interesting'"},
+    "hypothesis": {"type": "string", "minLength": 1, "description": "What you suspect and where, that this answer bears on: 'audiod crashes for want of memory: warnings of memory before #620110', not 'errors'"}},
+    "required": ["question", "expect", "hypothesis"], "additionalProperties": false}`;
+
+//! The fields of `goal`, all required (goalSchema). `hypothesis` took the place of `ifNot` (what the model would do if
+//! the answer is otherwise) after the probes of 946556ef: `ifNot` came empty of sense ("drill", "x"), the next step is
+//! seen in the next call anyway (docs/stories/top-messages-pages.md)
+immutable string[] goalFields = ["question", "expect", "hypothesis"];
 
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
@@ -57,7 +73,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
     Investigations investigations, string home, TaskSettings tasks)
 {
     import mcp.session : CallContext, ToolAnnotations;
-    import std.json : parseJSON;
+    import std.json : JSONValue, parseJSON;
 
     auto runner = new ScriptRunner(logs, scans, zone, settings, investigations, home);
     Tool tool = {
@@ -104,6 +120,11 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled,
             context.caller),
     };
+    if (settings.askGoal)
+    {
+        tool.inputSchema["properties"].object["goal"] = parseJSON(goalSchema);
+        tool.inputSchema["required"].array ~= JSONValue("goal");
+    }
     return tool;
 }
 
@@ -163,6 +184,32 @@ package final class ScriptRunner
         _investigations = investigations;
     }
 
+    // The goal of a call while askGoal: an object of goalFields, each not blank. Nothing more is judged:
+    // a refusal of a goal too vague would cost the model a turn and change what is measured; a vague one is told apart
+    // in the reading of the runs
+    private static void checkGoal(const JSONValue arguments)
+    {
+        import mcp.session : ToolError;
+        import std.algorithm.searching : canFind;
+        import std.json : JSONType;
+        import std.string : strip;
+
+        enum usage = `goal: {"question": the one question the program answers, "expect": the answer you expect `
+            ~ `(a count, a record, a message), "hypothesis": what you suspect and where}`;
+        const goal = "goal" in arguments.object;
+        if (goal is null || goal.type != JSONType.object)
+            throw new ToolError("the call says its goal: " ~ usage);
+        foreach (field; goalFields)
+        {
+            const said = field in goal.object;
+            if (said is null || said.type != JSONType.string || said.str.strip.length == 0)
+                throw new ToolError("the goal says " ~ field ~ ": " ~ usage);
+        }
+        foreach (field, _; goal.object)
+            if (!goalFields.canFind(field))
+                throw new ToolError("the goal has no " ~ field ~ ": " ~ usage);
+    }
+
     // The answer of run_script; `cancelled`: of the call; `caller` makes it
     ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
@@ -171,7 +218,10 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, ["investigation", "script", "limit", "max_chars"]);
+        auto args = Arguments(arguments, _settings.askGoal ? ["investigation", "script", "limit", "max_chars", "goal"]
+            : ["investigation", "script", "limit", "max_chars"]);
+        if (_settings.askGoal)
+            checkGoal(arguments);
         const investigation = args.text("investigation");
         const script = args.text("script");
         if (script.length > maxScriptBytes)
@@ -501,7 +551,7 @@ unittest
         f.close();
     const path = buildPath(f.folder, "opened.log");
     write(path, "one\ntwo\nthree\n");
-    const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeout: 5000}) `
+    const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeoutMs: 5000}) `
         ~ `? log.records().count() : -1;`;
     const result = f.call(Fixture.program(code));
     assert(!result.isError, result.text);
@@ -558,12 +608,12 @@ unittest
     scope (exit)
         f.close();
     const id = f.openLoading(20);
-    const timed = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitLoaded({timeout: 100}) ? 1 : 0;`));
+    const timed = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitLoaded({timeoutMs: 100}) ? 1 : 0;`));
     assert(!timed.isError && timed.structured["value"].integer == 0, timed.text);
     const part = f.call(Fixture.program(`return openLogById(` ~ id ~ `).loading() === true ? 1 : 0;`));
     assert(!part.isError && part.structured["value"].integer == 1, part.text);
     const enough = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `); const s = log.records(); `
-            ~ `return log.waitRecords(20, {timeout: 1000}) ? s.count() : -1;`));
+            ~ `return log.waitRecords(20, {timeoutMs: 1000}) ? s.count() : -1;`));
     assert(!enough.isError && enough.structured["value"].integer == 20, enough.text);
     assert(enough.structured["whileLoading"][0].integer.to!string == id, "read as far as loaded, and said so");
 }
@@ -578,7 +628,7 @@ unittest
         f.close();
     const id = f.openText(10);
     const at = MonoTime.currTime;
-    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(1000, {timeout: 50000}) ? 1 : 0;`));
+    const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(1000, {timeoutMs: 50000}) ? 1 : 0;`));
     assert(!result.isError && result.structured["value"].integer == 0, result.text);
     assert(MonoTime.currTime - at < 10.seconds);
 }
@@ -590,10 +640,10 @@ unittest
     scope (exit)
         f.close();
     const id = f.openStream(10);
-    const none = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeout: 100}) ? 1 : 0;`));
+    const none = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeoutMs: 100}) ? 1 : 0;`));
     assert(!none.isError && none.structured["value"].integer == 0, none.text);
     f.growStream(id, 10, 20);
-    const came = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeout: 1000}) ? 1 : 0;`));
+    const came = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeoutMs: 1000}) ? 1 : 0;`));
     assert(!came.isError && came.structured["value"].integer == 1, came.text);
 }
 
@@ -605,7 +655,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return had === 10 && log.count() === 20 ? log.records().at(15) : 'no';";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return had === 10 && log.count() === 20 ? log.records().at(15) : 'no';";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.text.startsWith("Record #15 of log " ~ stream), result.text);
     assert(result.text.canFind("can0"), result.text);
@@ -624,7 +674,7 @@ unittest
     f.call(Fixture.program(`investigation.x = 1; return 1;`));
     const stream = timedStream(f);
     const program = "const seen = investigation.x, log = openLogById(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return seen;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return seen;";
     const result = whileWaiting(f, Fixture.program(program), () {
         auto run = f.investigations.begin("t");
         scope (exit)
@@ -647,7 +697,7 @@ unittest
     f.call(Fixture.program(`investigation.x = 1; return 1;`));
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "); log.count(); log.setTimeZone(60); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return investigation.x;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return investigation.x;";
     const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.investigations.close("t").found);
         growTimed(f, stream);
@@ -663,7 +713,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return had;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return had;";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
     const ranges = result.structured["ranges"].array;
@@ -680,7 +730,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), had = log.count(); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); log.firstRecordNumber(); return had;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); log.firstRecordNumber(); return had;";
     const result = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!result.isError && result.structured["value"].integer == 10, result.text);
     const range = result.structured["ranges"].array[0];
@@ -697,7 +747,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), old = log.records().snapshot(); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return old;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return old;";
     const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5, "the waiting program holds it");
         growTimed(f, stream);
@@ -718,7 +768,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return log.records();";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return log.records();";
     bool idle = true;
     size_t admittedAtRelease = size_t.max; // the runs of the scans admitted as the logs went
     f.logs.onChanged = (const(imported!"mcp.logs".HeldLog)[] left) nothrow {
@@ -744,7 +794,7 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), first = log.records().at(0); log.setTimeZone(0); "
-        ~ "log.waitRecords(20, {timeout: 5000}); return first;";
+        ~ "log.waitRecords(20, {timeoutMs: 5000}); return first;";
     const result = whileWaiting(f, Fixture.program(program), () {
         assert(f.trimStream(stream, 5) == 5);
         growTimed(f, stream);
@@ -763,7 +813,7 @@ unittest
     const text = f.openText(5);
     const stream = timedStream(f);
     const program = "const first = openLogById(" ~ text ~ ").records().at(0), log = openLogById(" ~ stream ~ "); "
-        ~ "log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return first;";
+        ~ "log.setTimeZone(0); log.waitRecords(20, {timeoutMs: 5000}); return first;";
     const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.letGoForTest(text.to!uint);
         growTimed(f, stream);
@@ -783,7 +833,7 @@ unittest
     f.call(Fixture.program(`return investigation.b = openLogById(` ~ a ~ `).records().blocks(text(re("AA")), text(re("BB")));`));
     const stream = timedStream(f);
     const program = `const s = investigation.b, log = openLogById(` ~ stream ~ `); log.setTimeZone(0); `
-        ~ `log.waitRecords(20, {timeout: 5000}); return s;`;
+        ~ `log.waitRecords(20, {timeoutMs: 5000}); return s;`;
     const result = whileWaiting(f, Fixture.program(program), () {
         f.logs.letGoForTest(a.to!uint);
         growTimed(f, stream);
@@ -814,7 +864,7 @@ unittest
         const stream = timedStream(f);
         const program = `const old = openLogById(` ~ a ~ `), spans = old.records().blocks(text(re("AA")), text(re("BB"))), `
             ~ `table = old.records().groupBy(re("#(..)"), 1), first = old.records().at(0), log = openLogById(` ~ stream ~ `); `
-            ~ `log.setTimeZone(0); log.waitRecords(20, {timeout: 5000}); return ` ~ returned ~ `;`;
+            ~ `log.setTimeZone(0); log.waitRecords(20, {timeoutMs: 5000}); return ` ~ returned ~ `;`;
         const result = whileWaiting(f, Fixture.program(program), () {
             auto before = f.store.replace(DocumentId(a.to!uint),
                 new LogDocument(buildPath(f.folder, "a.log"), FormatChoice.init));
@@ -841,11 +891,11 @@ unittest
         f.close();
     const stream = timedStream(f);
     const program = "const log = openLogById(" ~ stream ~ "), s = log.records(), seen = s.at(s.count() - 1); "
-        ~ "log.setTimeZone(0); return s.after(seen).waitFirst({timeout: 5000});";
+        ~ "log.setTimeZone(0); return s.after(seen).waitFirst({timeoutMs: 5000});";
     const came = whileWaiting(f, Fixture.program(program), () => growTimed(f, stream));
     assert(!came.isError && came.text.startsWith("Record #10 of log " ~ stream), came.text);
     assert(came.structured["ranges"].array[0]["to"].integer == 20, came.structured.toString);
-    const none = f.call(Fixture.program(`return openLogById(` ~ stream ~ `).records().after(19).waitFirst({timeout: 300});`));
+    const none = f.call(Fixture.program(`return openLogById(` ~ stream ~ `).records().after(19).waitFirst({timeoutMs: 300});`));
     assert(!none.isError && none.structured["kind"].str == "null", none.structured.toString);
     assert(none.structured["ranges"].array[0]["to"].integer == 20, "looked as far as that");
 }
@@ -861,7 +911,7 @@ unittest
     const id = f.openText(10);
     const at = MonoTime.currTime;
     const result = f.call(Fixture.program(
-            `return openLogById(` ~ id ~ `).records().where(text(re("nothing"))).waitFirst({timeout: 50000});`));
+            `return openLogById(` ~ id ~ `).records().where(text(re("nothing"))).waitFirst({timeoutMs: 50000});`));
     assert(!result.isError && result.structured["kind"].str == "null", result.text);
     assert(MonoTime.currTime - at < 10.seconds);
 }
@@ -1228,6 +1278,36 @@ unittest
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
 
+@("run_script: goal, of the stand only (askGoal): required then, its question, expect and hypothesis each written; else none")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make("goal");
+    scope (exit)
+        f.close();
+    const plain = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
+    assert("goal" !in plain.inputSchema["properties"].object);
+    assert(errorOf({ f.call(Fixture.program("return 1;", `"goal": {}`)); }).canFind("unknown argument"));
+
+    ScriptSettings asking;
+    asking.askGoal = true;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), asking, f.investigations, null, TaskSettings.init);
+    const goal = tool.inputSchema["properties"]["goal"];
+    assert(tool.inputSchema["required"].array.canFind(JSONValue("goal")));
+    foreach (field; ["question", "expect", "hypothesis"])
+        assert(field in goal["properties"].object && goal["required"].array.canFind(JSONValue(field)), field);
+    assert("ifNot" !in goal["properties"].object, "ifNot gave way to hypothesis");
+
+    f.settings.askGoal = true;
+    enum full = `"goal": {"question": "how many records?", "expect": "4 records", "hypothesis": "the log is cut short"}`;
+    assert(!f.call(Fixture.program("return 1;", full)).isError);
+    foreach (wrong; [``, `"goal": "count"`, `"goal": {"question": "q", "expect": "e"}`,
+            `"goal": {"question": "q", "expect": " ", "hypothesis": "h"}`,
+            `"goal": {"question": "q", "expect": "e", "ifNot": "n"}`])
+        assert(errorOf({ f.call(Fixture.program("return 1;", wrong)); }).canFind("goal"), wrong);
+}
+
 @("run_script: a set kept in a field of the investigation by its numbers, read by a later program; its rest by slice")
 unittest
 {
@@ -1270,7 +1350,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    const kept = f.call(Fixture.program(`investigation.sel = [0, 10, 20, 30, 40, 50, 60].map(n => ({first: n, end: n + 3}));
+    const kept = f.call(Fixture.program(`investigation.sel = [0, 10, 20, 30, 40, 50, 60].map(n => [n, n + 3]);
         return openLogById(` ~ id ~ `).recordsAt(investigation.sel).count();`));
     assert(!kept.isError && valueLine(kept) == "21" && kept.text.canFind(`Saved in investigation "t": sel`), kept.text);
     auto run = f.investigations.begin("t");
@@ -1279,7 +1359,7 @@ unittest
     f.investigations.end(run);
     assert(sel.bytes < 1024, "packed: " ~ sel.bytes.to!string);
     const again = f.call(Fixture.program(`return openLogById(` ~ id ~ `).recordsAt(investigation.sel).count() === 21
-        && investigation.sel[6].end === 63 ? 1 : 0;`));
+        && investigation.sel[6][1] === 63 ? 1 : 0;`));
     assert(valueLine(again) == "1", again.text);
 }
 
@@ -1553,8 +1633,9 @@ unittest
     assert(!listed.isError, listed.text);
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     // Not to be told: those of every object or array, the forms of JS (script_library), the refusals of a log of the
-    // methods of a set (told with the set), an alias models write (neq)
-    bool known(string name) => ["constructor", "toJSON", "toString", "valueOf", "length", "rows", "toArray", "neq", "map",
+    // methods of a set (told with the set), aliases models write (neq, gte, lte)
+    bool known(string name) => ["constructor", "toJSON", "toString", "valueOf", "length", "rows", "toArray", "neq", "gte",
+        "lte", "map",
         "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"].canFind(name);
     foreach (kind, names; parseJSON(valueLine(listed)).object)
         foreach (name; names.array)
@@ -1621,7 +1702,7 @@ unittest
         && record.text.canFind(`Saved in investigation "t": seventh`), record.text);
     assert(f.call(Fixture.program(`return investigation.seventh;`)).structured["record"].integer == 7);
 
-    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 15).materialize();`,
+    const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 15).select();`,
         `"limit": 2`));
     assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
         && table.text.canFind(`investigation.rows.slice(2, 4)`), table.text);
@@ -1645,7 +1726,7 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(1500);
-    const refused = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().materialize();`));
+    const refused = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().select();`));
     assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
         && refused.text.canFind("slice("), refused.text);
 }
@@ -1667,7 +1748,7 @@ unittest
     assert(record.text.canFind("00:13:21.500+02:00"), record.text);
     const time = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().firstTimeUtc();`));
     assert(time.text.startsWith("2023-11-14T22:13:20.000+00:00"), time.text);
-    const table = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().materialize(["time"]);`));
+    const table = f.call(Fixture.program(`return openLogById(` ~ id.to!string ~ `).records().select(["time"]);`));
     assert(table.text.canFind("2023-11-14T22:13:20.000+00:00"), table.text);
 }
 
@@ -1896,7 +1977,7 @@ unittest
         ~ `"record":10,"lastRecord":12,"serial":6}]`, text);
 
     const records = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `), a = log.attachments()[0]; `
-        ~ `return log.recordsAt([{first: a.record, end: a.lastRecord + 1}]).count();`));
+        ~ `return log.recordsAt([[a.record, a.lastRecord + 1]]).count();`));
     assert(!records.isError && valueLine(records) == "6", "its start, its packets, a record between, its end: "
         ~ records.text);
 
@@ -2092,7 +2173,7 @@ unittest
         f.close();
     const id = f.openGrowing(attachmentsLog(), 13, new DltFormat()).to!string;
     const program = "const log = openLogById(" ~ id ~ "), files = log.attachments(); "
-        ~ "log.waitLoaded({timeout: 5000}); log.count(); investigation.files = files; return files.length;";
+        ~ "log.waitLoaded({timeoutMs: 5000}); log.count(); investigation.files = files; return files.length;";
     const result = whileWaiting(f, Fixture.program(program), () => f.endLoad(id));
     assert(!result.isError, result.text);
     assert(result.text.canFind("Log " ~ id ~ ": its attachments listed while"), result.text);

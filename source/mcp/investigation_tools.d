@@ -843,12 +843,12 @@ unittest
         x.f.close();
     const log = x.f.openText(20).to!uint;
     const reading = LogReading(LogRef(DocumentId(log), x.f.logs.info(log).generation), 20);
-    auto builder = TableBuilder([Field("col.level", CellType.text), Field("count", CellType.integer),
+    auto builder = TableBuilder([Field("values.level", CellType.text), Field("count", CellType.integer),
         Field("records", CellType.records)]);
     builder.addRow([Cell("info"), Cell(2L), Cell(ComputedRecords(reading, RecordNumbers.of([1, 3])))]);
     x.put("t", "groups", ScriptResult.of(EngineValue(Datum(builder.build()))));
-    x.put("t", "sessions", ScriptResult.of(EngineValue(Datum(SpanSet.of([Span(DocumentId(log), 0, 5),
-        Span(DocumentId(log), 7, 3)], [reading], Key.none)))));
+    x.put("t", "sessions", ScriptResult.of(EngineValue(Datum(SpanSet.of([Span(log: DocumentId(log), from: 0, to: 5),
+        Span(log: DocumentId(log), from: 7, to: 10)], [reading], Key.none)))));
     const listed = x.call("list_investigations", `{}`);
     assert(listed.text.canFind("groups: table of 1 row, 3 fields of log " ~ log.to!string)
         && listed.text.canFind("sessions: 2 spans of log " ~ log.to!string), listed.text);
@@ -871,7 +871,7 @@ unittest
         x.f.close();
     const log = x.f.openText(20).to!uint;
     const ref_ = LogRef(DocumentId(log), x.f.logs.info(log).generation);
-    auto builder = TableBuilder([Field("record", CellType.integer), Field("col.payload", CellType.text)]);
+    auto builder = TableBuilder([Field("record", CellType.integer), Field("values.payload", CellType.text)]);
     builder.addRow([Cell(1L), Cell("connected")]);
     x.put("t", "start", ScriptResult.of(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_000_000))))));
     x.put("t", "ratio", ScriptResult.of(EngineValue(Datum(Scalar(Real(0.25))))));

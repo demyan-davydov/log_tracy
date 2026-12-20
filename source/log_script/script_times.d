@@ -172,7 +172,7 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
             return plainNull(context, run, self.windows.caveats);
         const k = index.get;
         auto window = context.newObject();
-        window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].from),
+        window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].first),
             self.windows.caveats)));
         window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(TimeWindows.endOf(all[k])),
             self.windows.caveats)));
@@ -238,7 +238,7 @@ version (unittest)
         long[2][] found;
         o.value.value.match!((const TimeWindows w) {
             foreach (i; w.intervals)
-                found ~= [i.from, TimeWindows.endOf(i)];
+                found ~= [i.first, TimeWindows.endOf(i)];
         }, (_) { assert(false, "no windows"); });
         return found;
     }

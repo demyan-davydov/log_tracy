@@ -199,10 +199,10 @@ struct TimeSearch
         }
         foreach (window; windows)
         {
-            assert(window.from <= window.to);
+            assert(window.first <= window.last);
             size_t first, end;
-            firstReaching(window.from, false, first, sampled);
-            firstReaching(window.to, true, end, sampled);
+            firstReaching(window.first, false, first, sampled);
+            firstReaching(window.last, true, end, sampled);
             for (size_t record = first; record < end;)
             {
                 if (record >= tail)
@@ -227,12 +227,12 @@ struct TimeSearch
         while (lo < hi)
         {
             const mid = lo + (hi - lo) / 2;
-            if (windows[mid].to < block.min)
+            if (windows[mid].last < block.min)
                 lo = mid + 1;
             else
                 hi = mid;
         }
-        return lo < windows.length && block.crosses(windows[lo].from, windows[lo].to);
+        return lo < windows.length && block.crosses(windows[lo].first, windows[lo].last);
     }
 
     //! @returns true if the column is the first Time column of the records: the one their
@@ -392,11 +392,12 @@ enum Edge
     last,
 }
 
-//! A span of time: from `from` to `to`, both included, ns
+//! A span of time: from `first` to `last`, both included, ns. Its ends were from and to until 2026-12-20: from and
+//! to is a range whose to is excluded everywhere else (docs/stories/top-messages-pages.md)
 struct TimeInterval
 {
-    long from;
-    long to;
+    long first;
+    long last;
 }
 
 //! Records [begin, end) of a log in a row, of TimeSearch.spanRuns

@@ -2,7 +2,7 @@
 //! as its log can tell it, milliseconds in arithmetic), a record (Record: its number and its values),
 //! a table (Table), windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans),
 //! and the methods of a record set that give some of them (firstTimeUtc, timeExtentUtc,
-//! firstBootTimeMs, at, toArray, materialize); and what an argument is read as: a time (momentOf,
+//! firstBootMs, at, toArray, select); and what an argument is read as: a time (momentOf,
 //! bootNsOf), a length of time (durationOf), columns (columnIdsOf: a column as its id or col(id), or an array of
 //! them; columnsOf: an array), the key of groupBy, blocks and
 //! gapRuns (keyOf, regexKeyOf, extract's too); how its values are written out by JSON.stringify
@@ -24,7 +24,7 @@ import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position,
+import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position, regexOfValue,
     positionInSet, ScriptRun, textOf;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -42,7 +42,7 @@ package struct JsRecord
     Caveated!RecordRef record;
 }
 
-//! A table of a program: set.materialize(columns)
+//! A table of a program: set.select(columns)
 package struct JsTable
 {
     Caveated!Table table;
@@ -130,20 +130,23 @@ package Value timeExtentUtcMethod(Context context, ref JsRecords self, scope Val
         extent["max"] = timeOf(found.value.max);
         const read = found.value; // [from, end): the last record is end - 1
         const any = read.end > read.from;
-        extent["from"] = any ? plain(context, run, read.from, found.caveats) : plainNull(context, run, found.caveats);
-        extent["to"] = any ? plain(context, run, read.end - 1, found.caveats) : plainNull(context, run, found.caveats);
+        // the first and the last record read, both in (from and to until 2026-12-20: to was the last, not after it)
+        extent["first"] = any ? plain(context, run, read.from, found.caveats) : plainNull(context, run, found.caveats);
+        extent["last"] = any ? plain(context, run, read.end - 1, found.caveats) : plainNull(context, run, found.caveats);
         return extent;
     });
 }
 
-package Value firstBootTimeMethod(Context context, ref JsRecords self, scope Value[] args)
+// set.firstBootMs() and lastBootMs(): firstBootTimeMs and lastBootTimeMs until 2026-12-20, shorter as the other
+// times of a set are named (docs/stories/top-messages-pages.md)
+package Value firstBootMsMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    return bootTime(context, self, args, "firstBootTimeMs", true);
+    return bootTime(context, self, args, "firstBootMs", true);
 }
 
-package Value lastBootTimeMethod(Context context, ref JsRecords self, scope Value[] args)
+package Value lastBootMsMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    return bootTime(context, self, args, "lastBootTimeMs", false);
+    return bootTime(context, self, args, "lastBootMs", false);
 }
 
 // The time since boot of the first or the last record of a set with one, in milliseconds: on the
@@ -199,17 +202,18 @@ package RecordNode bootRange(ref ScriptRun run, const RecordNode set, string col
     const found = columns.find!(c => c.id == column);
     const perSecond = found.length && found[0].unitsPerSecond > 0 ? found[0].unitsPerSecond : 1;
     const unitNs = perSecond >= 1_000_000_000 ? 1 : 1_000_000_000 / perSecond;
-    // A bound of a duration is in seconds: a whole number of units, written exactly
-    static string seconds(long units, long unitNs)
+    // A bound of a duration is in milliseconds: a whole number of units, written exactly
+    static string milliseconds(long units, long unitNs)
     {
         const ns = units * unitNs, size = ns < 0 ? -ns : ns;
-        return format!"%s%d.%09d"(ns < 0 ? "-" : "", size / 1_000_000_000, size % 1_000_000_000);
+        return format!"%s%d.%06d"(ns < 0 ? "-" : "", size / 1_000_000, size % 1_000_000);
     }
     static long upToUnit(long ns, long unitNs) => ns / unitNs + (ns % unitNs > 0 ? 1 : 0);
     const fromUnits = upToUnit(fromNs, unitNs), lastUnits = upToUnit(toNs, unitNs) - 1;
     if (lastUnits < fromUnits) // both within one unit: no record is
         return RecordNode.sliceByCount(set, 0, 0);
-    const p = Predicate.range(column, ModelValue(seconds(fromUnits, unitNs)), ModelValue(seconds(lastUnits, unitNs)));
+    const p = Predicate.range(column, ModelValue(milliseconds(fromUnits, unitNs)),
+        ModelValue(milliseconds(lastUnits, unitNs)));
     checkPredicate(run, set, p, op);
     return RecordNode.where(set, p);
 }
@@ -274,7 +278,7 @@ package long bootNsOf(ref Value v, string op, string usage)
 {
     if (v.isNumber)
         return nsOf(v.to!double, op, usage);
-    throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootTimeMs())", usage);
+    throw badArgument(op, "a time since boot is a number of milliseconds (set.firstBootMs())", usage);
 }
 
 // `ms` milliseconds in nanoseconds, the fraction kept. A double holds a time of these years in
@@ -333,7 +337,8 @@ package Value recordNumberProperty(Context context, ref JsRecord self)
 package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveated!ComputedRecords set)
 {
     import log_algebra.aggregates : materialize;
-    import std.algorithm.searching : countUntil, startsWith;
+    import log_algebra.cells : columnOfField;
+    import std.algorithm.searching : countUntil;
     import std.sumtype : match;
 
     const n = set.value.numbers.length;
@@ -350,9 +355,8 @@ package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveate
             break;
         auto values = context.newObject();
         foreach (i, ref field; t.value.fields)
-            if (field.name.startsWith("col."))
-                values[field.name["col.".length .. $]] = cellValue(context, run, t.value.cell(row, i), field.type,
-                    t.caveats);
+            if (const column = columnOfField(field.name))
+                values[column] = cellValue(context, run, t.value.cell(row, i), field.type, t.caveats);
         rows[k++] = values;
     }
     foreach (rest; k .. n)
@@ -455,12 +459,14 @@ package Value toArrayMethod(Context context, ref JsRecords self, scope Value[] a
     });
 }
 
-package Value materializeMethod(Context context, ref JsRecords self, scope Value[] args)
+// set.select(columns): a table of the records and the values of their columns. It was materialize: a word of how it is
+// computed, not of what it gives (2026-12-20, docs/stories/top-messages-pages.md)
+package Value selectMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.aggregates : materialize;
 
-    return guarded(context, "materialize", (ref ScriptRun run) {
-        enum op = "materialize", usage = `set.materialize(["time", "payload"]); every column: set.materialize()`;
+    return guarded(context, "select", (ref ScriptRun run) {
+        enum op = "select", usage = `set.select(["time", "payload"]); every column: set.select()`;
         if (args.length > 1 || (args.length == 1 && !args[0].isArray))
             throw badArgument(op, "it takes an array of the ids of columns, or nothing", usage);
         const columns = args.length == 1 ? columnsOf(run, self, args[0], true, op, usage) : null;
@@ -533,10 +539,10 @@ package Key keyOf(ref ScriptRun run, ref JsRecords self, Value key, Value group,
             throw badArgument(op, "a group and a column go with a regular expression, not with columns", usage);
         return Key.byColumns(columnIdsOf(run, self, key, false, op, usage));
     }
-    auto found = run.classes.regex.tryUnwrap(key);
+    auto found = regexOfValue(run, key, op);
     if (found.isNull)
         throw badArgument(op, "a key is a column, an array of columns, or a regular expression and its group", usage);
-    return regexKeyOf(run, found.get.regex, group, column, op, usage);
+    return regexKeyOf(run, found.get, group, column, op, usage);
 }
 
 // The key of the regular expression `re` of a program: its group `group` (a number or a name) in
@@ -659,11 +665,12 @@ unittest
     enum extent = `const e = openLogById(1).records().timeExtentUtc(); `;
     assert(numberOf(run(extent ~ `return e.max - e.min;`)) == 3, "milliseconds");
     assert(scalarOf!Moment(run(extent ~ `return e.min;`)).ns == logcatTime(120));
-    assert(numberOf(run(extent ~ `return e.from * 10 + e.to;`)) == 3, "records 0 to 3 of the log");
+    assert(numberOf(run(extent ~ `return e.first * 10 + e.last + (e.from === undefined ? 0 : 100);`)) == 3,
+        "records 0 to 3 of the log, both in");
     assert(numberOf(run(`const e = openLogById(1).records().where(col("tag").eq("Disk")).timeExtentUtc(); `
         ~ `return e.max - e.min;`)) == 1, "of a set");
     const none = run(`const e = openLogById(1).records().slice(0, 0).timeExtentUtc(); `
-        ~ `return e.min === null && e.max === null ? e.to : -1;`);
+        ~ `return e.min === null && e.max === null ? e.last : -1;`);
     assert(numberOf(none) == 3, "an empty set: no time, the records of the log read all the same");
     assert(errorOf(run(`return openLogById(1).records().timeExtentUtc(1);`)).where == "timeExtentUtc");
 }
@@ -673,7 +680,7 @@ unittest
 {
     assert(isNone(run(`return openLogById(3).records().timeExtentUtc();`)));
     const trimmed = run(`const e = openLogById(2).records().timeExtentUtc(); `
-        ~ `return e.from === openLogById(2).firstRecordNumber() ? e.from : -1;`);
+        ~ `return e.first === openLogById(2).firstRecordNumber() ? e.first : -1;`);
     assert(numberOf(trimmed) > 0 && trimmed.value.caveats.trimmed == [DocumentId(2)]);
 }
 
@@ -716,16 +723,16 @@ unittest
     }
 }
 
-@("firstBootTimeMs: with lastBootTimeMs, the time since boot as milliseconds; null for a log of another time")
+@("firstBootMs: with lastBootMs, the time since boot as milliseconds; null for a log of another time")
 unittest
 {
-    assert(fractionOf(run(`return openLogById(3).records().firstBootTimeMs();`)) == 1500);
-    assert(fractionOf(run(`return openLogById(3).records().lastBootTimeMs() - openLogById(3).records().firstBootTimeMs();`)) == 750);
-    assert(isNone(run(`return openLogById(1).records().firstBootTimeMs();`)) && isNone(run(`return openLogById(3).records().slice(0, 0).lastBootTimeMs();`)));
-    assert(errorOf(run(`return openLogById(3).records().firstBootTimeMs(1);`)).where == "firstBootTimeMs");
+    assert(fractionOf(run(`return openLogById(3).records().firstBootMs();`)) == 1500);
+    assert(fractionOf(run(`return openLogById(3).records().lastBootMs() - openLogById(3).records().firstBootMs();`)) == 750);
+    assert(isNone(run(`return openLogById(1).records().firstBootMs();`)) && isNone(run(`return openLogById(3).records().slice(0, 0).lastBootMs();`)));
+    assert(errorOf(run(`return openLogById(3).records().firstBootMs(1);`)).where == "firstBootMs");
 }
 
-@("firstBootTimeMs: the trees it keeps for the run count in the memory of values")
+@("firstBootMs: the trees it keeps for the run count in the memory of values")
 unittest
 {
     import log_algebra.record_node : RecordNode;
@@ -739,19 +746,19 @@ unittest
         %s
         return 1;`;
     assert(numberOf(runOnDlt(format!code(sets, ""), true, limits)) == 1);
-    const error = errorOf(runOnDlt(format!code(sets, "for (const s of sets) s.firstBootTimeMs();"), true, limits));
+    const error = errorOf(runOnDlt(format!code(sets, "for (const s of sets) s.firstBootMs();"), true, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }
 
-@("firstBootTimeMs: of DLT, by its timestamp: the first and the last record with one")
+@("firstBootMs: of DLT, by its timestamp: the first and the last record with one")
 unittest
 {
-    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`)) == 1500);
-    assert(fractionOf(runOnDlt(`return openLogById(1).records().lastBootTimeMs();`)) == 2250);
-    assert(isNone(runOnDlt(`return openLogById(1).records().slice(3, 4).firstBootTimeMs();`)), "no record of the set has one");
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootMs();`)) == 1500);
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().lastBootMs();`)) == 2250);
+    assert(isNone(runOnDlt(`return openLogById(1).records().slice(3, 4).firstBootMs();`)), "no record of the set has one");
     assert(scalarOf!Moment(runOnDlt(`return openLogById(1).records().firstTimeUtc();`)).ns == 1000L * 1_000_000_000,
         "its time of storage as before");
-    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootTimeMs();`, false)) == 1500, "no storage header: no time but it");
+    assert(fractionOf(runOnDlt(`return openLogById(1).records().firstBootMs();`, false)) == 1500, "no storage header: no time but it");
 }
 
 @("at: below 0 from the end, as an array's at; null before the first")
@@ -796,63 +803,63 @@ unittest
     assert(numberOf(run(t ~ `return Date.parse(t) === Math.floor(+t) && t - t === 0 ? 1 : 0;`)) == 1, "parsed; arithmetic");
 }
 
-@("materialize: the record and the values of the columns named of each record of a set; all, none named")
+@("select: the record and the values of the columns named of each record of a set; all, none named")
 unittest
 {
     import log_algebra.table : CellType, Field;
     import std.sumtype : match;
 
-    const table = tableOf(run(`return openLogById(1).records().slice(1, 3).materialize(["tag", "level"]);`));
-    assert(table.fields == [Field("record", CellType.integer), Field("col.tag", CellType.text),
-        Field("col.level", CellType.text)]);
+    const table = tableOf(run(`return openLogById(1).records().slice(1, 3).select(["tag", "level"]);`));
+    assert(table.fields == [Field("record", CellType.integer), Field("values.tag", CellType.text),
+        Field("values.level", CellType.text)]);
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)
         && table.cell(1, 1).match!((string s) => s == "Disk", _ => false));
-    assert(tableOf(run(`return openLogById(1).records().materialize();`)).fields.length > 3, "every column");
-    foreach (code; [`return openLogById(1).records().materialize("tag");`, `return openLogById(1).records().materialize([1]);`,
-            `return openLogById(1).records().materialize(["nope"]);`, `return openLogById(1).records().materialize(["tag"], 1);`])
+    assert(tableOf(run(`return openLogById(1).records().select();`)).fields.length > 3, "every column");
+    foreach (code; [`return openLogById(1).records().select("tag");`, `return openLogById(1).records().select([1]);`,
+            `return openLogById(1).records().select(["nope"]);`, `return openLogById(1).records().select(["tag"], 1);`])
     {
         const error = errorOf(run(code));
-        assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize", code ~ ": " ~ error.message);
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "select", code ~ ": " ~ error.message);
     }
 }
 
-@("materialize: a time since boot is a duration in nanoseconds since the boot")
+@("select: a time since boot is a duration in nanoseconds since the boot")
 unittest
 {
     import log_algebra.table : CellType, Field;
     import std.sumtype : match;
 
-    const table = tableOf(run(`return openLogById(3).records().materialize(["time"]);`));
-    assert(table.fields == [Field("record", CellType.integer), Field("col.time", CellType.duration)]);
+    const table = tableOf(run(`return openLogById(3).records().select(["time"]);`));
+    assert(table.fields == [Field("record", CellType.integer), Field("values.time", CellType.duration)]);
     assert(table.cell(1, 1).match!((long ns) => ns == 2_250_000_000, _ => false));
 }
 
-@("materialize: more columns named than the log has is a wrong argument, whatever the limit of rows")
+@("select: more columns named than the log has is a wrong argument, whatever the limit of rows")
 unittest
 {
     ScriptLimits limits;
     limits.tableRows = 1;
-    assert(tableOf(run(`return openLogById(1).records().slice(0, 1).materialize(["tag", "level"]);`, limits)).fields.length == 3);
-    const error = errorOf(run(`return openLogById(1).records().materialize(new Array(100).fill("tag"));`));
-    assert(error.kind == ScriptErrorKind.badArgument && error.where == "materialize" && error.message.canFind("columns"),
+    assert(tableOf(run(`return openLogById(1).records().slice(0, 1).select(["tag", "level"]);`, limits)).fields.length == 3);
+    const error = errorOf(run(`return openLogById(1).records().select(new Array(100).fill("tag"));`));
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "select" && error.message.canFind("columns"),
         error.message);
 }
 
-@("materialize: a set past the rows of a table is a wrong argument that says to slice it")
+@("select: a set past the rows of a table is a wrong argument that says to slice it")
 unittest
 {
     ScriptLimits limits;
     limits.tableRows = 3;
-    const error = errorOf(run(`return openLogById(1).records().materialize(["tag"]);`, limits));
+    const error = errorOf(run(`return openLogById(1).records().select(["tag"]);`, limits));
     assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("slice("), error.message);
-    assert(tableOf(run(`return openLogById(1).records().slice(0, 3).materialize(["tag"]);`, limits)).rowCount == 3);
+    assert(tableOf(run(`return openLogById(1).records().slice(0, 3).select(["tag"]);`, limits)).rowCount == 3);
 }
 
-@("materialize: its tables count in the memory of values")
+@("select: its tables count in the memory of values")
 unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 64 << 10;
-    const error = errorOf(run(`const all = openLogById(1).records(); for (;;) all.materialize();`, limits));
+    const error = errorOf(run(`const all = openLogById(1).records(); for (;;) all.select();`, limits));
     assert(error.kind == ScriptErrorKind.memory, error.message);
 }

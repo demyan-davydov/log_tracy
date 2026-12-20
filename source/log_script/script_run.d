@@ -214,10 +214,23 @@ private ScriptError thrownError(const Thrown what, string code)
         error = ScriptError(ScriptErrorKind.badArgument, thrown.msg, what.where, what.hint);
     else
         error = ScriptError(ScriptErrorKind.script,
-            thrown.jsName.length ? thrown.jsName ~ ": " ~ thrown.msg : thrown.msg);
+            thrown.jsName.length ? thrown.jsName ~ ": " ~ thrown.msg : thrown.msg, null, renamedHint(thrown, code));
     locate(error, thrown.jsStack);
     aimAtCall(error, code);
     return error;
+}
+
+// The hint of a call of a set's method by its old name: first(p) and last(p) are firstWhere and lastWhere since
+// first and last became record numbers (2026-12-20, script_sets.firstWhereMethod); a guess by the text of the program
+private string renamedHint(const JSException thrown, string code)
+{
+    import std.regex : ctRegex, matchFirst;
+
+    if (thrown.jsName != "TypeError" || thrown.msg != "not a function"
+            || matchFirst(code, ctRegex!`\.(first|last)\(`).empty)
+        return null;
+    return "set.first and set.last are the numbers of its first and last records; the first records a condition "
+        ~ "matches are set.firstWhere(p, n), the last set.lastWhere(p, n)";
 }
 
 // Moves the place of an error of the operation `error.where` to its call: QuickJS places a call
@@ -791,7 +804,7 @@ unittest
     const outcome = runScript(`const log = openLogById(1), s = log.records().where(text(re("[05]$")));
         const other = log.records().where(text(re("[16]$"))), old = s.snapshot();
         log.waitRecords(1);
-        for (let i = 0; i < 10; i++) { old.snapshot(); other.rank(1); log.waitRecords(1); }
+        for (let i = 0; i < 10; i++) { old.snapshot(); other.indexOf(1); log.waitRecords(1); }
         return old.count();`, host, limits);
     assert(outcome.ok, outcome.error.message);
 }
@@ -920,7 +933,7 @@ unittest
 unittest
 {
     auto g = Growing.of(100);
-    g.run(`return openLogById(1).records().last(text(re("seven")), 2);`, "last");
+    g.run(`return openLogById(1).records().lastWhere(text(re("seven")), 2);`, "last");
     g.write(120);
     assert(recordsOf(g.run(`return investigation.last;`)) == [112, 119]);
 }
@@ -1034,8 +1047,8 @@ unittest
     auto g = Growing.of(100); // the last seven is 98
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s");
     g.grows = 10; // 105 comes
-    const outcome = g.run(`const r = investigation.s.after(98).waitFirst({timeout: 1000}); `
-        ~ `return r === null ? -1 : openLogById(1).records().rank(r);`);
+    const outcome = g.run(`const r = investigation.s.after(98).waitFirst({timeoutMs: 1000}); `
+        ~ `return r === null ? -1 : openLogById(1).records().indexOf(r);`);
     assert(numberOf(outcome) == 105, format!"%s"(numberOf(outcome)));
 }
 
@@ -1104,8 +1117,8 @@ unittest
     // The last seven of 6995 lines is 6993; `s` is built on twice
     const outcome = runScript(`const s = openLogById(1).records().where(text(re("seven"))), head = s.before(7);
         const now = s.waitFirst();
-        const next = s.after(6993).waitFirst({timeout: 5000});
-        return s.rank(next) * 100 + s.rank(now) + head.count();`, host);
+        const next = s.after(6993).waitFirst({timeoutMs: 5000});
+        return s.indexOf(next) * 100 + s.indexOf(now) + head.count();`, host);
     assert(outcome.ok, outcome.error.message);
     assert(numberOf(outcome) == 100_001, format!"%s"(numberOf(outcome)));
     assert(asked == [6996, 7001], format!"%s"(asked));
@@ -1129,7 +1142,7 @@ unittest
     };
     const none = runScript(`return openLogById(1).records().where(text(re("nothing"))).waitFirst() === null ? 1 : 0;`, host);
     assert(none.ok && numberOf(none) == 1 && waits == 1, none.error.message);
-    const late = runScript(`return openLogById(1).records().where(text(re("nothing"))).waitFirst({timeout: 0}) === null ? 1 : 0;`,
+    const late = runScript(`return openLogById(1).records().where(text(re("nothing"))).waitFirst({timeoutMs: 0}) === null ? 1 : 0;`,
         host);
     assert(late.ok && numberOf(late) == 1 && waits == 1, "no time to wait");
 }
@@ -1137,7 +1150,7 @@ unittest
 @("waitFirst: a set cut by first, last or slice, and one that can't grow, are refused with a hint")
 unittest
 {
-    foreach (set; [`s.first(col("tag").eq("Net"))`, `s.last(col("tag").eq("Net"), 2)`, `s.slice(0, 1)`,
+    foreach (set; [`s.firstWhere(col("tag").eq("Net"))`, `s.lastWhere(col("tag").eq("Net"), 2)`, `s.slice(0, 1)`,
             `s.difference(s.slice(0, 1))`])
     {
         const error = errorOf(run(`const s = openLogById(1).records(); return ` ~ set ~ `.waitFirst();`));
@@ -1150,7 +1163,7 @@ unittest
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("grow")
                 && error.hint.length, set ~ ": " ~ error.message);
     }
-    foreach (call; [`waitFirst(100)`, `waitFirst({timeout: 60001})`, `waitFirst({}, 1)`])
+    foreach (call; [`waitFirst(100)`, `waitFirst({timeoutMs: 60001})`, `waitFirst({}, 1)`])
         assert(errorOf(run(`return openLogById(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
 }
 
@@ -1235,7 +1248,7 @@ unittest
     enum length = 20_000;
     auto t = TestEvaluation([DocumentId(1): storeOf(length)]);
     const outcome = runScript(`const s = openLogById(1).records().where(text(re("[05]$")));
-        const f = s.first(text(re("1")), 3); // a value on where(s): s is built on by it
+        const f = s.firstWhere(text(re("1")), 3); // a value on where(s): s is built on by it
         s.where(text(re("2"))).count();
         return s.count();`, testHost(t.evaluation, new ScriptStop(10.seconds)));
     assert(outcome.ok, outcome.error.message);

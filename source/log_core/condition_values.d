@@ -1,5 +1,5 @@
 //! The values of a condition on a column as a model writes them (the predicates of the record
-//! sets, log_algebra/predicate): a bound of a range, a duration in seconds, the digits of a hex value, read into
+//! sets, log_algebra/predicate): a bound of a range, a duration in milliseconds, the digits of a hex value, read into
 //! the form of the rules (log_core/rule_filter: a level by its number, a duration in the
 //! units of its column). Their errors are in English, for the model, not texts of the window.
 module log_core.condition_values;
@@ -18,7 +18,7 @@ class ConditionValueError : Exception
 
 //! @returns a bound of a range on a number or level column: a level by name (any case) or
 //!   number, a number in decimal or in hex with 0x (always hex in a hex column). A duration
-//!   is in seconds: secondsToUnits
+//!   is in milliseconds: millisecondsToUnits
 //! @throws ConditionValueError if it isn't one
 long readBound(ref const(ColumnInfo) column, string text)
 {
@@ -38,9 +38,11 @@ long readBound(ref const(ColumnInfo) column, string text)
             ~ (column.kind == ColumnKind.Level ? "; a level is fatal, error, warn, info, debug, verbose or 1 to 6" : ""));
 }
 
-//! @returns `seconds`, a number of them as text, in the units of the duration column `column`
+//! @returns `milliseconds`, a number of them as text, in the units of the duration column `column`: a duration as a
+//! program reads one (r.values, durations ms). It was seconds until 2026-12-20, while the values of such a column
+//! came to a program in milliseconds (docs/stories/top-messages-pages.md)
 //! @throws ConditionValueError if it isn't a finite number
-long secondsToUnits(ref const(ColumnInfo) column, string seconds)
+long millisecondsToUnits(ref const(ColumnInfo) column, string milliseconds)
 {
     import std.conv : ConvException, to;
     import std.math : isFinite;
@@ -48,13 +50,13 @@ long secondsToUnits(ref const(ColumnInfo) column, string seconds)
 
     double value;
     try
-        value = seconds.to!double;
+        value = milliseconds.to!double;
     catch (ConvException)
-        throw new ConditionValueError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
+        throw new ConditionValueError(`"` ~ milliseconds ~ `" is not a number of milliseconds for ` ~ column.id);
     if (!isFinite(value))
-        throw new ConditionValueError(`"` ~ seconds ~ `" is not a number of seconds for ` ~ column.id);
+        throw new ConditionValueError(`"` ~ milliseconds ~ `" is not a number of milliseconds for ` ~ column.id);
     const units = column.unitsPerSecond > 0 ? column.unitsPerSecond : 1;
-    return saturatedRound(value * units);
+    return saturatedRound(value / 1000 * units);
 }
 
 //! @returns the digits of `value` in hex, upper case, without 0x: a value of a hex column
@@ -71,6 +73,8 @@ struct ModelValue
     string text; //!< the value as text, a number too
     bool isNumber; //!< an integer number: `number`
     long number;
+    bool open; //!< a bound of a range left open: the least as its min, the most as its max (ge, le); of a range
+               //!< only, other checks don't read it
 }
 
 //! A condition on a column as a model writes it
@@ -84,7 +88,7 @@ struct ModelCondition
 }
 
 //! @returns the condition a model wrote, its values in the form of the rules: a level by its
-//!   number in a range, a duration in the units of its column (the model gives seconds), a
+//!   number in a range, a duration in the units of its column (the model gives milliseconds), a
 //!   number in a hex column decimal and a text there hex. A column the log hasn't is kept: its
 //!   rule says it (log_core/rule_filter.ruleError)
 //! @throws ConditionValueError for a value that can't be read, saying which part of the condition
@@ -105,8 +109,10 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
 
     long bound(in ModelValue v, string name)
     {
+        if (v.open)
+            return name == "min" ? long.min : long.max;
         if (kind == ColumnKind.Duration)
-            return secondsToUnits(column, v.text);
+            return millisecondsToUnits(column, v.text);
         if (v.isNumber) // a JSON number is decimal, in a hex column too
             return v.number;
         try
@@ -121,7 +127,7 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
         condition.max = bound(max, "max");
     }
     else if (kind == ColumnKind.Duration)
-        condition.text = secondsToUnits(column, value.text).to!string;
+        condition.text = millisecondsToUnits(column, value.text).to!string;
     else if (kind == ColumnKind.Hex && value.isNumber)
     {
         if (value.number < 0)
@@ -159,18 +165,32 @@ unittest
     assert(e !is null && e.msg == `"zz" is not a hex number`, e is null ? "accepted" : e.msg);
 }
 
-@("secondsToUnits: seconds in the units of a duration column, a finite number only")
+@("modelCondition: an open bound of a range is the least or the most value, of a duration column too")
+unittest
+{
+    import log_core.log_message : TimeKind;
+
+    const columns = [ColumnInfo("level", "Level", ColumnKind.Level),
+        ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 1, TimeKind.None, 10_000)];
+    auto c = modelCondition(columns, ModelCondition("level", Check.Range, min: ModelValue(open: true),
+        max: ModelValue("warn")));
+    assert(c.min == long.min && c.max == 3, "le: fatal to warn");
+    c = modelCondition(columns, ModelCondition("ts", Check.Range, min: ModelValue("1500"), max: ModelValue(open: true)));
+    assert(c.min == 15_000 && c.max == long.max, "ge of a duration: no units read of the open bound");
+}
+
+@("millisecondsToUnits: milliseconds in the units of a duration column, a finite number only")
 unittest
 {
     import std.exception : collectException;
 
     const ts = ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 0, TimeKind.None, 10_000);
-    assert(secondsToUnits(ts, "1.5") == 15_000);
-    assert(secondsToUnits(ts, "0.00004") == 0, "rounded to a unit");
-    assert(secondsToUnits(ts, "1e30") == long.max && secondsToUnits(ts, "-1e30") == long.min, "past a long: its end");
-    auto e = collectException!ConditionValueError(secondsToUnits(ts, "x"));
-    assert(e !is null && e.msg == `"x" is not a number of seconds for ts`, e is null ? "accepted" : e.msg);
-    assert(collectException!ConditionValueError(secondsToUnits(ts, "inf")) !is null);
+    assert(millisecondsToUnits(ts, "1500") == 15_000);
+    assert(millisecondsToUnits(ts, "0.04") == 0, "rounded to a unit");
+    assert(millisecondsToUnits(ts, "1e30") == long.max && millisecondsToUnits(ts, "-1e30") == long.min, "past a long: its end");
+    auto e = collectException!ConditionValueError(millisecondsToUnits(ts, "x"));
+    assert(e !is null && e.msg == `"x" is not a number of milliseconds for ts`, e is null ? "accepted" : e.msg);
+    assert(collectException!ConditionValueError(millisecondsToUnits(ts, "inf")) !is null);
 }
 
 @("hexDigits: upper case, without 0x")
@@ -208,11 +228,11 @@ unittest
     assert(c.columnId == "id" && c.check == Check.Equals && c.ignoreCase && c.text == "0xFF", "a JSON number is decimal");
     c = modelCondition(modelColumns, ModelCondition("id", Check.Equals, true, text("255")));
     assert(c.text == "255", "a text in a hex column is hex, read by the rule");
-    c = modelCondition(modelColumns, ModelCondition("ts", Check.Equals, false, text("1.5")));
-    assert(c.text == "15000", "seconds in the units of the column");
+    c = modelCondition(modelColumns, ModelCondition("ts", Check.Equals, false, text("1500")));
+    assert(c.text == "15000", "milliseconds in the units of the column");
     c = modelCondition(modelColumns, ModelCondition("level", Check.Range, min: text("WARN"), max: number(1)));
     assert(c.min == 3 && c.max == 1);
-    c = modelCondition(modelColumns, ModelCondition("ts", Check.Range, min: number(1), max: text("2")));
+    c = modelCondition(modelColumns, ModelCondition("ts", Check.Range, min: number(1000), max: text("2000")));
     assert(c.min == 10_000 && c.max == 20_000);
     c = modelCondition(modelColumns, ModelCondition("tag", Check.Contains, false, text("x")));
     assert(c.text == "x");
@@ -234,5 +254,5 @@ unittest
     assert(e !is null && e.msg == `"value" of a condition on id is a number from 0: -1`, e is null ? "accepted" : e.msg);
     e = collectException!ConditionValueError(modelCondition(modelColumns,
         ModelCondition("ts", Check.Range, min: text("x"), max: number(1))));
-    assert(e !is null && e.msg == `"x" is not a number of seconds for ts`, e is null ? "accepted" : e.msg);
+    assert(e !is null && e.msg == `"x" is not a number of milliseconds for ts`, e is null ? "accepted" : e.msg);
 }

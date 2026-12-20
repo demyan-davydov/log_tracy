@@ -38,8 +38,8 @@ Caveated!ComputedRecords range(LogSources logs, const Caveated!ComputedRecords b
     auto source = logs.of(base.value.reading.log.log, "range");
     const clock = source.reading.clock;
     const span = TimeWindows.upTo(from.ns, to.ns);
-    return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(span.from),
-        clock.ofAxis(span.to))], "range"), caveatsBy(base, source.reading));
+    return Caveated!ComputedRecords(source.inTimes(base.value, [TimeInterval(clock.ofAxis(span.first),
+        clock.ofAxis(span.last))], "range"), caveatsBy(base, source.reading));
 }
 
 //! @returns the window of time [from, to) of the common axis
@@ -400,7 +400,7 @@ unittest
 unittest
 {
     const w = window(at(1), at(2)).value;
-    assert(w.intervals.length == 1 && w.intervals[0].from == 1 * second && TimeWindows.endOf(w.intervals[0]) == 2 * second);
+    assert(w.intervals.length == 1 && w.intervals[0].first == 1 * second && TimeWindows.endOf(w.intervals[0]) == 2 * second);
     assert(w.sources.length == 0);
     assert(errorOf(window(at(2), at(1))).error.kind == CoreErrorKind.badArgument);
     assert(errorOf(window(at(2), at(2))).error.kind == CoreErrorKind.badArgument);

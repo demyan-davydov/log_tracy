@@ -2074,6 +2074,21 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
 Журнал — `docs/experiments/2026-12-18-mcp-assist.md`. Делать в следующей ветке, ветка `mcp-eval` — только набор,
 скрипты проверки и замер текущего состояния.
 
+- После инспекции имён API `run_script`: ревью описаний всех остальных инструментов MCP (`source/mcp/texts/`:
+  add_finding, list_findings, remove_finding, create/close/list investigations, close_log, list_tabs, инструкции
+  сервера) на ясность, единообразие с `run_script` и длину (решено 2026-12-20).
+
+- Опись форм диапазонов в D (2026-12-20, после инспекции имён API): правило «`from`/`to` — `to` не включён, `first`/`last`
+  — оба включены» пока держат API программы, ответы, `Span` и `TimeInterval`. В движке остаются свои формы: `TimeRun
+  {begin, end}`, `MomentExtent`/`TimeExtent {from, end}`, `time_summary {first, end}`, `node_plan {lo, hi}`,
+  `computed_records.allBelow(end)` и другие. Пройти по ним и решить по каждой: привести к правилу или оставить с причиной.
+  Туда же имена операций движка, что разошлись с именами программы: `aggregates.materialize` (в программе `select`),
+  `operations.rank` (`indexOf`).
+
+- Прогон тестов зависает на выходе, если тест упал, не остановив свой пул потоков: `rt_term` ждёт рабочих потоков
+  `TaskPool` (видно 2026-12-20 на упавших тестах спанов, стеки через `scripts/utils/backtrace.mjs`). Найти тесты, что
+  создают пул без `scope (exit)` `finish`, или сделать потоки пула демонами в тестах.
+
 - `s.slice(…).records.map(…)`: агент принимает метод `records(from, to)` набора за массив его записей и получает
   «not a function» (серия full-desc-sonnet, 2026-12-20). Строгий Proxy этого не ловит: метод есть. Подумать, как
   назвать ошибку или метод, когда наберётся больше таких случаев.

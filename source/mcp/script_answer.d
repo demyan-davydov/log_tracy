@@ -828,8 +828,8 @@ version (unittest)
     // A table of `rows` rows of a record, a time, a duration, a text; a page of `total` rows (Table.total)
     private EngineValue tableOf(size_t rows, size_t total = 0)
     {
-        auto builder = TableBuilder([Field("record", CellType.integer), Field("col.time", CellType.time),
-            Field("col.ts", CellType.duration), Field("col.payload", CellType.text)]);
+        auto builder = TableBuilder([Field("record", CellType.integer), Field("values.time", CellType.time),
+            Field("values.ts", CellType.duration), Field("values.payload", CellType.text)]);
         foreach (i; 0 .. rows)
             builder.addRow([Cell(long(i)), Cell(1_762_161_591_123_000_000L + long(i) * 1_000_000),
                 Cell(1_500_000L), i == 1 ? Cell(NoValue()) : Cell("line " ~ i.to!string)]);
@@ -846,7 +846,7 @@ unittest
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
-    assert(answer.text.startsWith("Table of 3 rows: record | col.time | col.ts | col.payload"), answer.text);
+    assert(answer.text.startsWith("Table of 3 rows: record | values.time | values.ts | values.payload"), answer.text);
     assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 1.5 ms | line 0")
         && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 1.5 ms | ")
         && !answer.text.canFind("line 2"), answer.text);
@@ -854,8 +854,8 @@ unittest
     const data = answer.structured;
     assert(data["kind"].str == "table" && data["count"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
-    assert(data["rows"][0]["col.time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
-        && data["rows"][0]["col.ts"].floating == 1.5 && data["rows"][1]["col.payload"].isNull);
+    assert(data["rows"][0]["values"]["time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
+        && data["rows"][0]["values"]["ts"].floating == 1.5 && data["rows"][1]["values"]["payload"].isNull);
     const empty = valueAnswer(tableOf(0), logs, clocksOf(logs), shape, stopNever);
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
     assert("total" !in data.object, "no page, no total");
@@ -869,7 +869,7 @@ unittest
         f.close();
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(tableOf(2, 1234), logs, clocksOf(logs), shape, stopNever);
-    assert(answer.text.startsWith("Table of 2 rows of 1,234 in all: record | col.time"), answer.text);
+    assert(answer.text.startsWith("Table of 2 rows of 1,234 in all: record | values.time"), answer.text);
     assert(answer.structured["count"].integer == 2 && answer.structured["total"].integer == 1234);
 }
 
@@ -881,7 +881,7 @@ unittest
         f.close();
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const reading = LogReading(LogRef(DocumentId(1), 1), 100);
-    auto builder = TableBuilder([Field("col.app", CellType.text), Field("records", CellType.records)]);
+    auto builder = TableBuilder([Field("values.app", CellType.text), Field("records", CellType.records)]);
     foreach (i, numbers; [[3u, 5, 9], [7u], []])
         builder.addRow([Cell("A" ~ i.to!string), Cell(ComputedRecords(reading, RecordNumbers.of(numbers.idup)))]);
     const answer = valueAnswer(EngineValue(Datum(builder.build())), logs, clocksOf(logs), shape, stopNever);
@@ -959,9 +959,9 @@ unittest
         logs.close();
     const log = logs.find(DocumentId(id));
     const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
-    const spans = SpanSet.of([Span(DocumentId(id), 0, 2, SpanTime(1 * second, 4 * second + second / 2)),
-        Span(DocumentId(id), 2, 1, SpanTime.init, Block(SpanStatus.orphanClose)),
-        Span(DocumentId(id), 1, 1, SpanTime(4 * second, 4 * second))], [reading], Key.none);
+    const spans = SpanSet.of([Span(log: DocumentId(id), from: 0, to: 2, SpanTime(1 * second, 4 * second + second / 2)),
+        Span(log: DocumentId(id), from: 2, to: 3, SpanTime.init, Block(SpanStatus.orphanClose)),
+        Span(log: DocumentId(id), from: 1, to: 2, SpanTime(4 * second, 4 * second))], [reading], Key.none);
     const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape(2), stopNever);
     assert(answer.text.startsWith("3 spans of log " ~ id.to!string ~ " (UTC)"), answer.text);
     assert(answer.text.canFind("\n[#0, #2) | 1970-01-01T00:00:01.000+00:00 | 3500 ms | closed | 0"), answer.text);
@@ -970,9 +970,9 @@ unittest
     const data = answer.structured;
     assert(data["kind"].str == "spans" && data["logId"].integer == id && data["count"].integer == 3
         && data["shown"].integer == 2 && data["more"].integer == 1, data.toString);
-    assert(data["spans"][0]["first"].integer == 0 && data["spans"][0]["length"].integer == 2
-        && data["spans"][0]["start"].str == "1970-01-01T00:00:01.000+00:00"
-        && data["spans"][0]["duration"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
+    assert(data["spans"][0]["from"].integer == 0 && data["spans"][0]["to"].integer == 2
+        && data["spans"][0]["startTime"].str == "1970-01-01T00:00:01.000+00:00"
+        && data["spans"][0]["durationMs"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
     const orphan = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
     assert(orphan.text.canFind("\n#2 | no time | orphanClose | 0"), orphan.text);
 }
@@ -993,15 +993,16 @@ unittest
         logs.close();
     const log = logs.find(DocumentId(id));
     const reading = LogReading(LogRef(DocumentId(id), log.info.generation), log.lease.records.length);
-    const spans = SpanSet.of([Span(DocumentId(id), 0, 2, SpanTime(500_000_000, 1_000_000_000))], [reading],
+    const spans = SpanSet.of([Span(log: DocumentId(id), from: 0, to: 2, SpanTime(500_000_000, 1_000_000_000))], [reading],
         Key.none);
     const answer = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
     assert(answer.text.startsWith("1 span of log " ~ id.to!string ~ " (starts in ms since boot)")
         && answer.text.canFind("\n[#0, #2) | 500 ms | 500 ms | closed | 0"), answer.text);
-    assert(answer.structured["spans"][0]["start"].floating == 500, answer.structured.toString);
-    const none = valueAnswer(EngineValue(Datum(SpanSet.of([Span(DocumentId(id), 1, 0)], [reading], Key.none))), logs,
+    assert(answer.structured["spans"][0]["startTime"].floating == 500, answer.structured.toString);
+    const none = valueAnswer(EngineValue(Datum(SpanSet.of([Span(log: DocumentId(id), from: 1, to: 1)], [reading], Key.none))), logs,
         clocksOf(logs), shape, stopNever);
-    assert(none.text.canFind("\n[#1, #1) | no time") && none.structured["spans"][0]["length"].integer == 0,
+    assert(none.text.canFind("\n[#1, #1) | no time") && none.structured["spans"][0]["from"].integer == 1
+        && none.structured["spans"][0]["to"].integer == 1,
         "a span of none: where it stands, empty: " ~ none.text);
 }
 
