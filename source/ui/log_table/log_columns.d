@@ -342,7 +342,7 @@ unittest
     assert(ended.texts == ["end"w, "\U0001F5CE"w] && ended.fonts == [FontId(LogFont.payload), FontId(LogFont.transfer)], "the label, then its glyph");
     assert(ended.xs[1] == x0 && ended.xs[0] > x0 + 20, "the glyph in the band where the text would start, the label after it");
     assert(ended.inks[1] == defaultLogLook.palette.transferGlyph && ended.inks[1] != ended.inks[0], "in its own color, not the text's");
-    const packet = CellData("3, 1024 B"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.packet)));
+    const packet = CellData("FLDA 3, 1024B"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.packet)));
     assert(drawn(packet).texts[$ - 1] == "\U0001F5CB"w, "a packet has a glyph of its own");
 
     const cell = CellInput(0, 0, &file);

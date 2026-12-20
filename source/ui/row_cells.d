@@ -326,15 +326,15 @@ wstring[] rowTexts(ref const(LogMessage!wchar) msg, size_t messageIndex, const(C
 }
 
 /// The label the Payload shows of a record of a file sent in the log in place of its text, written into `into` (cut where it ends):
-/// the marker of the record, then a start `FLST trigger_79.tar.lz4, 113.9 MB, <its date>`; a packet `FLDA 3 / 116681, 1024 B`
-/// (`FLDA 3, 1024 B` while the count of its transfer is not known); an end `FLFI end`; an error `FLER error -400`, with the name
+/// the marker of the record, then a start `FLST trigger_79.tar.lz4, 113.9MB, <its date>`; a packet `FLDA 3 / 116681, 1024B`
+/// (`FLDA 3, 1024B` while the count of its transfer is not known); an end `FLFI end`; an error `FLER error -400`, with the name
 /// of the file if it tells one. Its parts joined by commas, not translated: they are the words of the protocol. `name`: the name the
 /// record tells (DocumentItem.transferName); `date`: the date a start tells, as the writer wrote it (DocumentItem.transferDate), last. A slice of
 /// `into`; null for a record of no transfer
 const(wchar)[] transferLabel(ref const RecordTransfer transfer, const(char)[] name, const(char)[] date, wchar[] into) nothrow @nogc
 {
     import log_core.log_format : TransferKind;
-    import utils.byte_size : byteSizeText;
+    import utils.byte_size : byteSizeText, UnitGap;
 
     auto label = LabelWriter(into);
     final switch (transfer.kind)
@@ -344,7 +344,7 @@ const(wchar)[] transferLabel(ref const RecordTransfer transfer, const(char)[] na
     case TransferKind.start:
         label.putMarker("FLST");
         label.putUtf8(name);
-        label.putPart(byteSizeText(transfer.fileSize, "B").text); // B as a packet's size
+        label.putPart(byteSizeText(transfer.fileSize, "B", UnitGap.none).text); // B as a packet's size, next to the number
         label.putPart(date);
         break;
     case TransferKind.data:
@@ -357,7 +357,7 @@ const(wchar)[] transferLabel(ref const RecordTransfer transfer, const(char)[] na
         }
         label.putUtf8(", ");
         label.putNumber(transfer.packetSize);
-        label.putUtf8(" B"); // a packet in exact bytes
+        label.putUtf8("B"); // a packet in exact bytes, the unit next to the number
         break;
     case TransferKind.end:
         label.putMarker("FLFI");
@@ -433,26 +433,26 @@ unittest
     wchar[64] scratch;
     wstring of(RecordTransfer t, string name = null, string date = null) { return transferLabel(t, name, date, scratch[]).idup; }
 
-    assert(of(RecordTransfer(TransferKind.start, true, 7, 119_437_516, 116_681), "trigger_79.tar.lz4") == "FLST trigger_79.tar.lz4, 113.9 MB");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 119_437_516, 116_681), "trigger_79.tar.lz4") == "FLST trigger_79.tar.lz4, 113.9MB");
     assert(of(RecordTransfer(TransferKind.start, true, 7, 119_437_516, 116_681), "a.tar", "Mon Nov  3 10:16:27 2025")
-        == "FLST a.tar, 113.9 MB, Mon Nov  3 10:16:27 2025", "the date as the writer wrote it");
-    assert(of(RecordTransfer(TransferKind.start, true, 7, 500, 1), "a.bin") == "FLST a.bin, 500 B", "below a kilobyte in B, as a packet");
-    assert(of(RecordTransfer(TransferKind.start, true, 7, 0, 0)) == "FLST 0 B", "no name: no comma after the marker");
+        == "FLST a.tar, 113.9MB, Mon Nov  3 10:16:27 2025", "the date as the writer wrote it");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 500, 1), "a.bin") == "FLST a.bin, 500B", "below a kilobyte in B, as a packet");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 0, 0)) == "FLST 0B", "no name: no comma after the marker");
     RecordTransfer packet;
     packet.kind = TransferKind.data;
     packet.packet = 3;
     packet.packetSize = 1024;
     packet.packets = 116_681;
-    assert(of(packet) == "FLDA 3 / 116681, 1024 B");
+    assert(of(packet) == "FLDA 3 / 116681, 1024B");
     packet.packets = 0;
-    assert(of(packet) == "FLDA 3, 1024 B", "the count not known");
+    assert(of(packet) == "FLDA 3, 1024B", "the count not known");
     assert(of(RecordTransfer(TransferKind.end, true, 7)) == "FLFI end");
     RecordTransfer error;
     error.kind = TransferKind.error;
     error.error = -400;
     assert(of(error) == "FLER error -400" && of(error, "/no/such") == "FLER error -400, /no/such");
     const none = RecordTransfer.init;
-    assert(of(packet, "x", "today") == "FLDA 3, 1024 B", "a date is only of a start");
+    assert(of(packet, "x", "today") == "FLDA 3, 1024B", "a date is only of a start");
     assert(transferLabel(none, "x", null, scratch[]) is null, "no message of a transfer");
 }
 
@@ -463,11 +463,11 @@ unittest
 
     wchar[64] scratch;
     const start = RecordTransfer(TransferKind.start, true, 7, 2048, 2);
-    assert(transferLabel(start, "журнал.dlt", null, scratch[]) == "FLST журнал.dlt, 2.0 KB"w);
+    assert(transferLabel(start, "журнал.dlt", null, scratch[]) == "FLST журнал.dlt, 2.0KB"w);
     wchar[8] small;
     assert(transferLabel(start, "a_long_name.bin", null, small[]) == "FLST a_l"w, "cut where the room ends");
     wchar[16] two;
-    assert(transferLabel(start, "a.bin", null, two[]) == "FLST a.bin, 2.0 "w);
+    assert(transferLabel(start, "a.bin", null, two[]) == "FLST a.bin, 2.0K"w);
 }
 
 @("datePattern: the order of the date putTime writes, with the year or without it")

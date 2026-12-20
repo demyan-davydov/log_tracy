@@ -229,7 +229,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   - The level colors the cells of columns with `ColumnInfo.byLevel` (an HTTP status shown as it is).
   - The Index shows its thousands apart by the width of its own text.
   - A record of a file sent in the log (FLST, FLDA, FLFI, FLER) shows in the Payload the glyph of a file and a label (`transferLabel`
-    of `ui/row_cells`: the marker of the record first: `FLST name, 113.9 MB, <its date>`, `FLDA 3 / 116681, 1024 B`, `FLFI end`, `FLER error -400`; not translated), not its text: the label is the
+    of `ui/row_cells`: the marker of the record first: `FLST name, 113.9MB, <its date>`, `FLDA 3 / 116681, 1024B` (the unit next to the number), `FLFI end`, `FLER error -400`; not translated), not its text: the label is the
     cell's shown text (`Column.shownText`), the glyph is drawn by `PayloadColumn` in the band its `textInsets` leave, selected and
     copied never. A part of the label copies as the label; the cell selected whole on Cmd+C, its row, the cell from the menu copy the
     record's text, as a time cell gives its date. No search highlight inside it (no fragments asked). Glyphs: U+1F5CE for a file,

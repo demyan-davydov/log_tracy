@@ -8,7 +8,8 @@ paint in place of a list of ornaments) and by the reviews (architecture, clarity
 - FLST, FLDA, FLFI, FLER show in the Payload a glyph of a file and a label instead of their decoded text:
   FLST `trigger_79_....tar.lz4, 113.9 MB`; FLDA `3 / 116681, 1024 B` (`3, 1024 B` when the total is not known);
   FLFI `end`; FLER `error -400` and the name if any. Not localized, parts joined by commas. Changed after the review
-  (user, 2026-12-21): the marker of the record first (`FLDA 3 / 116681, 1024 B`), and FLST ends with its date as written.
+  (user, 2026-12-21): the marker of the record first (`FLDA 3 / 116681, 1024 B`), and FLST ends with its date as written; the unit
+  stands next to the number (`113.9MB`, `1024B`; MCP keeps the space).
 - The glyph is not selected or copied; the label is text, selected and copied as text.
 - Copy rules as for every cell: a part copies that part of what is shown; a cell selected whole on Cmd+C, a row,
   a cell from the menu copy the full text (the hex dump).

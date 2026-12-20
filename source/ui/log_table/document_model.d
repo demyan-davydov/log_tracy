@@ -564,7 +564,7 @@ unittest
     start.size = 2048;
     start.date = "today";
     row.item.takeTransfer(start, 0);
-    assert(payload.shownText(row, "FLST 7 a.bin ..."w, scratch[]) == "FLST a.bin, 2.0 KB, today"w);
+    assert(payload.shownText(row, "FLST 7 a.bin ..."w, scratch[]) == "FLST a.bin, 2.0KB, today"w);
 }
 
 @("logMarksOf: the marks of a row are those of its record and the rule it matches")

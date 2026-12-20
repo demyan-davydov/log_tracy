@@ -327,9 +327,9 @@ string realText(double x)
 //! @returns a size in bytes as people read it: "95.4 MB" (utils/byte_size: the rule the log table shows a size by too)
 string bytesText(ulong bytes)
 {
-    import utils.byte_size : byteSizeText;
+    import utils.byte_size : byteSizeText, UnitGap;
 
-    return byteSizeText(bytes, "bytes").text.idup;
+    return byteSizeText(bytes, "bytes", UnitGap.space).text.idup;
 }
 
 @("summaryText: a log loading, with its progress and the time left")
