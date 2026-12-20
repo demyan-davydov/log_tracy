@@ -36,7 +36,18 @@ struct ScriptSettings
     ScriptLimits limits; //!< of memory, stack, strings, predicates
     size_t rows = 20; //!< of a record set shown, unless the call says
     size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
+    //! of the stand only (--mcp --headless --goal, mcp-eval run --goal): a call says why it runs, `goal` (goalSchema),
+    //! to tell the intent of a model from what its program does; not of the tool users get
+    bool askGoal;
 }
+
+//! The argument `goal` of a call while ScriptSettings.askGoal: three things each said, so that "looking at the log"
+//! is no goal
+enum string goalSchema = `{"type": "object", "properties": {
+    "question": {"type": "string", "minLength": 1, "description": "The one question this program answers, of this log: 'does audiod start again after its crash at #620110?', not 'look at errors'"},
+    "expect": {"type": "string", "minLength": 1, "description": "The answer you expect, as you will see it: a count, a record, the text of a message ('one record \"audiod started\" after #620110'), not 'something interesting'"},
+    "ifNot": {"type": "string", "minLength": 1, "description": "What you will do if the answer is otherwise: the next question ('look for the app that starts it in the records around'), not 'continue'"}},
+    "required": ["question", "expect", "ifNot"], "additionalProperties": false}`;
 
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
@@ -57,7 +68,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
     Investigations investigations, string home, TaskSettings tasks)
 {
     import mcp.session : CallContext, ToolAnnotations;
-    import std.json : parseJSON;
+    import std.json : JSONValue, parseJSON;
 
     auto runner = new ScriptRunner(logs, scans, zone, settings, investigations, home);
     Tool tool = {
@@ -104,6 +115,11 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
         run: (const JSONValue arguments, CallContext context) => runner.call(arguments, () => context.cancelled,
             context.caller),
     };
+    if (settings.askGoal)
+    {
+        tool.inputSchema["properties"].object["goal"] = parseJSON(goalSchema);
+        tool.inputSchema["required"].array ~= JSONValue("goal");
+    }
     return tool;
 }
 
@@ -164,6 +180,31 @@ package final class ScriptRunner
     }
 
     // The answer of run_script; `cancelled`: of the call; `caller` makes it
+    // The goal of a call while askGoal: an object of question, expect and ifNot, each not blank. Nothing more is judged:
+    // a refusal of a goal too vague would cost the model a turn and change what is measured; a vague one is told apart
+    // in the reading of the runs
+    private static void checkGoal(const JSONValue arguments)
+    {
+        import mcp.session : ToolError;
+        import std.json : JSONType;
+        import std.string : strip;
+
+        enum usage = `goal: {"question": the one question the program answers, "expect": the answer you expect `
+            ~ `(a count, a record, a message), "ifNot": what you will do if the answer is otherwise}`;
+        const goal = "goal" in arguments.object;
+        if (goal is null || goal.type != JSONType.object)
+            throw new ToolError("the call says its goal: " ~ usage);
+        foreach (field; ["question", "expect", "ifNot"])
+        {
+            const said = field in goal.object;
+            if (said is null || said.type != JSONType.string || said.str.strip.length == 0)
+                throw new ToolError("the goal says " ~ field ~ ": " ~ usage);
+        }
+        foreach (field, _; goal.object)
+            if (field != "question" && field != "expect" && field != "ifNot")
+                throw new ToolError("the goal has no " ~ field ~ ": " ~ usage);
+    }
+
     ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
         import core.time : MonoTime;
@@ -171,7 +212,10 @@ package final class ScriptRunner
         import mcp.session : ToolError;
         import std.format : format;
 
-        auto args = Arguments(arguments, ["investigation", "script", "limit", "max_chars"]);
+        auto args = Arguments(arguments, _settings.askGoal ? ["investigation", "script", "limit", "max_chars", "goal"]
+            : ["investigation", "script", "limit", "max_chars"]);
+        if (_settings.askGoal)
+            checkGoal(arguments);
         const investigation = args.text("investigation");
         const script = args.text("script");
         if (script.length > maxScriptBytes)
@@ -1226,6 +1270,34 @@ unittest
         assert(!tool.description.canFind(word), word);
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
+}
+
+@("run_script: goal, of the stand only (askGoal): required then, its question, expect and ifNot each written; else none")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto f = Fixture.make("goal");
+    scope (exit)
+        f.close();
+    const plain = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
+    assert("goal" !in plain.inputSchema["properties"].object);
+    assert(errorOf({ f.call(Fixture.program("return 1;", `"goal": {}`)); }).canFind("unknown argument"));
+
+    ScriptSettings asking;
+    asking.askGoal = true;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), asking, f.investigations, null, TaskSettings.init);
+    const goal = tool.inputSchema["properties"]["goal"];
+    assert(tool.inputSchema["required"].array.canFind(JSONValue("goal")));
+    foreach (field; ["question", "expect", "ifNot"])
+        assert(field in goal["properties"].object && goal["required"].array.canFind(JSONValue(field)), field);
+
+    f.settings.askGoal = true;
+    enum full = `"goal": {"question": "how many records?", "expect": "4 records", "ifNot": "read the log's head"}`;
+    assert(!f.call(Fixture.program("return 1;", full)).isError);
+    foreach (wrong; [``, `"goal": "count"`, `"goal": {"question": "q", "expect": "e"}`,
+            `"goal": {"question": "q", "expect": " ", "ifNot": "n"}`])
+        assert(errorOf({ f.call(Fixture.program("return 1;", wrong)); }).canFind("goal"), wrong);
 }
 
 @("run_script: a set kept in a field of the investigation by its numbers, read by a later program; its rest by slice")

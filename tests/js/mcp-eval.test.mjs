@@ -5,13 +5,14 @@ import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAge
     readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
 const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
-    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, series: [], entries: false };
+    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, goal: false, series: [], entries: false };
 
 test("parseEvalArgs: check with the folders and the program; help; anything else refused", () => {
     assert.deepEqual(parseEvalArgs(["check"]), { ...defaults, command: "check" });
     assert.deepEqual(parseEvalArgs(["check", "--logs", "a", "--answers", "b", "--program", "c"]),
         { ...defaults, command: "check", logs: "a", answers: "b", program: "c" });
     assert.equal(parseEvalArgs(["--help"]).help, true);
+    assert.equal(parseEvalArgs(["run", "--goal"]).goal, true);
     assert.equal(parseEvalArgs([]).help, true, "no command: the help");
     assert.throws(() => parseEvalArgs(["rank"]), /unknown command rank/);
     assert.throws(() => parseEvalArgs(["check", "--logs"]), /--logs takes a folder/);
@@ -179,6 +180,8 @@ test("serverConfig: the program in the sandbox of the run, its temporary folder 
     assert.equal(server.command, "/usr/bin/sandbox-exec");
     assert.deepEqual(server.args, ["-f", join(run, "sandbox.sb"), program, "--mcp", "--headless"]);
     assert.deepEqual(server.env, { TMPDIR: join(run, "tmp"), HOME: run });
+    assert.deepEqual(serverConfig({ run, program, goal: true }).mcpServers["log-tracy"].args.slice(-3),
+        ["--mcp", "--headless", "--goal"], "goal: run_script asks each call its goal");
 });
 
 const stream = [

@@ -94,8 +94,9 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
 //! @param log - takes a line on each message in and out (its method, id and size: not its
 //!   text, which may hold pieces of logs), from any thread; what it throws is dropped (a log
 //!   that can't be written stops nothing); null: none
+//! @param askGoal - a call of run_script says its goal (ScriptSettings.askGoal): of the stand (mcp-eval run --goal)
 void serveHeadless(File input, File output, OpenDocument open, string version_,
-    void delegate(string line) log = null)
+    void delegate(string line) log = null, bool askGoal = false)
 {
     import core.thread : Thread;
     import mcp.line_connection : LineOutput, readLines;
@@ -111,6 +112,7 @@ void serveHeadless(File input, File output, OpenDocument open, string version_,
         MessageSink sink = new LineOutput(*target, end);
         if (logged)
             sink = new LoggedSink(sink, say);
+        server.script.askGoal = askGoal;
         auto session = new LogSession(server, work, sink);
         // A daemon: blocked in a read when the loop ends otherwise (the output gone), it doesn't
         // keep the process
