@@ -1177,6 +1177,8 @@ struct LogIndex
         return _views.searchNearestOf(realIndex, position);
     }
 
+    //! Decodes the record at `index` of the main view into `item`, on the UI thread: the one that trims the log (trim)
+    //! @returns false past the rows, gone with the head of the log, or no record there (e.g. the file was read as zeros)
     bool fetchMainViewItem(size_t index, scope ref DocumentItem item)
     {
         Records records;
@@ -1199,6 +1201,7 @@ struct LogIndex
         return _views.searchLength;
     }
 
+    //! As fetchMainViewItem, of the search view
     bool fetchSearchViewItem(size_t index, scope ref DocumentItem item)
     {
         Records records;
@@ -1213,14 +1216,28 @@ struct LogIndex
         return fetched(records, message, item);
     }
 
-    //! Decodes the message `message` of `records` into `item`, outside the lock
-    private static bool fetched(Records records, size_t message, scope ref DocumentItem item)
+    // The count of packets the start of the transfer told if the record at `offset` is a packet in turn of one
+    // (Transfers.packetsOfTransferAt), 0 if not known: takes the lock itself, the catalog is read under it
+    private uint packetsOfPacketAt(size_t offset) nothrow @nogc
     {
+        auto lock = LockGuard(mutex);
+        return _store.transfers().packetsOfTransferAt(offset);
+    }
+
+    // Decodes the message `message` of `records` into `item`, and what it is to a file sent in the log, outside the lock; of a
+    // packet the count of packets of its transfer, under the lock once more (packetsOfPacketAt). Between the two the catalog
+    // only grows: it is trimmed on this thread (trim), the indexing thread appends to it
+    private bool fetched(Records records, size_t message, scope ref DocumentItem item)
+    {
+        import log_core.log_format : TransferKind;
+
         if (!records.decode(message, item._message) || records.lost)
             return false; // no record there: e.g. the file was read as zeros
         item.realIndex = message;
         item.anchored = false;
         item.found = false;
+        const transfer = records.transferOf(message); // only the table fetches items: the rows it reads pay
+        item.takeTransfer(transfer, transfer.kind == TransferKind.data ? packetsOfPacketAt(records.offsetOf(message)) : 0);
         return true;
     }
 }
@@ -2212,6 +2229,49 @@ unittest
     anchors.set(0, true);
     const rows = index.updateAnchor(0, true, anchors);
     assert(!rows.moved && index.mainViewItemsCount == 1);
+}
+
+@("LogIndex: a row read is what its record is to a file sent in the log: the name copied, a packet with the count its start told")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import log_core.log_format : TransferKind;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(7).str("a.bin").u32(5).str("today").u32(2).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(2).raw([4, 5]).str("FLDA").record();
+    data ~= VerboseArgs().str("FLFI").u32(7).str("FLFI").record();
+    data ~= VerboseArgs().str("FLER").i32(-400).i32(-2).str("/no/such").str("FLER").record();
+    data ~= VerboseArgs().str("FLDA").u32(9).u32(4).raw([6]).str("FLDA").record(); // of a transfer begun before the log
+    const path = buildPath(tempDir(), "log_index_row_transfer_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    DocumentItem item;
+    assert(index.fetchMainViewItem(1, item));
+    assert(item.transfer.kind == TransferKind.start && item.transfer.fileSize == 5 && item.transfer.packets == 2);
+    assert(item.transferName == "a.bin" && item.transferDate == "today");
+    assert(index.fetchMainViewItem(3, item));
+    assert(item.transfer.kind == TransferKind.data && item.transfer.packet == 2 && item.transfer.packetSize == 2
+        && item.transfer.packets == 2, "the count its start told");
+    assert(item.transferName.length == 0 && item.transferDate.length == 0, "a packet names no file and no date");
+    assert(index.fetchMainViewItem(4, item) && item.transfer.kind == TransferKind.end);
+    assert(index.fetchMainViewItem(5, item) && item.transfer.kind == TransferKind.error && item.transfer.error == -400
+        && item.transferName == "/no/such");
+    assert(index.fetchMainViewItem(6, item) && item.transfer.kind == TransferKind.data && item.transfer.packets == 0,
+        "its start is not in the log: not known");
+    assert(index.fetchMainViewItem(0, item) && item.transfer.kind == TransferKind.none && item.transferName.length == 0,
+        "a usual record, after one of a transfer");
 }
 
 @("LogIndex.trim: the files the records gone opened go, the others keep their numbers")

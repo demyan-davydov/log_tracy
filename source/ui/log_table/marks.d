@@ -9,33 +9,45 @@ import ptable.column : CellInput;
 import ptable.model : Extra;
 import ptable.ports : Color;
 
+/// The glyph of a file sent in the log the Payload draws before the label of a record of its transfer (`PayloadColumn`)
+enum TransferGlyph : ubyte
+{
+    none, /// a record of no transfer
+    file, /// its start, its end, an error
+    packet, /// a packet of its bytes
+}
+
 /// What the log table knows of a record beyond the texts of its cells: its level, whether the search found it, whether it has an
-/// anchor, the first filter rule with a color it matches. The row and the cells of the anchor, the Index and the level carry it; the
-/// columns and the painter read it by its fields (`marksOf`). How it is packed into the `Extra` of ptable is known here only.
+/// anchor, the first filter rule with a color it matches, the glyph of the file it sends. The row and the cells of the anchor, the
+/// Index, the level and the Payload carry it; the columns and the painter read it by its fields (`marksOf`). How it is packed into
+/// the `Extra` of ptable is known here only.
 struct LogMarks
 {
     LogLevel level;
     bool found; /// the current search found it
     bool anchored; /// it has an anchor
     RuleId rule; /// the first filter rule with a color it matches; not valid: none
+    TransferGlyph transfer; /// the glyph of the file it sends; none: it is no record of a transfer
 }
 
 /// The marks as the extra data of a row or a cell
 Extra packMarks(LogMarks marks) pure nothrow @nogc @safe
 {
     return Extra((cast(ulong) marks.level & levelBits) | (marks.found ? foundBit : 0) | (marks.anchored ? anchoredBit : 0)
-        | (cast(ulong) marks.rule.toInt << ruleShift));
+        | ((cast(ulong) marks.transfer << transferShift) & transferBits) | (cast(ulong) marks.rule.toInt << ruleShift));
 }
 
-// How the marks are packed: the level in the low bits, a bit each for found and anchored, the rule in the high half
-private enum ulong levelBits = 0x7, foundBit = 0x8, anchoredBit = 0x10;
-private enum ruleShift = 32;
+// How the marks are packed: the level in the low bits, a bit each for found and anchored, two for the glyph of a transfer, the rule in
+// the high half
+private enum ulong levelBits = 0x7, foundBit = 0x8, anchoredBit = 0x10, transferBits = 0x60;
+private enum transferShift = 5, ruleShift = 32;
 
 /// The marks the extra data `extra` carries (`packMarks`); none: `LogMarks.init`
 LogMarks marksOf(Extra extra) pure nothrow @nogc @safe
 {
     const bits = extra.bits;
-    return LogMarks(cast(LogLevel)(bits & levelBits), (bits & foundBit) != 0, (bits & anchoredBit) != 0, RuleId(cast(uint)(bits >> ruleShift)));
+    return LogMarks(cast(LogLevel)(bits & levelBits), (bits & foundBit) != 0, (bits & anchoredBit) != 0, RuleId(cast(uint)(bits >> ruleShift)),
+        cast(TransferGlyph)((bits & transferBits) >> transferShift));
 }
 
 /// The marks of a cell (none: `LogMarks.init`)
@@ -51,10 +63,11 @@ unittest
         foreach (found; [false, true])
             foreach (anchored; [false, true])
                 foreach (rule; [RuleId.init, RuleId(1), RuleId(uint.max)])
-                {
-                    const marks = LogMarks(level, found, anchored, rule);
-                    assert(marksOf(packMarks(marks)) == marks);
-                }
+                    foreach (glyph; [TransferGlyph.none, TransferGlyph.file, TransferGlyph.packet])
+                    {
+                        const marks = LogMarks(level, found, anchored, rule, glyph);
+                        assert(marksOf(packMarks(marks)) == marks);
+                    }
     assert(marksOf(Extra.init) == LogMarks.init);
     const CellInput none;
     assert(marksOf(none) == LogMarks.init, "a cell with no data has no marks");

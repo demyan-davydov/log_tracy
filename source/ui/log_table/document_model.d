@@ -1,6 +1,7 @@
 //! The rows of a view of a document for the log table (ptable): the view as a `RowSource` (`DocumentRows`,
 //! which tells the changes of the document), the columns as the log table shows them (`documentColumns`:
-//! ui/row_cells), the marks of a row (`LogMarks`: its level, found, anchored, the rule it matches) found once when the row is read and
+//! ui/row_cells; a record of a file sent in the log shows its label in the Payload, `transferLabel`), the marks of a row (`LogMarks`:
+//! its level, found, anchored, the rule it matches, the glyph of its transfer) found once when the row is read and
 //! given to the row and the cells that draw by them, and the model both tables of a
 //! document are made of (`documentTableModel`, a `ColumnarModel` of ptable). Free of Sciter.
 //! docs/stories/painted-table.md.
@@ -9,7 +10,7 @@ module ui.log_table.document_model;
 import domain.document_id : DocumentId;
 import domain.document : DocumentView;
 import domain.document_item : DocumentItem;
-import log_core.log_format : ColumnInfo, ColumnKind;
+import log_core.log_format : ColumnInfo, ColumnKind, TransferKind;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
 import log_core.search_filter : MatchBuffer;
@@ -28,11 +29,11 @@ import ui.app_session : AppSession;
 import ui.log_table.sort_mark : SortMark;
 import ui.log_table.text_column : TextColumn;
 import ui.log_table.marks;
-import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn;
+import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn, PayloadColumn;
 import ui.log_table.column_widths : anchorMinWidth, columnMinWidth, columnMinWidthKey, indexMinWidth, minWidthOf, payloadMinWidth;
 import ui.log_table.log_look : LogColor, LogFont, LogLook, defaultLogLook;
 import ui.log_table.view_events : ViewChangeTracker;
-import ui.row_cells : putColumnText, putNumber, tableZone;
+import ui.row_cells : putColumnText, putNumber, tableZone, transferLabel;
 import ui.view_listeners : ViewListener, ViewVersion;
 
 import std.datetime.timezone : TimeZone;
@@ -73,7 +74,23 @@ struct LogRow
 /// The marks of a row whose record is `item` and matches the filter rule `rule` (not valid: none)
 LogMarks logMarksOf(ref const DocumentItem item, RuleId rule)
 {
-    return LogMarks(item.message.level, item.found, item.anchored, rule);
+    return LogMarks(item.message.level, item.found, item.anchored, rule, transferGlyphOf(item.transfer.kind));
+}
+
+// The glyph the Payload draws before the label of a record of a transfer of the kind `kind`
+private TransferGlyph transferGlyphOf(TransferKind kind) pure nothrow @nogc @safe
+{
+    final switch (kind)
+    {
+    case TransferKind.none:
+        return TransferGlyph.none;
+    case TransferKind.data:
+        return TransferGlyph.packet;
+    case TransferKind.start:
+    case TransferKind.end:
+    case TransferKind.error:
+        return TransferGlyph.file;
+    }
 }
 
 /// The columns of a table of the log: a column of the anchor marks, the Index, the columns of the
@@ -105,7 +122,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         const def = i + 1 == columns.length ? ColumnDef(c.id, c.title, minWidthOf(look.minWidths, "payload", payloadMinWidth), true)
             : ColumnDef(c.id, c.title, minWidthOf(look.minWidths, columnMinWidthKey(look.formatId, c.id), columnMinWidth));
         TextColumn column = c.kind == ColumnKind.Level ? new LevelColumn(def, palette, look.measurer)
-            : c.byLevel ? new LevelInkColumn(def, palette, look.measurer) : new TextColumn(def, palette, look.measurer);
+            : c.byLevel ? new LevelInkColumn(def, palette, look.measurer)
+            : def.flex ? new PayloadColumn(def, palette, look.measurer) : new TextColumn(def, palette, look.measurer);
         // the numbers and texts of the columns stand at their right side, a level in the middle, the Payload at its left;
         // the titles are in the middle but the Payload's
         column.style.cell.halign = c.kind == ColumnKind.Level ? Halign.center : Halign.right;
@@ -138,7 +156,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
 
 
 /// The columns of a table of the log as ptable's columns of a `LogRow`: the anchor marks (no text), the Index, and a column of the format
-/// each. The anchor, the Index and the level draw by the marks of the row: their cells carry them; the Payload by the fragments it is told.
+/// each. The anchor, the Index, the level and the Payload draw by the marks of the row: their cells carry them; the Payload by the
+/// fragments it is told too. A record of a file sent in the log shows its label in the Payload (`transferLabel`), not its text.
 Column!LogRow[] documentColumns(const(ColumnInfo)[] infos, immutable TimeZone zone, LogColumnLook look = LogColumnLook.init,
     void delegate(ref const LogRow, ref Buffer!Fragment) payloadFragments = null)
 {
@@ -157,6 +176,9 @@ Column!LogRow[] documentColumns(const(ColumnInfo)[] infos, immutable TimeZone zo
             columns[2 + i].extra = marks;
     }
     columns[$ - 1].fragments = payloadFragments; // what the search found shows in the Payload, the last column
+    columns[$ - 1].extra = marks; // the glyph of a file sent in the log (PayloadColumn)
+    columns[$ - 1].shownText = (ref const LogRow row, const(wchar)[] text, wchar[] scratch) nothrow @nogc
+        => transferLabel(row.item.transfer, row.item.transferName, row.item.transferDate, scratch); // null for a record of no transfer: its text
     return columns;
 }
 
@@ -445,7 +467,8 @@ unittest
     ];
     auto defs = logColumns(infos);
     assert(cast(AnchorColumn) defs[0] && cast(TextColumn) defs[1] && cast(LevelColumn) defs[3]);
-    assert(cast(TextColumn) defs[2] && cast(TextColumn) defs[4]);
+    assert(cast(TextColumn) defs[2] && cast(PayloadColumn) defs[4], "the Payload draws the glyph of a file sent in the log");
+    assert(!cast(PayloadColumn) defs[2]);
 }
 
 @("logColumns: a column colored by the level of its record (an HTTP status) draws its text in the color of the level, small and at the right")
@@ -518,9 +541,30 @@ unittest
     assert(written(1) == "12", "the Index; the texts of the format are those of putColumnText (ui/row_cells)");
     assert(columns[2].text !is null && columns[3].column.def.flex);
     assert(columns[2].text.ptr !is columns[3].text.ptr, "each column has a writer of its own, not the last one's");
-    foreach (i; 0 .. 3)
-        assert(marksOf(columns[i].extra(row)) == row.marks, "the anchor, the Index and the level draw by the marks of the row");
-    assert(columns[3].extra is null, "the Payload draws by its text and its fragments");
+    foreach (i; 0 .. 4)
+        assert(marksOf(columns[i].extra(row)) == row.marks, "the anchor, the Index, the level and the Payload draw by the marks of the row");
+}
+
+@("documentColumns: the Payload of a record of a file sent in the log shows its label; of another record, its text")
+unittest
+{
+    import log_core.log_format : TransferKind, TransferMessage;
+    import std.datetime.timezone : UTC;
+
+    const ColumnInfo[] infos = [ColumnInfo("payload", "Payload", ColumnKind.Payload)];
+    auto payload = documentColumns(infos, UTC())[$ - 1];
+    assert(payload.shownText !is null);
+    wchar[64] scratch;
+    LogRow row;
+    assert(payload.shownText(row, "a text"w, scratch[]) is null, "a usual record: what it shows is its text");
+    TransferMessage start;
+    start.kind = TransferKind.start;
+    start.hasSerial = true;
+    start.name = "a.bin";
+    start.size = 2048;
+    start.date = "today";
+    row.item.takeTransfer(start, 0);
+    assert(payload.shownText(row, "FLST 7 a.bin ..."w, scratch[]) == "FLST a.bin, 2.0 KB, today"w);
 }
 
 @("logMarksOf: the marks of a row are those of its record and the rule it matches")
@@ -535,6 +579,23 @@ unittest
     assert(marks == LogMarks(item.message.level, true, true, RuleId(7)));
     item.found = item.anchored = false;
     assert(logMarksOf(item, RuleId.init) == LogMarks(item.message.level, false, false, RuleId.init));
+}
+
+@("logMarksOf: a record of a file sent in the log has the glyph of its kind: a packet its own, the others a file")
+unittest
+{
+    import log_core.log_format : TransferKind, TransferMessage;
+    import log_core.rule_filter : RuleId;
+
+    DocumentItem item;
+    assert(logMarksOf(item, RuleId.init).transfer == TransferGlyph.none);
+    foreach (kind; [TransferKind.start, TransferKind.end, TransferKind.error, TransferKind.data])
+    {
+        TransferMessage m;
+        m.kind = kind;
+        item.takeTransfer(m, 0);
+        assert(logMarksOf(item, RuleId.init).transfer == (kind == TransferKind.data ? TransferGlyph.packet : TransferGlyph.file));
+    }
 }
 
 @("documentColumns: the Payload, the last column, gives the fragments it is told of; no other column does")

@@ -1,8 +1,10 @@
 //! The accessor of the rows: asks the model for an item and gives it as the table lays it out, in an arena the caller
-//! owns: the texts copied (the model reuses its buffers), a cell with a head (`CellPartsExtractor`) as its body and its head
-//! apart, the fragments moved into the bodies, the flex cell wrapped. It keeps nothing of the row. See docs/stories/painted-table.md.
+//! owns: each cell as what it shows (`shownOf`: its own shown text, else its body), copied (the model reuses its buffers), the
+//! head of a cell (`CellPartsExtractor`) apart, the fragments moved into what the cells show, the flex cell wrapped. It keeps
+//! nothing of the row. See docs/stories/painted-table.md.
 module ptable.rowreader;
 
+import ptable.cellparts : trivialCellParts;
 import ptable.memory : Arena;
 import ptable.model;
 import ptable.rowentry : Entry;
@@ -54,14 +56,23 @@ final class RowReader
         auto heads = spec.groups.columns.length ? arena.makeArray!(const(wchar)[])(spec.groups.columns.length) : null;
         foreach (i, ref cell; _scratch.cells)
         {
-            const full = arena.copy(cell.text);
-            const parts = i < spec.columns.length ? spec.columns[i].cellParts : null;
-            const body = parts is null ? full : parts.body(full);
-            cells[i].text = cast(wstring) body; // the cell shows its body, the head stands above the rows of its group
-            cells[i].extra = cell.extra;
+            const parts = i < spec.columns.length ? spec.columns[i].cellParts : trivialCellParts;
             const slot = heads.length ? spec.groups.slotOf(i) : size_t.max;
-            if (slot != size_t.max && (i >= spec.wanted.length || spec.wanted[i])) // a hidden column groups nothing
+            const grouped = slot != size_t.max && (i >= spec.wanted.length || spec.wanted[i]); // a hidden column groups nothing
+            if (grouped && !cell.ownShown)
+            {
+                // the text copied whole once: its head stands above the rows of its group, its body is what the cell shows
+                const full = arena.copy(cell.text);
+                cells[i].text = cast(wstring) parts.body(full);
                 heads[slot] = parts.head(full);
+            }
+            else
+            {
+                cells[i].text = cast(wstring) arena.copy(shownOf(cell, parts)); // the text itself is not needed: only what it shows
+                if (grouped)
+                    heads[slot] = arena.copy(parts.head(cell.text));
+            }
+            cells[i].extra = cell.extra;
         }
         e.data.cells = cells;
         e.heads = heads;
@@ -83,10 +94,11 @@ final class RowReader
         }
     }
 
-    // Where the body of the model's cell `i` begins in its text: 0 for a cell with no head
+    // Where what the model's cell `i` shows begins in its text: 0 for a cell with no head, or with a shown text of its own (the model
+    // gives no fragments of it)
     private size_t bodyStart(size_t i) const
     {
-        if (i >= _spec.columns.length || i >= _scratch.cells.length)
+        if (i >= _spec.columns.length || i >= _scratch.cells.length || _scratch.cells[i].ownShown)
             return 0;
         const text = _scratch.cells[i].text;
         return _spec.columns[i].cellParts.body(text).ptr - text.ptr;
@@ -118,5 +130,29 @@ unittest
     assert(e.height == 14 + 2, "the flex cell laid out, the height of its text");
     assert(reader.fetches == 1);
     assert(!reader.read(arena, 100).valid, "an item the model does not have");
+    arena.release();
+}
+
+@("RowReader: a cell with a shown text of its own is read as what it shows; the cell with a head still heads its group")
+unittest
+{
+    import ptable.memory : mallocAllocator;
+    import ptable.painter : TableGeometry;
+    import ptable.testing : DatedModel;
+
+    auto model = new DatedModel(100, 10);
+    model.labelled = 23;
+    RowSpec spec;
+    spec.columns = model.columns();
+    spec.flexDef = 1;
+    spec.groups.configure(spec.columns);
+    spec.flexWidth = 400;
+    TableGeometry geometry;
+    spec.geometry = geometry;
+    auto reader = new RowReader(model, &spec, new RowWrap(&spec));
+    auto arena = Arena(mallocAllocator());
+    auto e = reader.read(arena, 23);
+    assert(e.data.cells[1].text == "label 23"w, "what it shows, not its text");
+    assert(e.data.cells[0].text == "t23"w && e.heads == ["d2"w]);
     arena.release();
 }

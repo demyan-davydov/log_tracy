@@ -1,5 +1,6 @@
 //! The files sent in a log as the UI sees them: Attachment, what a transfer of the
-//! catalog (domain/index/transfers) is to the user, and the writing of its bytes from the
+//! catalog (domain/index/transfers) is to the user, RecordTransfer, what a record of a row is to
+//! its transfer, and the writing of its bytes from the
 //! packets that came in turn; and a file opened to be read on any thread (AttachmentBytes,
 //! HeldAttachment): its packets, its format and a hold of the log from its start (RecordHold),
 //! let go by close(). Free of LogIndex, of its lock and of files: LogIndex gives the transfer,
@@ -39,6 +40,50 @@ struct Attachment
     uint serial;
     long error, osError; // failed: what the writer told (of its error, after its start or not)
     FileType type; // by its first packet, else by its name
+}
+
+//! What a record read for a row is to the file it sends (LogIndex reads it with the row: DocumentItem.transfer), in numbers;
+//! the name is the item's (DocumentItem.transferName)
+struct RecordTransfer
+{
+    TransferKind kind; // none: not a message of a transfer
+    bool hasSerial;
+    uint serial;
+    ulong fileSize; // of a start: the size it told
+    uint packets; // of a start: the count it told; of a packet: the count the start of its transfer told; 0: not known
+    uint packet; // of a packet: its number, from 1
+    size_t packetSize; // of a packet: its bytes
+    long error; // of an error: the code of the writer
+}
+
+//! @brief The numbers of the message `m` of a record for its row
+//! @param packetsOfTransfer - of a packet: the count the start of its transfer told (Transfers.packetsOfTransferAt), 0: not known
+RecordTransfer recordTransferOf(in TransferMessage m, uint packetsOfTransfer) pure nothrow @nogc @safe
+{
+    RecordTransfer t;
+    t.kind = m.kind;
+    t.hasSerial = m.hasSerial;
+    t.serial = m.serial;
+    final switch (m.kind)
+    {
+    case TransferKind.none:
+        return RecordTransfer.init;
+    case TransferKind.start:
+        t.fileSize = m.size;
+        t.packets = m.packets;
+        break;
+    case TransferKind.data:
+        t.packet = m.packet;
+        t.packetSize = m.bytes.length;
+        t.packets = packetsOfTransfer;
+        break;
+    case TransferKind.end:
+        break;
+    case TransferKind.error:
+        t.error = m.error;
+        break;
+    }
+    return t;
 }
 
 //! @brief What the transfer `t` is to the user
@@ -470,4 +515,34 @@ unittest
     assert(attachmentOf(0, t, opening, TransferMessage.init, true).started, "a start of an empty file: size 0 known");
     assert(!attachmentOf(0, transfer(false, false, false, 1, 1), TransferMessage.init, TransferMessage.init, true)
         .started);
+}
+
+@("recordTransferOf: the numbers of each message for its row; a packet takes the count its start told")
+unittest
+{
+    TransferMessage start;
+    start.kind = TransferKind.start;
+    start.hasSerial = true;
+    start.serial = 7;
+    start.size = 119_437_516;
+    start.packets = 116_681;
+    const s = recordTransferOf(start, 0);
+    assert(s.kind == TransferKind.start && s.hasSerial && s.serial == 7 && s.fileSize == 119_437_516 && s.packets == 116_681);
+
+    TransferMessage packet;
+    packet.kind = TransferKind.data;
+    packet.hasSerial = true;
+    packet.serial = 7;
+    packet.packet = 3;
+    packet.bytes = new ubyte[1024];
+    const p = recordTransferOf(packet, 116_681);
+    assert(p.kind == TransferKind.data && p.packet == 3 && p.packetSize == 1024 && p.packets == 116_681);
+    assert(recordTransferOf(packet, 0).packets == 0, "not known");
+
+    TransferMessage error;
+    error.kind = TransferKind.error;
+    error.error = -400;
+    const e = recordTransferOf(error, 9);
+    assert(e.kind == TransferKind.error && !e.hasSerial && e.error == -400 && e.packets == 0, "a count is only of a packet");
+    assert(recordTransferOf(TransferMessage.init, 5) == RecordTransfer.init, "no message of a transfer");
 }

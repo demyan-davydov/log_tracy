@@ -1,7 +1,8 @@
 //! The columns of the log table that draw more than text: the anchors (a bar of the color of the filter rule at the left edge of the row,
 //! the anchor on a disc of the theme's colors, the faint one over a cell with none, the sign of a refusal), the level (bold by the row's level, a
-//! rounded badge for a Fatal one, the color of the level, a selected row too, the main ink where its text is selected) and a column of
-//! the format colored by the level of its record (`ColumnInfo.byLevel`). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
+//! rounded badge for a Fatal one, the color of the level, a selected row too, the main ink where its text is selected), a column of
+//! the format colored by the level of its record (`ColumnInfo.byLevel`) and the Payload (the glyph of a file sent in the log before the
+//! label of a record of its transfer). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
 module ui.log_table.log_columns;
 
 import ptable.column : CellInput, DrawState, TableColumn;
@@ -9,14 +10,15 @@ import ptable_text.columnstyle : alignedX, Halign;
 import ptable.layout : ColumnDef;
 import ptable.ports : Canvas, Color, FontId, Rect;
 import ptable_text.measurer : TextMeasurer;
+import ptable_text.textcell : TextInsets;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
-import ui.log_table.marks : marksOf;
+import ui.log_table.marks : marksOf, TransferGlyph;
 import ui.log_table.log_look : currentRowFrame, LogFont, LogLook, levelFontOf, levelInkOf;
 import ui.log_table.text_column : TextColumn;
 
 import std.algorithm.comparison : max;
-import std.math : round;
+import std.math : ceil, round;
 
 /// The ids of the columns every log table has before those of the format (`logColumns`), also the keys of their least widths
 /// (ui/log_table/column_widths); the script knows the anchor's by the same text (resources/log-table-view.js)
@@ -62,7 +64,7 @@ final class AnchorColumn : TextColumn
         const centerY = spot.baseline + (metrics.descent - metrics.ascent) / 2;
         double middleOf(double width) // where the middle of a mark `width` wide stands
         {
-            return area.x + area.w / 2 + alignedAcross(width, area, state.clip)
+            return area.x + area.w / 2 + alignedAcross(cell, width, area, state.clip)
                 - alignedX(style.halign, area.x, area.w, width, style.left(sidePad), style.right(sidePad));
         }
         // the disc stands about it; asked only when one is drawn: most cells of the column draw nothing
@@ -144,6 +146,48 @@ final class LevelColumn : TextColumn
             return;
         const level = marksOf(cell).level;
         drawText(canvas, cell, state, state.hasSelection && level != LogLevel.Fatal ? inkOf(state) : levelInkOf(look.palette, level));
+    }
+}
+
+/// The Payload: the text of a record, or the label of a record of a file sent in the log (its shown text, ui/log_table/document_model)
+/// after the glyph of a file, drawn in a band left of it
+final class PayloadColumn : TextColumn
+{
+    // The glyphs of a file and of a packet (a trial, user 2026-12-20): what they are drawn in, `LogFont.transfer`, has them built in
+    private enum wstring fileGlyph = "\U0001F5CE"w, packetGlyph = "\U0001F5CB"w;
+    private double _band = 0; // the room of a glyph left of a label: the wider of the two and a gap, measured once a look
+
+    this(ColumnDef def, LogLook look, TextMeasurer measurer = null)
+    {
+        super(def, look, measurer);
+    }
+
+    /// The glyphs are measured again with the fonts
+    override void lookChanged()
+    {
+        super.lookChanged();
+        auto measurer = this.measurer;
+        _band = measurer is null ? 0
+            : ceil(max(measurer.width(LogFont.transfer, fileGlyph), measurer.width(LogFont.transfer, packetGlyph))) + round(4 * unit);
+    }
+
+    /// A record of a transfer leaves the band of its glyph left of its label
+    protected override TextInsets textInsets(ref const CellInput cell) const
+    {
+        return marksOf(cell).transfer != TransferGlyph.none ? TextInsets(_band, 0) : TextInsets.init;
+    }
+
+    /// The text, then the glyph of a record of a transfer in its band, on the baseline of the first line, in its own color
+    override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
+    {
+        super.draw(canvas, cell, state);
+        const glyph = marksOf(cell).transfer;
+        if (glyph == TransferGlyph.none)
+            return;
+        const lines = linesOf(cell, state.area.w);
+        const spot = spotOf(cell, state.area, state.clip, lines.length);
+        canvas.drawText(LogFont.transfer, glyph == TransferGlyph.packet ? packetGlyph : fileGlyph, spot.x - _band, spot.baseline,
+            look.palette.transferGlyph);
     }
 }
 
@@ -240,4 +284,70 @@ unittest
     centerOf(big, ruler, bigX, bigY);
     // across, within what is left of the rounding of a run of eight
     assert(isClose(bigX, smallX, 0.0, 0.1) && isClose(bigY, smallY, 0.0, 0.1), "one center");
+}
+
+@("PayloadColumn: the label of a record of a file sent in the log stands right of a band, the glyph of its kind drawn there in its own color")
+unittest
+{
+    import ptable.model : CellData;
+    import ptable.ports : LineStyle;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+    import ui.log_table.marks : LogMarks, packMarks, TransferGlyph;
+
+    static final class Drawn : Canvas
+    {
+        FontId[] fonts;
+        wstring[] texts;
+        double[] xs;
+        Color[] inks;
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
+        {
+            fonts ~= font;
+            texts ~= text.idup;
+            xs ~= x;
+            inks ~= color;
+        }
+        void fillRect(Rect area, Color color) {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+    }
+
+    auto ruler = new FakeMeasurer;
+    auto column = new PayloadColumn(ColumnDef("payload", "Payload", 24, true), defaultLogLook(), ruler);
+    column.lookChanged();
+    DrawState state;
+    state.area = state.clip = Rect(0, 0, 500, 20);
+    Drawn drawn(ref const CellData data)
+    {
+        auto canvas = new Drawn;
+        const cell = CellInput(0, 0, &data);
+        column.draw(canvas, cell, state);
+        return canvas;
+    }
+
+    const usual = CellData("text"w);
+    const plain = drawn(usual);
+    assert(plain.texts == ["text"w] && plain.fonts == [FontId(LogFont.payload)], "no glyph for a usual record");
+    const x0 = plain.xs[0];
+
+    const file = CellData("end"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.file)));
+    const ended = drawn(file);
+    assert(ended.texts == ["end"w, "\U0001F5CE"w] && ended.fonts == [FontId(LogFont.payload), FontId(LogFont.transfer)], "the label, then its glyph");
+    assert(ended.xs[1] == x0 && ended.xs[0] > x0 + 20, "the glyph in the band where the text would start, the label after it");
+    assert(ended.inks[1] == defaultLogLook.palette.transferGlyph && ended.inks[1] != ended.inks[0], "in its own color, not the text's");
+    const packet = CellData("3, 1024 B"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.packet)));
+    assert(drawn(packet).texts[$ - 1] == "\U0001F5CB"w, "a packet has a glyph of its own");
+
+    const cell = CellInput(0, 0, &file);
+    Rect where;
+    column.rects(cell, state.area, state.clip, 0, 1, (Rect r) { where = r; });
+    assert(where.x == ended.xs[0], "the label is selected where it is drawn");
+    assert(column.hitTest(cell, state.area, state.clip, x0 + 1, 10) == 0, "a click on the band: the start of the label");
 }

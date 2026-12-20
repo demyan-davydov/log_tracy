@@ -22,6 +22,7 @@ enum LogFont : FontId
     mark, /// the anchor and the sign of a refusal in a cell: 8pt `symbolFamily`
     markHeader, /// the anchor in the header: 10pt `symbolFamily`
     signHover, /// the sign of a refusal under the mouse: 14pt `symbolFamily`
+    transfer, /// the glyph of a file sent in the log before the label of its record in the Payload: `transferFamily` at the Payload's size
 }
 
 /// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
@@ -35,7 +36,9 @@ enum LogFont : FontId
 enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
     monospaceFamily = "'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
     levelFamily = "'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w,
-    symbolFamily = "'LogTracy Symbols', 'DejaVu Sans Mono', monospace"w;
+    symbolFamily = "'LogTracy Symbols', 'DejaVu Sans Mono', monospace"w,
+    /// the glyphs of a file sent in the log: two glyphs of Noto Sans Symbols 2 built in, then the systems' fonts of symbols
+    transferFamily = "'LogTracy Files', 'Segoe UI Symbol', 'Noto Sans Symbols 2', sans-serif"w;
 
 /// The fonts by `LogFont`
 immutable(FontSpec)[] logFonts = [
@@ -50,6 +53,7 @@ immutable(FontSpec)[] logFonts = [
     FontSpec(symbolFamily, 8, false, true),
     FontSpec(symbolFamily, 10, false, true),
     FontSpec(symbolFamily, 14, false, true),
+    FontSpec(transferFamily, 10, false, false),
 ];
 
 /// The font of the Payload when the settings ask for a monospace one: the family of the other columns at the size of the Payload
@@ -97,6 +101,7 @@ struct LogPalette
     Color anchorFill = Color(0x50, 0x50, 0x50), anchorLine = Color(0x50, 0x50, 0x50), anchorInk = Color(255, 255, 255);
     Color anchorFaint = Color(0x9f, 0x9f, 0x9f); // the anchor shown over a cell with none (--anchor-faint), no disc
     Color anchorRefused = Color(0xc4, 0x26, 0x2e); // the sign shown over a cell with none when no anchor can be set (--anchor-refused)
+    Color transferGlyph = Color(0x21, 0x60, 0xc4); // the glyph of a record of a file sent in the log, left of its label (--transfer-glyph)
     /// The colors of the search chips, by the color of a chip (--match-color-N, `matchColorCount` of them, a chip's color repeats them).
     /// Not in `LogColor`: a style never names one, the data of a fragment does (its `extra`)
     Color[matchColorCount] match = [
@@ -228,4 +233,10 @@ unittest
     palette.debug_ = Color(1, 0, 0);
     palette.verbose = Color(2, 0, 0);
     assert(levelInkOf(palette, LogLevel.Debug) == Color(1, 0, 0) && levelInkOf(palette, LogLevel.Verbose) == Color(2, 0, 0));
+}
+
+@("logFonts: a font for every LogFont")
+unittest
+{
+    assert(logFonts.length == LogFont.max + 1);
 }

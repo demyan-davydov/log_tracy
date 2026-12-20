@@ -324,23 +324,12 @@ string realText(double x)
     return format!"%.17g"(x);
 }
 
-//! @returns a size in bytes as people read it: "95.4 MB"
+//! @returns a size in bytes as people read it: "95.4 MB" (utils/byte_size: the rule the log table shows a size by too)
 string bytesText(ulong bytes)
 {
-    import std.format : format;
+    import utils.byte_size : byteSizeText;
 
-    static immutable units = ["bytes", "KB", "MB", "GB", "TB"];
-    if (bytes < 1024)
-        return format!"%s bytes"(bytes);
-    double size = bytes;
-    size_t unit;
-    // 1023.95 KB would be written 1024.0 KB: a unit up as soon as the rounded size reaches 1024
-    while (size >= 1023.95 && unit + 1 < units.length)
-    {
-        size /= 1024;
-        unit++;
-    }
-    return format!"%.1f %s"(size, units[unit]);
+    return byteSizeText(bytes, "bytes").text.idup;
 }
 
 @("summaryText: a log loading, with its progress and the time left")

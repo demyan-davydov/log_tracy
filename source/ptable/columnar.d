@@ -1,7 +1,7 @@
 //! The second layer of the package: a `TableModel` made of rows of one type and columns that know how to
 //! write their cell out of such a row (`Column!Row`), so a host describes its data by a source of rows and
 //! a list of columns instead of writing a model. An extractor writes into a buffer the model reuses, and
-//! only for the columns the table wants. The core knows nothing of this layer: it is one more `TableModel`.
+//! only for the columns the table wants; a column may give what a cell shows apart from its text (`Column.shownText`). The core knows nothing of this layer: it is one more `TableModel`.
 module ptable.columnar;
 
 version (unittest) import ptable.testing : BoxColumn;
@@ -22,8 +22,13 @@ struct Column(Row)
     /// What the painter is to know of the cell (the core never reads it); unset: nothing
     Extra delegate(ref const Row row) extra;
     /// Appends the parts of the text of the cell the painter marks (a search's matches) to `into`, in the units of its text;
-    /// called for the columns the table wants only; unset: none
+    /// called for the columns the table wants only, never for a cell with a shown text of its own; unset: none
     void delegate(ref const Row row, ref Buffer!Fragment into) fragments;
+    /// What the cell of `row` shows when it is not the body of its text `text` (ptable/model: the words): a slice of `text`, or of
+    /// `scratch` (a buffer of a fixed size the model keeps, given ready: a longer text is cut in it), valid until the next call (the
+    /// model copies it); null: none for this row (the body is shown, the fragments asked as for any cell); an empty slice that is
+    /// not null: it shows nothing. Called for the columns the table wants only, after `text`; unset: none for any row
+    const(wchar)[] delegate(ref const Row row, const(wchar)[] text, wchar[] scratch) nothrow @nogc shownText;
 }
 
 /// Where the rows come from: a view of a document, a list. Called on the thread of the window only.
@@ -44,6 +49,16 @@ interface RowSource(Row)
     void unsubscribe(size_t handle);
 }
 
+/// The most units of a shown text of its own the model keeps of a cell (`Column.shownText`): a longer one is cut
+enum size_t shownScratch = 2048;
+
+// Where the shown text of its own of a cell is in the buffer of the row; `own` false: it has none
+private struct ShownSpan
+{
+    bool own;
+    size_t from, to;
+}
+
 /// A model of the rows of `source` in the columns `columns` gives. `columns` is asked every time the table
 /// asks for them and must give the same array while they have not changed (a change is told by the source with
 /// `ModelChange.columns`).
@@ -55,6 +70,8 @@ final class ColumnarModel(Row) : TableModel
     private Row _row;
     private Buffer!wchar _chars;
     private size_t[2][] _spans;
+    private ShownSpan[] _shownSpans; // of the cells of a row, in `_chars`: their own shown texts
+    private wchar[shownScratch] _scratch; // what a column writes a shown text of its own into (`Column.shownText`)
     private Buffer!Fragment _fragments; // of the cells of a row, like `_chars`
     private size_t[2][] _fragmentSpans;
     private const(Column!Row)* _madeOf; // the array `_tableColumns` was made of
@@ -110,23 +127,48 @@ final class ColumnarModel(Row) : TableModel
         row.extra = _rowExtra !is null ? _rowExtra(_row) : Extra.init;
         _chars.clear();
         _spans.length = columns.length;
+        _shownSpans.length = columns.length;
         foreach (i, ref column; columns)
         {
             const from = _chars.length;
-            if ((i >= wanted.length || wanted[i]) && column.text !is null)
+            const isWanted = i >= wanted.length || wanted[i];
+            if (isWanted && column.text !is null)
                 column.text(_row, _chars);
             _spans[i] = [from, _chars.length];
+            _shownSpans[i] = isWanted && column.shownText !is null ? shownSpanOf(column, from) : ShownSpan.init;
         }
         row.cells.length = columns.length;
         const chars = _chars[]; // the buffer has stopped growing: slices are safe now
         foreach (i, ref column; columns)
+        {
+            const shown = _shownSpans[i];
             row.cells[i] = CellData(cast(wstring) chars[_spans[i][0] .. _spans[i][1]],
-                column.extra !is null ? column.extra(_row) : Extra.init);
+                column.extra !is null ? column.extra(_row) : Extra.init, cast(wstring) chars[shown.from .. shown.to], shown.own);
+        }
         fillFragments(row, columns, wanted);
         return true;
     }
 
-    // The fragments of the wanted cells that have a column giving them; none at all leaves the row without the array
+    // The shown text of its own of the cell of `column` whose text was written from `from` to the end of the buffer: kept as a part
+    // of the text, or copied after it (from the scratch: the buffer may move as it grows, a slice of the text would go with it)
+    private ShownSpan shownSpanOf(ref const Column!Row column, size_t from)
+    {
+        const text = _chars[][from .. $];
+        const shown = column.shownText(_row, text, _scratch[]);
+        if (shown is null)
+            return ShownSpan.init;
+        if (shown.ptr >= text.ptr && shown.ptr + shown.length <= text.ptr + text.length)
+        {
+            const at = from + (shown.ptr - text.ptr);
+            return ShownSpan(true, at, at + shown.length);
+        }
+        const at = _chars.length;
+        _chars.put(shown);
+        return ShownSpan(true, at, _chars.length);
+    }
+
+    // The fragments of the wanted cells of `row` that have a column giving them, none of a cell with a shown text of its own
+    // (`row.cells` made before); none at all leaves the row without the array
     private void fillFragments(ref RowData row, const(Column!Row)[] columns, const(bool)[] wanted)
     {
         _fragments.clear();
@@ -135,7 +177,7 @@ final class ColumnarModel(Row) : TableModel
         foreach (i, ref column; columns)
         {
             const from = _fragments.length;
-            if ((i >= wanted.length || wanted[i]) && column.fragments !is null)
+            if ((i >= wanted.length || wanted[i]) && column.fragments !is null && !row.cells[i].ownShown)
             {
                 column.fragments(_row, _fragments);
                 any = any || _fragments.length > from;
@@ -298,6 +340,60 @@ unittest
     asked = 0;
     assert(model.item(0, row, [true, false]));
     assert(asked == 0 && row.fragments.length == 0, "a column not wanted is not asked");
+}
+
+@("ColumnarModel: a column gives the shown text of a cell: its own, in the scratch or a slice of the text, or none; no fragments for it")
+unittest
+{
+    static size_t fragmentsAsked, shownAsked;
+    static size_t scratchLength;
+    auto people = new People;
+    people.people = [Person(30, "Ann"), Person(150, "Bo"), Person(7, "Cy and Di")];
+    Column!Person name = Column!Person(new BoxColumn(ColumnDef("name", "Name", 40, true)),
+        (ref const Person p, ref Buffer!wchar b) { foreach (c; p.name) b.put(cast(wchar) c); }, null,
+        (ref const Person p, ref Buffer!Fragment into) { ++fragmentsAsked; into.put(Fragment(0, 1, Extra(7))); });
+    name.shownText = (ref const Person p, const(wchar)[] text, wchar[] scratch) nothrow @nogc {
+        ++shownAsked;
+        scratchLength = scratch.length;
+        if (p.age < 10)
+            return text[0 .. 2]; // a slice of the text
+        if (p.age < 100)
+            return null; // none: the body
+        scratch[0 .. 4] = "elder"w[0 .. 4];
+        return scratch[0 .. 4];
+    };
+    Column!Person[] columns = [Column!Person(new BoxColumn(ColumnDef("age", "Age")), (ref const Person p, ref Buffer!wchar b) { b.put("n"w); }), name];
+    auto model = new ColumnarModel!Person(people, () => columns);
+    RowData row;
+    fragmentsAsked = 0;
+    assert(model.item(1, row, null));
+    assert(row.cells[1].ownShown && row.cells[1].shown == "elde" && row.cells[1].text == "Bo", "its own, the text as it is");
+    assert(scratchLength > 0 && !row.cells[0].ownShown);
+    assert(fragmentsAsked == 0 && row.fragments.length == 0, "none asked of a cell with a shown text of its own");
+    assert(model.item(2, row, null) && row.cells[1].ownShown && row.cells[1].shown == "Cy" && row.cells[1].text == "Cy and Di");
+    assert(model.item(0, row, null) && !row.cells[1].ownShown && row.cells[1].shown.length == 0 && fragmentsAsked == 1, "none: as before");
+    shownAsked = 0;
+    assert(model.item(1, row, [true, false]) && shownAsked == 0 && !row.cells[1].ownShown, "a column not wanted is not asked");
+}
+
+@("ColumnarModel: a shown text of the scratch is kept when the buffer of the row grows after it")
+unittest
+{
+    auto people = new People;
+    string long_;
+    foreach (i; 0 .. 500)
+        long_ ~= "abcdefghij";
+    people.people = [Person(1, long_)];
+    Column!Person label = Column!Person(new BoxColumn(ColumnDef("label", "Label")), (ref const Person p, ref Buffer!wchar b) { b.put("x"w); });
+    label.shownText = (ref const Person p, const(wchar)[] text, wchar[] scratch) nothrow @nogc {
+        scratch[0 .. 3] = "abc"w;
+        return scratch[0 .. 3];
+    };
+    Column!Person[] columns = [label, personColumns()[1]];
+    auto model = new ColumnarModel!Person(people, () => columns);
+    RowData row;
+    assert(model.item(0, row, null));
+    assert(row.cells[0].shown == "abc" && row.cells[1].text.length == 5000, "the early cell's shown text is not left on a freed block");
 }
 
 @("ColumnarModel: it passes on what the source tells and stops when it is disposed")

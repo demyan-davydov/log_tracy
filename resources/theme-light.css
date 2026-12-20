@@ -113,6 +113,8 @@
     --anchor-ink: #ffffff; /* the glyph on its disc */
     --anchor-faint: #9f9f9f;
     --anchor-refused: #c4262e;
+    /* The glyph of a record of a file sent in the log, left of its label in the Payload */
+    --transfer-glyph: #2160c4;
 
     /* Details Panel */
     --bg-details: #f6f6f6;

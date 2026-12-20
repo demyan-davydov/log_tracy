@@ -1,4 +1,4 @@
-Log Tracy is under the MIT License (LICENSE). It is built with the libraries and the font
+Log Tracy is under the MIT License (LICENSE). It is built with the libraries and the fonts
 below, whose licenses ask that their notices go with the program. Sciter, the engine of its
 interface, is named in the About window as its license asks.
 
@@ -302,6 +302,15 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+==============================================================================
+
+Noto Sans Symbols 2 2.008 (two glyphs of it: the glyphs of a file sent in a log),
+https://github.com/notofonts/symbols
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
+
+Under the SIL Open Font License, Version 1.1, in the same words as the JetBrains Mono license above.
 
 ==============================================================================
 

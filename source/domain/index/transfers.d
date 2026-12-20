@@ -1,8 +1,9 @@
 //! Transfers: the catalog of the files sent in a log (TransferringFormat), kept as the
 //! offset index grows (RecordStore). It keeps numbers only: of each transfer, the record
 //! that opened it and what it told; of each packet that came in turn, where its record
-//! is. The name and the date are read from the record when asked for, the bytes of the
-//! file from the packets when it is saved. Not thread-safe: its holder synchronizes.
+//! is and the transfer it is of (the count of packets a row of it shows: packetsOfTransferAt).
+//! The name and the date are read from the record when asked for, the bytes of the file from
+//! the packets when it is saved. Not thread-safe: its holder synchronizes.
 module domain.index.transfers;
 
 import log_core.log_format : TransferKind, TransferMessage;
@@ -28,11 +29,12 @@ struct Transfer
     private bool outOfTurn; // a packet came out of turn: no more are in turn
 }
 
-//! A packet in turn of a transfer: where its record is, the next one of the transfer
+//! A packet in turn of a transfer: where its record is, the next one of the transfer, the transfer it is of
 private struct Packet
 {
     size_t offset;
-    size_t next = Transfers.none;
+    uint next = Transfers.nonePacket; // an index of `_packets` in 32 bits, so its own none; the walk goes by `inTurn`, never to it
+    uint transfer;
 }
 
 //! The packets in turn of a transfer at a time (Transfers.inTurnOf)
@@ -47,6 +49,8 @@ struct Transfers
 {
     //! No such index
     enum size_t none = size_t.max;
+    //! No such packet: what a packet keeps of the next one (`Packet.next`, 32 bits: a packet is 16 bytes)
+    enum uint nonePacket = uint.max;
 
     //! The most transfers open at once: past them the oldest one leaves the open ones
     enum size_t maxOpen = 64;
@@ -54,7 +58,8 @@ struct Transfers
     private ChunkedArray!(Transfer, 10) _transfers;
     //! The transfers it numbers in a log's life
     enum size_t maxTransfers = typeof(_transfers).maxLength;
-    private ChunkedArray!Packet _packets;
+    // A chunk fewer than it could have: the index of any packet stays below nonePacket
+    private ChunkedArray!(Packet, 16, (1 << 16) - 1) _packets;
     private size_t[maxOpen] _open; // the transfers whose next messages may come, oldest first
     private size_t _openCount;
     private bool _full; // the memory ran out: no more transfers or packets are kept
@@ -197,7 +202,7 @@ struct Transfers
         t.lastRecord = record;
         if (!t.outOfTurn && number == t.inTurn + 1)
         {
-            if (!_packets.append(Packet(offset)))
+            if (!_packets.append(Packet(offset, nonePacket, cast(uint) i)))
             {
                 _full = true;
                 return;
@@ -208,7 +213,7 @@ struct Transfers
             else
             {
                 Packet last = _packets[t.lastPacket];
-                last.next = packet;
+                last.next = cast(uint) packet;
                 _packets[t.lastPacket] = last;
             }
             t.lastPacket = packet;
@@ -273,6 +278,21 @@ struct Transfers
     {
         const t = _transfers[i];
         return t.firstPacket == none ? none : _packets[t.firstPacket].offset;
+    }
+
+    //! @brief The packets the start of the transfer of the packet in turn whose record is at `offset` told, by a binary search
+    //!   of the packets in turn: one at that offset only. By the holder, under its lock
+    //! @returns 0 if not known: no packet in turn is there, its transfer has no start, or it went with the head of the log
+    uint packetsOfTransferAt(size_t offset) const pure nothrow @nogc
+    {
+        const at = lowerBoundBy!((const Packet p) => p.offset)(_packets, _packets.first, _packets.length, offset);
+        if (at == _packets.length)
+            return 0;
+        const p = _packets[at];
+        if (p.offset != offset || p.transfer < _transfers.first)
+            return 0;
+        const t = _transfers[p.transfer];
+        return t.started ? t.packets : 0;
     }
 
     //! The first transfer left (trim): those before it are gone, the numbers of the others stay
@@ -668,4 +688,40 @@ unittest
     Transfers t;
     assert(t.fits(32));
     assert(!t.fits(Transfers.maxTransfers + 1), "past the transfers it can number");
+}
+
+@("Transfers.packetsOfTransferAt: the packets the start of the transfer of a packet in turn told, by the offset of its record")
+unittest
+{
+    Log log;
+    log.add(start(1, 5), start(2, 4), data(2, 1), data(1, 1)); // at 100 .. 400
+    log.skip(2);
+    log.add(data(1, 2), data(1, 4)); // 700 in turn, 800 out of turn
+    auto t = &log.t;
+    assert(t.packetsOfTransferAt(300) == 4 && t.packetsOfTransferAt(400) == 5 && t.packetsOfTransferAt(700) == 5);
+    assert(t.packetsOfTransferAt(100) == 0, "a start is no packet");
+    assert(t.packetsOfTransferAt(800) == 0, "out of turn: not in the catalog");
+    assert(t.packetsOfTransferAt(350) == 0 && t.packetsOfTransferAt(5000) == 0, "no record of a packet there");
+    assert(Transfers.init.packetsOfTransferAt(100) == 0, "an empty catalog");
+}
+
+@("Transfers.packetsOfTransferAt: none told for a transfer without its start, or whose start went with the head of the log")
+unittest
+{
+    Log log;
+    log.add(data(3, 1), data(3, 2)); // the log began during the transfer: no packet is in turn
+    log.add(start(4, 9), data(4, 1)); // 300, 400
+    log.add(start(5, 2), data(4, 2)); // 500, 600
+    auto t = &log.t;
+    assert(t.packetsOfTransferAt(100) == 0 && t.packetsOfTransferAt(200) == 0);
+    assert(t.packetsOfTransferAt(600) == 9);
+    t.trim(4, 500); // the transfer of serial 4 goes, its second packet stays
+    assert(t.packetsOfTransferAt(600) == 0, "its start went");
+}
+
+@("Transfers: a packet in turn keeps the index of its transfer in as few bytes as its offset and link took")
+unittest
+{
+    static assert(Packet.sizeof == 16);
+    static assert(typeof(Transfers._packets).maxLength <= Transfers.nonePacket && Transfers.maxTransfers <= uint.max);
 }

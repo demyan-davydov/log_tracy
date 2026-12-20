@@ -3,7 +3,8 @@
 //! loses its head only when told (trim: a stream keeps its last bytes, RingSource, whether
 //! they make records or not). The
 //! numbered parts of a message (PartedFormat) are one record of it (domain/index/message_parts);
-//! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers); the
+//! the files sent in the log (TransferringFormat) are cataloged (domain/index/transfers), and
+//! what a record is to its transfer is asked with its row (Records.transferOf); the
 //! times of the records in the first Time column (TimedFormat) are summarized by blocks
 //! (domain/index/time_summary), the blocks given by the holder (a stage of its own, on
 //! request: domain/index/time_scan), read below the length of a Records as its records are.
@@ -48,7 +49,7 @@ import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource,
 
 import log_core.column_lookup : firstTimeColumn;
 import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TimedFormat,
-    TransferringFormat;
+    TransferMessage, TransferringFormat;
 import log_core.log_message : LogMessage, maxRecordLength, TimeKind, timeSet;
 import utils.chunked_array : lowerBoundBy;
 
@@ -130,6 +131,8 @@ final class RecordStore
     private size_t _lastFound; // the offset of the last record found, a fragment of a message too
     private MessageParts _parts; // the messages cut into parts (PartedFormat)
     private bool _broken; // an append failed half done: the joins may not match the records
+    // The marks of every record appended together (Bunch.anyMarks), kept after a trim: a record marked once may be gone
+    private ubyte _anyMarks;
     private size_t _maxRecords; // numbered in its life at most
     private bool _full; // see full()
     private Transfers _transfers; // the files sent in the log
@@ -603,6 +606,7 @@ final class RecordStore
             return false;
         }
         _scannedBytes = bunch.found.next;
+        _anyMarks |= bunch.anyMarks;
         if (bunch.found.count != 0)
             _lastFound = bunch.records[$ - 1];
         // More bytes of no record than a record can be since the last one: no part is coming to a
@@ -731,6 +735,7 @@ final class RecordStore
         _transfers.clear();
         _times.clear();
         _broken = false;
+        _anyMarks = 0;
         _scannedBytes = 0;
         _liveFrom = 0;
         _lastFound = 0;
@@ -749,6 +754,9 @@ struct Records
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _scanned; // the bytes split into records when they were given: the end of the last one
     private TimeBlocks _timeBlocks; // of the summary, below _length: taken with them
+    // The marks of the records below _length together (RecordStore._anyMarks), taken with them: a mark there may be of a record
+    // gone with the head of a ring; a shortcut to no mark, never an answer
+    private ubyte _anyMarks;
     private bool _growing; // of a lease: more records could come, when it was taken
     private size_t _heldFrom = size_t.max; // of a lease: the offset it holds the log from
 
@@ -764,6 +772,7 @@ struct Records
         _joins = joins;
         _scanned = scanned;
         _timeBlocks = store._times.blocks(length);
+        _anyMarks = store._anyMarks;
     }
 
     //! The records it reads
@@ -857,6 +866,26 @@ struct Records
         TimeKind kind;
         return _format.timed.timeOf(dataOf(record, item.joined), item.offset, ns, kind)
             && kind == _format.format.columns[column].timeKind && timeSet(ns, kind);
+    }
+
+    //! @brief What the record `record` < length is to a file sent in the log (TransferringFormat), asked with the row it is read
+    //!   for (LogIndex), outside the lock as decode is: the full question only of a record the format marks RecordMark.transfer.
+    //!   The texts and bytes of the message are slices of the data
+    //! @returns kind none: no record of the log marked RecordMark.transfer when they were given (not the catalog: a lone end
+    //!   is marked though the catalog never takes it), a format that sends no files, a joined record (never a message of a
+    //!   transfer), or none of one
+    TransferMessage transferOf(size_t record) const nothrow @nogc
+    {
+        assert(record >= _first && record < _length);
+        if (!(_anyMarks & RecordMark.transfer))
+            return TransferMessage.init; // the cost of a row of a log that sends no file: this test
+        const item = _store._offsets[record];
+        if (_format.transferring is null || item.joined)
+            return TransferMessage.init;
+        const data = dataOf(record, false);
+        if (!(_format.marked.marksOf(data, item.offset) & RecordMark.transfer))
+            return TransferMessage.init;
+        return _format.transferring.transferOf(data, item.offset);
     }
 
     //! @brief Decodes the record `record` < length into `msg`
@@ -1305,9 +1334,14 @@ version (unittest)
     //! FLST of 2 packets, FLDA, FLFI
     private final class TransferText : PartedText, TransferringFormat
     {
+        static size_t marksAsked; // the times marksOf was asked, of this thread
+
         override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
-            => super.marksOf(data, offset)
+        {
+            ++marksAsked;
+            return super.marksOf(data, offset)
                 | (data.length >= offset + 2 && data[offset .. offset + 2] == "FL" ? RecordMark.transfer : RecordMark.none);
+        }
 
         override TransferMessage transferOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
         {
@@ -1353,6 +1387,44 @@ unittest
 
     store.release();
     assert(store.transfers.length == 0, "closed with the store");
+}
+
+@("Records.transferOf: what a record is to its transfer, by the format; none for a joined record or a format that sends no files")
+unittest
+{
+    const text = "x\nA1 1/2: he\nFLST 7\nFLDA 7 1\nA2 2/2: llo\nFLDA 7 2\nFLFI 7\n";
+    auto store = new RecordStore(new TextSource(text), new TransferText());
+    scanAll(store, true);
+    const records = store.records;
+    assert(records.transferOf(0).kind == TransferKind.none && records.transferOf(1).kind == TransferKind.none, "no message of one, joined");
+    const start = records.transferOf(2);
+    assert(start.kind == TransferKind.start && start.serial == 7 && start.packets == 2);
+    const packet = records.transferOf(4);
+    assert(packet.kind == TransferKind.data && packet.packet == 2);
+    assert(records.transferOf(5).kind == TransferKind.end);
+    store.release();
+
+    auto plain = new RecordStore(new TextSource("FLST 7\n"), new PartedText());
+    scanAll(plain, true);
+    assert(plain.records.transferOf(0).kind == TransferKind.none, "a format that sends no files");
+    plain.release();
+}
+
+@("Records.transferOf: a log with no record marked a transfer asks the format nothing; one marked record, and it asks again")
+unittest
+{
+    auto store = new RecordStore(new TextSource("x\ny\n"), new TransferText());
+    scanAll(store, true);
+    const asked = TransferText.marksAsked;
+    assert(store.records.transferOf(0).kind == TransferKind.none && TransferText.marksAsked == asked, "no record marked: not asked");
+    store.release();
+
+    auto marked = new RecordStore(new TextSource("x\nFLFI 7\n"), new TransferText());
+    scanAll(marked, true);
+    const before = TransferText.marksAsked;
+    assert(marked.records.transferOf(1).kind == TransferKind.end, "a lone end: marked though the catalog never takes it");
+    assert(marked.records.transferOf(0).kind == TransferKind.none && TransferText.marksAsked == before + 2, "asked of each record");
+    marked.release();
 }
 
 @("RecordStore: a format that sends no files has no transfers")

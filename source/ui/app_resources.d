@@ -34,6 +34,7 @@ private enum string[] builtIn = [
     "fonts/JetBrainsMonoNL-Bold.ttf",
     "fonts/JetBrainsMonoNL-Medium.ttf",
     "fonts/JetBrainsMonoNL-Regular.ttf",
+    "fonts/NotoSansSymbols2-Files.ttf",
     "go-to-message.htm",
     "go-to-message.js",
     "i18n/dom.js",
@@ -140,9 +141,9 @@ private enum string[] builtIn = [
 
 /// The files of resources/ the interface doesn't use: the Windows resource script and every file
 /// of app-icons/ (the logo and the icons made of it by scripts/utils/make-icons.mjs), taken by dist
-// fonts/OFL.txt, fonts/DejaVu-LICENSE.txt: the licenses of the fonts, nothing of the window reads it
+// fonts/OFL.txt, fonts/DejaVu-LICENSE.txt, fonts/NotoSansSymbols2-OFL.txt: the licenses of the fonts, nothing of the window reads it
 // debug-eval.js: evaluated by the debug channel (ui/debug_protocol), never served to the window
-private enum string[] notBuiltIn = ["app.rc", "debug-eval.js", "fonts/OFL.txt", "fonts/DejaVu-LICENSE.txt"];
+private enum string[] notBuiltIn = ["app.rc", "debug-eval.js", "fonts/OFL.txt", "fonts/DejaVu-LICENSE.txt", "fonts/NotoSansSymbols2-OFL.txt"];
 private enum notBuiltInFolder = "app-icons/";
 
 /// The file at `path` of resources/ ("main.htm", "i18n/i18n.js"), null if none is built in.

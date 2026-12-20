@@ -1,5 +1,6 @@
 //! What a cell of a column consists of: its text may have a head, the part rows are grouped by and shown above them
-//! (a date over the rows of its day), and a body, what the cell shows. A column gives its `CellPartsExtractor`
+//! (a date over the rows of its day), and a body, what the cell shows unless the model gives a shown text of its own for it
+//! (ptable/model: the words, `shownOf`). A column gives its `CellPartsExtractor`
 //! (`TableColumn.parts`, `TableColumn.cellParts`); a plain column has `trivialCellParts`, whose body is all of the text. Both parts are slices of
 //! the text: nothing is copied or allocated. See docs/backlog.md (the date of the time column over its rows).
 module ptable.cellparts;
@@ -13,7 +14,7 @@ interface CellPartsExtractor
     /// The head of `text`: a slice of it, empty if this cell has none
     const(wchar)[] head(return scope const(wchar)[] text) const pure nothrow @nogc @safe;
 
-    /// What the cell shows: a slice of `text` after its head, all of it if it has none
+    /// The body of `text`, what the cell shows unless it has a shown text of its own: a slice of `text` after its head, all of it if it has none
     const(wchar)[] body(return scope const(wchar)[] text) const pure nothrow @nogc @safe;
 }
 
