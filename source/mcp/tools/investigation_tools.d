@@ -4,14 +4,14 @@
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
 //! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
 //! log. The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
-module mcp.investigation_tools;
+module mcp.tools.investigation_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
 import mcp.tool_texts : toolText;
 import mcp.logs : InvestigationLogs;
-import mcp.script_answer : cutText;
+import mcp.tools.script_answer : cutText;
 import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;

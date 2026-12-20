@@ -153,7 +153,7 @@
 - Предел глубины дерева — `ScriptLimits.setDepth` (256), ошибка с подсказкой `snapshot()`.
 - Вопрос, растет ли `all.difference(snapshot)` вместе с логом, решен на этапе 5: растет.
 
-### 4. Открытие логов в программе (`mcp/script_logs`, `mcp/logs`)
+### 4. Открытие логов в программе (`mcp/tools/script_logs`, `mcp/logs`)
 
 - `openLog(path, {waitLoaded: ms, partial})` — то же открытие, что у `open_log`: идемпотентное,
   лог остается в сессии, те же проверки путей (`resolvePath`); ошибка указывает на строку
@@ -182,7 +182,7 @@
 - Позже: обращение к логам по номеру (`logs(n)`) пользователь считает неверным в корне; нужен механизм, хранящий логи
   между вызовами. Не спроектирован.
 
-### 5. Ожидание в программе (`log_algebra`, `log_script`, `mcp/script_logs`)
+### 5. Ожидание в программе (`log_algebra`, `log_script`, `mcp/tools/script_logs`)
 
 Сделано 2026-12-10. Прежний план (отметка, `extended`, аренда от записи) отвергнут после ревью.
 
@@ -297,7 +297,7 @@ log.records().where(p).difference(saved("old"));   // что пришло с т�
 - Тест на `waitFirst` над `saved()` добавлен; тест движка «`countRun`: набор с запросом» — страж (проходил и до
   этапа: движок там не менялся).
 
-### 7. Результат программы и описание инструмента (`mcp/run_script`, `mcp/script_answer`)
+### 7. Результат программы и описание инструмента (`mcp/tools/run_script`, `mcp/tools/script_answer`)
 
 Сделано 2026-12-10.
 
@@ -320,7 +320,7 @@ log.records().where(p).difference(saved("old"));   // что пришло с т�
 ### 8. Документы
 
 Сделано 2026-12-10. `mcp.md` («Потоки: правила»), `.ai/knowledge/architecture.md`, `//!` комментарии
-`mcp/agent_scans`, `mcp/run_script` и описание `run_script` обновлялись по ходу этапов 1–7; на этапе 8 сверены с
+`mcp/agent_scans`, `mcp/tools/run_script` и описание `run_script` обновлялись по ходу этапов 1–7; на этапе 8 сверены с
 кодом. Переписаны `record-sets.md` (жадный движок — история решения, раздел «Отложено: ленивые выражения» заменен
 сделанным) и `scripts.md` (ссылка сюда, пункт о замерах для ленивости). План был таким:
 
@@ -329,7 +329,7 @@ log.records().where(p).difference(saved("old"));   // что пришло с т�
 - `mcp.md`, «Потоки: правила»: «одновременно — один скан агента на все сессии» — по порциям.
 - `scripts.md`; `.ai/knowledge/architecture.md` (`ScanResources`, «один снимок на лог» у
   `Evaluation`, `AgentScans`, `log_script`, `mcp`); `//!` комментарии `mcp/agent_scans` и
-  `mcp/run_script` (очередь на всю программу); описание `run_script`.
+  `mcp/tools/run_script` (очередь на всю программу); описание `run_script`.
 
 ## Ревью ветки (2026-12-10)
 
@@ -483,15 +483,15 @@ log.records().where(p).difference(saved("old"));   // что пришло с т�
 Отложенное из ревью: модули, разросшиеся за ветку, разделены без изменения поведения. Сохраненные значения —
 `log_script/script_saved` (`saved()`, `KeptQueries`); счет использований — `log_algebra/node_uses`, хранение наборов
 кеша — `log_algebra/kept_sets` (`TreeCache` оставил заметки для решений движка); привязка дерева —
-`log_algebra/node_bind` (`Binder`, `bind`); ответы на виды значений и на структуру — `mcp/script_answer_kinds` и
-`mcp/script_answer_structure`; вопросы к дереву на чтении — `log_algebra/node_reading` (`readingOf`, `caveatsOf`,
-`mayGain`); ожидание логов — `mcp/log_waits`. Оставлены как есть: пометки ответа `ScriptLogs` (`mark`, `noteOpened`)
+`log_algebra/node_bind` (`Binder`, `bind`); ответы на виды значений и на структуру — `mcp/tools/script_answer_kinds` и
+`mcp/tools/script_answer_structure`; вопросы к дереву на чтении — `log_algebra/node_reading` (`readingOf`, `caveatsOf`,
+`mayGain`); ожидание логов — `mcp/tools/log_waits`. Оставлены как есть: пометки ответа `ScriptLogs` (`mark`, `noteOpened`)
 говорят о том, что `ScriptLogs` и держит, — вынос открыл бы пять его полей; `AgentScans` — один монитор (допуск,
 очередь порций, смена настроек под одним мьютексом и условием), его разнос по классам дал бы гонки без выигрыша.
 `log_script/script_api` после выноса `saved()` — около 650 строк кода, чуть выше порога правил (~600): методы
 наборов, установка классов и общее состояние запуска; делить дальше не стали, следующий кандидат — установка
 классов (`install`), если модуль вырастет. Ревью по линзам (2026-12-11): выбор ответа по виду переехал в
-`mcp/script_answer_kinds` (зависимости слоем), `positions` — в `log_algebra/numbers`; собственных тестов у
+`mcp/tools/script_answer_kinds` (зависимости слоем), `positions` — в `log_algebra/numbers`; собственных тестов у
 `KeptSets` и `LogWaits` нет — их проверяют тесты хозяев (`TreeCache.shed`, `ScriptLogs.wait`).
 
 ### Счёт использований вне узла (п. 10 ревью, 2026-12-10)

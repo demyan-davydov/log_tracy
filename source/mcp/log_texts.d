@@ -6,7 +6,7 @@
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
 //! texts of NoSuchLog that InvestigationLogs and UserTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
-//! (mcp/script_answer), list_tabs (mcp/tab_tools), list_investigations (mcp/investigation_tools), the findings and
+//! (mcp/tools/script_answer), list_tabs (mcp/tools/tab_tools), list_investigations (mcp/tools/investigation_tools), the findings and
 //! InvestigationLogs (mcp/logs) say them; it knows none of them.
 module mcp.log_texts;
 

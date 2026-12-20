@@ -14,7 +14,7 @@ test("the rules are checked for every change, docs only too", () => {
 });
 
 test("clarity: every change of the code of source/ or of the script", () => {
-    for (const path of ["source/log_algebra/evaluation.d", "source/mcp/run_script.d",
+    for (const path of ["source/log_algebra/evaluation.d", "source/mcp/tools/run_script.d",
         "source/ptable/table.d", "resources/new-tab.js"])
         assert.ok(lensesFor([path]).includes("clarity"), path);
 });

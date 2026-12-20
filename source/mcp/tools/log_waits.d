@@ -1,8 +1,8 @@
-//! LogWaits: the waits of one run of a program for its logs (mcp/script_logs): until a log has some records, or is
+//! LogWaits: the waits of one run of a program for its logs (mcp/tools/script_logs): until a log has some records, or is
 //! loaded, no longer than a time, looked at once a poll; a wait soon after the one before of the same log looks only
 //! after a poll's pause, as a part of the wait (AgentScans.waiting); and whether a log still loads, asked of the
 //! session no more often than a poll. Its errors are of the engine (CoreException). The thread of the script alone.
-module mcp.log_waits;
+module mcp.tools.log_waits;
 
 import core.time : Duration, MonoTime, msecs;
 import domain.document : DocumentState;

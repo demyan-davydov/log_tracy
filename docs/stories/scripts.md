@@ -257,12 +257,12 @@ return errors.where(text(re("timeout", "i")));
 
 ### Модули
 
-- `mcp/run_script` — инструмент: схема, чтение аргументов, очередь сканов, срок, запуск
+- `mcp/tools/run_script` — инструмент: схема, чтение аргументов, очередь сканов, срок, запуск
   `runScript`, ответ или ошибка. Координатор, своего состояния нет.
-- `mcp/script_logs` — `ScriptLogs`: логи одного запуска для движка. `LogOpener` поверх
+- `mcp/tools/script_logs` — `ScriptLogs`: логи одного запуска для движка. `LogOpener` поверх
   `SessionLogs.leaseForTime`, свои копии аренд (для вывода), отказ по загружающемуся логу,
   пометки для ответа (загрузка, поток, перечитанный лог). Закрывается на всех путях.
-- `mcp/script_answer` — вывод значения движка и ошибки для модели: текст и данные, общий бюджет,
+- `mcp/tools/script_answer` — вывод значения движка и ошибки для модели: текст и данные, общий бюджет,
   оговорки в `notes`. Читает записи, поэтому вызывается до `Evaluation.close`.
 
 У каждого модуля одна обязанность, логика тестируется без сессии и JSON-RPC.
@@ -286,7 +286,7 @@ return errors.where(text(re("timeout", "i")));
   очереди, `ScriptLimits`, строки по умолчанию); тесты ставят малые значения.
   `serverInstructions` упоминает `run_script` одной фразой.
 
-### 2. `LogOpener` и логи запуска (`mcp/script_logs`)
+### 2. `LogOpener` и логи запуска (`mcp/tools/script_logs`)
 
 - `ScriptLogs.open(DocumentId)` — это `LogOpener`: зовет `SessionLogs.leaseForTime(id, info)`,
   отдает `OpenedLog(LogRef(id, info.generation), lease, LogClock.init)`. Номер лога сессии и
@@ -354,7 +354,7 @@ return errors.where(text(re("timeout", "i")));
 - Перечитанный лог — `markSaid` по каждому `LogInfo` запуска после того, как ответ построен
   (ошибка ничего не помечает, как у других).
 
-### 6. Вывод (`mcp/script_answer`)
+### 6. Вывод (`mcp/tools/script_answer`)
 
 Все — внутри `scan`, до `Evaluation.close`; срок программы к этому времени снят
 (`endDeadline`, с 2026-12-07 `endProgram`: и просьба места по всем логам), отмена вызова останавливает.
@@ -431,15 +431,15 @@ other errors end it.
    занятое хранилище и кончающаяся сессия — `StoreRefused` с признаком; `leaseForTime` с
    `cancelled` бросает, не дождавшись хранилища. Готово: тесты `mcp.logs` и всех инструментов
    проходят, тексты прежние.
-2. **`ScriptLogs`** (`mcp/script_logs`). Тесты: перевод ошибок открытия по типам; номер и
+2. **`ScriptLogs`** (`mcp/tools/script_logs`). Тесты: перевод ошибок открытия по типам; номер и
    поколение в `LogRef`; загружающийся лог без `partial` — запомнен и `cancelled`, с `partial` —
    пометка; поток — пометка; `close` отпускает аренды (`trimBound` или `store.length`). Готово:
    модульные тесты проходят.
-3. **Вывод** (`mcp/script_answer`). Тесты: набор — сводка, строки, `more`, бюджет; пустой;
+3. **Вывод** (`mcp/tools/script_answer`). Тесты: набор — сводка, строки, `more`, бюджет; пустой;
    число; `null`; каждая оговорка — своя пометка в тексте и `notes`; ошибка со строкой
    программы и отметкой, без строки, длинная строка обрезана; кольцо во время вывода — ошибка.
    Готово: тесты проходят.
-4. **Инструмент** (`mcp/run_script`, `mcp/log_session`, `mcp/tool_testing` при нужде). Тесты через
+4. **Инструмент** (`mcp/tools/run_script`, `mcp/log_session`, `mcp/tool_testing` при нужде). Тесты через
    `ToolFixture`: `count`, `where` с `text(re)`, набор со строками; синтаксис со строкой,
    колонкой и кодом; `badArgument` с `where` и подсказкой; срок (малый в тесте); отмена вызова
    (ответа нет, аренды отпущены); очередь занята (`TurnHeld`) — отмена и истечение ожидания;
@@ -450,7 +450,7 @@ other errors end it.
    сгенерированному DLT-логу, проверка `structuredContent`. Готово: скрипт проходит на
    отладочной сборке.
 6. **Документы.** `.ai/knowledge/architecture.md`: у `log_script` «nothing calls it yet» →
-   `mcp/run_script`; три новых модуля `mcp`. `AGENTS.md` — пакет уже в строке пакетов, менять
+   `mcp/tools/run_script`; три новых модуля `mcp`. `AGENTS.md` — пакет уже в строке пакетов, менять
    только если изменятся команды (не ожидается). `docs/mcp-debug.md`: строка о `run_script` в
    проверке без клиента. `docs/stories/mcp.md`, «Инструменты» — ссылка сюда. Этот файл —
    «Ход работы». `node scripts/utils/check-ai-context.mjs`. Готово: проверка чистая.
@@ -567,14 +567,14 @@ other errors end it.
   `list_values` и `forget_value`. О логах сессии не знает: поколение проверяет вызывающий.
 - `log_script` — `saved(name)` и `set.slice(offset, limit)` в JS; в `ScriptHost` — функция поиска
   значения (`Datum` по имени; отказ — `CoreException`). Остальное не меняется.
-- `mcp/run_script` — аргумент `name`; после ответа, построенного без ошибки, значение кладется в
+- `mcp/tools/run_script` — аргумент `name`; после ответа, построенного без ошибки, значение кладется в
   `ScriptValues`; поиск значения для `log_script` с проверкой логов.
-- `mcp/script_answer` — строка о сохранении и подсказка про следующую страницу
+- `mcp/tools/script_answer` — строка о сохранении и подсказка про следующую страницу
   (`saved("name").slice(...)`, если `name` был дан; иначе только «`more`: сузьте программу»).
 
 ### Проверка при чтении
 
-При каждом `saved(name)` (поиск живет в `mcp/run_script`):
+При каждом `saved(name)` (поиск живет в `mcp/tools/run_script`):
 
 1. значение берется копией под замком `ScriptValues`, замок отпускается (замки хранилища и
    `SessionLogs` вместе не держатся);
@@ -624,7 +624,7 @@ other errors end it.
    `return saved("x")` без `logs(n)` в той же программе — внутренняя ошибка: `setAnswer` читает лог
    из `ScriptLogs.find`, а лог в запуске не открыт.
 2. **Проверка при чтении — в `log_algebra`, по аренде запуска**, а не по `SessionLogs.info` в
-   `mcp/run_script` (там гонка: лог перечитан между проверкой и арендой; и не проверяется доступ к
+   `mcp/tools/run_script` (там гонка: лог перечитан между проверкой и арендой; и не проверяется доступ к
    вкладке — его проверяет `leaseForTime`). Как `sharedReading`: другое поколение или часы —
    `logClosed`; номера обрезаются по первой записи аренды (`heldBy`) с оговоркой `trimmed`; снимок
    набора короче лога или лог растет (`mayGrow`) — `undecided` (набор, прочитанный с `partial` или из
@@ -708,11 +708,11 @@ other errors end it.
 - `log_script/script_api` — классы `Moment`, `Elapsed`, `Record`, `Table`; методы выше; `saved`
   для всех видов; вес таблиц и записей — в `valueBytes`; предел строк `materialize`.
 - `log_script/script_run` — ответ программы: все четыре вида (сейчас — отказ).
-- `mcp/script_answer` — ответ по видам; таблица — в общем бюджете, `more`, подсказка следующей
+- `mcp/tools/script_answer` — ответ по видам; таблица — в общем бюджете, `more`, подсказка следующей
   страницы (`saved("x").slice(...)`) — как у набора.
 - `mcp/script_values` — `list_values`: вид, краткая сводка (время, длительность, запись, размер
   таблицы); устаревшее — по `logsOf` для любого вида, а не только набора.
-- `mcp/run_script` — описание инструмента.
+- `mcp/tools/run_script` — описание инструмента.
 
 ### Пункты backlog
 
@@ -731,7 +731,7 @@ other errors end it.
    `compacted` для четырех видов, отказ таблице с наборами; `rebound` записи.
 2. **`log_script`**: классы и методы, `saved` всех видов, ответ программы, пределы; на
    `TestEvaluation`.
-3. **`mcp/script_answer`**: ответы четырех видов, таблица в бюджете.
+3. **`mcp/tools/script_answer`**: ответы четырех видов, таблица в бюджете.
 4. **`mcp/script_values` и `run_script`**: хранение, `list_values`, устаревшая запись, описание.
 5. **`mcp-smoke`**: время и таблица с `name`, затем `saved(...)` вторым вызовом.
 6. **Документы**: «Ход работы», `.ai/knowledge/architecture.md`, `docs/stories/mcp.md`,
@@ -976,7 +976,7 @@ AI (у файла в пределах сессии: лог, открытый в 
 - `log_script/script_api` — методы `setTimeZone`, `timeZone`; хосту — функции чтения и задания пояса
   (как поиск значения: `log_script` об MCP не знает).
 - `mcp/log_zones` (новый) — пояса файлов, функции окна для сохранения.
-- `mcp/script_logs`, `mcp/run_script` — часы лога из пояса; описание `run_script`.
+- `mcp/tools/script_logs`, `mcp/tools/run_script` — часы лога из пояса; описание `run_script`.
 - `mcp/logs` (`list_logs`) — пояс в ответе.
 - `ui/recent_files` — `zoneMinutes`; окно (`ui/mcp_control` или где создается сервер) — функции
   чтения и сохранения.
@@ -1115,7 +1115,7 @@ AI (у файла в пределах сессии: лог, открытый в 
 
 - `log_script/script_api` — методы набора; разбор записи (`recordOf`) и времени (`momentOf`).
   Если `script_api` растет сверх меры — операции наборов в свой модуль `log_script/script_sets`.
-- `mcp/run_script` — описание инструмента.
+- `mcp/tools/run_script` — описание инструмента.
 - Движок не меняется.
 
 ### Шаги (тесты первыми в каждом)
@@ -1249,8 +1249,8 @@ AI (у файла в пределах сессии: лог, открытый в 
   ключа; `table.slice` переезжает сюда из `script_kinds`.
 - `log_algebra/value` и `operations`: хранение таблицы с наборами (вес, логи, уплотнение,
   `rebound`); `aggregates.histogram`: поле времени с загрузки — длительность.
-- `mcp/script_answer` — ячейка набора; `mcp/script_values` — список значений (таблица с наборами
-  может устареть); `mcp/run_script` — описание.
+- `mcp/tools/script_answer` — ячейка набора; `mcp/script_values` — список значений (таблица с наборами
+  может устареть); `mcp/tools/run_script` — описание.
 
 ### Шаги (тесты первыми в каждом)
 
@@ -1397,8 +1397,8 @@ UTC (часы лога `checked`, как у пояса). Для чего:
   временем (у лога с загрузки тоже).
 - `log_script/script_times` (новый) — `around`, `timeWindow`, `within`, соседство,
   `clockOffsets`; класс окон — в `script_kinds`; `setClockOffset` — в `script_zones`.
-- `mcp/script_answer` — ответ окнами; `mcp/script_values` — отказ хранить окна;
-  `mcp/log_zones` — сдвиг; `mcp/run_script` — описание; `list_logs` — сдвиг.
+- `mcp/tools/script_answer` — ответ окнами; `mcp/script_values` — отказ хранить окна;
+  `mcp/log_zones` — сдвиг; `mcp/tools/run_script` — описание; `list_logs` — сдвиг.
 
 ### Шаги (тесты первыми в каждом)
 
@@ -1598,8 +1598,8 @@ true}` у загруженного файла — 0, `clockOffsets` одинак
 - `log_script/script_spans` (новый) — методы набора спанов, ветка `within` для спанов (отказ
   чужому логу); `keyOf` — общий с `groupBy` (`script_tables`); класс — в `script_kinds`; `within`
   в `script_times` выбирает ветку по виду аргумента.
-- `mcp/script_logs` — часы лога для ответа; `mcp/script_answer` — ответ спанами;
-  `mcp/script_values` — спаны в `list_values`; `mcp/run_script` — описание.
+- `mcp/tools/script_logs` — часы лога для ответа; `mcp/tools/script_answer` — ответ спанами;
+  `mcp/script_values` — спаны в `list_values`; `mcp/tools/run_script` — описание.
 
 ### Шаги (тесты первыми в каждом)
 
@@ -1638,7 +1638,7 @@ true}` у загруженного файла — 0, `clockOffsets` одинак
 По плану и решениям пользователя выше. Тесты первыми: группы падали по нужной причине («not a
 function», «what the program returned is no value», «can't be read by a program yet», нет перегрузки
 `rebound` спанов, слова описания), затем код. Исключение — тесты ответа спанами в
-`mcp/script_answer`: написаны вместе с кодом и сразу прошли.
+`mcp/tools/script_answer`: написаны вместе с кодом и сразу прошли.
 
 - Движок (шаг 1, правки 1–4): пустой `SpanSet` помнит лог основания; `durations` у лога со временем с
   загрузки дает `start` длительностью с загрузки; время спана на общей оси — одно место
@@ -1723,7 +1723,7 @@ function», «what the program returned is no value», «can't be read by a prog
 - `ScriptStop.grown` сверяет рост с ними и при превышении останавливает прогон с причиной
   `memory`, сохранив рост; `stoppedError` и `scriptErrorOf` берут `ScriptStop` и дают ошибку
   `memory` с проходом, пределом и подсказкой;
-- `mcp/run_script` передает `&stop.grown` в `ScanResources`: null снимает пределы.
+- `mcp/tools/run_script` передает `&stop.grown` в `ScanResources`: null снимает пределы.
 
 Ревью плана (линза архитектуры) нашло, что отчет из проходов не видит построения после прохода
 (окна, спаны, ячейки групп). Пользователь решил оставить отчет только в проходах. Остаток записан в
@@ -1784,7 +1784,7 @@ QuickJS записывает место любого вызова — функц
 
 Каретка на строке с не-ASCII (2026-12-15): колонка QuickJS — в байтах UTF-8, и `ScriptError.column`
 остается в байтах (на них стоят `aimAtCall`, `offsetOf`, `placeOf`). В символы ее переводит ответ модели
-(`mcp/script_answer.characterColumn`): и в тексте, и в `column` данных, и под кареткой. Строку программы
+(`mcp/tools/script_answer.characterColumn`): и в тексте, и в `column` данных, и под кареткой. Строку программы
 ответ берет по `\n`, как QuickJS и `script_run` (раньше `lineSplitter` резал и по `\v`, `\f`).
 
 ### 4. Вес таблицы (`log_algebra/table`)
@@ -1794,7 +1794,7 @@ QuickJS записывает место любого вызова — функц
 - `table`;
 - `value.keptTable`;
 - `aggregates`;
-- `mcp/script_answer`;
+- `mcp/tools/script_answer`;
 - `log_script/script_tables`;
 - тест в `value`.
 
@@ -1887,7 +1887,7 @@ QuickJS записывает место любого вызова — функц
   единице и брала запись на 1500 мс; новый тест края на старом коде падает.
 - `timeRangeBootMs` сначала ищет колонку с загрузки, отказ «the log has no time» — только без нее:
   так же, как `firstBootTimeMs`.
-- `utcText` убран: `mcp/script_answer` и `mcp/script_values` зовут `utils/iso_time.isoUtcText`.
+- `utcText` убран: `mcp/tools/script_answer` и `mcp/script_values` зовут `utils/iso_time.isoUtcText`.
 - Тесты `toJSON` названы по нему и разнесены по одному субъекту; тесты `timeRangeBootMs` для DLT
   перенесены в `script_sets`, `runOnDlt` — общий помощник тестов в `script_run`.
 - Размер ячейки проверяется и абсолютно (не больше 128 байт), и относительно набора записей.
@@ -1941,7 +1941,7 @@ QuickJS записывает место любого вызова — функц
 ### Где в коде
 
 - `log_script/script_logs` (бывший `script_zones`: пояс — свойство лога; при реализации пользователь
-  выбрал это имя, `mcp/script_logs` оставлен как есть):
+  выбрал это имя, `mcp/tools/script_logs` оставлен как есть):
   `JsLog{DocumentId}`, `logsFunction` (переезжает из `script_api`), методы свойств, отказы методов
   набора, `toJSON`. Свойства читаются через `run.logs.of(id, op)` — одно чтение лога на программу
   (лиз оценки), поэтому `count()` в одной программе не меняется.
@@ -1954,9 +1954,9 @@ QuickJS записывает место любого вызова — функц
   Ноль аргументов у набора — сам набор.
 - `script_run.answer`: ветка `classes.log` — отказ с подсказкой `return log.records()`.
 - `isTimeComparable` (`script_api`): `Log` наравне с числом и набором.
-- `mcp/run_script`: описание — `logs(n)` как лог, `.records()` в каждом примере, свойства лога,
+- `mcp/tools/run_script`: описание — `logs(n)` как лог, `.records()` в каждом примере, свойства лога,
   строка «a Log is not a set».
-- Нигде в `log_algebra` ничего: `Log` — только понятие программы над `LogSource`. `mcp/script_answer`
+- Нигде в `log_algebra` ничего: `Log` — только понятие программы над `LogSource`. `mcp/tools/script_answer`
   и `mcp/script_values` не задеты: `Log` до них не доходит.
 
 ### Перевод программ
@@ -1996,7 +1996,7 @@ QuickJS записывает место любого вызова — функц
 
 - `.ai/knowledge/architecture.md`: абзац `log_script` (класс `Log`, модуль `script_log`), абзац
   `script_zones` и перечень методов `script_sets` (`records`).
-- Устаревшие `(set.setTimeZone)` в комментариях: `mcp/log_zones` (`//!`), `mcp/run_script`
+- Устаревшие `(set.setTimeZone)` в комментариях: `mcp/log_zones` (`//!`), `mcp/tools/run_script`
   (поле `zones`), `log_script/script_run` (`ScriptHost.zoneGiven`).
 - `docs/backlog.md`: запись про `set.setTimeZone` поправить; добавить имя и формат лога в программе
   (делегат хоста), `logs()` без аргументов, `log()` у спанов.
@@ -2035,7 +2035,7 @@ QuickJS записывает место любого вызова — функц
 - `isTimeComparable` принимает и лог.
 - Перевод: 344 строки скриптом (исключения — `records`, `count`, пояса, свойства лога, номера-отказы),
   руками — лог в переменной с поясом (`script_sets`, `script_logs`), вызовы, собранные из кусков
-  строки (`mcp/run_script`), колонка ошибки во вложенном вызове (16 → 26), отказ `records()` без
+  строки (`mcp/tools/run_script`), колонка ошибки во вложенном вызове (16 → 26), отказ `records()` без
   аргументов снят.
 - Описание `run_script`: `logs(n)` — лог, его свойства, `set.log()`, пояса у лога; тест описания.
 - После перевода 86 строк тестов стали длиннее 120 символов (добавилось `.records()`). Оставлено как
@@ -2118,9 +2118,9 @@ QuickJS записывает место любого вызова — функц
   дает те же `LogClock` (тот же `axisClock`), иначе `within` откажет на окнах, сделанных до него.
   `setTimeZone` (`log_script/script_logs`) зовет `run.logs.reclock`.
 - Оговорка обрезки: `Caveats` получает `cut` — логи, чьи наборы разных срезов соединены по более
-  короткому (`sharedReading` двух чтений с разными `snapshot`); `mcp/script_answer` пишет о ней
+  короткому (`sharedReading` двух чтений с разными `snapshot`); `mcp/tools/script_answer` пишет о ней
   заметку, как о `trimmed`.
-- `mcp/script_logs`: `open` вызывается для лога больше одного раза. Держать последнее чтение лога и
+- `mcp/tools/script_logs`: `open` вызывается для лога больше одного раза. Держать последнее чтение лога и
   отпускать прошлое (`destroy` его лиза; иначе каждое `recordsNow()` по потоку держит кольцо, и в
   цикле программа сама получит `roomNeeded`); `find`, `giveZone` — по последнему. `mark`: о логе
   один раз; «only the N records loaded so far», если хоть одно его чтение было недогруженным
@@ -2131,7 +2131,7 @@ QuickJS записывает место любого вызова — функц
 - Перевод: `logs(n).records()` → `logs(n).recordsNow()`, `logs(n).records(a, b)` →
   `logs(n).recordsNow(a, b)`, `logs(n).count()` → `logs(n).recordsNow().count()` во всех тестах,
   скриптах, подсказках и описании (около 350 мест, скриптом).
-- `mcp/run_script`: описание — `recordsNow()` дает записи на момент вызова, срез держит набор,
+- `mcp/tools/run_script`: описание — `recordsNow()` дает записи на момент вызова, срез держит набор,
   брать его один раз (каждый вызов по растущему логу — запрос к хранилищу, может отказать «занято»);
   `count()` и `records()` у лога нет; наборы разных моментов соединяются по общей части.
 
@@ -2167,7 +2167,7 @@ QuickJS записывает место любого вызова — функц
   лога, часы программы у оценки), `script_logs`, оговорка `cut`.
 - `//!` и комментарии, которые станут неправдой: модуль `log_algebra/evaluation` («each leased once …
   the same snapshot»), `LogSources.of` и `LogSource.reclock` в `log_algebra/log_source`, модуль
-  `mcp/script_logs` (порядок `opened`), модуль `log_script/script_logs` (`count`, `records`).
+  `mcp/tools/script_logs` (порядок `opened`), модуль `log_script/script_logs` (`count`, `records`).
 - `docs/stories/scripts.md` — «Ход работы».
 
 ### Решено по вопросам (2026-12-04)
@@ -2199,14 +2199,14 @@ QuickJS записывает место любого вызова — функц
   причина остается. Его опрашивают и сканы движка, и прерывание QuickJS, так что программа
   останавливается где угодно. `stoppedError` дает `roomNeeded` с подсказкой «запусти снова», а
   `scriptErrorOf` переводит отмену движка при этой причине в `roomNeeded`, как срок и память.
-- **Кто отвечает.** `mcp/script_logs.ScriptLogs.yields`: `Records.yields` любой аренды запуска.
+- **Кто отвечает.** `mcp/tools/script_logs.ScriptLogs.yields`: `Records.yields` любой аренды запуска.
   Опрос идет со всех потоков пула, поэтому без замка: `open` публикует новый снимок записей
   атомарно (копия при записи), `close` снимает его до того, как отпустить аренды.
 - **Ответ готовой программы не рушится.** `endDeadline` стал `endProgram`: после программы ни срок,
   ни просьба места по всем логам ее не останавливают. Лог, чьи строки пишутся в ответ, уступает по
   своему кольцу (`Records.givesUp`). Аренда другого лога доживает до `Evaluation.close`, это
   миллисекунды ограниченного бюджетом вывода.
-- Частичного итога нет: программа отвечает целиком или ошибкой (шапка `mcp/run_script`). Она падает,
+- Частичного итога нет: программа отвечает целиком или ошибкой (шапка `mcp/tools/run_script`). Она падает,
   даже если поток ей уже не нужен; описание инструмента это говорит («run it again, narrower»).
 - Тесты: `ScriptStop` (причина, порядок, `endProgram`), `scriptErrorOf`, `ScriptLogs.yields`; в
   `run_script` два сценария — программа держит поток и крутится в JS, или сканирует другой лог.
@@ -2385,7 +2385,7 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
 ```
 
 - `task` — объект задачи вызова. Чтение поля — как `saved(name)` сегодня (`log_script/script_saved`,
-  `KeptQueries`, ответ отмечает прочитанное, как `savedHere` в `mcp/run_script`): набор с запросом
+  `KeptQueries`, ответ отмечает прочитанное, как `savedHere` в `mcp/tools/run_script`): набор с запросом
   привязывается к логу как он сейчас и получает новые записи; набор, обрезанный срезом, читается как
   был; числа, времена, таблицы — как были. Поле, чей лог больше не прочитать, — ошибка при обращении
   к нему, как отказ `saved()` сегодня.
@@ -2538,8 +2538,8 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
 - `.ai/knowledge/architecture.md`: задачи, фиксация, владение логами, список инструментов.
 - `docs/mcp-debug.md`, `docs/handover-scripts.md` (устарел), `docs/backlog.md`: запись «Открытие и
   закрытие логов через `run_script`…» закрывается этим планом.
-- `//!` и подсказки: `mcp/logs` (подсказки с `open_log`, `list_logs`), `mcp/script_logs` (`partial`,
-  `list_logs`), `mcp/run_script`, `log_script/script_kept`, `log_script/script_logs`,
+- `//!` и подсказки: `mcp/logs` (подсказки с `open_log`, `list_logs`), `mcp/tools/script_logs` (`partial`,
+  `list_logs`), `mcp/tools/run_script`, `log_script/script_kept`, `log_script/script_logs`,
   `log_script/script_result`. (После этапа 1: `mcp/script_values`, `saved()`, `list_values`,
   `ScriptSession.values` уже убраны; хранилище — `TaskFields`, чтение — `script_kept`.)
 - Тесты и скрипты на уходящих инструментах: `mcp/headless`, `ui/mcp_window` (тест доступа на
@@ -2609,11 +2609,11 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
 - **`mcp/log_zones`** — код тот же; один `LogZones` на задачу; `//!` («of one session») правится.
 - **`mcp/log_tools`** — параметр `zones` и `tellZone` убрать с тестами: у `open_log` и `list_logs`
   нет задачи. Пояс говорит только ответ запуска.
-- **`mcp/script_logs`** — часы файла: записи этого запуска (`pendingZones`: путь → `Nullable!int`,
+- **`mcp/tools/script_logs`** — часы файла: записи этого запуска (`pendingZones`: путь → `Nullable!int`,
   найденный путь, даже с null, перекрывает пояс задачи), иначе пояса задачи. `giveZone` пишет только
   в записи запуска. `noteOpened` говорит пояс с записью, но «сохранен» — только после удачной
   фиксации.
-- **`mcp/run_script`** — `task` обязателен. `ScriptSession` → `TaskFields` и `ScriptTasks`.
+- **`mcp/tools/run_script`** — `task` обязателен. `ScriptSession` → `TaskFields` и `ScriptTasks`.
   - Порядок: `begin` после допуска к проходам (`_scans.run`), `end` в `scope (exit)`; запуск; ответ;
     если программа успешна, ответ не ошибка и есть записи полей или поясов — фиксация полей, при
     успехе пояса в `LogZones` задачи; пометка в ответе. Без записей фиксации нет: читающий запуск не
@@ -2623,7 +2623,7 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
   - Делегат чтения поля отмечает прочитанное для диапазонов ответа (`scriptLogs.keptRead`, как
     `savedHere` сегодня).
   - Убрать `name`, `keep`, `valueNamed`.
-- **`mcp/script_answer`** — `noteSaved` → `noteCommitted`: «Saved in task "boot": errors, ecu
+- **`mcp/tools/script_answer`** — `noteSaved` → `noteCommitted`: «Saved in task "boot": errors, ecu
   (deleted: old)», в данных `saved: {task, fields, deleted}`; отказ — «Fields not saved: …», в данных
   `notSaved`. Совет об остатке («The rest of the set: task.errors.slice(20, 20)») — только если
   возвращено поле как есть (`ScriptOutcome.returnedField`) и оно не записано этим запуском или
@@ -2687,7 +2687,7 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
    (`saved("x")` → `task.x`).
 4. `run_script`: `task` обязателен; фиксация только при успехе, ответе без ошибки и с записями;
    пометки; читающий запуск не конфликтует; параллельные запуски одной задачи. Перевод тестов
-   `mcp/run_script` (45 мест): фикстура создает задачу.
+   `mcp/tools/run_script` (45 мест): фикстура создает задачу.
 5. Пояса в задаче: `setTimeZone` упавшей программы не остается; пояс задачи A не виден задаче B;
    `setTimeZone(null)` в запуске перекрывает пояс задачи; пояс в ответе. `log_tools` без поясов.
 6. Описание `run_script` говорит: поля сохраняются только при успехе и ответе без ошибки;
@@ -2700,8 +2700,8 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
    в `tools/list` есть `create_task`, иначе `name` и `saved`: `--against master`),
    `script-passes.mjs`. `mcp-smoke` и все тесты; проверка настоящим клиентом — по разрешению.
 8. Документы и `//!`: «Ход работы» здесь, `.ai/knowledge/architecture.md` (`log_script/`, `mcp/`),
-   `docs/mcp-debug.md`; `//!` `mcp/log_zones`, `mcp/run_script` (`runScriptTool`),
-   `mcp/script_logs`, `log_script/script_api`, `log_script/script_result`,
+   `docs/mcp-debug.md`; `//!` `mcp/log_zones`, `mcp/tools/run_script` (`runScriptTool`),
+   `mcp/tools/script_logs`, `log_script/script_api`, `log_script/script_result`,
    `log_script/script_wait` («saved() of a snapshot»); `check-ai-context`.
 
 ### Ревью плана (архитектура и ясность, 2026-12-11)
@@ -2728,8 +2728,8 @@ return task.errors.where(text(re("timeout")));  // набор как лог се
   (так и случилось: все поля читали последнее). Записи — `taskWrites`, `returnedField`.
 - `log_script/script_return`: `fieldResult` (тот же `Walk`, тексты поля, функция названа функцией),
   `Snapshot`, `unchanged`.
-- `mcp/run_script`: `task` обязателен, `begin` после допуска; `TaskReads` читает поля и запоминает
-  версии; `save` после ответа без ошибки. `mcp/script_answer`: `noteSaving`, `noteRest` вместо
+- `mcp/tools/run_script`: `task` обязателен, `begin` после допуска; `TaskReads` читает поля и запоминает
+  версии; `save` после ответа без ошибки. `mcp/tools/script_answer`: `noteSaving`, `noteRest` вместо
   `noteSaved`. Ответ `null` пишется `null (no value)`: тесты поясов сравнивают первую строку ответа.
 - Пояса: `ScriptLogs.giveZone` пишет в записи запуска (`givenZones`), часы файла — запись запуска,
   иначе пояс задачи; `run_script` применяет их к `LogZones` задачи после удачной фиксации.
@@ -2840,7 +2840,7 @@ Claude Code, сервер `log-tracy` (отладочная сборка `a105c8
    - `time_range`: точное время первой и последней записи, число записей не по порядку;
    - `get_columns`: значения колонки, проверки фильтра;
    - поведение вызова: ответ по частям, ход работы, досчет растущего лога (шаг 2).
-   Отображение — в `mcp/script_answer_kinds` и `mcp/script_answer_structure`; выбор колонок и
+   Отображение — в `mcp/tools/script_answer_kinds` и `mcp/tools/script_answer_structure`; выбор колонок и
    `max_chars` — аргументы `run_script` или поле `ScriptSettings`, читаются в `mcp`, не в
    `log_script`. Текст вокруг совпадения требует от `log_algebra` только чтения регулярок `where`
    набора; об отображении движок не знает. Новых черт сверх строк «в ответ» не добавлять.
@@ -2857,13 +2857,13 @@ Claude Code, сервер `log-tracy` (отладочная сборка `a105c8
      `mcp/job_call` — только если шаг 2 решил не (б);
    - `mcp/record_range`: уходят `RecordQuery`, `PreparedRange`, `Nothing`, `loadingText`; остаются
      `recordsText`, `rangesData` (их берут находки, `log_tools`, `script_answer_kinds`) — в
-     `mcp/record_text` или маленький модуль;
+     `mcp/tools/record_text` или маленький модуль;
    - `mcp/query`: уходят `compileQuery` и разбор условий (`groupsOf`, `conditionsOf`, `conditionOf`,
      `valueOf`, `modelValueOf`); `rulesQuery`, `markersQuery`, `chipsQuery` пишут слова вместо JSON;
      `//!` переписать;
    - `mcp/time_text`: `givenTimeText`, `readColumnTime`, `secondsBefore`, `readTime`, `readSeconds`
      (только `time_range`); `timeColumnOf` — проверить пользователей;
-   - `mcp/record_text`: `snippetText`, `chosenColumns` — если сверка не взяла их в ответ программы;
+   - `mcp/tools/record_text`: `snippetText`, `chosenColumns` — если сверка не взяла их в ответ программы;
    - `get_columns` из `mcp/log_tools` (`log.columns()` дает то же);
    - `LogServer`: `wait`, `maxGroups`, `idle`; `LogSession`: `_jobs`, `_counts` (`CountStates`),
      их порядок в `end`; `maxGroupsDefault` (и `script_limits.passGroups`, который на него ссылается);
@@ -2871,7 +2871,7 @@ Claude Code, сервер `log-tracy` (отладочная сборка `a105c8
      не отменяет задания (если `mcp/jobs` уходит); `ToolFixture.jobs` (`mcp/tool_testing`);
    - комментарии: `mcp/agent_scans` (2, 50), `mcp/server` (134, 186), `mcp/headless` (69),
      `log_script/script_limits` (19), `log_script/script_logs` (3, 172, 196, 514, 524), бюджет
-     «as of a search» в `mcp/run_script` (33).
+     «as of a search» в `mcp/tools/run_script` (33).
 7. **Тесты и скрипты, которые ломаются:** список инструментов в `mcp/log_session`; тест «конец
    сессии во время поиска» там же — переписать на `run_script`, не удалять (единственный тест, что
    конец сессии обрывает скан с арендой при занятом потоке хранилища); `mcp/headless` (262, 425:
@@ -2961,7 +2961,7 @@ MCP (а) — потом, вместе с поддержкой текущей в�
 **Шаг 4, строки «в ответ»** (2026-12-11, тесты первыми, каждый сначала падал):
 - ответ о наборе дает его записи интервалами (`data.ranges`, `[[from, to], ...]`, как у находок; в тексте строка
   «Records: 5, [1200, 1211), 1300», когда интервалов больше одного), первые 100 (`setRanges`), дальше
-  `rangesMore` и «and more» (`mcp/script_answer_kinds.rangesOf`);
+  `rangesMore` и «and more» (`mcp/tools/script_answer_kinds.rangesOf`);
 - `log.columns()` дает `values` уровня (fatal … verbose) и перечисления, как `get_columns`;
 - `run_script` берет `max_chars` (300 по умолчанию, до 20 000, `maxValueChars`): обрезка текстового значения
   строки записи и ячейки таблицы; общий бюджет ответа прежний.
@@ -2975,12 +2975,12 @@ MCP (а) — потом, вместе с поддержкой текущей в�
 `add_finding` — интервалы «как дает ответ о наборе». Описание `list_logs` и фильтры вкладок словами — вместе с
 их кодом на шаге 6 (`rulesQuery`, `markersQuery`, `chipsQuery`).
 **Шаги 6–8, удаление** (2026-12-11, ведет компилятор). Фильтры, маркеры и поиск вкладки в `list_logs` — словами
-(`mcp/tab_words`: `rulesText`, `markersText`, `chipsText`; условие — `app is "PLAY"`, `level from fatal to warn`,
+(`mcp/tools/tab_words`: `rulesText`, `markersText`, `chipsText`; условие — `app is "PLAY"`, `level from fatal to warn`,
 «records where …, except those where …»), в данных — строки; программа фильтрует, как вкладка, своим `where()`.
 Удалены `mcp/search`, `mcp/read_records`, `mcp/counts`, `mcp/time_range`, `mcp/jobs`, `mcp/job_call`, инструмент
 `get_columns` и `checksOf` (его звали только фильтры MCP); `LogServer` без `wait`, `maxGroups`, `idle`, сессия —
 без заданий и состояний счетов, `close_log` только закрывает лог. От `mcp/record_range` остались `recordsText` и
-`rangesData`, от `mcp/time_text` — запись времени, от `mcp/record_text` — строка записи и обрезка. Тесты
+`rangesData`, от `mcp/time_text` — запись времени, от `mcp/tools/record_text` — строка записи и обрезка. Тесты
 переписаны на программы: конец сессии во время программы, ждущей очереди сканов (`log_session`), сессии по трубам и
 по HTTP (`headless`), вкладка, взятая по id (`mcp_window`, `list_logs`). `mcp-smoke` без `search` и `count_by`;
 `script-passes` меряет только программы P1–P6 (пары с инструментами — в заметке замера); `bench_index` говорит,
@@ -2989,9 +2989,9 @@ MCP (а) — потом, вместе с поддержкой текущей в�
 регрессий: до правки они упасть не могли, ведь проверяют то же поведение другим вызовом.
 
 Ревью удаления по линзам (правила, архитектура, ясность), 2026-12-11: хвосты убраны. Модуль слов вкладки
-переименован из `mcp/query` в `mcp/tab_words`, `conditionText` в нем закрыт, тест правил разделен на тесты правил и
+переименован из `mcp/query` в `mcp/tools/tab_words`, `conditionText` в нем закрыт, тест правил разделен на тесты правил и
 маркеров. Удален код без вызывающих: `unreadableError` и `roomError` (`mcp/logs`), `charCount` и проверки
-суррогатов (`mcp/record_text`), `Arguments.strings`, предел `maxGroups` в `GroupTable.merge`, `columnsKey` и
+суррогатов (`mcp/tools/record_text`), `Arguments.strings`, предел `maxGroups` в `GroupTable.merge`, `columnsKey` и
 `messageKey` (`log_core/column_key`) с замером `bench_key_bytes`, поиск по времени для `time_range`
 (`TimeSearch.crossing`, `TimeSummary.crossing`, `RecordRun`) со случаями `search` и `scan-all` стенда
 `bench_time_summary` (остался `build`). `answerBudget` переехал в `mcp/session`: его берут ответы программ и
@@ -3213,7 +3213,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
   - `selected()` — выделенные записи вкладки, набор ее лога; `anchors()` — записи с якорями, набор ее
     лога. Оба берут документ вкладки в задачу, как `openLogById(id)`.
 - **`list_tabs`** (новый инструмент, сведения сессии, не задачи): по каждой вкладке `logId`, путь, имя
-  файла, формат, размер, записей, грузится ли, фильтр, маркеры и поиск словами (`mcp/tab_words`, как
+  файла, формат, размер, записей, грузится ли, фильтр, маркеры и поиск словами (`mcp/tools/tab_words`, как
   в `list_logs` сейчас), выделенные записи интервалами, якоря (номера записей). Лог не берется. Не
   делится — просьба поделиться, как у `list_logs` сейчас.
 - **Уходят** `open_log`, `close_log`, `list_logs`. Отпустить лог внутри задачи нельзя: `close_task`
@@ -3256,7 +3256,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 
 ### Задача и ее логи
 
-- `ScriptLogs` (`mcp/script_logs`) получает `TaskId` запуска: `openPath(path, format)` → `SessionLogs.open
+- `ScriptLogs` (`mcp/tools/script_logs`) получает `TaskId` запуска: `openPath(path, format)` → `SessionLogs.open
   (…, owner)`, новый `openById(id)` → `take`, чтение — с владельцем. Предел `maxOpenedByProgram`
   прежний, подсказка «name an opened one by logs(n)» → «keep it in a field of the task».
 - Лог упавшей программы остается за задачей (решено в плане задач); описание `run_script` говорит это.
@@ -3310,13 +3310,13 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
   `indexOf`, без `rememberedLog`; тексты `NoSuchLog` без `open_log`, `list_logs`.
 - `mcp/app_state` — `rememberedLog` уходит вместе с цепочкой окна (`ui/mcp_control`, `ui/mcp_window`,
   `ui/app_session`); `//!` о том, что сессия берет вкладку только по `openLogById`.
-- `mcp/log_tools` → `mcp/tab_tools` (`list_tabs`); `open_log`, `close_log`, `list_logs` уходят.
+- `mcp/log_tools` → `mcp/tools/tab_tools` (`list_tabs`); `open_log`, `close_log`, `list_logs` уходят.
   `summaryText`, `logData` — в `mcp/log_summary` (их берут ответ о логе в `script_answer_kinds` и
   `list_tabs`).
-- `mcp/tab_words` — без изменений (`list_tabs` берет его).
-- `mcp/script_logs` — владелец запуска, `openById`, формат у `openPath`, `tabRules`.
-- `mcp/run_script` — делегаты хоста; описание инструмента.
-- `mcp/script_answer_kinds` — ответ о логе; ключ `logId`.
+- `mcp/tools/tab_words` — без изменений (`list_tabs` берет его).
+- `mcp/tools/script_logs` — владелец запуска, `openById`, формат у `openPath`, `tabRules`.
+- `mcp/tools/run_script` — делегаты хоста; описание инструмента.
+- `mcp/tools/script_answer_kinds` — ответ о логе; ключ `logId`.
 - `mcp/findings`, `mcp/attachments` — `logId`, `look`, `borrow`.
 - `mcp/task_tools` — логи в `list_tasks`, отпущенные в `close_task`.
 - `mcp/log_session` — список инструментов, инструкции сервера.
@@ -3345,7 +3345,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
    берет лог A по id; `close_task` A не закрывает лог, пока держит B; лог упавшей программы остается;
    `openLog` в закрытой задаче — отказ; ответ о логе (текст и данные); `tab(id).filter()` на вкладке
    теста (`TestAppState`) — те же записи, что фильтр окна; не делится — ошибка. Перевод тестов
-   `mcp/run_script`: фикстура открывает лог в задаче.
+   `mcp/tools/run_script`: фикстура открывает лог в задаче.
 5. **Инструменты.** Тесты: `list_tabs` (делится / нет / вкладок нет; фильтр, маркеры, поиск словами;
    выделение; якоря); `add_finding` по `logId` вкладки без захвата (`SessionLogs.list` пуст после);
    `list_findings` по логу, который не держит никто; `list_attachments` через `borrow`; список
@@ -3362,7 +3362,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
    владельцы, неявный захват, `open_log`, `list_logs`, `rememberedLog`, `logs(n)`), `.ai/knowledge/
    filters.md` (диалект правил в движке), `docs/mcp-debug.md` (строка `mcp-smoke`), `docs/backlog.md`
    (запись об открытии и закрытии логов через `run_script` закрывается); `//!` `mcp/logs`,
-   `mcp/app_state`, `mcp/script_logs`, `mcp/findings`, `mcp/attachments`, `log_script/script_logs`,
+   `mcp/app_state`, `mcp/tools/script_logs`, `mcp/findings`, `mcp/attachments`, `log_script/script_logs`,
    `log_algebra/predicate`; `check-ai-context`. Проверка настоящим клиентом — по разрешению.
 
 ### Вопросы пользователю
@@ -3449,7 +3449,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 12. **Пропущенные места** (архитектура): `realText`, `bytesText` из `mcp/log_tools` — в `mcp/log_summary`
     (их берут `script_answer_kinds`, `script_answer_structure`, `task_tools`, `task_fields`); `Kind.log` в
     `describeField` (вид «log», вес — id, «устарел» — документ отпущен); `noteOpened` пишет строку через
-    `log_summary`. `mcp/log_waits` — только если проверка владельца на чтениях останется (п. 3 — нет).
+    `log_summary`. `mcp/tools/log_waits` — только если проверка владельца на чтениях останется (п. 3 — нет).
 
 #### Новые вопросы пользователю
 
@@ -3484,7 +3484,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 отказ закрытой задаче — `TaskReleased`), неявного захвата вкладок нет (`look`, `seen` для находок и вложений);
 `openLog(path[, format])`, `openLogById(id)`, `log.id()` вместо `logs(n)` и `number()`; лог — значение ответа и
 поля задачи (`ScriptResult.Kind.log`); `tab(id)` с `filter()`, `selected()`, `anchors()` (`log_script/script_tabs`,
-`TabHost`); `Predicate.rules`; `list_tabs` (`mcp/tab_tools`) вместо `open_log`, `list_logs`, `close_log`; сводка
+`TabHost`); `Predicate.rules`; `list_tabs` (`mcp/tools/tab_tools`) вместо `open_log`, `list_logs`, `close_log`; сводка
 лога — `mcp/log_summary`; ключ данных `log` → `logId`; `list_tasks` показывает логи задачи, `close_task` их
 отпускает; цепочка `rememberedLog` убрана.
 
@@ -3579,7 +3579,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 - `tab(id).selectedIndexes()` без аргументов: массив `{first, end}` с `hasMore` (имя выбрал пользователь вместо
   `more`) и `count`; ограничен числом интервалов (`SessionTabs.intervalsLimit`, пробное значение). Читается один
   раз за запуск (`ScriptRun.tabSelections`): что пользователь поменяет потом, в этом запуске не видно.
-- `tab(id).anchorIndexes()` — то же для якорей (соседние склеиваются, `mcp/script_logs.intervalsOf`).
+- `tab(id).anchorIndexes()` — то же для якорей (соседние склеиваются, `mcp/tools/script_logs.intervalsOf`).
 - `log.recordsAt(intervals)` — любые интервалы в набор записей лога (сбалансированное объединение диапазонов,
   до `maxRecordsAtIntervals`); массив с `hasMore` дает набору оговорку `partGiven`.
 - `tab(id).selected()` и `tab(id).anchors()` убраны: их заменяет `openLogById(id).recordsAt(...)`, вкладка
@@ -3639,7 +3639,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
   — новый член `count`, число элементов верхнего уровня. `list_tasks` берет форму, `count` и `parts` из
   узла и не разбирает JSON: формат знают только писатель и читатель в `log_script`.
 - `//!<` видов: «только в поле, сохраненном `TaskFields` (после `packed()`), никогда в ответе
-  программы». `final switch` показа ответа (`mcp/script_answer.d:46`, `mcp/script_answer_structure.d:41`)
+  программы». `final switch` показа ответа (`mcp/tools/script_answer.d:46`, `mcp/tools/script_answer_structure.d:41`)
   на них — `assert(false)` со ссылкой на это.
 
 ### Запись и вес
@@ -3682,7 +3682,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
    влезающая с ней, принята; отказ по пределу не копирует значения.
 4. `mcp/task_tools`: `list_tasks` называет упакованное поле массивом или объектом с прежними `count`,
    `parts` (порядок).
-5. `mcp/run_script`: поле из 7 `{first, end}` весит меньше 1 КБ, читается следующей программой,
+5. `mcp/tools/run_script`: поле из 7 `{first, end}` весит меньше 1 КБ, читается следующей программой,
    `recordsAt` по нему дает те же записи.
 6. `//!` `script_result`, `script_kept`, `task_fields`; `.ai/knowledge/architecture.md:353-358` (вес и
    упаковка поля, порядок проверок фиксации).
@@ -3709,7 +3709,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
   контейнера.
 - `mcp/task_fields.commit`: `packed()` до веса и проверки до замка, `compacted` после; вес — по упакованному.
 - `mcp/task_tools`: `packedArray` и `packedObject` называются массивом и объектом (`count`, `parts` из узла).
-- `mcp/script_answer`, `mcp/script_answer_structure`: на новые виды `assert(false)` — в ответе их нет.
+- `mcp/tools/script_answer`, `mcp/tools/script_answer_structure`: на новые виды `assert(false)` — в ответе их нет.
 - Тесты: упаковка, не упаковка (время, лог, неверный UTF-8), оговорки, экранирование, числа, порядок имен,
   `__proto__`, вес; чтение программой и запись по изменению на месте; поле, влезающее только упакованным;
   `list_tasks`; сквозной — 7 интервалов в поле меньше 1 КБ, `recordsAt` по ним в следующей программе.
@@ -3742,7 +3742,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 ### Что сейчас
 
 Лог, который еще загружается, останавливает программу на первом значении из него (`ScriptLogs.open`:
-`CoreException` `cancelled`, `_loading`), и `run_script` отвечает `loadingAnswer` (`mcp/script_answer`, вид
+`CoreException` `cancelled`, `_loading`), и `run_script` отвечает `loadingAnswer` (`mcp/tools/script_answer`, вид
 `loading`, верхний ключ `loading`): запустить снова, подождать в программе (`log.waitLoaded()`) или передать
 `partial: true`. Остановка срабатывает до `save()` (`run_script.d:452`), так что по умолчанию поле из
 незагруженного лога не сохранялось. С `partial`, как и после `waitRecords` (`_partLogs`), лог читается до
@@ -3784,16 +3784,16 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 
 ### Модули
 
-- `mcp/script_logs`: убрать `_partial`, `_partLogs`, `_loading`, `stoppedByLoad` (с комментарием), остановку в
+- `mcp/tools/script_logs`: убрать `_partial`, `_partLogs`, `_loading`, `stoppedByLoad` (с комментарием), остановку в
   `open` и параметр `partial` конструктора; `wait` больше не помечает лог, из его `//!` убрать «A log waited for
   its records is read as far as it is loaded». `mark`: вместо `partial()` — `whileLoading`, хвост заметки,
   первый проход потока; `//!` `mark` («How far a log was loaded (partial)…»), `open`, модуля.
-- `mcp/script_answer`: убрать `loadingAnswer` и его тест; `//!` модуля («or the log still loading that stopped
+- `mcp/tools/script_answer`: убрать `loadingAnswer` и его тест; `//!` модуля («or the log still loading that stopped
   it»); `noteSaving` — заметка о сохранении из незагруженного лога (знает от `ScriptLogs`, какие логи читались
   не загруженными).
 - Подсказка предела времени у запуска, читавшего незагруженный лог: в `mark(result, false)`, где это известно,
   заметкой (не меняя `ScriptError` в `log_script`).
-- `mcp/run_script`: `partial` из схемы, `Arguments`, `runAdmitted`; ветку `stoppedByLoad`; `outputSchema` как
+- `mcp/tools/run_script`: `partial` из схемы, `Arguments`, `runAdmitted`; ветку `stoppedByLoad`; `outputSchema` как
   выше; описание (строки 149, 153, 327).
 - `log_script`: без изменений.
 - Документы: `.ai/knowledge/architecture.md` (строка про «stops the program … unless `partial`»);
@@ -3803,7 +3803,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 
 ### Тесты (первыми, с заглушками — падать при запуске)
 
-`mcp/script_logs`:
+`mcp/tools/script_logs`:
 - «ScriptLogs.open: a log loading stops the program unless partial…» (стр. 782) → загружающийся лог
   открывается без остановки, читается до загруженного; `mark` — заметка с хвостом `waitLoaded` и
   `whileLoading: [id]`; неудачный запуск — заметка и `whileLoading` без `ranges`.
@@ -3811,7 +3811,7 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
   дальше) — проверять отсутствие `whileLoading`.
 - Новый: поток в первом проходе — заметка «reading what the stream had at first», без «0%».
 
-`mcp/run_script`:
+`mcp/tools/run_script`:
 - стр. 708 (`openLog` + `waitLoaded`): без `"partial": true`, ответ тот же.
 - стр. 756–770 (`waitRecords`): `enough.structured["partial"]` → `whileLoading == [id]`.
 - стр. 1302–1315 «a log loading stops the program unless partial…» → «a log loading is read as far as loaded»:
@@ -3850,14 +3850,14 @@ return task.ecu;   // ответ называет лог: «Log 7: ecu.dlt (/log
 
 Сделано по плану, тесты первыми: с заглушками (`RunEnd`, `whileLoading()` пустой, конструктор без `partial`,
 поведение прежнее) 8 тестов собрались и упали при запуске на старой остановке.
-- `mcp/script_logs`: остановки нет (`_partial`, `_partLogs`, `_loading`, `stoppedByLoad` убраны);
+- `mcp/tools/script_logs`: остановки нет (`_partial`, `_partLogs`, `_loading`, `stoppedByLoad` убраны);
   `whileLoading()` — логи, прочитанные не загруженными, как при чтении; `mark(result, RunEnd)` — хвост
   «log.waitLoaded() first to cover all of it», у неудачного запуска «read as far as it was loaded», после предела
   времени «the log is still loading: run again once it is loaded»; поток в первом проходе — «reading what the
   stream had at first» (у него `expectsMore`, полного размера нет); верхнее `whileLoading` у ответа и ошибки.
-- `mcp/script_answer`: `loadingAnswer` убран; `noteSaving` говорит «The fields saved were computed while log N
+- `mcp/tools/script_answer`: `loadingAnswer` убран; `noteSaving` говорит «The fields saved were computed while log N
   was loading (records [#a, #b) of it)» (`Saving.whileLoading`).
-- `mcp/run_script`: `partial` убран из схемы и аргументов (передан — отказ неизвестного аргумента); в
+- `mcp/tools/run_script`: `partial` убран из схемы и аргументов (передан — отказ неизвестного аргумента); в
   `outputSchema` нет вида и ключа `loading` и `partial`, есть `whileLoading` и вид `log`; описание: лог читается
   до загруженного, `waitLoaded` первым для всего лога, что делать при `false`, поле над незагруженным логом.
 - Тестовый набор: `ToolFixture.openStreamLoading` — поток в первом проходе.
@@ -4021,13 +4021,13 @@ was loaded…» и `whileLoading`. Массив сохраняется в пол
 
 - Удаляется `mcp/attachments` (инструменты, `sendingText`, тесты; `fileNameOf`, `isDeviceName` — в
   `mcp/attachment_files`). `utils/whole_file` остается.
-- `mcp/script_logs`: реализует `AttachmentHost`; чтение списка вложений отмечается как чтение лога
+- `mcp/tools/script_logs`: реализует `AttachmentHost`; чтение списка вложений отмечается как чтение лога
   `[firstRecord, count)` на тот момент (для `whileLoading`); `mark` пишет строку вложения; `//!`.
 - `mcp/logs`: `openAttachedLog`, `AttachedFrom` в `Entry`, удаление в `letGo`/`closeAll`, `attachments`/
   `openAttachments` по `indexOf` и `owner`; `//!` модуля (третий путь взять лог в задачу; происхождение).
 - `mcp/log_session`: регистрация, `AttachmentFiles`, инструкции; тесты списка инструментов (стр. 327, 379) и
   очереди (стр. 296: вместо `list_attachments` — `list_findings`).
-- `mcp/log_summary` и его тест (стр. 182); `mcp/task_tools` (`list_tasks`: лог вложения); `mcp/run_script`:
+- `mcp/log_summary` и его тест (стр. 182); `mcp/task_tools` (`list_tasks`: лог вложения); `mcp/tools/run_script`:
   описание, `attachmentOf` в схеме `opened[]`.
 - `//!`: `log_script/script_api` (поле `attachments` в `ScriptRun`, перечень модулей),
   `log_script/script_logs` (перечень методов лога).
@@ -4053,7 +4053,7 @@ was loaded…» и `whileLoading`. Массив сохраняется в пол
 один документ, лишний файл удален; `release` закрытой задачи и `closeAll` удаляют файл; вкладка, не взятая
 задачей, — отказ.
 
-`mcp/run_script` (DLT с файлами, `attachmentsLog` из теста `mcp/attachments`):
+`mcp/tools/run_script` (DLT с файлами, `attachmentsLog` из теста `mcp/attachments`):
 - `attachments()` — объекты как в данных прежнего `list_attachments` (`kind`, `logFormat` вложенного DLT);
 - `recordsAt` по `record`/`lastRecord` дает записи файла;
 - `openAttachment` вложенного DLT: записи читаются, `list_tasks` показывает «attachment 0 of log N»,
@@ -4104,7 +4104,7 @@ was loaded…» и `whileLoading`. Массив сохраняется в пол
 - `mcp/logs`: `openAttachedLog` (поиск под замком → запись без замка → повторный поиск под замком), `AttachedFrom`
   в `Entry` и `LogInfo` (`mcp/log_info`), удаление файла в `letGo` после закрытия документа, папка сессии в
   `closeAll`; `attachments`/`openAttachments` — только логи сессии (`indexOf`), `carriesFiles` убран;
-- `mcp/script_logs`: `ScriptLogs` — `AttachmentHost`; головы по `kindsAtOnce` (64) файлов за заход на поток
+- `mcp/tools/script_logs`: `ScriptLogs` — `AttachmentHost`; головы по `kindsAtOnce` (64) файлов за заход на поток
   хранилища; `openAttachment` считается в `maxOpenedByProgram`; список вложений незагруженного лога —
   `whileLoading` и заметка «its attachments listed as far as it was loaded»; лог вложения в ответе —
   «Opened log N: attachment F of log P» и `attachmentOf` в `opened[]`;
@@ -4243,7 +4243,7 @@ DLT-лог с пятью файлами и пакетом без начала:
   (решено под замком `ScriptTasks`), а закрытую задачу `begin` не пускает (новая с тем же именем — другой id). Это
   условие пишется в комментарий `SessionLogs.release`: «зовет хозяин закрытия задачи (`ScriptTasks`), когда ни один ее
   запуск не идет». `TaskFields` свой флаг оставляет: им он отказывает фиксации запуска, шедшего во время `close`.
-- `//!`: `mcp/script_tasks` (кто отпускает логи и когда), `mcp/run_script` (конец запуска вне очереди),
+- `//!`: `mcp/script_tasks` (кто отпускает логи и когда), `mcp/tools/run_script` (конец запуска вне очереди),
   `mcp/task_tools`, `mcp/logs` (`release`, без `TaskReleased`).
 
 Тесты: `ScriptTasks` с делегатом-заглушкой — `close` без запусков отпускает сразу (`Closed.logs`), с запуском —
@@ -4286,7 +4286,7 @@ tab…» только по `shown`, иначе «no tab of the user has log N» 
 
 Сейчас: семь делегатов хоста (`zoneGiven`, `openLog`, `openLogById`, `tabs`, `attachments`, `loading`, `waitLog`), а
 также `logs`, `stop` и хост задачи объявлены и в `ScriptHost` (`log_script/script_run`), и в `ScriptRun`
-(`log_script/script_api`, `task.host`) и копируются по одному. `ScriptSession` (`mcp/run_script`) после `bb4f91e9` —
+(`log_script/script_api`, `task.host`) и копируются по одному. `ScriptSession` (`mcp/tools/run_script`) после `bb4f91e9` —
 обертка над одним `ScriptTasks`.
 
 Будет: один источник. `ScriptHost` переезжает в `script_api` рядом с `ScriptRun`; `ScriptRun` держит `host` вместо

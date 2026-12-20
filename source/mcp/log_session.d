@@ -40,11 +40,11 @@ final class LogSession
     {
         import core.atomic : atomicOp;
         import mcp.findings : findingTools;
-        import mcp.investigation_tools : investigationTools;
+        import mcp.tools.investigation_tools : investigationTools;
         import mcp.mcp_tasks : McpTasks;
-        import mcp.run_script : runScriptTool;
+        import mcp.tools.run_script : runScriptTool;
         import mcp.running_calls : RunningCalls;
-        import mcp.tab_tools : tabTools;
+        import mcp.tools.tab_tools : tabTools;
 
         assert(server.findings !is null, "the findings of the server");
         _work = work;

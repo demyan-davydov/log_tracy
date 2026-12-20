@@ -3,7 +3,7 @@
 //! absolute one in the local zone with its offset, a time of unknown zone as it is),
 //! levels and enumerations by name, durations and times since boot in milliseconds ("1500 ms"); a long text cut with what is left
 //! said, line breaks written `\n`: the record as a line and as data (recordText).
-module mcp.record_text;
+module mcp.tools.record_text;
 
 import domain.index.record_store : Records;
 import log_core.log_format : ColumnInfo;

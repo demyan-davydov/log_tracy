@@ -4,7 +4,7 @@
 //! rules of a kind by "or", the records hidden apart. Only the rules the window applies (switched on,
 //! their set too, none failing). The model reads them; a program that filters as the tab does writes
 //! its own predicate.
-module mcp.tab_words;
+module mcp.tools.tab_words;
 
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.rule_filter : Condition, FilterRule, FilterSet;

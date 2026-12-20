@@ -26,8 +26,8 @@
 - **Этап 1** — пакет `log_script`: QuickJS-NG поверх `log_algebra`; `logs`, `col` (`eq`,
   `contains`, `range`, `matches`), `re`, `text`, `and` / `or` / `not`, `where`, `count`; лимиты,
   срок и отмена (`ScriptStop`), защелка ошибок (`ScriptFaults`).
-- **Этап 2** — MCP-инструмент `run_script` (`mcp/run_script`, `mcp/script_logs`,
-  `mcp/script_answer`): аргументы `script`, `partial` (убран этапом 4 задач, 2026-12-11), `limit`; очередь сканов агентов; ответ —
+- **Этап 2** — MCP-инструмент `run_script` (`mcp/tools/run_script`, `mcp/tools/script_logs`,
+  `mcp/tools/script_answer`): аргументы `script`, `partial` (убран этапом 4 задач, 2026-12-11), `limit`; очередь сканов агентов; ответ —
   набор, число, `null`, ошибка со строкой программы.
 - **Этап 3** (`3aa7d04f`) — именованные значения: аргумент `name` сохраняет ответ программы,
   `saved("name")` читает его в следующей программе, `set.slice(offset, limit)` (с 2026-12-19 —
@@ -103,5 +103,5 @@ node scripts/build.mjs && node scripts/utils/mcp-smoke.mjs                # сб
 node scripts/utils/check-ai-context.mjs                                   # имена в .ai/
 ```
 
-`--filter` сравнивает с полным именем теста, а оно начинается с модуля (`mcp.script_answer`),
+`--filter` сравнивает с полным именем теста, а оно начинается с модуля (`mcp.tools.script_answer`),
 не с предмета. Ошибку сборки при `--brief` искать в `build/brief.log`.

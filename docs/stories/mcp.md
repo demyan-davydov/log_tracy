@@ -728,7 +728,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
 - `Arguments` проверяет аргументы после схемы: незнакомый аргумент, не тот тип, вне диапазона
   — `ToolError` с тем, что прислать («unknown argument "lmit"; this tool takes: path, limit»).
 
-Шаг 2 сделан (`mcp/record_text`, `mcp/read_records`). По ходу:
+Шаг 2 сделан (`mcp/tools/record_text`, `mcp/read_records`). По ходу:
 - Строка записи — `#1200 | значение | значение`, перед записями строка колонок
   `# | time | ecu | … | payload`: пробел внутри значения не путает колонки.
 - Время: абсолютное — в поясе машины со смещением; дробь — миллисекунды, а если у времени
@@ -756,7 +756,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
 - `|` внутри значения не экранируется: payload — последняя колонка, а `\|` в тексте ломал
   бы поиск по скопированному тексту.
 
-Шаг 3 сделан (`mcp/query`, `mcp/search`; `snippetText` в `mcp/record_text`). По ходу:
+Шаг 3 сделан (`mcp/query`, `mcp/search`; `snippetText` в `mcp/tools/record_text`). По ходу:
 - Запрос компилируется в правила окна (`RuleFilter`): `regex` — условие `Regex` на колонку,
   добавленное в каждую группу include (или своя группа, если групп нет). Каждое правило
   проверяется `ruleError`: `RuleFilter.compile` пропустил бы неверное молча, а модель должна
@@ -808,7 +808,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
 - Что сказать о перечитанном логе, дописывает одна функция, `SessionLogs.markSaid`: и текст,
   и `renumbered` в данных, и запоминает, что сказано.
 - Общее перенесено: статус загрузки и ошибки лога — в `mcp/logs`, строка записи, выбор колонок и
-  бюджет ответа — в `mcp/record_text`.
+  бюджет ответа — в `mcp/tools/record_text`.
 - Тесты — на своих маленьких логах (текст, `buildDltMessage`), а не на генераторе: так точнее
   задаются нужные случаи. Генератор — для замеров (шаг 5).
 
@@ -1150,7 +1150,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
   всему логу — без него), `search` требует его сам. `foldRecords` фильтра не берет:
   `PreparedCount` проверяет `filter.matches(msg)` в своей свертке.
 - Время: разбор и запись — один модуль `mcp/time_text` (`timeText`, `durationText` переезжают
-  из `mcp/record_text`), правила «`Local` хранится как UTC, `LocalNoYear` — в 2000 году» — в
+  из `mcp/tools/record_text`), правила «`Local` хранится как UTC, `LocalNoYear` — в 2000 году» — в
   одном месте. Пояс — `LogServer.zone`, как у ответов. Запись, у которой вид времени не тот,
   что у колонки, считается записью без времени: в двоичном поиске, выборке и ячейках.
 - Порядок времени не запоминается: 4096 декодирований стоят миллисекунды, а память у
@@ -1172,7 +1172,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
 
 Шаг 5 сделан (`mcp/job_call`, `mcp/record_range`, `mcp/time_text`, `mcp/counts`,
 `mcp/time_range`, `mcp/tool_testing`; в `utils` — `hash64`, `text_template`, `group_table`;
-изменены `utils/parallel_scan`, `mcp/jobs`, `mcp/query`, `mcp/search`, `mcp/record_text`,
+изменены `utils/parallel_scan`, `mcp/jobs`, `mcp/query`, `mcp/search`, `mcp/tools/record_text`,
 `mcp/agent_scans`, `mcp/log_session`, `scripts/bench_index.d`). По ходу:
 - `search` переведен на `callJob` и `RecordQuery`/`PreparedRange` без изменения поведения: его
   тесты — защита рефакторинга, упасть до него не могли. Тексты `Jobs` — без «search».
@@ -1331,7 +1331,7 @@ utils  ←  log_core  ←  formats  ←  domain  ←  mcp  ←  ui  ←  app.d
     нет слушателя.
 - Пометка `[file N]` у записи, открывшей передачу (отложена с шага 2): номера записей начала
   передач есть в снимке каталога без декодирования. `read_records` и `search` (режим
-  `records`) берут снимок файлов вместо простой аренды, строка записи (`mcp/record_text`)
+  `records`) берут снимок файлов вместо простой аренды, строка записи (`mcp/tools/record_text`)
   получает пометку. Можно отложить, если ракурс сочтет лишним.
 
 Модули: `domain/attachments` (`AttachmentsLease`), `domain/index/record_store` (чтение

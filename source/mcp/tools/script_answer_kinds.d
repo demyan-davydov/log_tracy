@@ -1,8 +1,8 @@
-//! The answer of one value of a program for the model, by its kind (leafAnswer, for mcp/script_answer valueAnswer): a
+//! The answer of one value of a program for the model, by its kind (leafAnswer, for mcp/tools/script_answer valueAnswer): a
 //! number, a time, null, a record set (how many, its first and last records and their times, its first rows), a record
 //! and its row, a table and its first rows, windows of time and spans, the first of them; each within the rows and the
 //! budget of characters of its shape. One that names records of a log the run no longer holds is that error.
-module mcp.script_answer_kinds;
+module mcp.tools.script_answer_kinds;
 
 import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
@@ -10,8 +10,8 @@ import log_script.script_stop : ScriptStop;
 import mcp.record_range : rangesData, recordsText;
 import utils.interval_set : intervalsText;
 import mcp.log_texts : realText;
-import mcp.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
-import mcp.script_logs : ScriptLogs;
+import mcp.tools.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
+import mcp.tools.script_logs : ScriptLogs;
 import mcp.session : ToolResult;
 import utils.iso_time : isoUtcText;
 import std.conv : to;
@@ -127,7 +127,7 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     import log_algebra.leased_log : stoppedReading;
     import log_core.log_message : LogMessage;
     import log_script.script_error : ScriptErrorKind, scriptErrorOf;
-    import mcp.record_text : RecordLine, recordText;
+    import mcp.tools.record_text : RecordLine, recordText;
     import mcp.time_text : columnTimeText;
     import std.format : format;
     import std.json : JSONValue;
@@ -207,7 +207,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     import log_algebra.leased_log : stoppedReading;
     import log_core.log_message : LogMessage;
     import log_script.script_error : ScriptErrorKind, scriptErrorOf;
-    import mcp.record_text : RecordLine, recordText;
+    import mcp.tools.record_text : RecordLine, recordText;
     import mcp.session : notedResult;
     import std.format : format;
     import std.json : JSONValue;
