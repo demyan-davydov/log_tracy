@@ -1,7 +1,7 @@
 //! changes(set, {per, top}) of a program: what changes in a set over its course (log_algebra/changes), as
 //! a plain object of rows an answer writes: started, stopped, changed of the messages; silent, paused, restarted of
 //! the programs (the values of `per`). Its record numbers are plain numbers where twenty leads stay short (first,
-//! last, programFirst, programLast, at of changed), records where a program reads on from them (last of silent,
+//! last, appFirst, appLast, at of changed), records where a program reads on from them (last of silent,
 //! resumedAt, lastOfOld, firstOfNew).
 module log_script.script_changes;
 
@@ -113,8 +113,8 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
 
     auto o = context.newObject();
     o["records"] = number(c.records);
-    o["started"] = array!((ref const NewsRow r) => news(r, "programFirst", r.programFirst))(c.started);
-    o["stopped"] = array!((ref const NewsRow r) => news(r, "programLast", r.programLast))(c.stopped);
+    o["started"] = array!((ref const NewsRow r) => news(r, "appFirst", r.appFirst))(c.started);
+    o["stopped"] = array!((ref const NewsRow r) => news(r, "appLast", r.appLast))(c.stopped);
     o["changed"] = array!((ref const ChangedRow r) {
         auto row = item(r.who);
         row["template"] = text(r.template_);
@@ -314,7 +314,7 @@ unittest
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
     assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 112, "the replies of all four hosts, 28 each");
-    assert(numberOf(runOverNews(ch ~ `return dns[0].programLast - dns[0].last;`)) > 1000,
+    assert(numberOf(runOverNews(ch ~ `return dns[0].appLast - dns[0].last;`)) > 1000,
         "the program writes on long after: its queries go on to the end");
 }
 

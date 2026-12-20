@@ -1,6 +1,6 @@
 Run a short JavaScript program over logs and get one answer. The program is the body of a function ending with `return` of what you need: sets, records, times, tables, plain values, or arrays and objects of these. One program a question: branch inside it and return everything at once ({total: s.count(), first: s.at(0), top: s.topMessages(5)}). Synchronous, no await; no network, console or files but its logs.
 Functions are given as TypeScript declarations, for their types: a program is plain JavaScript. A wrong argument throws BadArgument with a hint.
-Conventions: a range [from, to) excludes to; a position (at, slice, rank) is in the set, below 0 counting from the end; a record number is in its log (after(r), records(from, to), first, last of rows); (10) after an option: its default; null: there is none; options come last, as an object. `app`: the column of the program that wrote a record, as log.columns() tells: app, tag, process or program.
+Conventions: a range [from, to) excludes to; a position (at, slice, rank) is in the set, below 0 counting from the end; a record number is in its log (after(r), records(from, to), first, last of rows); (10) after an option: its default; null: there is none; options come last, as an object. `app`: what wrote a record (a process, a service, an ECU's application), its column as log.columns() tells: app, tag, process or program.
 A time is milliseconds since 1970 UTC, a duration milliseconds:
 interface Time {}  // shown as ISO text of UTC, with the methods of a string (t.slice(11, 19)); in arithmetic ms: t2 - t1, +t; compare +t1 === +t2
 type TimeLike = Time | number | Date  // ms since 1970 UTC; a Date of a string needs its zone (Z, +02:00)
@@ -16,7 +16,7 @@ Examples:
   const crash = investigation.log.records().first(text(re("FATAL"))).at(0);
   return investigation.log.records().before(crash).last(col("level").eq("error"), 5);
 Question → tool. Errors at a steady rate are background: a fault is what changed, stopped or never came; return when your judgement is needed.
-  what started, stopped, changed, went silent, the first program for a fault: changes(investigation.log.records(), {per: "app"})
+  what started, stopped, changed, went silent, the first app for a fault: changes(investigation.log.records(), {per: "app"})
   X with no Y after it (a request unanswered, a start not done): x.notFollowedBy(y, 5000); Y with no X before: y.notPrecededBy(x, 5000)
   gaps in a periodic message: set.gapRuns(gapMs); an open with no close: set.blocks(open, close).unclosed()
   the rare messages: set.topMessages(50, {least: true}); a message over time: set.histogram(60000)
@@ -34,7 +34,7 @@ interface Log {  // not a set
   firstRecordNumber(): number  // of a stream: those before are gone
 }
 declare function changes(set: RecordSet, o?: {per?: string | string[], top?: number}): {records: number, started, stopped, changed, silent, paused, restarted: object[]}
-  // by app (per: apart for each value, rows carry it), top (10) rows a kind; records: the count of the set. started: messages its app began (programFirst: it wrote long before); stopped: ended (programLast: it writes on long after), check these first, at any level; changed: spread otherwise than the rest of its app, levels together (at: the record where most, before: its records by at, expected: as its app would give, echoes: others it thinned); rows: template, count, first, last, alike (its app's alike), similar (a word apart); silent before the end, paused, restarted (a new pid): values of per. Each past chance (1 %) for its steady rate: leads, not verdicts
+  // by app (per: apart for each value, rows carry it), top (10) rows a kind; records: the count of the set. started: messages its app began (appFirst: it wrote long before); stopped: ended (appLast: it writes on long after), check these first, at any level; changed: spread otherwise than the rest of its app, levels together (at: the record where most, before: its records by at, expected: as its app would give, echoes: others it thinned); rows: template, count, first, last, alike (its app's alike), similar (a word apart); silent before the end, paused, restarted (a new pid): values of per. Each past chance (1 %) for its steady rate: leads, not verdicts
 declare function col(id: string): Column  // a column; log.columns() tells the ids
 interface Column {  // each a Predicate; c: {ignoreCase?: boolean}
   eq(v: string | number, c?); ne(v: string | number, c?); in(vs: (string | number)[], c?); contains(v: string, c?); range(min: number, max: number); matches(re: Regex)

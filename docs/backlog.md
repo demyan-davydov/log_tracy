@@ -2079,7 +2079,7 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   (2026-12-20): 7/26, отказов по памяти нет; промахи против базы разобраны (пункты о числах и о редких ниже). Базу
   Haiku на новом наборе снять.
 - Модель не дочитывает до stopped. В redstart и wheatear `changes()` дает пропажу первой строкой stopped (с
-  `similar`, суммарным `count`, `programLast`), но Sonnet начинает с error и warn и строку уровня debug/info
+  `similar`, суммарным `count`, `programLast` — с 2026-12-20 `appLast`), но Sonnet начинает с error и warn и строку уровня debug/info
   пропускает (assist18, assist19: 1 из 6 по смыслу). Подсказки в строке и в описании не помогли. Следующее: порядок
   чтения — stopped и started первыми полями ответа и короткая сводка строкой («DnsResolver: 10 messages stopped at
   record 132312, the program writes on to 411738»); либо то же в инструкциях сервера, не в описании `run_script`.

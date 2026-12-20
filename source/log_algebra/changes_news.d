@@ -23,7 +23,7 @@ struct NewsRow
     uint first, last; //!< the numbers of its first and last records (of its similar ones too)
     size_t alike; //!< how many other messages of its program start (stop) with it
     size_t similar; //!< how many messages a word apart from it start (stop) with it, in this row
-    uint programFirst, programLast; //!< the numbers of the first and last records of its program
+    uint appFirst, appLast; //!< the numbers of the first and last records of its app (what writes it: the values of per); programFirst and programLast until 2026-12-20, renamed: "program" was the program of JS too
 }
 
 package:
@@ -175,8 +175,8 @@ NewsRow[] rows(ref const Gathered gathered, ref const Near near, const(Lead)[] l
         row.first = m.first;
         row.last = m.last;
         row.alike = r.alike;
-        row.programFirst = program.first;
-        row.programLast = program.last;
+        row.appFirst = program.first;
+        row.appLast = program.last;
         out_ ~= Headed(r.m, row);
     }
     NewsRow[] shown;
@@ -623,7 +623,7 @@ unittest
     assert(c.started.length == 2, "the request; the phase of gps one row");
     foreach (ref r; c.started)
         if (r.template_ == "request # timed out")
-            assert(r.first == 6000 && r.programFirst == 0 && r.alike == 1, "the quiet one starts with it: not news, "
+            assert(r.first == 6000 && r.appFirst == 0 && r.alike == 1, "the quiet one starts with it: not news, "
                 ~ "but another message of its program");
         else
             assert(r.who[0] == Cell("gps") && r.alike == 3, r.template_);
@@ -654,7 +654,7 @@ unittest
     const c = j.news(10);
     assert(c.stopped.length == 1, "one row for the four hosts");
     assert(c.stopped[0].similar == 3 && c.stopped[0].count == 4 * 31 && c.stopped[0].first == 0
-        && c.stopped[0].last == 3003 && c.stopped[0].programLast == 9999);
+        && c.stopped[0].last == 3003 && c.stopped[0].appLast == 9999);
     assert(c.started.length == 0);
 }
 
