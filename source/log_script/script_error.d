@@ -47,7 +47,7 @@ ScriptError stoppedError(const ScriptStop stop, string where = null)
         if (growth.groups > stop.passGroups)
             return ScriptError(ScriptErrorKind.memory, format!"more than %,d groups in one pass: the engine stopped it"(
                 stop.passGroups), growth.where, hint);
-        // A pass weighs what it keeps a record of its set before it reads one (groupBy, topMessages, extract): too
+        // A pass weighs what it keeps a record of its set before it reads one (groupBy, extract, changes): too
         // many records for it, the groups may still be counted without them; not so when its groups are too many
         enum countHint = hint ~ "; to count the groups, distinct() keeps no records";
         return ScriptError(ScriptErrorKind.memory, format!"one pass would take more than %,d MB: the engine stopped it"(

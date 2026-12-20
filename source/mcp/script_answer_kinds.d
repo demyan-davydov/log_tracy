@@ -234,7 +234,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     return notedResult(head, "\n" ~ text, "", data);
 }
 
-// The answer of a table: its fields, its first rows within the budget, how many more
+// The answer of a table: its fields, its first rows within the budget, how many more; of a page, the rows of its list
 ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in AnswerShape shape)
 {
     import log_algebra.table : CellType, NoValue;
@@ -251,7 +251,12 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
     foreach (ref field; table.fields)
         fields ~= JSONValue(["name": JSONValue(field.name), "type": JSONValue(field.type.to!string)]);
     JSONValue data = ["kind": JSONValue("table"), "count": JSONValue(cast(long) count), "fields": JSONValue(fields)];
-    const head = format!"Table of %,d row%s: %-(%s | %)"(count, count == 1 ? "" : "s", table.fields.map!(f => f.name));
+    // A page of a longer list (topMessages with from) says how long the list is
+    const page = table.total > count;
+    if (page)
+        data["total"] = cast(long) table.total;
+    const head = format!"Table of %,d row%s%s: %-(%s | %)"(count, count == 1 ? "" : "s",
+        page ? format!" of %,d in all"(table.total) : "", table.fields.map!(f => f.name));
 
     // A cell of a record set: how many, its first and last records
     string setCellText(ref const ComputedRecords set, out JSONValue value)

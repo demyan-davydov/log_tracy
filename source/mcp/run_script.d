@@ -249,6 +249,7 @@ package final class ScriptRunner
         host.attachments = scriptLogs;
         host.loading = &scriptLogs.loading;
         host.waitLog = &scriptLogs.wait;
+        host.ranks = investigation.ranks;
         const outcome = runScript(script, host, _settings.limits);
         if (!outcome.ok && outcome.error.kind == ScriptErrorKind.cancelled && _scans.finishing)
             throw new ToolError("the server is stopping: the program was cancelled");
@@ -1583,8 +1584,21 @@ unittest
     foreach (word; ["groupBy(", "distinct(", "topMessages(", "extract(", "histogram(", "interface Table<Row>",
             "sortBy(", "row.records", "{per: \"app\"}", "n rows in all", "around(", "timeWindow(", "within(w: Windows)",
             "precededBy(", "followedBy(", "notPrecededBy(", "notFollowedBy(", "{undecided: true}",
-            "clockOffsets(", "interface Windows", "durations ms"])
+            "clockOffsets(", "interface Windows", "durations ms", "from?: number", "t.total"])
         assert(tool.description.canFind(word), word);
+}
+
+@("run_script: its description whole within what Claude Code shows of a tool (it cuts past 16,378 characters)")
+unittest
+{
+    import std.range.primitives : walkLength;
+
+    auto f = Fixture.make("description_length");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
+    const characters = tool.description.walkLength;
+    assert(characters <= 16_378, characters.to!string); // docs/experiments/2026-12-18-mcp-assist.md
 }
 
 @("run_script: a table of groups answered with its sets, kept by name, read, gone with its log")

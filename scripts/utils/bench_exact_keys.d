@@ -1,6 +1,7 @@
 //! Measures the exact keys of the record sets (docs/experiments/2026-11-24-exact-keys.md):
 //! LogSource.group by a value extracted (`id=(\d+)`, with the records or not) and by template, topMessages(10)
-//! (the groups by template, then the places of the records of the 10: LogSource.placesOf) and topMessages of
+//! (the groups counted by template, then the keys of the 10 read from their first records and their records and
+//! places found in a second pass over the set: LogSource.keysAt, LogSource.placesOfKeys) and topMessages of
 //! all the groups, the least frequent first (top-messages-all: the second pass over every group),
 //! blocks from `started` to `stopped` by the columns `ecu`, `app` or by the value extracted. The
 //! store of a log loaded whole, a LeasedLog over it; one case a process (its peak memory, by

@@ -4,7 +4,8 @@
 //! that ends closes those it called last (closeLastCalledBy). One without a call too long is closed (closeIdle, asked by
 //! the idle look of the server: lastActivity). A name closed is remembered with why and when (mcp/closed_names) till an
 //! investigation is made under it again: a call naming it is told so. Its
-//! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own. A run holds its
+//! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own, the rankings of the
+//! messages its programs counted for the pages of topMessages in a MessageRankings of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
 //! last one ends, and its fields are let go at once (the commit of that run is refused by InvestigationFields). It
 //! alone closes an investigation: its logs are let go by it too (the delegate releaseLogs: InvestigationLogs.release in a
@@ -19,6 +20,7 @@ module mcp.investigations;
 public import mcp.closed_names : ClosedBy, ClosedName, maxClosedNames;
 import mcp.closed_names : ClosedNames;
 import mcp.log_info : LogInfo;
+import log_algebra.message_ranks : MessageRankings;
 import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
 import mcp.investigation_id : InvestigationId;
@@ -26,12 +28,17 @@ import core.time : Duration, MonoTime;
 import mcp.session : Caller;
 import std.datetime.systime : SysTime;
 
+//! The bytes the rankings of messages of an investigation may weigh (MessageRankings): a ranking of a set is 12 bytes a
+//! message and the numbers of the set
+enum size_t rankingsBytes = 64 << 20;
+
 //! An investigation as a run of it holds it: what the run needs; its id and name don't change while it runs
 struct InvestigationRun
 {
     InvestigationId id;
     string name;
     LogZones zones; //!< of the investigation, shared by its runs: a run reads them as they are now, and gives them as it saves
+    MessageRankings ranks; //!< of the investigation, shared by its runs: the rankings of messages its programs counted
     private shared(bool)* _stopped; // of the investigation: the user closed it (ClosedBy.user)
 
     //! @returns true once the user closed its investigation: its program is to stop (userClosedText says why). Any
@@ -188,6 +195,7 @@ final class Investigations
     {
         InvestigationInfo info;
         LogZones zones;
+        MessageRankings ranks;
         size_t running; // runs begun and not ended
         bool closed;
         shared bool stopped; // the user closed it: its runs stop (InvestigationRun.stopped)
@@ -340,6 +348,7 @@ final class Investigations
         investigation.info.lastActivity = MonoTime.currTime;
         _closed.forget(name);
         investigation.zones = new LogZones;
+        investigation.ranks = new MessageRankings(rankingsBytes);
         _investigations ~= investigation;
         return investigation.info;
     }
@@ -372,7 +381,8 @@ final class Investigations
             throw missing(name);
         ++investigation.running;
         investigation.info.lastRun = now;
-        return InvestigationRun(investigation.info.id, name, investigation.zones, &investigation.stopped);
+        return InvestigationRun(investigation.info.id, name, investigation.zones, investigation.ranks,
+            &investigation.stopped);
     }
 
     //! @brief Ends the run of `run` (begun by begin): the last run of an investigation closed meanwhile lets its name
@@ -915,6 +925,16 @@ unittest
     f.investigations.create("b", "goal b", Caller.init);
     f.investigations.begin("a").zones.give("/x.log", Nullable!int(120));
     assert(f.investigations.begin("b").zones.of("/x.log").isNull && f.investigations.begin("a").zones.of("/x.log").get == 120);
+}
+
+@("Investigations: the rankings of messages of an investigation shared by its runs, not those of another")
+unittest
+{
+    auto f = Fixture.make();
+    f.investigations.create("a", "goal a", Caller.init);
+    f.investigations.create("b", "goal b", Caller.init);
+    const a = f.investigations.begin("a").ranks;
+    assert(a !is null && f.investigations.begin("a").ranks is a && f.investigations.begin("b").ranks !is a);
 }
 
 @("Investigations.close: the fields are let go at once; the name is taken until the last run of it ends")

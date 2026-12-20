@@ -178,25 +178,9 @@ enum GroupMark : uint
     undecoded = uint.max - 1, //!< the record could not be decoded: of no group, nor of the records without a key
 }
 
-//! @returns the numbers of the records of each group of `chosen` (distinct numbers of groups,
-//!   below `groupCount`), in its order: `numbers` are of a set, `groupAt` the group of each of
-//!   its positions or a GroupMark; the records of the groups not chosen, and the marked ones, left
-//!   out. One buffer for all, each group a slice of it: 4 bytes a record
-RecordNumbers[] groupNumbers(RecordNumbers numbers, const(uint)[] groupAt, const(uint)[] chosen,
-    size_t groupCount) pure nothrow
-in (numbers.length == groupAt.length)
-{
-    auto placeOf = new uint[groupCount]; // the place of a group in `chosen`, by its number
-    placeOf[] = notChosen;
-    foreach (i, g; chosen)
-    {
-        assert(g < groupCount, "a group chosen that is not there");
-        placeOf[g] = cast(uint) i;
-    }
-    return laidOut!(g => g < groupCount ? placeOf[g] : notChosen)(numbers, groupAt, chosen.length);
-}
-
-//! @returns ditto, of every group of `groupCount`, by its number
+//! @returns the numbers of the records of each group of `groupCount`, by its number: `numbers` are of a set,
+//!   `groupAt` the group of each of its positions or a GroupMark; the marked ones left out. One buffer for all, each
+//!   group a slice of it: 4 bytes a record
 RecordNumbers[] groupNumbers(RecordNumbers numbers, const(uint)[] groupAt, size_t groupCount) pure nothrow
 in (numbers.length == groupAt.length)
 {
@@ -399,24 +383,6 @@ version (unittest)
         return [RecordNumbers.of(someRecords), RecordNumbers.ofRuns([Run(1, 1), Run(4, 5), Run(9, 9), Run(12, 12),
             Run(20, 21), Run(30, 30)])];
     }
-}
-
-@("groupNumbers: the records of each chosen group, in the order of the groups and of their numbers; marks left out")
-unittest
-{
-    foreach (numbers; bothForms)
-    {
-        const all = groupNumbers(numbers, someGroups, [0, 1, 2], 3);
-        assert(all.length == 3);
-        assert(all[0].array == [1, 5, 9] && all[1].array == [4, 20] && all[2].array == [12], "no key, not decoded: none");
-        const some = groupNumbers(numbers, someGroups, [1], 3);
-        assert(some.length == 1 && some[0].array == [4, 20], "the records of the groups not chosen left out");
-        const reversed = groupNumbers(numbers, someGroups, [2, 0], 3);
-        assert(reversed[0].array == [12] && reversed[1].array == [1, 5, 9], "in the order chosen");
-        assert(groupNumbers(numbers, someGroups, [3], 4)[0].empty, "a group without records");
-        assert(groupNumbers(numbers, someGroups, null, 3).length == 0);
-    }
-    assert(groupNumbers(RecordNumbers.init, null, [0], 1)[0].empty);
 }
 
 @("groupNumbers: the records of every group, by the number of the group; marks left out")

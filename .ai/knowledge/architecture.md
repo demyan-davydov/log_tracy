@@ -171,7 +171,8 @@ ptable  ←  ptable_text  ←  ui
   spans apart and the reading of each of its logs (`withSpans`: some of its spans, its readings
   and key kept), `mergedIntervals` joins them), `table` (`Table` of typed `Field`s, a `Cell`
   may be a set, never spans (no operation gives a table of them: the variant made every cell
-  224 bytes); `TableBuilder`; immutable, as every value: it may go to another thread),
+  224 bytes); `total`: the rows of the list it is a page of (`topMessages` with `from`), its own rows if it is no
+  page, the answer of MCP says it; `TableBuilder`; immutable, as every value: it may go to another thread),
   `computed_records` (`ComputedRecords`: numbers with the reading of their log, of no clock, `bytes` its weight, `compacted` in memory of its own: a cut of a written-out set shares the array of the whole), `value`
   (`Value` = `Caveated!Datum`: one wrapper of caveats outside records, spans, windows of
   time, a table, a scalar; `Scalar` with `NoValue`, the null of a question that has no answer
@@ -233,17 +234,21 @@ ptable  ←  ptable_text  ←  ui
   (`TimedRecord`), `group` (`RecordGroups`: one fold, keys told apart by their bytes in a
   `KeyTable` a block, merged in order into one: groups numbered by their first records, the cells
   of a key read back from its bytes after the fold (`cells.keyCells`) of the groups the caller
-  chooses (`CelledGroups`: `topMessages` its first n; null: all), with `GroupKeep.records` the
+  chooses (`CelledGroups`: `changes` the messages of 3 records or more, `topMessages` none; null: all), the bytes
+  of each key told (`RecordGroup.keyBytes`), with `GroupKeep.records` the
   group of each position of the set (`groupAt`, a `grouping.GroupMark` for no key or not decoded)
   in one array the blocks write at their positions (`foldRecordsAt`) and their merges renumber),
   `timeCounts` (`TimeCounts`: the records of a set a step of time from
   an origin, `utils/time_steps.stepOf`, by `foldTimes` into a `GroupTable`, no record decoded;
   those without a time a count), `rowsOf` (`RecordRow`: a row of cells a record of a set, made
   by a delegate on the threads of a fold from the record decoded, given in the order of the
-  numbers), `placesOf` (`log_algebra/utils/place_values.MessagePlaces` a set: the places of the
-  templates of the texts of its records summed up, the records of all the sets in one fold in the
-  order of their numbers; the text of a record is `column_key.messageText`, as for the key of a
-  message), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
+  numbers), `placesOfKeys` (`KeyedPlaces` a key of a grouping, by its bytes as `keysAt` reads them: the records of the set
+  of that key and the places of the templates of their texts summed up, `log_algebra/utils/place_values.MessagePlaces`,
+  in one fold, a block finding the key of a record in a `KeyTable` of the keys asked, looked into from every thread;
+  the first keys alone within a budget its caller gives, weighed as its growth is told, the last ones left out when
+  the merges go past it, the first one kept whatever it takes; the text of a record is `column_key.messageText`, as
+  for the key of a message), `keysAt` (`KeyAt`: the keys of some records by number, each read alone, the bytes
+  read told as growth; one the log no longer holds, of no key or not decoded, not found), `inOrder` (by the time summary only), `edgeTime` (of the first or the last
   record of a set with a time: its runs by `TimeSearch.edgeTime`, written numbers one by one;
   the last below a record is `edgeTime` of `ComputedRecords.allBelow`), `timeExtent` (`TimeExtent`:
   the least and the most time of a set, exact: the whole blocks of the time summary within its runs
@@ -265,7 +270,7 @@ ptable  ←  ptable_text  ←  ui
   runs not sure checked by `timeOf`) on the `ScanResources` of an evaluation: a pool of its own (or `turns`: the scans of AI agents run in
   portions, each on the pool of its own turn of `mcp/agent_scans`; `utils/parallel_scan` `ScanTurns`/`Portions`),
   progress, cancel, and `grown`: the passes that build a value a record or a group (`group`,
-  `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`, `placesOf`) tell it their growth (`PassGrowth`:
+  `timeCounts`, `timesOf`, `keyedTimesOf`, `mark`, `rowsOf`, `placesOfKeys`, `keysAt`) tell it their growth (`PassGrowth`:
   groups, rough bytes) after each block, on the thread of the pass, and stop as for a cancel on
   false; `group` tells too before the fold what it is about to take (4 bytes a record, `ofRecords`: the refusal
   then suggests `distinct()`) and after it the cells it is about to make (`cells.keyCellsWeight`): what the pass builds itself, not what its caller makes of it
@@ -322,13 +327,23 @@ ptable  ←  ptable_text  ←  ui
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
   `keyOf`, the bytes of the key of a record, and the fields of its cells; `groupNumbers`, the
-  records of the groups chosen (or of all) laid out from the group of each position of a set and
+  records of every group laid out from the group of each position of a set and
   its numbers, one buffer, and `keylessNumbers`, pure),
   `aggregates` (`count` of records or spans, the log not read; `groupBy` / `distinct` by a
   `Grouping` (rows by first records, the records without a key a last row of no key; `distinct`
-  keeps no records), `topMessages` (templates, the most or the least, ties by first records, the
-  numbers of the chosen groups only; a second pass over their records alone, `placesOf`, for
-  `filled` and `varying`: the values of their places put back, the places of many values), `extract` (a row a record with the group found),
+  keeps no records), `topMessages` (templates, the most or the least, ties by first records; a page of that ranked
+  list, `TopPage`: from a rank, the rows within a budget, one at least, `Table.total` the messages in all; one path:
+  the ranking of the set, a count, a first record and the bytes of the key a message (`RankedMessage`), found in a
+  `log_algebra/message_ranks.MessageRankings` its caller gives (by the set, its reading, `log_ref.sameRecords`, and
+  the digest of its numbers, `RecordNumbers.digest`: none of them held; `per` and the order) or counted as `distinct` counts, no record kept, no cell made, and kept there; then the page cut by the
+  ranking to what is within the budget before a key is read, the keys of its messages read from their first records
+  (`keysAt`), and a second pass, `placesOfKeys`, for the records of those messages and `filled` and `varying`: the
+  values of their places put back, the places of many values, the last messages left out past the budget; the cells
+  made of the keys of the rows kept. The script gives the page the bytes a pass may build, so that a page too big
+  comes short, not refused. A ranking found whose first record of the page is gone (the head of a stream) is counted
+  anew, once, as one counted whose first message is gone; the page ends before a message gone, so that `from` plus its
+  rows is the next `from`; the weight of a row before its key is read is `log_source.keyedRecordsWeight`. MCP keeps one per
+  investigation, `ScriptHost.ranks`, within a budget, the one asked for longest ago going first), `extract` (a row a record with the group found),
   `histogram` (steps of the axis from an origin, by `timeCounts` in the log's own time; of a log
   of a time since boot, the start of a step since boot, a duration, as `cells.columnFields`),
   `firstTime` / `lastTime` (`Nullable!Moment` by `edgeTime`), `timeExtent` (`MomentExtent`: the
@@ -365,7 +380,7 @@ ptable  ←  ptable_text  ←  ui
   its run, of other keys too: the records of its key are a `where` by the key's columns over
   it; "undecided" when the log may grow past the value, `log_ref.mayGrow`). `LogSource` grows
   by a method per kind of fold (`scan`, `inTimes`, `timesOf`, `mark`, `keyedTimesOf`, `group`,
-  `timeCounts`, `rowsOf`, `placesOf`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
+  `timeCounts`, `rowsOf`, `placesOfKeys`, `keysAt`; `edgeTime` and `inOrder` by time), not one `fold`: a template fold
   doesn't go into an interface. Besides the folds, a rule over what its passes gave (`changes_news`) has
   `stopIfCancelled` (stopped as a cancel stops a pass) and `willBuild` (its room told before it builds it, as a
   pass tells its growth: refused, it stops as such a pass).

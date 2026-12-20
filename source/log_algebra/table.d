@@ -31,11 +31,13 @@ struct NoValue
 //! A cell of a table
 alias Cell = SumType!(NoValue, long, string, ComputedRecords);
 
-//! @brief A table: fields and rows of cells of their types. Immutable: copies share it
+//! @brief A table: fields and rows of cells of their types, maybe a page of a longer list (total). Immutable: copies
+//! share it
 struct Table
 {
     private immutable(Field)[] _fields;
     private immutable(Cell[])[] _rows;
+    private size_t _total; // the rows of the list it is a page of; at most its own: none longer
 
     //! @returns the fields, in order
     immutable(Field)[] fields() const pure nothrow @nogc
@@ -56,6 +58,12 @@ struct Table
     size_t rowCount() const pure nothrow @nogc
     {
         return _rows.length;
+    }
+
+    //! @returns the rows of the whole list it is a page of (topMessages with `from`): its own rows if it is no page
+    size_t total() const pure nothrow @nogc
+    {
+        return _total > _rows.length ? _total : _rows.length;
     }
 
     //! @returns the row `row`, a cell a field
@@ -109,7 +117,7 @@ Table withSets(const Table table, scope ComputedRecords delegate(ref const Compu
     import std.sumtype : match;
 
     if (!table.fields.any!(f => f.type == CellType.records))
-        return Table(table._fields, table._rows);
+        return Table(table._fields, table._rows, table._total);
     auto builder = TableBuilder(table.fields);
     foreach (i; 0 .. table.rowCount)
     {
@@ -119,7 +127,7 @@ Table withSets(const Table table, scope ComputedRecords delegate(ref const Compu
             row ~= cell.match!((ref const ComputedRecords set) => immutable Cell(make(set)), (ref const _) => cell);
         builder.addRow(row);
     }
-    return builder.build();
+    return builder.build(table._total);
 }
 
 //! @brief Builds a table row by row
@@ -175,9 +183,10 @@ struct TableBuilder
     }
 
     //! @returns the table; the builder is left empty
-    Table build() pure nothrow
+    //! @param total - the rows of the list it is a page of (Table.total); below its own rows: none longer
+    Table build(size_t total = 0) pure nothrow
     {
-        auto table = Table(_fields, _rows);
+        auto table = Table(_fields, _rows, total);
         _rows = null;
         return table;
     }
@@ -223,6 +232,24 @@ unittest
     assert(table.cell(0, 1).match!((long n) => n == 3, _ => false));
     assert(table.cell(1, 1).match!((NoValue _) => true, _ => false), "a cell may have no value");
     assert(builder.build().rowCount == 0, "the builder is left empty");
+}
+
+@("Table.total: its own rows, or those of the list it is a page of; kept by withSets")
+unittest
+{
+    auto builder = TableBuilder(testFields);
+    builder.addRow([Cell("ECU1"), Cell(3L), Cell(ComputedRecords.init)]);
+    builder.addRow([Cell("ECU2"), Cell(4L), Cell(ComputedRecords.init)]);
+    auto rows = builder.build(); // a builder is left empty: the rows taken again for the page
+    assert(rows.total == 2, "no page: its own rows");
+    foreach (i; 0 .. rows.rowCount)
+        builder.addRow(rows.row(i));
+    const page = builder.build(7);
+    assert(page.rowCount == 2 && page.total == 7, "a page of 7 rows");
+    assert(withSets(page, (ref const ComputedRecords set) => ComputedRecords(set.reading, set.numbers)).total == 7, "the same page, its sets made anew");
+    foreach (i; 0 .. rows.rowCount)
+        builder.addRow(rows.row(i));
+    assert(builder.build(1).total == 2, "a total below its rows is none");
 }
 
 @("TableBuilder: a cell of another type, a row of another length or a name twice is a fault")

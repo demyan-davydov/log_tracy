@@ -87,8 +87,8 @@ interface RecordSet extends Seq<Record> {  // an array too: for (const r of set)
   waitFirst(o?: {timeout?: number}): Record | null  // the first record, waiting for one to be written (a stream); null: the time ran out. errors.after(seen).waitFirst(): the next one. Not of a set found already or cut
 }
 interface RecordSet {
-  topMessages(n: number, o?: {per?: string | string[], least?: boolean}): Table<{template: string, count: number, records: RecordSet, filled: string, varying: string}>
-    // the n most frequent messages, numbers, hex and base64 as # ("retry # of #"); least: the rarest (a rare message is often the one); per: "app" or ["ecu", "app"]: counted apart for each value, n rows in all
+  topMessages(n: number, o?: {per?: string | string[], least?: boolean, from?: number}): Table<{template: string, count: number, records: RecordSet, filled: string, varying: string}>
+    // the n most frequent messages, numbers, hex and base64 as # ("retry # of #"); least: the rarest (often the one); per: "app" or ["ecu", "app"]: counted apart for each value, n rows in all; from: first rank; a page may come short: go on while from < t.total
     // filled: the template with its values: one as it is, up to 8 {0|5}, more #; varying: "#2: >8 values, 3..42000"
   histogram(stepMs: number, o?: {origin?: TimeLike}): Table<{time: Time | number, count: number}>  // records a step, the steps with records; from the first record, or from origin (0: midnight UTC)
   groupBy(key: string | string[]): Table<Row>  // a row a value of the columns ("app", ["ecu", "app"]): its fields col.<id>, count, records; no key: a last row

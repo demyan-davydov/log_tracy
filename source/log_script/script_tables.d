@@ -11,7 +11,7 @@ import log_algebra.grouping : Grouping;
 import log_algebra.table : Cell, CellType, NoValue, Table;
 import log_algebra.record_node : RecordNode;
 import log_algebra.value : RecordRef;
-import log_script.script_api : force, clockNow, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
+import log_script.script_api : force, clockNow, makeRoom, valueRoom, flagOf, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun,
     textOf;
 import log_script.script_kinds : bootNsOf, cellValue, columnsOf, keyOf, regexKeyOf, JsMoment, JsRecord, JsTable, momentOf, nsOf, table, tableOfRows,
     withinTableRows;
@@ -45,28 +45,40 @@ private Value grouped(alias aggregate)(ref Context context, ref JsRecords self, 
 
 package Value topMessagesMethod(Context context, ref JsRecords self, scope Value[] args)
 {
-    import log_algebra.aggregates : topMessages;
+    import log_algebra.aggregates : topMessages, TopPage;
 
     return guarded(context, "topMessages", (ref ScriptRun run) {
         enum op = "topMessages", usage = `set.topMessages(10): the 10 most frequent messages, numbers, hex and base64 left out `
             ~ `(retry # of #), with the values put back (filled) and the # of many values (varying); {least: true}: `
-            ~ `the least frequent; {per: "app"} or {per: ["ecu", "app"]}: counted apart for each app, 10 rows in all`;
+            ~ `the least frequent; {per: "app"} or {per: ["ecu", "app"]}: counted apart for each app, 10 rows in all; `
+            ~ `{from: 100}: from the 101st, t.total messages in all`;
         if (args.length < 1 || args.length > 2)
-            throw badArgument(op, "it takes a count and may take {per, least}", usage);
+            throw badArgument(op, "it takes a count and may take {per, least, from}", usage);
         const n = position(args[0], op, "a count", usage);
         immutable(string)[] per;
         bool least;
+        // The rows within what a pass may build and the values of the program may hold, so that a page too big comes
+        // short, not refused: its total says so
+        auto page = TopPage(0);
         if (args.length == 2)
         {
-            optionsOf(args[1], "{per, least}", op, usage);
+            optionsOf(args[1], "{per, least, from}", op, usage);
             auto columns = args[1]["per"];
             if (columns.isString)
                 per = [textOf(run, columns, op)];
             else if (!columns.isUndefined)
                 per = columnsOf(run, self, columns, true, op, usage);
             least = flagOf(args[1], "least", op, usage);
+            auto from = args[1]["from"];
+            if (!from.isUndefined)
+                page.from = position(from, op, "a rank from 0", usage);
         }
-        return table(context, run, topMessages(run.host.logs, force(run, self.node, op), n, per, least));
+        const set = force(run, self.node, op);
+        const room = valueRoom(run);
+        page.budget = room < run.limits.passBytes ? room : run.limits.passBytes;
+        auto found = topMessages(run.host.logs, set, n, per, least, page, run.host.ranks);
+        makeRoom(run, found.value.bytes, self.node); // the room it was sized by counts the sets kept for asking again
+        return table(context, run, found);
     });
 }
 
@@ -150,6 +162,12 @@ package Value tableCountMethod(Context context, ref JsTable self, scope Value[] 
             throw badArgument("count", "it takes no arguments", "table.count()");
         return plain(context, run, cast(double) self.table.value.rowCount, self.table.caveats);
     });
+}
+
+package Value tableTotalProperty(Context context, ref JsTable self)
+{
+    return guarded(context, "total", (ref ScriptRun run) => plain(context, run, cast(double) self.table.value.total,
+        self.table.caveats));
 }
 
 package Value tableAtMethod(Context context, ref JsTable self, scope Value[] args)
@@ -357,10 +375,92 @@ unittest
     assert(fieldsOf(one) == fieldsOf(per) && one.rowCount == 4 && rowOf(one, 2) == rowOf(per, 2), "a column as a string");
 }
 
-@("topMessages: a count from 1, options per and least only")
+@("topMessages: a page of the list from {from}, the messages of the set in all as total; a table of no page its rows")
 unittest
 {
-    foreach (args; [``, `"2"`, `-1`, `1.5`, `2, 3`, `2, {per: 1}`, `2, {per: [1]}`, `2, {least: 1}`, `2, {}, 3`])
+    enum top = `const all = openLogById(1).records().topMessages(9), page = openLogById(1).records().topMessages(1, {from: 1});`;
+    assert(numberOf(run(top ~ `return all.count() > 2 && all.total === all.count() ? 1 : 0;`)) == 1, "all of them");
+    assert(numberOf(run(top ~ `return page.count() === 1 && page.total === all.count()
+        && page.at(0).template === all.at(1).template ? 1 : 0;`)) == 1, "the second message, of all");
+    assert(numberOf(run(top ~ `return openLogById(1).records().topMessages(2, {from: 9}).total === all.count() ? 1 : 0;`))
+        == 1, "past the last: the total all the same");
+    assert(numberOf(run(`return openLogById(1).records().groupBy("tag").total;`)) == 2, "no page: its rows");
+}
+
+@("topMessages: the ranking of a set kept by the host (ScriptHost.ranks) for the pages of the program and the next one")
+unittest
+{
+    import core.time : seconds;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_algebra.message_ranks : MessageRankings;
+    import log_script.script_stop : ScriptStop;
+
+    auto ranks = new MessageRankings(1 << 20);
+    ScriptOutcome runKept(string code)
+    {
+        auto stop = new ScriptStop(10.seconds);
+        auto t = TestEvaluation(testStores(), () => stop.requested, &stop.grown);
+        auto host = testHost(t.evaluation, stop);
+        host.ranks = ranks;
+        return runScript(code, host, ScriptLimits.init);
+    }
+
+    enum pages = `const set = openLogById(1).records(); let names = [];
+        for (let from = 0; ; ) { const t = set.topMessages(1, {from}); for (let i = 0; i < t.count(); ++i) names.push(t.at(i).template);
+            from += t.count(); if (from >= t.total) break; }
+        const all = set.topMessages(9); let whole = [];
+        for (let i = 0; i < all.count(); ++i) whole.push(all.at(i).template);
+        return names.length > 1 && names.join("|") === whole.join("|") ? 1 : 0;`;
+    assert(numberOf(runKept(pages)) == 1 && ranks.length == 1, "the pages one by one as the whole list; one ranking");
+    assert(numberOf(runKept(pages)) == 1 && ranks.length == 1, "the next program by the same ranking");
+    runKept(`return openLogById(1).records().topMessages(1, {least: true});`);
+    assert(ranks.length == 2, "another order: a ranking of its own");
+}
+
+@("topMessages: a page within the memory left to the values of the program: shorter, not a fault of memory")
+unittest
+{
+    // From too little memory for anything to enough for the whole list: some limit gives a shorter page
+    bool shorter;
+    for (size_t most = 256; most < 64 << 10 && !shorter; most += 64)
+    {
+        ScriptLimits limits;
+        limits.valueBytes = most;
+        const outcome = run(`const t = openLogById(1).records().topMessages(9); return t.count() < t.total ? 1 : 0;`,
+            limits);
+        shorter = outcome.ok && numberOf(outcome) == 1;
+    }
+    assert(shorter, "a page cut to the memory left, not refused");
+}
+
+@("topMessages: sets kept for asking again give way to a page, they are no fault of memory")
+unittest
+{
+    import core.time : seconds;
+    import domain.document_id : DocumentId;
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_script.script_stop : ScriptStop;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    // Four counts keep some 59,000 bytes for asking again, the program holds some 6,000 more; the room left is some
+    // 30,000, with the counts some 89,000: the page is sized to that, and its first message alone, 8,571 records,
+    // holds some 35,000
+    limits.valueBytes = 95_000;
+    const outcome = runScript(`const all = openLogById(1).records();
+        for (const ends of ["[0-4]", "[5-9]", "[0-2]", "[3-6]"]) all.where(text(re(ends + "$"))).count();
+        return all.topMessages(9).count();`,
+        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok, "the counts held the room of the page: " ~ outcome.error.message);
+    assert(numberOf(outcome) >= 1);
+}
+
+@("topMessages: a count from 1, options per, least and from only")
+unittest
+{
+    foreach (args; [``, `"2"`, `-1`, `1.5`, `2, 3`, `2, {per: 1}`, `2, {per: [1]}`, `2, {least: 1}`, `2, {}, 3`,
+            `2, {from: -1}`, `2, {from: "1"}`])
         refusedWithHint("return openLogById(1).records().topMessages(" ~ args ~ ");", "topMessages");
     foreach (args; [`0`, `2, {per: ["nope"]}`, `2, {per: ["tag", "tag"]}`])
     {

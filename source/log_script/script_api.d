@@ -22,6 +22,7 @@ import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_ref : LogRef;
 import log_algebra.log_source : Direction, LogSources, noLimit;
 import log_algebra.node_uses : NodeUses;
+import log_algebra.message_ranks : MessageRankings;
 import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : RecordNode;
 import log_algebra.node_reading : caveatsOf;
@@ -46,7 +47,7 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
 import log_script.script_stop : ScriptStop;
 import log_script.script_changes : changesFunction;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
-    sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
+    sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, tableTotalProperty, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
     withinMethod;
@@ -120,6 +121,9 @@ struct ScriptHost
     //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
     //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
+    //! The rankings of messages kept for the pages of topMessages, by this run and those before it (an
+    //! investigation's); null: none kept, each page counts its set anew
+    MessageRankings ranks;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -219,7 +223,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!spanWindowsMethod("windows").method!(refusedToJsonMethod!JsSpans)("toJSON").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
-        .method!(refusedToJsonMethod!JsTable)("toJSON").build();
+        .method!(refusedToJsonMethod!JsTable)("toJSON").property!tableTotalProperty("total").build();
     {
         import log_script.script_library : familiarForms;
 
@@ -724,6 +728,25 @@ private size_t usedBy(size_t tally, size_t unheld, size_t sheddable) pure nothro
 // usedBy of `run` now
 private size_t usedBy(ref ScriptRun run) => usedBy(run.tally.bytes, run.cache.bytes - run._cacheHeld,
     run.cache.sheddable());
+
+//! @returns how many bytes are left to the values of the program (ScriptLimits.valueBytes): what a value it is
+//!   about to make may take, the sets its cache may drop counted as room
+package size_t valueRoom(ref ScriptRun run)
+{
+    const most = run.limits.valueBytes, used = usedBy(run);
+    return used < most ? most - used : 0;
+}
+
+//! @brief Makes room for `bytes` the program is about to hold (a value sized by valueRoom): drops the sets its cache
+//!   keeps for asking again, but that of `spare`, as far as the memory of the program asks
+package void makeRoom(ref ScriptRun run, size_t bytes, const RecordNode spare)
+{
+    const most = run.limits.valueBytes, used = run.tally.bytes + (run.cache.bytes - run._cacheHeld);
+    if (used + bytes <= most)
+        return;
+    run.cache.shed(used + bytes - most, spare);
+    settleCache(run, spare);
+}
 
 // Tells the cache of the run what is left of the memory of the program, before a set is computed: the sets it keeps
 // for asking again count as room, settleCache drops them for what is kept now

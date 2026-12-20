@@ -173,6 +173,45 @@ struct RecordNumbers
         return builder.runsForm();
     }
 
+    //! @returns what tells it from other numbers without keeping them (NumbersDigest), the same whatever its form:
+    //!   one go over its runs, or its numbers written out
+    NumbersDigest digest() const pure nothrow @nogc
+    {
+        NumbersDigest d;
+        d.length = length;
+        if (d.length == 0)
+            return d;
+        d.first = at(0);
+        d.last = at(d.length - 1);
+        void add(ulong first, ulong last) // a run: its ends mixed in (splitmix64)
+        {
+            ulong z = d.hash ^ (first << 32 | last);
+            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
+            z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
+            d.hash = (z ^ (z >> 31)) + 0x9e3779b97f4a7c15UL;
+        }
+
+        if (_byRuns)
+            foreach (run; _runs) // apart and not adjacent: the one way to write them
+                add(run.first, run.last);
+        else
+        {
+            uint first = _numbers[0], last = first;
+            foreach (n; _numbers[1 .. $])
+            {
+                if (n == last + 1)
+                    last = n;
+                else
+                {
+                    add(first, last);
+                    first = last = n;
+                }
+            }
+            add(first, last);
+        }
+        return d;
+    }
+
     //! @returns how many bytes of memory the numbers take
     size_t bytes() const pure nothrow @nogc
     {
@@ -251,6 +290,17 @@ RecordNumbers positions(const RecordNumbers numbers, size_t offset, size_t limit
     return numbers.cut(numbers.at(from), ulong(numbers.at(from + taken - 1)) + 1);
 }
 
+@("RecordNumbers.digest: the same numbers in either form the same; one more, one other, not")
+unittest
+{
+    const runs = RecordNumbers.ofRuns([Run(2, 4), Run(8, 9)]), written = RecordNumbers.of([2, 3, 4, 8, 9]);
+    assert(runs.digest == written.digest && written.digest == RecordNumbers.of([9, 8, 4, 3, 2]).digest);
+    assert(written.digest.length == 5 && written.digest.first == 2 && written.digest.last == 9);
+    assert(written.digest != RecordNumbers.of([2, 3, 4, 8]).digest && runs.digest != RecordNumbers.of([2, 3, 4, 8, 10]).digest);
+    assert(runs.digest != RecordNumbers.of([2, 4, 5, 8, 9]).digest, "the same length and ends, other numbers");
+    assert(RecordNumbers.init.digest == RecordNumbers.of([]).digest, "none in either form");
+}
+
 @("RecordNumbers.bytes: what the numbers take, written out or as runs")
 unittest
 {
@@ -285,6 +335,17 @@ unittest
     assert(copy.runs.ptr !is runs.runs.ptr, "as runs: a copy");
     assert(copy.at(10) == 20 && copy.contains(25) && !copy.contains(15), "it reads as before");
     assert(RecordNumbers.init.compacted.empty);
+}
+
+//! What tells a set of record numbers from another without keeping them (RecordNumbers.digest): how many, the first
+//! and the last, and a hash of its runs. Two sets of one digest are taken for the same: of other numbers they would
+//! have to hash alike, of one length and ends
+struct NumbersDigest
+{
+    size_t length;
+    uint first;
+    uint last;
+    ulong hash;
 }
 
 //! @brief Goes over record numbers in order; `advance` leaps to the first number at or after

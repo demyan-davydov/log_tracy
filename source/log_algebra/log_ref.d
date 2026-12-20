@@ -31,6 +31,13 @@ struct LogReading
     size_t first; //!< the first record read then (domain Records.first): those before it are gone, or going
 }
 
+//! @returns true if `a` and `b` read the same records of a log: the same log and generation, first record and
+//!   snapshot, growing alike; their clocks apart (a set keeps none, computed_records.ComputedRecords)
+bool sameRecords(in LogReading a, in LogReading b) pure nothrow @nogc
+{
+    return a.log == b.log && a.snapshot == b.snapshot && a.first == b.first && a.growing == b.growing;
+}
+
 //! @returns the reading of what an operation over values of the readings `x` and `y` gives:
 //!   from the later first record (those before it are gone) to the shorter snapshot (a record
 //!   past it was not judged by both), growing as the shorter one is
@@ -122,4 +129,28 @@ unittest
 {
     assert(LogRef(DocumentId(1), 1).sameLog(LogRef(DocumentId(1), 2)));
     assert(!LogRef(DocumentId(1), 1).sameLog(LogRef(DocumentId(2), 1)));
+}
+
+@("sameRecords: the same records whatever the clocks; another snapshot, first record, growth or generation not")
+unittest
+{
+    import domain.document_id : DocumentId;
+    import log_algebra.clock : LogClock;
+
+    const a = LogReading(LogRef(DocumentId(1), 1), 10, LogClock.init, false, 2);
+    LogReading clocked = a;
+    clocked.clock.offset = 5;
+    assert(sameRecords(a, a) && sameRecords(a, clocked));
+    LogReading other = a;
+    other.snapshot = 11;
+    assert(!sameRecords(a, other));
+    other = a;
+    other.first = 3;
+    assert(!sameRecords(a, other));
+    other = a;
+    other.growing = true;
+    assert(!sameRecords(a, other));
+    other = a;
+    ++other.log.generation;
+    assert(!sameRecords(a, other));
 }

@@ -825,15 +825,15 @@ version (unittest)
 {
     import log_algebra.table : Cell, CellType, Field, Table, TableBuilder;
 
-    // A table of `rows` rows of a record, a time, a duration, a text
-    private EngineValue tableOf(size_t rows)
+    // A table of `rows` rows of a record, a time, a duration, a text; a page of `total` rows (Table.total)
+    private EngineValue tableOf(size_t rows, size_t total = 0)
     {
         auto builder = TableBuilder([Field("record", CellType.integer), Field("col.time", CellType.time),
             Field("col.ts", CellType.duration), Field("col.payload", CellType.text)]);
         foreach (i; 0 .. rows)
             builder.addRow([Cell(long(i)), Cell(1_762_161_591_123_000_000L + long(i) * 1_000_000),
                 Cell(1_500_000L), i == 1 ? Cell(NoValue()) : Cell("line " ~ i.to!string)]);
-        return EngineValue(Datum(builder.build()));
+        return EngineValue(Datum(builder.build(total)));
     }
 }
 
@@ -858,6 +858,19 @@ unittest
         && data["rows"][0]["col.ts"].floating == 1.5 && data["rows"][1]["col.payload"].isNull);
     const empty = valueAnswer(tableOf(0), logs, clocksOf(logs), shape, stopNever);
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
+    assert("total" !in data.object, "no page, no total");
+}
+
+@("valueAnswer: a table that is a page of a longer list (topMessages with from): how many in all")
+unittest
+{
+    auto f = ToolFixture.make("script_answer_table_page");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    const answer = valueAnswer(tableOf(2, 1234), logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.startsWith("Table of 2 rows of 1,234 in all: record | col.time"), answer.text);
+    assert(answer.structured["count"].integer == 2 && answer.structured["total"].integer == 1234);
 }
 
 @("valueAnswer: a cell of a record set: how many records, the first and the last")

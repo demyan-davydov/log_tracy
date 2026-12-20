@@ -98,6 +98,27 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         _items += later._items;
     }
 
+    //! @returns true and in `id` the number of the key of `bytes`, if the table has it; nothing added. A table no
+    //!   longer added to may be looked into from many threads at once
+    bool find(scope const(ubyte)[] bytes, out uint id) const nothrow @nogc
+    {
+        if (_length == 0)
+            return false;
+        const h = hash(bytes);
+        for (size_t at = placeOf(h);; at = (at + 1) & (_capacity - 1))
+        {
+            const taken = _slots[at];
+            if (taken == 0)
+                return false;
+            const entry = &_entries[taken - 1];
+            if (entry.hash == h && entry.bytes[0 .. entry.length] == bytes)
+            {
+                id = taken - 1;
+                return true;
+            }
+        }
+    }
+
     //! @returns how many items the key `id` has
     size_t count(uint id) const pure nothrow @nogc
     {
@@ -305,6 +326,20 @@ unittest
     assert(table.length == 3 && table.items == 4);
     assert(table.count(0) == 2 && table.first(0) == 10 && table.last(0) == 12);
     assert(table.bytes(1) == key("b") && table.bytes(2).length == 0);
+}
+
+@("KeyTable.find: the number of a key there, by its bytes though their hash is one; none of a key not there")
+unittest
+{
+    KeyTable!sameHash table;
+    uint id;
+    assert(!table.find(key("a"), id), "an empty table has none");
+    bool fresh;
+    table.add(key("a"), 1, fresh);
+    table.add(key("b"), 2, fresh);
+    assert(table.find(key("b"), id) && id == 1 && table.find(key("a"), id) && id == 0);
+    assert(!table.find(key("c"), id), "the same hash, bytes not there");
+    assert(table.length == 2 && table.items == 2, "nothing added by a look");
 }
 
 @("KeyTable.merge: the keys of a later part, their numbers in this table; counts added, first ones kept")
