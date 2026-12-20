@@ -1,6 +1,6 @@
 # Working file of the description of run_script (temporary)
 
-`source/mcp/texts/run_script.md` is built from it: the texts of the entries one after another, in the order of this file; the headings `##`/`###` and the note lines `> ` are left out.
+A snapshot of assist11, no longer kept: since 2026-12-20 (branch `top-messages-pages`, the description restructured) `source/mcp/texts/run_script.md` is edited itself and this file is not in step with it. It was built from it: the texts of the entries one after another, in the order of this file; the headings `##`/`###` and the note lines `> ` left out.
 Source: mcp-assist, build assist11. The client cuts the description at character 16378. Calls: over 136 runs (3439 programs) of all the series of `build/mcp-eval`, by a plain match of the name: for words common in JS (`first`, `values`, `slice`, `filter`) the numbers are too high.
 
 ## Overview: what a program is, first examples, recipes

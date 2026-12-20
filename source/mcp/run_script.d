@@ -1214,7 +1214,7 @@ unittest
         tool.description);
 }
 
-@("run_script: its description tells the investigation, its fields and slice")
+@("run_script: its investigation an argument of its own, its answer says what is saved; its description of no API gone")
 unittest
 {
     auto f = Fixture.make("description_values");
@@ -1222,24 +1222,10 @@ unittest
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     assert(tool.investigationArgument == "investigation", "its investigation named for the journal of the window");
-    foreach (word; ["create_investigation", "investigation.errors = ", "delete investigation.", ".slice(", "list_investigations", "close_investigation", "close_log"])
-        assert(tool.description.canFind(word), word);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values", "investigations of the session", "in the session", "sessions and the app"])
         assert(!tool.description.canFind(word), word);
-    assert(tool.description.canFind("The fields of the server have one limit"), "one limit of the fields, every client's");
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
-}
-
-@("run_script: its description tells the time since boot of DLT, of each ECU its own, and the text of a time")
-unittest
-{
-    auto f = Fixture.make("description_boot");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["timestamp of DLT", "each ECU of DLT counts from its own start", "ISO text of UTC"])
-        assert(tool.description.canFind(word), word);
 }
 
 @("run_script: a set kept in a field of the investigation by its numbers, read by a later program; its rest by slice")
@@ -1550,42 +1536,34 @@ unittest
     assert(f.call(Fixture.program("investigation.one = 3; return 3;")).text.canFind("Saved"), "a field there written anew");
 }
 
-@("run_script: its description tells the times, records, tables and fractions of stage 4")
+@("run_script: its description names every method and global function a program may call, taken from its classes")
 unittest
 {
-    auto f = Fixture.make("description_stage4");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["firstTimeUtc()", "lastTimeUtc()", "timeExtentUtc()", "firstBootTimeMs()", "isTimeComparable(", "at(k: number)",
-            "materialize(", "milliseconds"])
-        assert(tool.description.canFind(word), word);
-}
+    import std.json : parseJSON;
 
-@("run_script: its description tells the sets of one log: first, last, union, after, records, rank, timeRange")
-unittest
-{
-    auto f = Fixture.make("description_sets");
+    auto f = Fixture.make("description_methods");
     scope (exit)
         f.close();
+    const id = f.openText(20);
+    // The own names of the prototype of each kind of value, as the program sees them
+    const listed = f.call(Fixture.program(`const l = openLogById(` ~ id ~ `), r = l.records();
+        const own = (o) => Object.getOwnPropertyNames(Object.getPrototypeOf(o));
+        return JSON.stringify({set: own(r), log: own(l), table: own(r.groupBy("payload")), spans: own(r.blocks(text(re("1")), text(re("2")))),
+            windows: own(timeWindow(0, 1)), column: own(col("payload")), predicate: own(text(re("a")))});`));
+    assert(!listed.isError, listed.text);
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["first(p: Predicate", "last(p: Predicate", "union(", "intersection(", "difference(", "after(", "before(",
-            "records(from: number, to: number)", "rank(", "timeRange(", "timeRangeBootMs(", "[from, to)"])
-        assert(tool.description.canFind(word), word);
-}
-
-@("run_script: its description tells the aggregates and the rows of a table")
-unittest
-{
-    auto f = Fixture.make("description_tables");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["groupBy(", "distinct(", "topMessages(", "extract(", "histogram(", "interface Table<Row>",
-            "sortBy(", "row.records", "{per: \"app\"}", "n rows in all", "around(", "timeWindow(", "within(w: Windows)",
-            "precededBy(", "followedBy(", "notPrecededBy(", "notFollowedBy(", "{undecided: true}",
-            "clockOffsets(", "interface Windows", "durations ms", "from?: number", "t.total"])
-        assert(tool.description.canFind(word), word);
+    // Not to be told: those of every object or array, the forms of JS (script_library), the refusals of a log of the
+    // methods of a set (told with the set), an alias models write (neq)
+    bool known(string name) => ["constructor", "toJSON", "toString", "valueOf", "length", "rows", "toArray", "neq", "map",
+        "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"].canFind(name);
+    foreach (kind, names; parseJSON(valueLine(listed)).object)
+        foreach (name; names.array)
+            if (!known(name.str))
+                assert(tool.description.canFind(name.str ~ "(") || tool.description.canFind("." ~ name.str),
+                    kind ~ "." ~ name.str);
+    foreach (global; ["openLog(", "openLogById(", "tab(", "col(", "changes(", "re(", "text(", "isTimeComparable(",
+            "timeWindow("])
+        assert(tool.description.canFind(global), global);
 }
 
 @("run_script: its description whole within what Claude Code shows of a tool (it cuts past 16,378 characters)")
@@ -1782,44 +1760,13 @@ unittest
         ~ letGo.text);
 }
 
-@("run_script: its description tells its conventions once, and the count, at and slice the sets, tables, spans and windows share")
-unittest
-{
-    const text = description(10.seconds, 1000, TaskSettings.init);
-    foreach (word; ["TypeScript declarations", "[from, to) excludes to", "below 0 counts from the end", "interface Seq<T>",
-            "RecordSet extends Seq<Record>", "Table<Row> extends Seq<Row>", "Spans extends Seq<Span>", "Windows extends Seq<"])
-        assert(text.canFind(word), word);
-}
-
-@("run_script: its description tells a log is not a set: its records, its properties, the log of a set")
-unittest
-{
-    const text = description(10.seconds, 1000, TaskSettings.init);
-    foreach (word; ["openLog(", "openLogById(", "tab(", "interface Log {  // not a set", "log.records()",
-            "records(from?: number, to?: number)", "count()", "growing()", "firstRecordNumber()", "columns()", "timeKind()",
-            "log(): Log"])
-        assert(text.canFind(word), word);
-    assert(!text.canFind("every record of log n"));
-}
-
-@("run_script: its description tells the waits and what a set is after one")
-unittest
-{
-    const text = description(10.seconds, 1000, TaskSettings.init);
-    foreach (word; ["waitFirst(o?: {timeout?: number})", "After a wait", "a set counts what came since",
-            "Not of a set found already"])
-        assert(text.canFind(word), word);
-    assert(!text.canFind("a wait after them is refused"), "a program may wait after a value");
-}
-
 @("run_script: neither its description nor its schemas tell partial or a loading answer; a log answered is of its kinds")
 unittest
 {
     import std.json : JSONType;
 
     const text = description(10.seconds, 1000, TaskSettings.init);
-    assert(!text.canFind("partial") && text.canFind("log.waitLoaded()") && text.canFind("its sets hold what is loaded so far"),
-        text);
+    assert(!text.canFind("partial"), text);
     auto f = Fixture.make("schema_partial");
     scope (exit)
         f.close();
@@ -1833,17 +1780,6 @@ unittest
     assert(kinds.canFind("log") && !kinds.canFind("loading"), kinds.to!string);
 }
 
-@("run_script: its description tells setTimeZone and timeZone")
-unittest
-{
-    auto f = Fixture.make("description_zone");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["setTimeZone(minutes", "timeZone(): number", "minutes east of UTC"])
-        assert(tool.description.canFind(word), word);
-}
-
 @("run_script: its description names none of the tools that read records: a program reads them")
 unittest
 {
@@ -1853,20 +1789,6 @@ unittest
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
         assert(!tool.description.canFind(going), going);
-}
-
-@("run_script: its description tells the spans: blocks, gapRuns, their methods, windows joined, of a log still written")
-unittest
-{
-    auto f = Fixture.make("description_spans");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    foreach (word; ["blocks(open: Predicate, close: Predicate", "maxSpanMs", "gapRuns(gapMs", "interface Spans extends Seq<Span>",
-            "unclosed()", "orphans()", "overLimit()", "atDepth(", "starts()", "durations()", "overlapping(t: Spans)",
-            "containing(t: Spans)", "during(t: Spans)", "within(s: Spans)", "windows(): Windows", "joined", "call it once",
-            "In a log still written an unclosed block may close"])
-        assert(tool.description.canFind(word), word);
 }
 
 @("run_script: records of one log near those of another by time, the windows answered and kept by name")
@@ -2049,15 +1971,6 @@ unittest
     assert(!part.isError, part.text);
     assert(part.text.canFind("attachment 3 of log " ~ id ~ ", incomplete: bytes [0, 6) of 9"), part.text);
     assert(!part.structured["opened"][0]["attachmentOf"]["whole"].boolean);
-}
-
-@("run_script: the description tells log.attachments() and log.openAttachment(id)")
-unittest
-{
-    import std.algorithm.searching : canFind;
-
-    const text = description(10.seconds, 1000, TaskSettings.init);
-    assert(text.canFind("attachments(): Attachment[]") && text.canFind("openAttachment(id: number"), text);
 }
 
 @("run_script: the files of a log still loading: a file whose end hasn't come is sending, refused; the answer says so")

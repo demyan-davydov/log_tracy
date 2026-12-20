@@ -2098,9 +2098,10 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   не доходит, страницы не помогают.
 - Одна запись (fieldfare): статистикой не поймать, остается `topMessages(…, {least: true})`.
 - Haiku на новом `changes()`: на assist12 зацикливался на `at(i)`; после assist13 не мерили.
-- Описание `run_script` — около 16 350 знаков после подстановок при обрезке клиентом около 16 378 (с ветки
-  `top-messages-pages` это проверяет тест `run_script: its description whole within what Claude Code shows`): новое в
-  него — только вместо старого.
+- Описание `run_script` — около 15 600 знаков после подстановок при обрезке клиентом около 16 378 (перестроено
+  2026-12-20 на ветке `top-messages-pages`; длину проверяет тест `run_script: its description whole within what
+  Claude Code shows`, а что описан каждый метод — `run_script: its description names every method…`): новое в него —
+  по возможности вместо старого.
   Сжать описания других инструментов и инструкции сервера; попробовать Markdown вместо деклараций TypeScript.
 
 - `slice`: с 2026-12-19 (слияние `mcp-assist`) в `master` это `slice(from, to)` как у массива JS (`sliceMethod` в
