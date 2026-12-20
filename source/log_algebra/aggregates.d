@@ -4,19 +4,25 @@
 //! the time of the first and the last record with one; the least and the most time; a value extracted from each record
 //! (extract); the values of some columns of a page of records (materialize); and the shaping
 //! of a table for output (sortBy, slice). Each reads the log of its set once (LogSource.group,
-//! timeCounts, edgeTime, timeExtent, rowsOf), topMessages the records of its n groups twice
-//! (then LogSource.placesOf, for the values of their places); a table keeps the caveats of the set (docs/stories/
-//! record-sets.md, section 15). Memory: distinct by its groups (a key, its cells); groupBy, topMessages and
-//! extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by group
-//! (4 more), topMessages the records and the cells of its n groups alone, and for their places 8 bytes a record
-//! of them and of each group a shape for each count of places its texts have (their template and the values kept) (docs/experiments/2026-12-11-count-tools-vs-programs.md).
+//! timeCounts, edgeTime, timeExtent, rowsOf); topMessages up to three times: the groups counted unless their ranking
+//! is kept, the first record of each message of its page read alone for its key (LogSource.keysAt), the records of
+//! those messages for the values of their places (LogSource.placesOfKeys); the first two once more if a first record
+//! of the page is gone (the head of a stream). A table keeps the caveats of the set
+//! (docs/stories/record-sets.md, section 15). Memory: distinct by its groups (a key, its cells), topMessages by
+//! its groups as it counts them (a key) and its ranking (12 bytes a message);
+//! groupBy and extract the group of each record of the set too (4 bytes a record), groupBy its records laid out by
+//! group (4 more); topMessages the records of the groups of its page (4 bytes each) and of each group a shape for
+//! each count of places its texts have (their template and the values kept), within the budget of its page
+//! (docs/experiments/2026-12-11-count-tools-vs-programs.md, docs/stories/top-messages-pages.md).
 module log_algebra.aggregates;
 
 import log_algebra.caveats : Caveated, caveatsBy;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.grouping : GroupMark, Grouping;
 import log_algebra.key : Key;
-import log_algebra.log_source : GroupKeep, LogSources, RecordGroup;
+import log_algebra.grouping : CompiledGrouping;
+import log_algebra.log_source : GroupKeep, KeyAt, keyedRecordsWeight, LogSource, LogSources, noCells, RecordGroup;
+import log_algebra.message_ranks : MessageRankings, RankedMessage;
 import log_algebra.spans : SpanSet;
 import log_algebra.table : Table;
 import log_algebra.value : Elapsed, Moment, Number;
@@ -85,6 +91,73 @@ private Caveated!Table grouped(string op, LogSources logs, const Caveated!Comput
     return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
 }
 
+// The messages of a ranking from its rank `from`, `n` at most
+private inout(T)[] ranksFrom(T)(inout(T)[] ranked, size_t from, size_t n) pure nothrow @nogc
+{
+    const start = from < ranked.length ? from : ranked.length;
+    return ranked[start .. (ranked.length - start > n ? start + n : ranked.length)];
+}
+
+// How many of the first messages of `page` are within `budget` as the ranking tells their weight before their keys are
+// read (what the passes of the page take: log_source.keyedRecordsWeight; the cells of a key of `fields` columns), one
+// at least
+private size_t affordable(const(RankedMessage)[] page, size_t fields, size_t budget) pure nothrow @nogc
+{
+    import log_algebra.cells : keyCellsWeight;
+
+    size_t bytes, taken;
+    foreach (m; page)
+    {
+        bytes += keyedRecordsWeight(m.keyBytes, m.count) + keyCellsWeight(fields, m.keyBytes);
+        if (taken > 0 && bytes > budget)
+            break;
+        ++taken;
+    }
+    return taken;
+}
+
+// How many of the first keys of `keys` were found: those before the first one not found
+private size_t foundPrefix(const(KeyAt)[] keys) pure nothrow @nogc
+{
+    foreach (i, key; keys)
+        if (!key.found)
+            return i;
+    return keys.length;
+}
+
+// `ranked` without the messages from its rank `from` whose keys were not found, those before the first one found
+// (`keys`: of the messages from `from`, the first not found)
+private immutable(RankedMessage)[] withoutGoneFirst(immutable(RankedMessage)[] ranked, size_t from,
+    const(KeyAt)[] keys) pure nothrow
+in (keys.length && !keys[0].found && from + keys.length <= ranked.length)
+{
+    size_t gone = 1;
+    while (gone < keys.length && !keys[gone].found)
+        ++gone;
+    return ranked[0 .. from] ~ ranked[from + gone .. $];
+}
+
+// The ranking of the messages of `set` by `compiled` (templates apart for each sender): the most frequent first, the
+// least with `least`, ties by first records. One pass counting the groups alone (LogSource.group), no cells
+private immutable(RankedMessage)[] countedRanking(LogSource source, const ComputedRecords set,
+    const CompiledGrouping compiled, bool least, string where)
+{
+    import std.algorithm.mutation : SwapStrategy;
+    import std.algorithm.sorting : sort;
+    import std.exception : assumeUnique;
+
+    import std.functional : toDelegate;
+
+    const found = source.group(set, compiled, GroupKeep.counts, where, toDelegate(&noCells)).groups;
+    auto ids = allGroups(found.length); // in the order of their first records: a stable sort keeps it for a tie
+    ids.sort!((x, y) => least ? found[x].count < found[y].count : found[x].count > found[y].count,
+        SwapStrategy.stable);
+    auto ranked = new RankedMessage[ids.length];
+    foreach (i, id; ids)
+        ranked[i] = RankedMessage(cast(uint) found[id].count, found[id].first, cast(uint) found[id].keyBytes);
+    return assumeUnique(ranked);
+}
+
 // The numbers of `count` groups, in order
 private uint[] allGroups(size_t count) pure nothrow
 {
@@ -94,24 +167,41 @@ private uint[] allGroups(size_t count) pure nothrow
     return ids;
 }
 
+//! Which rows of the ranked list of topMessages it gives: from the rank `from` (0: the first), as many as are within
+//! `budget` bytes of what they keep, one at least (TopPage.init: from the first, no budget). What they keep: the
+//! records of their messages, 4 bytes each, their keys (read, and in the table of the keys of the second pass), the
+//! cells of their keys, the places of their texts; all but the places weighed by the ranking before a key is read,
+//! the places by the second pass (LogSource.placesOfKeys), which leaves out the last rows past the budget
+struct TopPage
+{
+    size_t from;
+    size_t budget = size_t.max;
+}
+
 //! @returns the `n` most frequent templates of the texts of the records of `a` (the least
 //!   frequent ones with `least`), apart for each sender by the columns `per`: a row each, the
 //!   template and the sender, `count`, `records`, `filled` (the template with the values of its
 //!   places put back: place_values.MessagePlaces.filled), `varying` (its places of many values:
-//!   MessagePlaces.varying); the same count by their first records. Two passes: the groups, then
-//!   the records of the `n` groups alone for their places (LogSource.placesOf)
+//!   MessagePlaces.varying); the same count by their first records. A page of the list ranked so (TopPage): from
+//!   its rank `from`, the rows within its budget, one at least; the table's total is the messages of the set
+//!   (Table.total). The ranking (a count, a first record and the bytes of the key of each message) kept in `ranks`
+//!   for the next pages of the set, or found there (null: none kept): a pass counting the groups alone unless found;
+//!   then the keys of the messages of the page read from their first records (LogSource.keysAt), and a pass for the
+//!   records and the places of those alone (LogSource.placesOfKeys). A ranking found whose first record of the page
+//!   is gone (the head of a stream) is counted anew, once, as one counted whose first message is gone already; messages
+//!   still gone first on the page are left out of the ranking (and of the total); the page ends before a message whose
+//!   first record is gone, so that `from` plus its rows is where the next begins
 //! @throws CoreException: badArgument for `n` of 0, a log without a text column or a column
 //!   of `per` not there; logClosed; cancelled
 Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, size_t n,
-    immutable(string)[] per = null, bool least = false)
+    immutable(string)[] per = null, bool least = false, in TopPage page = TopPage.init, MessageRankings ranks = null)
 {
     import log_algebra.core_error : badArgument;
-    import log_algebra.grouping : compile, groupNumbers;
-    import log_algebra.table : Cell, CellType, Field, TableBuilder;
-    import std.algorithm.mutation : SwapStrategy;
-    import std.algorithm.sorting : sort;
-
+    import log_algebra.cells : keyCells;
+    import log_algebra.grouping : compile;
     import log_algebra.key : namedTwice;
+    import log_algebra.log_ref : sharedReading;
+    import log_algebra.table : Cell, CellType, Field, TableBuilder;
 
     enum op = "topMessages";
     if (n == 0)
@@ -120,28 +210,59 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
         throw badArgument(op, "the column " ~ twice ~ " is named twice", "name each column of the sender once");
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
-    uint[] chosen; // the n groups, chosen while the pass still has their keys: theirs alone get cells
-    const groups = source.group(a.value, compiled, GroupKeep.records, op, (const(RecordGroup)[] found) {
-        // The numbers of the groups, in the order of their first records: a stable sort keeps it for a tie
-        chosen = allGroups(found.length);
-        chosen.sort!((x, y) => least ? found[x].count < found[y].count : found[x].count > found[y].count,
-            SwapStrategy.stable);
-        if (chosen.length > n)
-            chosen = chosen[0 .. n];
-        return chosen;
-    });
-    const all = groups.groups;
-    const numbers = groupNumbers(groups.numbers, groups.groupAt, chosen, all.length);
-    auto sets = new ComputedRecords[numbers.length];
-    foreach (i, ref set; sets)
-        set = ComputedRecords(groups.reading, numbers[i]);
-    const places = source.placesOf(sets, op); // a second pass: the records of the groups chosen alone
+    // The ranking: kept, or counted and kept
+    immutable(RankedMessage)[] ranked;
+    const kept = ranks !is null && ranks.find(a.value, per, least, ranked);
+    if (!kept)
+        ranked = countedRanking(source, a.value, compiled, least, op);
+    // The page within its budget as the ranking weighs it, its keys read from the first record of each message
+    RankedMessage[] chosen;
+    KeyAt[] keys;
+    void readPage()
+    {
+        chosen = ranksFrom(ranked, page.from, n).dup;
+        chosen = chosen[0 .. affordable(chosen, compiled.fields.length, page.budget)];
+        auto firsts = new uint[chosen.length];
+        foreach (i, m; chosen)
+            firsts[i] = m.first;
+        keys = source.keysAt(compiled, firsts, op);
+    }
+
+    readPage();
+    // A first record gone (the head of a stream): a ranking kept, or one whose first message is gone, counted anew,
+    // once; the page cut before the first message gone, so that the next page begins where this one ends
+    const prefix = foundPrefix(keys);
+    const recount = prefix < keys.length && (kept || prefix == 0);
+    if (recount)
+    {
+        ranked = countedRanking(source, a.value, compiled, least, op);
+        readPage();
+    }
+    // Still gone since that count, first on the page: left out of the ranking, so that a page always moves on
+    bool dropped;
+    while (keys.length && !keys[0].found)
+    {
+        ranked = withoutGoneFirst(ranked, page.from, keys);
+        dropped = true;
+        readPage();
+    }
+    if (ranks !is null && (!kept || recount || dropped))
+        ranks.keep(a.value, per, least, ranked);
+    chosen = chosen[0 .. foundPrefix(keys)];
+    keys = keys[0 .. chosen.length];
+    auto keyBytes = new immutable(ubyte)[][keys.length];
+    foreach (i, key; keys)
+        keyBytes[i] = key.bytes;
+    // A second pass: the records and the places of the messages of the page alone, the first of them within the budget
+    const found = source.placesOfKeys(a.value, compiled, keyBytes, page.budget, op);
+    const reading = sharedReading(a.value.reading, source.reading, op); // of the numbers found
     auto builder = TableBuilder((compiled.fields ~ [Field("count", CellType.integer), Field("records",
         CellType.records), Field("filled", CellType.text), Field("varying", CellType.text)]).idup);
-    foreach (i, id; chosen)
-        builder.addRow(all[id].cells ~ [immutable Cell(cast(long) all[id].count), immutable Cell(sets[i]),
-            immutable Cell(places[i].filled), immutable Cell(places[i].varying)]);
-    return Caveated!Table(builder.build(), caveatsBy(a, source.reading));
+    foreach (i, ref one; found)
+        builder.addRow(keyCells(keyBytes[i]) ~ [immutable Cell(cast(long) chosen[i].count),
+            immutable Cell(ComputedRecords(reading, one.numbers)), immutable Cell(one.places.filled),
+            immutable Cell(one.places.varying)]);
+    return Caveated!Table(builder.build(ranked.length), caveatsBy(a, source.reading));
 }
 
 //! @returns a row a record of `a` the group number `group` of `re` is found in (in the column
@@ -532,6 +653,187 @@ unittest
     assert(fieldNames(tied) == ["template", "col.channel", "count", "records", "filled", "varying"]);
     assert(column(tied, "col.channel") == ["can0", "can1"], "the same count: by their first records");
     assert(errorOf(topMessages(t.evaluation, all(t.evaluation, one), 0)) == CoreErrorKind.badArgument);
+}
+
+@("topMessages: a page of the ranks from `from`, the total of the messages; a budget cuts it short, one row at least")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(30)]); // 25 of "line #", 5 of "line # seven"
+    const set = all(t.evaluation, one);
+    assert(topMessages(t.evaluation, set, 1).value.total == 2, "1 of 2 messages");
+    const second = topMessages(t.evaluation, set, 5, null, false, TopPage(1)).value;
+    assert(column(second, "template") == ["line # seven"] && column(second, "count") == ["5"] && second.total == 2);
+    assert(column(second, "filled") == ["line {0|7|14|21|28} seven"], "its places summed up as on the first page");
+    const rarest = topMessages(t.evaluation, set, 5, null, true, TopPage(1)).value;
+    assert(column(rarest, "template") == ["line #"], "from the second rarest");
+    const past = topMessages(t.evaluation, set, 5, null, false, TopPage(2)).value;
+    assert(past.rowCount == 0 && past.total == 2, "past the last: no rows, the total all the same");
+    const cut = topMessages(t.evaluation, set, 2, null, false, TopPage(0, 1)).value;
+    assert(column(cut, "template") == ["line #"] && column(cut, "count") == ["25"] && cut.total == 2,
+        "the first row whatever it keeps, the second past the budget");
+}
+
+version (unittest)
+{
+    // The count and the first record of each message of a ranking
+    private uint[][] countsAndFirsts(const(RankedMessage)[] ranked)
+    {
+        uint[][] pairs;
+        foreach (m; ranked)
+            pairs ~= [m.count, m.first];
+        return pairs;
+    }
+}
+
+@("topMessages: the ranking of the set kept (MessageRankings) and the next page read by it, the same rows; by it alone")
+unittest
+{
+    import log_algebra.message_ranks : MessageRankings, RankedMessage;
+
+    auto t = TestEvaluation([one: storeOf(30)]); // 25 of "line #" from record 1, 5 of "line # seven" from record 0
+    const set = all(t.evaluation, one);
+    auto ranks = new MessageRankings(1 << 20);
+    const first = topMessages(t.evaluation, set, 1, null, false, TopPage.init, ranks).value;
+    immutable(RankedMessage)[] kept;
+    assert(ranks.find(set.value, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+    assert(kept[0].keyBytes > 0 && kept[1].keyBytes > kept[0].keyBytes, "the bytes of their keys: \"line # seven\" longer");
+    assert(column(first, "template") == ["line #"]);
+    const second = topMessages(t.evaluation, set, 5, null, false, TopPage(1), ranks).value;
+    const fresh = topMessages(t.evaluation, set, 5, null, false, TopPage(1)).value;
+    assert(second.total == 2 && column(second, "template") == column(fresh, "template")
+        && column(second, "count") == column(fresh, "count") && column(second, "filled") == column(fresh, "filled")
+        && column(second, "records") == column(fresh, "records"), "the same page as one counted anew");
+    // A ranking planted: the page follows it, not a count of the set
+    auto planted = new MessageRankings(1 << 20);
+    planted.keep(set.value, null, false, [RankedMessage(7, 0), RankedMessage(3, 1)]);
+    const byPlanted = topMessages(t.evaluation, set, 1, null, false, TopPage.init, planted).value;
+    assert(column(byPlanted, "template") == ["line # seven"] && column(byPlanted, "count") == ["7"]
+        && byPlanted.total == 2, "its count as the ranking says, its records and places of the set");
+    assert(column(byPlanted, "filled") == ["line {0|7|14|21|28} seven"]);
+    const least = topMessages(t.evaluation, set, 1, null, true, TopPage.init, planted).value;
+    assert(column(least, "template") == ["line # seven"] && column(least, "count") == ["5"], "another order counted");
+    // A first record of the page no longer there (the head of a stream gone): counted anew, its ranking kept anew
+    auto gone = new MessageRankings(1 << 20);
+    gone.keep(set.value, null, false, [RankedMessage(7, 999), RankedMessage(3, 1)]);
+    const anew = topMessages(t.evaluation, set, 1, null, false, TopPage.init, gone).value;
+    assert(column(anew, "template") == ["line #"] && column(anew, "count") == ["25"]);
+    assert(gone.find(set.value, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+}
+
+@("topMessages: a page within a budget a pass may build as its caller weighs it: shorter, not stopped")
+unittest
+{
+    import domain.index.block_loop : scanBlockLength;
+    import log_algebra.leased_log : PassGrowth;
+
+    const n = 12 * scanBlockLength; // a seventh "line # seven", the rest "line #"
+    size_t counted; // the most a pass of the groups alone tells
+    {
+        auto t = TestEvaluation([one: storeOf(n)], null, (in PassGrowth g) {
+            counted = g.bytes > counted ? g.bytes : counted;
+            return true;
+        });
+        distinct(t.evaluation, all(t.evaluation, one), Grouping.byTemplate());
+    }
+    const budget = counted + n / 7 * uint.sizeof * 2; // the table of the keys, the sevens and their places
+    assert(budget < n / 2 * uint.sizeof, "the plain lines past it");
+    auto t = TestEvaluation([one: storeOf(n)], null, (in PassGrowth g) => g.bytes <= budget);
+    const page = topMessages(t.evaluation, all(t.evaluation, one), 2, null, true, TopPage(0, budget)).value;
+    assert(column(page, "template") == ["line # seven"] && page.total == 2, "the rarest alone, of 2");
+}
+
+@("topMessages: a first page whose keys alone weigh past the budget comes short within it, not refused")
+unittest
+{
+    import domain.index.test_store : storeOf, TestSource;
+    import log_algebra.leased_log : PassGrowth;
+    import std.array : replicate;
+
+    // 100 messages of long keys, one record each: a word its own of letters past f (not hex), many times over
+    string text;
+    foreach (k; 0 .. 100)
+    {
+        const word = [cast(char)('g' + k / 20 % 20), cast(char)('g' + k % 20), 'z'];
+        text ~= "message" ~ replicate(" " ~ word.idup, 500) ~ "\n";
+    }
+    size_t counted; // the most the pass counting them tells
+    size_t keys; // the bytes of their keys
+    {
+        import log_algebra.message_ranks : MessageRankings;
+
+        auto t = TestEvaluation([one: storeOf(new TestSource(text))], null, (in PassGrowth g) {
+            counted = g.bytes > counted ? g.bytes : counted;
+            return true;
+        });
+        distinct(t.evaluation, all(t.evaluation, one), Grouping.byTemplate());
+        auto ranks = new MessageRankings(1 << 30);
+        topMessages(t.evaluation, all(t.evaluation, one), 1, null, false, TopPage.init, ranks);
+        immutable(RankedMessage)[] ranked;
+        assert(ranks.find(all(t.evaluation, one).value, null, false, ranked) && ranked.length == 100);
+        foreach (m; ranked)
+            keys += m.keyBytes;
+    }
+    const budget = keys; // half the keys of the whole page, read and in the table of the second pass
+    size_t most; // told by the passes past the count
+    auto t = TestEvaluation([one: storeOf(new TestSource(text))], null, (in PassGrowth g) {
+        if (g.groups == 0) // not the count: a pass of the page
+            most = g.bytes > most ? g.bytes : most;
+        return g.bytes <= (counted > budget ? counted : budget);
+    });
+    const page = topMessages(t.evaluation, all(t.evaluation, one), 100, null, false, TopPage(0, budget)).value;
+    assert(page.rowCount > 0 && page.rowCount < 100 && page.total == 100, "a shorter page, of 100");
+    assert(most > 0 && most <= budget, "its keys read and its second pass within the budget");
+}
+
+@("affordable: of a page, the first messages within the budget as the ranking weighs them, one at least")
+unittest
+{
+    immutable page = [RankedMessage(10, 0, 100), RankedMessage(10, 1, 100), RankedMessage(10, 2, 100)];
+    const one = affordable(page[0 .. 1], 0, 0);
+    assert(one == 1, "the first whatever it weighs");
+    assert(affordable(page, 0, size_t.max) == 3 && affordable(page, 0, 1) == 1);
+    const two = affordable(page[0 .. 2], 0, size_t.max); // the weight of two exactly
+    assert(two == 2 && affordable(null, 0, size_t.max) == 0);
+    size_t weightOfTwo;
+    foreach (budget; 0 .. 10_000)
+        if (affordable(page, 0, budget) == 2)
+        {
+            weightOfTwo = budget;
+            break;
+        }
+    assert(weightOfTwo > 2 * (10 * uint.sizeof + 2 * 100), "4 bytes a record and the key twice at least");
+    assert(affordable(page, 3, weightOfTwo) < 2, "the cells of a key of more columns weigh more");
+}
+
+@("withoutGoneFirst: the ranking without the messages not found first from a rank, the rest kept in order")
+unittest
+{
+    immutable ranked = [RankedMessage(9, 0), RankedMessage(8, 1), RankedMessage(7, 2), RankedMessage(6, 3),
+        RankedMessage(5, 4)];
+    const two = withoutGoneFirst(ranked, 1, [KeyAt(false), KeyAt(false), KeyAt(true, [1]), KeyAt(false)]);
+    assert(two == [RankedMessage(9, 0), RankedMessage(6, 3), RankedMessage(5, 4)], "the two before the one found");
+    assert(withoutGoneFirst(ranked, 3, [KeyAt(false), KeyAt(false)]) == ranked[0 .. 3], "all of the page gone");
+}
+
+@("foundPrefix: the keys before the first one not found")
+unittest
+{
+    assert(foundPrefix([KeyAt(true, [1]), KeyAt(true, []), KeyAt(false), KeyAt(true, [2])]) == 2);
+    assert(foundPrefix([KeyAt(false), KeyAt(true, [1])]) == 0 && foundPrefix([KeyAt(true, [1])]) == 1);
+    assert(foundPrefix(null) == 0);
+}
+
+@("topMessages: no pass keeps the group of each record of the set")
+unittest
+{
+    import log_algebra.leased_log : PassGrowth;
+
+    PassGrowth[] reports;
+    auto t = TestEvaluation([one: storeOf(30)], null, (in PassGrowth g) { reports ~= g; return true; });
+    topMessages(t.evaluation, all(t.evaluation, one), 1);
+    assert(reports.length > 0);
+    foreach (ref r; reports)
+        assert(!r.ofRecords, "no room taken for every record before the pass");
 }
 
 @("extract: a row a record the group is found in, by number: the record and the value")

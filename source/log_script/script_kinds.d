@@ -3,9 +3,11 @@
 //! a table (Table), windows of time (TimeWindows) and spans (SpanSet: their methods in script_spans),
 //! and the methods of a record set that give some of them (firstTimeUtc, timeExtentUtc,
 //! firstBootTimeMs, at, toArray, materialize); and what an argument is read as: a time (momentOf,
-//! bootNsOf), a length of time (durationOf), columns (columnsOf), the key of groupBy, blocks and
+//! bootNsOf), a length of time (durationOf), columns (columnIdsOf: a column as its id or col(id), or an array of
+//! them; columnsOf: an array), the key of groupBy, blocks and
 //! gapRuns (keyOf, regexKeyOf, extract's too); how its values are written out by JSON.stringify
-//! (toJSON: a time as UTC text, a record as its log and number, a value of many records refused); the values of
+//! (toJSON: a time as UTC text, a record as its log and number, windows, spans and a table refused; a set is
+//! script_api's); the values of
 //! the records of a set as objects of the program (valuesOfRows: r.values, toArray) and a cell of a table as a
 //! value (cellValue, of the rows of script_tables too);
 //! and the time since boot by a column of a log other than its axis (bootColumnOf, bootRange: the
@@ -409,7 +411,7 @@ package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value
     });
 }
 
-// What JSON.stringify of a value of many records (a set, windows, spans, a table) refuses: written
+// What JSON.stringify of a value of many records (windows, spans, a table; a set is its summary) refuses: written
 // out it would be its fields, nothing a program can read
 package Value refusedToJsonMethod(T)(Context context, ref T self, scope Value[] args)
 {
@@ -468,7 +470,8 @@ package Value materializeMethod(Context context, ref JsRecords self, scope Value
     });
 }
 
-// The ids of columns of the array `v`, no more than the log of `self` has; none only if `canBeNone`
+// The ids of the columns of the array `v`, each its id or col(id), no more than the log of `self` has; none only if
+// `canBeNone`
 package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref Value v, bool canBeNone, string op,
     string usage)
 {
@@ -483,13 +486,38 @@ package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref
         throw badArgument(op, n == 0 ? "no column named" : format!"%s columns named: the log has %s"(n, has), usage);
     immutable(string)[] ids;
     foreach (i; 0 .. cast(size_t) n)
-    {
-        auto item = v[i];
-        if (!item.isString)
-            throw badArgument(op, "the id of a column is a string", usage);
-        ids ~= textOf(run, item, op);
-    }
+        ids ~= columnIdOf(run, v[i], op, usage);
     return ids;
+}
+
+// The ids of the columns `v` names: one column (its id or col(id)) or an array of them; none (undefined) if
+// `canBeNone`. Models wrote groupBy(col("app")) where an id was taken (docs/stories/top-messages-pages.md, the
+// errors of a series): a column is taken alike wherever one is
+package immutable(string)[] columnIdsOf(ref ScriptRun run, ref JsRecords self, ref Value v, bool canBeNone,
+    string op, string usage)
+{
+    if (canBeNone && v.isUndefined)
+        return null;
+    if (namesColumn(run, v))
+        return [columnIdOf(run, v, op, usage)];
+    return columnsOf(run, self, v, canBeNone, op, usage);
+}
+
+// Whether `v` names one column: its id or col(id)
+private bool namesColumn(ref ScriptRun run, Value v)
+{
+    return v.isString || !run.classes.column.tryUnwrap(v).isNull;
+}
+
+// The id of the column `v` names (namesColumn), refused otherwise
+private string columnIdOf(ref ScriptRun run, Value v, string op, string usage)
+{
+    if (v.isString)
+        return textOf(run, v, op);
+    auto column = run.classes.column.tryUnwrap(v);
+    if (column.isNull)
+        throw badArgument(op, `a column is its id or col(id): "app", col("app")`, usage);
+    return column.get.id;
 }
 
 // The key of `key` (a column, an array of columns, or a regular expression), `group` (of an
@@ -499,13 +527,11 @@ package immutable(string)[] columnsOf(ref ScriptRun run, ref JsRecords self, ref
 package Key keyOf(ref ScriptRun run, ref JsRecords self, Value key, Value group, Value column, string op,
     string usage)
 {
-    if (key.isString || key.isArray)
+    if (namesColumn(run, key) || key.isArray)
     {
         if (!group.isUndefined || !column.isUndefined)
             throw badArgument(op, "a group and a column go with a regular expression, not with columns", usage);
-        if (key.isString)
-            return Key.byColumns([textOf(run, key, op)]);
-        return Key.byColumns(columnsOf(run, self, key, false, op, usage));
+        return Key.byColumns(columnIdsOf(run, self, key, false, op, usage));
     }
     auto found = run.classes.regex.tryUnwrap(key);
     if (found.isNull)
@@ -522,11 +548,7 @@ package Key regexKeyOf(ref ScriptRun run, PortableRegex re, Value group, Value c
         throw badArgument(op, "a regular expression takes the number or the name of its group", usage);
     string inColumn;
     if (!column.isUndefined)
-    {
-        if (!column.isString)
-            throw badArgument(op, "the column is the id of a column, a string", usage);
-        inColumn = textOf(run, column, op);
-    }
+        inColumn = columnIdOf(run, column, op, usage);
     if (group.isString)
         return Key.byExtract(re, re, textOf(run, group, op), inColumn);
     return Key.byExtract(re, re, position(group, op, "a group", usage), inColumn);
@@ -683,10 +705,10 @@ unittest
     assert(record.message == `Error: {"log":1,"record":1}`, record.message);
 }
 
-@("toJSON: a set, windows, spans or a table is a wrong argument")
+@("toJSON: windows, spans or a table is a wrong argument (a set is its count, first and last)")
 unittest
 {
-    foreach (value; [`openLogById(1).records()`, `openLogById(1).records().around(0, 1)`, `openLogById(1).records().gapRuns(0)`, `openLogById(1).records().groupBy("tag")`])
+    foreach (value; [`openLogById(1).records().around(0, 1)`, `openLogById(1).records().gapRuns(0)`, `openLogById(1).records().groupBy("tag")`])
     {
         const error = errorOf(run(`JSON.stringify(` ~ value ~ `); return 1;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "toJSON" && error.hint.length > 0,

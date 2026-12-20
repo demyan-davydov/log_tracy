@@ -680,8 +680,8 @@ unittest
 @("install: a set has no setTimeZone, timeZone: the zone is of its log")
 unittest
 {
-    assert(numberOf(run(`return typeof openLogById(4).records().setTimeZone === "undefined"`
-        ~ ` && typeof openLogById(4).records().timeZone === "undefined" ? 1 : 0;`)) == 1);
+    foreach (name; ["setTimeZone", "timeZone"])
+        assert(errorOf(run(`return openLogById(4).records().` ~ name ~ `;`)).message.canFind("no such property"), name);
 }
 
 @("isTimeComparable: of logs too, beside their numbers and sets")

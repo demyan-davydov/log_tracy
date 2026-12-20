@@ -22,14 +22,12 @@ class ConditionValueError : Exception
 //! @throws ConditionValueError if it isn't one
 long readBound(ref const(ColumnInfo) column, string text)
 {
-    import log_core.rule_filter : levelNames, parseNumberText;
-    import std.algorithm.searching : countUntil;
-    import std.uni : sicmp;
+    import log_core.rule_filter : levelByName, parseNumberText;
     import utils.ui_text : english, uiTextOf;
 
     if (column.kind == ColumnKind.Level)
     {
-        const level = levelNames.countUntil!(n => sicmp(n, text) == 0);
+        const level = levelByName(text);
         if (level >= 0)
             return level;
     }
@@ -149,6 +147,7 @@ unittest
     const integer = ColumnInfo("pid", "PID", ColumnKind.Integer, 1);
     const hex = ColumnInfo("id", "ID", ColumnKind.Hex, 2);
     assert(readBound(level, "WARN") == 3);
+    assert(readBound(level, "warning") == 3 && readBound(level, "Critical") == 1, "by its other names too");
     assert(readBound(level, "3") == 3);
     assert(readBound(integer, "12") == 12);
     assert(readBound(integer, "0x10") == 16);

@@ -1,6 +1,7 @@
 //! What a program returned, or wrote to a field of its investigation, read from the values of JS into a ScriptResult
 //! before the program ends: arrays and plain objects walked to any depth, the sets in them computed, under the limits
-//! of the program; and what can't be a result refused, with the path to it. By the same rules, a snapshot of a field
+//! of the program, a number not finite null as JSON.stringify writes it; and what can't be a result refused, with the
+//! path to it. By the same rules, a snapshot of a field
 //! read (Snapshot) and whether a value is still what it was (unchanged): a field the program changed is written.
 module log_script.script_return;
 
@@ -131,7 +132,9 @@ private struct Walk
             return leaf(Datum(Scalar(Number(cast(long) number))));
         if (isFinite(number))
             return leaf(Datum(Scalar(Real(number))));
-        throw refused(path ~ " is a number that is not finite");
+        // NaN or an infinity: null, as JSON.stringify writes it. It was refused: a program's 0 / 0 failed the whole
+        // answer (docs/stories/top-messages-pages.md, the errors of a series)
+        return leaf(Datum(Scalar(NoValue())));
     }
 
     private ScriptResult objectOf(ref Value v, string path)

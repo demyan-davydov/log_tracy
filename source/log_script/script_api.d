@@ -22,6 +22,7 @@ import log_algebra.core_error : badArgument, CoreError;
 import log_algebra.log_ref : LogRef;
 import log_algebra.log_source : Direction, LogSources, noLimit;
 import log_algebra.node_uses : NodeUses;
+import log_algebra.message_ranks : MessageRankings;
 import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : RecordNode;
 import log_algebra.node_reading : caveatsOf;
@@ -46,7 +47,7 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
 import log_script.script_stop : ScriptStop;
 import log_script.script_changes : changesFunction;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
-    sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, topMessagesMethod;
+    sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, tableTotalProperty, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
     withinMethod;
@@ -120,6 +121,9 @@ struct ScriptHost
     //! `records` is null (log.waitRecords, log.waitLoaded). True: it did; false: the time ran out, or the
     //! log won't grow any more; null: nothing to wait for. It throws a CoreException for a log gone
     bool delegate(DocumentId log, Nullable!size_t records, Duration timeout) waitLog;
+    //! The rankings of messages kept for the pages of topMessages, by this run and those before it (an
+    //! investigation's); null: none kept, each page counts its set anew
+    MessageRankings ranks;
 }
 
 //! One run of a program, on the stack of its thread: what its calls share
@@ -191,7 +195,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
         .method!clockOffsetsMethod("clockOffsets").method!blocksMethod("blocks").method!gapRunsMethod("gapRuns")
         .method!waitFirstMethod("waitFirst")
-        .method!(refusedToJsonMethod!JsRecords)("toJSON").build();
+        .method!setToJsonMethod("toJSON").build();
     auto log = context.defineClass!JsLog("Log");
     log.method!logRecordsMethod("records").method!recordsAtMethod("recordsAt").method!idMethod("id")
         .method!logCountMethod("count")
@@ -219,7 +223,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!spanWindowsMethod("windows").method!(refusedToJsonMethod!JsSpans)("toJSON").build();
     run.classes.table = context.defineClass!JsTable("Table").method!tableSliceMethod("slice")
         .method!tableCountMethod("count").method!tableAtMethod("at").method!sortByMethod("sortBy")
-        .method!(refusedToJsonMethod!JsTable)("toJSON").build();
+        .method!(refusedToJsonMethod!JsTable)("toJSON").property!tableTotalProperty("total").build();
     {
         import log_script.script_library : familiarForms;
 
@@ -355,10 +359,28 @@ private Value reFunction(Context context, Value, scope Value[] args)
     });
 }
 
+// text(re(...)) or text("as it is", {ignoreCase}): a string is the text it finds, as col(id).contains finds it, in
+// the text of the record. Models wrote text("battery_detached") and were refused (5 of 69 errors of a series,
+// docs/stories/top-messages-pages.md)
 private Value textFunction(Context context, Value, scope Value[] args)
 {
+    import std.conv : to;
+
     return guarded(context, "text", (ref ScriptRun run) {
-        return predicate(context, run, JsPredicate(Predicate.matching(null, regexOf(run, args, "text")), 1, 1), "text");
+        if (args.length == 0 || !args[0].isString)
+            return predicate(context, run, JsPredicate(Predicate.matching(null, regexOf(run, args, "text")), 1, 1),
+                "text");
+        enum usage = `text("connection lost"), text("lost", {ignoreCase: true}); text(re("lost|dropped", "i"))`;
+        if (args.length > 2)
+            throw badArgument("text", "it takes the text to find and may take options", usage);
+        if (args.length == 2)
+            optionsOf(args[1], "{ignoreCase}", "text", usage);
+        const ignoreCase = args.length == 2 && args[1]["ignoreCase"].to!bool;
+        const found = textOf(run, args[0], "text");
+        if (found.length == 0)
+            throw badArgument("text", "the text to find is empty", usage);
+        const condition = Predicate.condition(null, Check.Contains, ModelValue(found), ignoreCase);
+        return predicate(context, run, JsPredicate(condition, 1, 1), "text");
     });
 }
 
@@ -458,10 +480,14 @@ package SliceEnds sliceEnds(scope Value[] args, string usage)
     return SliceEnds(from, to);
 }
 
-// The options `v` of a call of `op`, an object (not an array) of the fields `names` ("{column}")
+// The options `v` of a call of `op`, a plain object (not an array, not a value of the engine) of the fields `names`
+// ("{column}"): a set given for options was read as one and failed on its fields it lacks (set.per)
 package ref Value optionsOf(return ref Value v, string names, string op, string usage)
 {
-    if (!v.isObject || v.isArray)
+    import quickjs_ng.c_api : JS_GetClassID;
+
+    enum plainObject = 1; // JS_CLASS_OBJECT of QuickJS: an object literal, not an array nor a value of a class
+    if (!v.isObject || JS_GetClassID(v.raw) != plainObject)
         throw badArgument(op, "the options are an object: " ~ names, usage);
     return v;
 }
@@ -530,6 +556,25 @@ private Value whereMethod(Context context, ref JsRecords self, scope Value[] arg
         auto of = predicateOf(run, args, "where");
         checkPredicate(run, self.node, of.get.predicate, "where");
         return records(context, run, RecordNode.where(self.node, of.get.predicate));
+    });
+}
+
+// JSON.stringify of a set: {count, first, last}, the numbers of its first and last records (none of an empty set), as
+// a row of a table has them; as count() and at() find them, holding none of its numbers past the memory of values.
+// It was refused: models wrote out rows with their sets (4 of 69 errors of a series, docs/stories/top-messages-pages.md)
+private Value setToJsonMethod(Context context, ref JsRecords self, scope Value[] args)
+{
+    return guarded(context, "toJSON", (ref ScriptRun run) {
+        const count = counted(run, self.node, "toJSON");
+        auto written = context.newObject();
+        written["count"] = plain(context, run, cast(double) count.value, count.caveats);
+        const first = recordAt(run, self.node, 0, "toJSON");
+        if (first.value.isNull)
+            return written;
+        const last = recordAt(run, RecordNode.sliceByCount(self.node, 0, 1, true), 0, "toJSON");
+        written["first"] = plain(context, run, first.value.get.record, first.caveats);
+        written["last"] = plain(context, run, last.value.get.record, last.caveats);
+        return written;
     });
 }
 
@@ -725,6 +770,25 @@ private size_t usedBy(size_t tally, size_t unheld, size_t sheddable) pure nothro
 private size_t usedBy(ref ScriptRun run) => usedBy(run.tally.bytes, run.cache.bytes - run._cacheHeld,
     run.cache.sheddable());
 
+//! @returns how many bytes are left to the values of the program (ScriptLimits.valueBytes): what a value it is
+//!   about to make may take, the sets its cache may drop counted as room
+package size_t valueRoom(ref ScriptRun run)
+{
+    const most = run.limits.valueBytes, used = usedBy(run);
+    return used < most ? most - used : 0;
+}
+
+//! @brief Makes room for `bytes` the program is about to hold (a value sized by valueRoom): drops the sets its cache
+//!   keeps for asking again, but that of `spare`, as far as the memory of the program asks
+package void makeRoom(ref ScriptRun run, size_t bytes, const RecordNode spare)
+{
+    const most = run.limits.valueBytes, used = run.tally.bytes + (run.cache.bytes - run._cacheHeld);
+    if (used + bytes <= most)
+        return;
+    run.cache.shed(used + bytes - most, spare);
+    settleCache(run, spare);
+}
+
 // Tells the cache of the run what is left of the memory of the program, before a set is computed: the sets it keeps
 // for asking again count as room, settleCache drops them for what is kept now
 private void allowCache(ref ScriptRun run)
@@ -900,6 +964,69 @@ unittest
     assert(recordsOf(run(`return openLogById(1).records().where(col("pid").eq(1234)).where(col("tid").eq(1251));`)) == [2, 3]);
 }
 
+@("text: a string is the text it finds as it is, its punctuation too; a regular expression as before")
+unittest
+{
+    assert(recordsOf(run(`return openLogById(1).records().where(text("id="));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text("retry 3 of"));`)) == [1]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text("i.="));`)) == [], "a dot is a dot");
+    assert(recordsOf(run(`return openLogById(1).records().where(text(re("i.=")));`)) == [0, 2]);
+    assert(recordsOf(run(`return openLogById(1).records().where(text("a\\tb"));`)) == [], "a tab is a character");
+    assert(recordsOf(run(`return openLogById(1).records().where(text("RETRY", {ignoreCase: true}));`)) == [1]);
+    assert(errorOf(run(`return openLogById(1).records().where(text(""));`)).where == "text", "nothing to find");
+}
+
+@("JSON.stringify of a set: its count and the numbers of its first and last records, as a row of a table has them")
+unittest
+{
+    assert(numberOf(run(`const r = openLogById(1).records();
+        return JSON.stringify(r.where(col("tag").eq("Net"))) === '{"count":2,"first":0,"last":1}'
+            && JSON.stringify(r.where(col("tag").eq("x"))) === '{"count":0}'
+            && JSON.stringify(r.groupBy("tag").at(0)).includes('"records":{"count":2,"first":0,"last":1}') ? 1 : 0;`)) == 1);
+}
+
+@("JSON.stringify of a set holds none of its numbers: a set past the memory of values is written out as count() is")
+unittest
+{
+    import core.time : seconds;
+    import domain.document_id : DocumentId;
+    import domain.index.test_store : storeOf;
+    import log_algebra.evaluation : TestEvaluation;
+    import log_script.script_limits : ScriptLimits;
+    import log_script.script_run : runScript, testHost;
+    import log_script.script_stop : ScriptStop;
+
+    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+    ScriptLimits limits;
+    limits.valueBytes = 8_000; // far below the numbers of 10,000 records
+    const outcome = runScript(`const odd = openLogById(1).records().where(text(re("[13579]$")));
+        return JSON.parse(JSON.stringify(odd)).count === odd.count() ? 1 : 0;`,
+        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+    assert(outcome.ok, outcome.error.message);
+    assert(numberOf(outcome) == 1);
+}
+
+@("return: a number that is not finite (NaN, an infinity) is null, as JSON.stringify writes it")
+unittest
+{
+    assert(isNone(run(`return 0 / 0;`)) && isNone(run(`return 1 / 0;`)));
+}
+
+@("a property a set, a record or a table does not have is an error that says what it has, not undefined")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    const records = errorOf(run(`return openLogById(1).records().slice(0, 2).rows;`));
+    assert(records.message.canFind("array of records"), records.message);
+    assert(errorOf(run(`return openLogById(1).records().at(0).payload;`)).message.canFind("values.payload"));
+    assert(errorOf(run(`return openLogById(1).records().groupBy("tag").first;`)).message.canFind("array of rows"));
+    assert(numberOf(run(`const s = openLogById(1).records(), r = s.at(0), t = s.groupBy("tag");
+        const fine = s.then === undefined && r.then === undefined && t.then === undefined && s.length === 4
+            && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.record === 0 && t.at(0).count === 2;
+        return fine ? 1 : 0;`)) == 1, "what they have, what any object has, and then of an awaited value");
+}
+
 @("in, toArray: no value of a program is left in the memory of D, whose collector would free it after its runtime")
 unittest
 {
@@ -998,7 +1125,7 @@ unittest
         regex.message);
     foreach (code; [`return openLogById("1");`, `return openLogById(0);`, `return openLogById(1.5);`, `return openLogById();`,
             `return openLogById(1).records().where(1);`, `return openLogById(1).records().where();`, `return col(5);`, `return col("tag").eq({});`,
-            `return col("tag").eq("a").and(1);`, `return text("a");`, `return col("tag").matches("a");`,
+            `return col("tag").eq("a").and(1);`, `return text(1);`, `return col("tag").matches("a");`,
             `return col("tag").range(1);`])
     {
         const error = errorOf(run(code));
@@ -1212,8 +1339,7 @@ unittest
 {
     assert(fractionOf(run(`return 2.5;`)) == 2.5);
     assert(numberOf(run(`return 3;`)) == 3, "a whole one as it was");
-    assert(errorOf(run(`return NaN;`)).kind == ScriptErrorKind.script);
-    assert(errorOf(run(`return Infinity;`)).kind == ScriptErrorKind.script);
+    assert(isNone(run(`return NaN;`)) && isNone(run(`return Infinity;`)), "one not finite null");
 }
 
 @("optionsOf: the options of a call are an object, an array of them a wrong argument with a hint")
@@ -1221,7 +1347,9 @@ unittest
 {
     foreach (code; [`openLogById(1).records().groupBy(re("id=(\\d+)"), 1, [])`, `openLogById(1).records().extract(re("id=(\\d+)"), 1, [])`,
             `openLogById(1).records().topMessages(3, [])`, `openLogById(1).records().histogram(1000, [])`, `openLogById(1).records().groupBy("tag").sortBy("count", [])`,
-            `openLogById(1).records().precededBy(openLogById(1).records(), 1000, [])`, `col("tag").eq("Net", [])`])
+            `openLogById(1).records().precededBy(openLogById(1).records(), 1000, [])`, `col("tag").eq("Net", [])`,
+            `openLogById(1).records().topMessages(3, openLogById(1).records())`, `col("tag").eq("Net", col("tag"))`,
+            `changes(openLogById(1).records(), openLogById(1).records().at(0))`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "

@@ -490,7 +490,7 @@ unittest
 @("runScript: only a value of the record sets is an answer")
 unittest
 {
-    foreach (code; ["const x = 1;", "return NaN;", "return Promise.resolve(1);", "return () => 1;",
+    foreach (code; ["const x = 1;", "return Promise.resolve(1);", "return () => 1;",
             "return new Date(0);", "return new Map();", "return col('tag');"])
     {
         const error = errorOf(run(code));

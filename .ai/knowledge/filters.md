@@ -96,6 +96,9 @@
     `readBound`, `secondsToUnits`, `hexDigits`; the predicates of the record sets
     (`log_algebra/predicate`) call it. A column is found by its id by
     `log_core/column_lookup` (`columnIndex`; `columnIdsText` lists them for an error);
+    a level by name and a label of an enum are found by `levelByName` and `labelIndex` (`rule_filter`),
+    their other names too: of levels common ones (`warning`, `critical`, `err`, `trace`), of labels those a format
+    gives (`ColumnInfo.aliases`); the rules, the conditions of a model and the export to .dlf use them alike;
   - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
     none, and no exclude rule does; markers don't filter);

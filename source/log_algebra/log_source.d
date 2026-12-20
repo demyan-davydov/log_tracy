@@ -1,7 +1,8 @@
 //! A log as the record sets see it (LogSource): its reading, its columns, and the records of a
 //! tree of sets (log_algebra/record_node), with a limit and a direction. And its records by time: those in windows of time,
-//! the time of each record of a set, the first and the last time, the least and the most time; the places of the
-//! templates of the texts of sets summed up (placesOf). One implementation reads a
+//! the time of each record of a set, the first and the last time, the least and the most time; the records of the
+//! groups of some keys with the places of the templates of their texts summed up (placesOfKeys); the keys of some
+//! records read one by one (keysAt). One implementation reads a
 //! log of domain (log_algebra/leased_log); of domain the engine knows only what names a log
 //! (DocumentId) and a window of time (TimeInterval); its records and leases are read by leased_log and, for the blocks
 //! of a tree, by log_algebra/node_scan. What a run has computed of its trees is passed along with them (TreeCache). The operations
@@ -74,14 +75,44 @@ struct KeyedTime
     }
 }
 
-//! A group of the records of a set (LogSource.group): how many records, the first, the cells
-//! of its key; a group the caller didn't choose for cells (LogSource.group, `celled`) has none,
-//! which a key of no columns has too
+//! A group of the records of a set (LogSource.group): how many records, the first, how many bytes its key has, the
+//! cells of its key; a group the caller didn't choose for cells (LogSource.group, `celled`) has none, a key of no
+//! columns none
 struct RecordGroup
 {
     size_t count;
     uint first;
+    size_t keyBytes;
     immutable(Cell)[] cells;
+}
+
+//! @returns a rough weight of what LogSource.keysAt and LogSource.placesOfKeys take for one key of `keyBytes` bytes
+//!   whose records in a set are `records`, the places of their texts apart: its key read (KeyAt) and kept in the table
+//!   of the keys asked, 4 bytes a record; what a page of topMessages is cut by before its keys are read
+size_t keyedRecordsWeight(size_t keyBytes, size_t records) pure nothrow @nogc
+{
+    return KeyAt.sizeof + 2 * keyBytes + records * uint.sizeof;
+}
+
+//! The cells LogSource.group makes of none of its groups (CelledGroups): the counts alone
+const(uint)[] noCells(const(RecordGroup)[] groups) pure nothrow @nogc
+{
+    return null;
+}
+
+//! The key of a record LogSource.keysAt read: none if the record has no key, is gone or can't be decoded
+struct KeyAt
+{
+    bool found;
+    immutable(ubyte)[] bytes; //!< found: the key (empty for a key of no bytes)
+}
+
+//! The records of a set of one key of a grouping and the places of the templates of their texts summed up
+//! (LogSource.placesOfKeys)
+struct KeyedPlaces
+{
+    RecordNumbers numbers; //!< in the reading of the log, in order
+    MessagePlaces places;
 }
 
 //! What LogSource.group keeps besides the groups
@@ -92,7 +123,7 @@ enum GroupKeep
 }
 
 //! Of the groups LogSource.group found (counts and first records, no cells yet), the numbers of those whose cells
-//! are made: distinct, below `groups.length`. Called once, on the thread of the pass, after the whole fold; the
+//! are made: distinct, below `groups.length`; an empty choice, none (noCells). Called once, on the thread of the pass, after the whole fold; the
 //! pass may still be refused after it (its cells weighed), so what it keeps aside may be of a pass that throws.
 //! `groups` are the array the pass returns, its cells written later: not to be kept as done
 alias CelledGroups = const(uint)[] delegate(const(RecordGroup)[] groups);
@@ -254,14 +285,24 @@ interface LogSource
     RecordRow[] rowsOf(const ComputedRecords set,
         scope immutable(Cell)[] delegate(ref const(LogMessage!wchar) msg) rowOf, string where);
 
-    //! @returns of each set of `sets` (of the reading it shares with the log), in their order, the places of the
-    //!   templates of the texts of its records (log_core/column_key.messageText, utils/text_template) summed up:
-    //!   the template of its first text, the values of each place (log_algebra/utils/place_values). The records of
-    //!   all the sets are decoded in one pass, in parallel blocks, by the order of their numbers; a record in two
-    //!   sets counts for both; a record that can't be decoded is not counted (its `records` and `otherShape`
-    //!   together at most the length of its set)
+    //! @returns of each key of `keys` (bytes of keys of `grouping`, distinct, as LogSource.keysAt reads them),
+    //!   in their order, the records of `set` (of the reading it shares with the log) of that key and the places of
+    //!   the templates of their texts summed up (log_core/column_key.messageText, utils/text_template; the template of
+    //!   its first text, the values of each place: log_algebra/utils/place_values); a key no record has, none of
+    //!   either; a record that can't be decoded not counted. Of the first keys alone while what the pass builds (4 bytes a record of theirs, their places, the table of the keys)
+    //!   is within `budget` bytes, as its growth tells it, and of the first one whatever it keeps: once it goes past it
+    //!   in the pass, the last keys are left out.
+    //!   One pass, in parallel blocks, each record decoded once; it tells its growth after each block
     //! @throws CoreException: badArgument for a set of another log; logClosed, roomNeeded, cancelled as for scanTree
-    MessagePlaces[] placesOf(const(ComputedRecords)[] sets, string where);
+    KeyedPlaces[] placesOfKeys(const ComputedRecords set, const CompiledGrouping grouping,
+        const(immutable(ubyte)[])[] keys, size_t budget, string where);
+
+    //! @returns the keys by `grouping` of the records numbered `records` of the log (as LogSource.group tells keys
+    //!   apart: their bytes), in the order of `records`; one of a record of no key, gone or that can't be decoded not
+    //!   found. Each record read alone (a page of topMessages: the first record of each of its messages); it tells
+    //!   its growth, the bytes of the keys read, after each block
+    //! @throws CoreException: logClosed, roomNeeded, cancelled as for scanTree
+    KeyAt[] keysAt(const CompiledGrouping grouping, const(uint)[] records, string where);
 
     //! @returns true if the times of the records of the log never decrease, as known by its
     //!   time summary; false if they do, or without the summary (no sample is trusted); ditto

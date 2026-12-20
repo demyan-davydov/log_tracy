@@ -73,6 +73,7 @@ struct ColumnInfo
     bool byLevel; // the cell is colored by the level of its record (an HTTP status)
     string hint; // the full name of a short title ("Session ID" of "sId"), not translated; "": the title says it all
     bool shownByDefault = true; // shown in a table until the user's layout of the format says otherwise
+    string[2][] aliases; // Enum: other names of its labels a filter takes too, [name, label] (["CONTROL", "CTRL"])
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe

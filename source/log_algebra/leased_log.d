@@ -22,7 +22,7 @@ import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : RecordNode;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
-import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
+import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyAt, KeyedPlaces, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
     RecordRow, StepCount, TimeCounts, TimedRecord, TimeExtent;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
@@ -58,21 +58,22 @@ private struct KeyedFold(Row)
     Row[] rows;
 }
 
-// The places of the sets a block of placesOf came to, those alone: a block meets few of many sets
+// The keys a block of placesOfKeys came to, those alone (a block meets few of many), with their records and places
 private struct BlockPlaces
 {
-    uint[] sets; // in the order the block met them
-    MessagePlaces[] places; // of each of `sets`
-    private uint[] _slots; // a table by open addressing: of a set, 1 + its place in `sets`; 0 empty
+    uint[] keys; // the numbers of the keys, in the order the block met them
+    MessagePlaces[] places; // of each of `keys`
+    uint[][] records; // of each of `keys`, in order
+    private uint[] _slots; // a table by open addressing: of a key, 1 + its place in `keys`; 0 empty
     private uint _shift; // 32 less the bits of the table's length
 
-    // The places of the set `set`, made when it is first met; `setCount`: the sets there are, to size the table
-    // once (a block meets at most scanBlockLength of them)
-    ref MessagePlaces of(uint set, size_t setCount)
+    // The place of the key numbered `key` in `keys`, its places and records made when it is first met; `keyCount`:
+    // the keys there are, to size the table once (a block meets at most scanBlockLength of them)
+    size_t at(uint key, size_t keyCount)
     {
         if (_slots.length == 0)
         {
-            const most = setCount < scanBlockLength ? setCount : scanBlockLength;
+            const most = keyCount < scanBlockLength ? keyCount : scanBlockLength;
             uint bits = 1;
             while ((size_t(1) << bits) < 2 * most)
                 ++bits;
@@ -80,59 +81,38 @@ private struct BlockPlaces
             _shift = 32 - bits;
         }
         const mask = _slots.length - 1;
-        for (size_t slot = (set * 0x9E3779B1u) >> _shift;; slot = (slot + 1) & mask)
+        for (size_t slot = (key * 0x9E3779B1u) >> _shift;; slot = (slot + 1) & mask)
         {
             if (_slots[slot] == 0)
             {
-                sets ~= set;
+                keys ~= key;
                 places ~= MessagePlaces.init;
-                _slots[slot] = cast(uint) sets.length;
-                return places[$ - 1];
+                records ~= null;
+                _slots[slot] = cast(uint) keys.length;
+                return keys.length - 1;
             }
-            if (sets[_slots[slot] - 1] == set)
-                return places[_slots[slot] - 1];
+            if (keys[_slots[slot] - 1] == key)
+                return _slots[slot] - 1;
         }
     }
 }
 
-// The numbers of all of `sets` in one order (`recordAt`) and the set of each (`setAt`): a k-way merge by a heap of the
-// next number of each set; a record of several sets once for each, by the order of the sets. `stop` is called every
-// so often and throws to stop
-private void inOrderOfNumbers(const(RecordNumbers)[] sets, out uint[] recordAt, out uint[] setAt,
-    scope void delegate() stop)
+// What a block of keysAt folds into: the bytes of the key of a record (a buffer reused), the bytes of the keys it read
+private struct KeysAtFold
 {
-    import std.container.binaryheap : BinaryHeap;
+    import log_core.column_key : KeyBytes;
 
-    struct Next
-    {
-        uint record, set;
-        size_t position; // of `record` in its set
-    }
+    KeyBytes key;
+    size_t bytes;
+}
 
-    size_t total;
-    foreach (ref set; sets)
-        total += set.length;
-    recordAt = new uint[total];
-    setAt = new uint[total];
-    auto heap = BinaryHeap!(Next[], (a, b) => a.record > b.record || (a.record == b.record && a.set > b.set))(
-        new Next[sets.length], 0);
-    foreach (i, ref set; sets)
-        if (set.length)
-            heap.insert(Next(set.at(0), cast(uint) i, 0));
-    enum stopEvery = 1 << 16;
-    size_t k = 0;
-    while (!heap.empty)
-    {
-        if (k % stopEvery == 0)
-            stop();
-        const next = heap.front;
-        recordAt[k] = next.record;
-        setAt[k++] = next.set;
-        if (next.position + 1 < sets[next.set].length)
-            heap.replaceFront(Next(sets[next.set].at(next.position + 1), next.set, next.position + 1));
-        else
-            heap.removeFront();
-    }
+// What a block of placesOfKeys folds into: the bytes of the key of a record (a buffer reused), the keys it met
+private struct KeyedPlacesFold
+{
+    import log_core.column_key : KeyBytes;
+
+    KeyBytes key;
+    BlockPlaces keys;
 }
 
 // Merges the keys of a block into `all` (blocks in order); returns the number in `all` of each
@@ -509,7 +489,7 @@ final class LeasedLog : LogSource
             throw stoppedReading(records, where);
         auto groups = new RecordGroup[all.length];
         foreach (i, ref g; groups)
-            g = RecordGroup(all.count(cast(uint) i), cast(uint) all.first(cast(uint) i));
+            g = RecordGroup(all.count(cast(uint) i), cast(uint) all.first(cast(uint) i), all.bytes(cast(uint) i).length);
         // The cells of the groups chosen, read back from the bytes of their keys while the keys are here: weighed
         // before they are made
         const chosen = celled is null ? null : celled(groups);
@@ -594,53 +574,111 @@ final class LeasedLog : LogSource
         return rows;
     }
 
-    override MessagePlaces[] placesOf(const(ComputedRecords)[] sets, string where)
+    override KeyedPlaces[] placesOfKeys(const ComputedRecords set, const CompiledGrouping grouping,
+        const(immutable(ubyte)[])[] keys, size_t budget, string where)
     {
+        import core.atomic : atomicLoad, atomicStore;
         import domain.index.record_fold : foldRecordsAt;
         import log_algebra.log_ref : sharedReading;
         import log_core.column_key : messageText;
         import log_core.log_message : LogMessage;
+        import std.exception : assumeUnique;
 
         checkOpen(where);
         auto lease = _lease;
         auto records = lease.records;
-        auto numbers = new RecordNumbers[sets.length];
-        size_t total;
-        foreach (i, ref set; sets)
+        const reading = sharedReading(set.reading, readingOf(records), where);
+        const numbers = heldBy(set.numbers, reading);
+        KeyTable!() asked; // the keys, numbered by their order; looked into from every thread, added to no more
+        foreach (i, key; keys)
         {
-            numbers[i] = heldBy(set.numbers, sharedReading(set.reading, readingOf(records), where));
-            total += numbers[i].length;
+            bool fresh;
+            asked.add(key, i, fresh);
+            assert(fresh, "a key asked twice");
         }
-        // What it is about to take, before it takes it: a record and its set a position
-        if (!grown(where, 0, total * 2 * uint.sizeof, true))
-            throw stoppedReading(records, where);
-        uint[] recordAt, setAt;
-        inOrderOfNumbers(numbers, recordAt, setAt, sampledBy(records, where));
-        auto all = new MessagePlaces[sets.length];
-        size_t placesBytes; // of `all`
-        auto bytesOf = new size_t[sets.length]; // of each of `all`, as placesBytes counts it
-        if (!foldRecordsAt!BlockPlaces(records, 0, recordAt.length, (size_t p) => cast(size_t) recordAt[p],
-                (ref BlockPlaces acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
-                    acc.of(setAt[position], sets.length).add(messageText(msg));
+        // The keys kept: the first `kept`; the blocks skip the others. Lowered by the merges alone, on one thread
+        shared size_t kept = keys.length;
+        auto numbersOf = new uint[][keys.length];
+        auto summed = new MessagePlaces[keys.length];
+        auto bytesOf = new size_t[keys.length]; // of each key: 4 bytes a record, its places
+        size_t keptBytes; // of the keys kept
+        // What the pass builds besides them, weighed with them against the budget as its growth tells it
+        const besides = asked.memoryBytes + roomBytes(numbersOf) + roomBytes(summed) + roomBytes(bytesOf);
+        if (!foldRecordsAt!KeyedPlacesFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
+                (ref KeyedPlacesFold acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                    uint id;
+                    if (!grouping.keyOf(msg, acc.key) || !asked.find(acc.key.bytes, id) || id >= atomicLoad(kept))
+                        return;
+                    const k = acc.keys.at(id, keys.length);
+                    acc.keys.places[k].add(messageText(msg));
+                    acc.keys.records[k] ~= cast(uint) record;
                 }, stopOf,
-                (size_t done, ref BlockPlaces acc) {
-                    foreach (k, set; acc.sets)
+                (size_t done, ref KeyedPlacesFold acc) {
+                    size_t limit = atomicLoad(kept);
+                    foreach (k, id; acc.keys.keys)
                     {
-                        if (all[set].empty)
+                        if (id >= limit)
+                            continue;
+                        numbersOf[id] ~= acc.keys.records[k];
+                        if (summed[id].empty)
                         {
-                            all[set] = acc.places[k]; // taken, not copied: a merged block is used no more
-                            acc.places[k] = MessagePlaces.init; // the block holds them no more
+                            summed[id] = acc.keys.places[k]; // taken, not copied: a merged block is used no more
+                            acc.keys.places[k] = MessagePlaces.init;
                         }
                         else
-                            all[set].add(acc.places[k]);
-                        const bytes = all[set].memoryBytes;
-                        placesBytes += bytes - bytesOf[set];
-                        bytesOf[set] = bytes;
+                            summed[id].add(acc.keys.places[k]);
+                        const bytes = numbersOf[id].length * uint.sizeof + summed[id].memoryBytes;
+                        keptBytes += bytes - bytesOf[id];
+                        bytesOf[id] = bytes;
                     }
-                    return grown(where, 0, roomBytes(recordAt) + roomBytes(setAt) + roomBytes(bytesOf) + placesBytes);
+                    while (limit > 1 && keptBytes + besides > budget) // the last keys left out, the first one kept
+                    {
+                        --limit;
+                        keptBytes -= bytesOf[limit];
+                        bytesOf[limit] = 0;
+                        numbersOf[limit] = null;
+                        summed[limit] = MessagePlaces.init;
+                    }
+                    atomicStore(kept, limit);
+                    return grown(where, 0, keptBytes + besides);
                 }, _resources.pool, _resources.progress, _resources.turns))
             throw stoppedReading(records, where);
-        return all;
+        auto found = new KeyedPlaces[atomicLoad(kept)];
+        foreach (i, ref one; found)
+            one = KeyedPlaces(RecordNumbers.ofSorted(assumeUnique(numbersOf[i])), summed[i]);
+        return found;
+    }
+
+    override KeyAt[] keysAt(const CompiledGrouping grouping, const(uint)[] records, string where)
+    {
+        import domain.index.record_fold : foldRecordsAt;
+        import log_core.log_message : LogMessage;
+        import std.algorithm.sorting : sort;
+
+        checkOpen(where);
+        auto lease = _lease;
+        auto log = lease.records;
+        // The records the log holds in order of their numbers, each with its place among those asked
+        size_t[] order;
+        foreach (i, r; records)
+            if (r >= log.first && r < log.length)
+                order ~= i;
+        order.sort!((x, y) => records[x] < records[y]);
+        auto keys = new KeyAt[records.length]; // a block writes the places of its own positions
+        // Its weight with that of the second pass of a page: log_source.keyedRecordsWeight
+        size_t bytes; // of the keys of the blocks merged
+        if (!foldRecordsAt!KeysAtFold(log, 0, order.length, (size_t p) => cast(size_t) records[order[p]],
+                (ref KeysAtFold acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                    if (!grouping.keyOf(msg, acc.key))
+                        return;
+                    keys[order[position]] = KeyAt(true, acc.key.bytes.idup);
+                    acc.bytes += acc.key.bytes.length;
+                }, stopOf, (size_t, ref KeysAtFold acc) {
+                    bytes += acc.bytes;
+                    return grown(where, 0, roomBytes(keys) + bytes);
+                }, _resources.pool, _resources.progress, _resources.turns))
+            throw stoppedReading(log, where);
+        return keys;
     }
 
     override KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where)
@@ -1282,7 +1320,7 @@ unittest
     assert(seven.count == (n + 6) / 7 && plain.count == n - seven.count);
     assert(groups.numbers.length == n && groups.groupAt.length == n);
     assert(groups.groupAt[0] == 0 && groups.groupAt[1] == 1 && groups.groupAt[7] == 0, "the group of each position");
-    const numbers = groupNumbers(groups.numbers, groups.groupAt, [0], groups.groups.length);
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, groups.groups.length);
     assert(numbers[0].length == seven.count && numbers[0].at(1) == 7);
 }
 
@@ -1308,8 +1346,8 @@ unittest
     assert(groups.groupAt.length == n);
     foreach (k, g; groups.groupAt)
         assert(g == (k < 10_000 ? GroupMark.noKey : k / 10_000 - 1), "one number a group, in every block");
-    const numbers = groupNumbers(groups.numbers, groups.groupAt, [1], groups.groups.length);
-    assert(numbers[0].length == 10_000 && numbers[0].at(0) == 20_000 && numbers[0].at(9_999) == 29_999);
+    const numbers = groupNumbers(groups.numbers, groups.groupAt, groups.groups.length);
+    assert(numbers[1].length == 10_000 && numbers[1].at(0) == 20_000 && numbers[1].at(9_999) == 29_999);
 }
 
 @("LeasedLog.group: records without a key apart; without the records, the counts only")
@@ -1348,40 +1386,82 @@ unittest
     assert(counts.groups[0].count == 5 && counts.keyless == 22, "counted alike without the records");
 }
 
-@("LeasedLog.placesOf: the places of each set summed up over the blocks, in the order of the sets")
+@("LeasedLog.keysAt: the key of each record asked, in their order, over the blocks; a record not there none; its growth")
+unittest
+{
+    const n = 3 * scanBlockLength;
+    auto t = TestLog(storeOf(n)); // record r: "line r", "line r seven" if r is a multiple of 7
+    const byTemplate = groupingOf(t.log, Grouping.byTemplate());
+    const keys = t.log.keysAt(byTemplate, [uint(n - 1), 7, 1, 7 * 1000, 0, 2], "x");
+    const seven = keys[4].bytes, plain = keys[2].bytes;
+    assert(keys.length == 6 && seven != plain && plain.length > 0 && keys[1].bytes == seven
+        && keys[3].bytes == seven && keys[5].bytes == plain);
+    assert(keys[0].bytes == ((n - 1) % 7 ? plain : seven), "the last record, of the last block");
+    foreach (k; keys)
+        assert(k.found);
+    assert(t.growth.reports.length > 0 && t.growth.reports[$ - 1].where == "x"
+        && t.growth.reports[$ - 1].bytes >= 3 * seven.length + 3 * plain.length, "the bytes of the keys read told");
+    const past = t.log.keysAt(byTemplate, [uint(1), uint(n + 5)], "x");
+    assert(past[0].found && past[0].bytes == plain && !past[1].found, "a record not there: no key");
+    assert(t.log.keysAt(byTemplate, null, "x").length == 0);
+}
+
+@("LeasedLog.placesOfKeys: the records and places of each key over the blocks, in the order of the keys")
 unittest
 {
     const n = 3 * scanBlockLength; // several blocks merged
     auto t = TestLog(storeOf(n));
-    const groups = t.log.group(allOf(t.log), groupingOf(t.log, Grouping.byTemplate()), GroupKeep.records, "x");
-    const numbers = groupNumbers(groups.numbers, groups.groupAt, [1, 0], groups.groups.length);
+    const byTemplate = groupingOf(t.log, Grouping.byTemplate());
+    const groups = t.log.group(allOf(t.log), byTemplate, GroupKeep.records, "x");
+    const byGroup = groupNumbers(groups.numbers, groups.groupAt, groups.groups.length);
+    const numbers = [byGroup[1], byGroup[0]]; // the plain lines, the sevens
+    const keys = t.log.keysAt(byTemplate, [uint(1), 0], "x");
+    const plain = keys[0].bytes, seven = keys[1].bytes;
+    immutable(ubyte)[] none = plain ~ cast(immutable(ubyte)[]) "not there";
+    const found = t.log.placesOfKeys(allOf(t.log), byTemplate, [plain, seven, none], size_t.max, "topMessages");
+    assert(found.length == 3, "every key within no budget");
+    assert(found[0].numbers.array == numbers[0].array && found[0].places.filled == "line #", "the plain lines first");
+    assert(found[0].places.varying == "#1: >8 values, 1..49151" && found[0].places.records == numbers[0].length);
+    assert(found[1].numbers.array == numbers[1].array && found[1].places.filled == "line # seven");
+    assert(found[1].places.places[0].least == 0 && found[1].places.places[0].most == (n - 1) / 7 * 7);
+    assert(found[2].numbers.length == 0 && found[2].places.empty, "a key no record has");
     LogReading shorter = t.log.reading;
     shorter.snapshot = 10;
-    const few = ComputedRecords(shorter, RecordNumbers.of([2, 3, 9, 12])); // 12 past the snapshot of the set
-    const places = t.log.placesOf([ComputedRecords(t.log.reading, numbers[0]),
-        ComputedRecords(t.log.reading, numbers[1]), few], "topMessages");
-    assert(places.length == 3);
-    assert(places[0].records == numbers[0].length && places[0].filled == "line #", "the plain lines first, as asked");
-    assert(places[0].varying == "#1: >8 values, 1..49151");
-    assert(places[1].records == numbers[1].length && places[1].filled == "line # seven");
-    assert(places[1].places[0].least == 0 && places[1].places[0].most == (n - 1) / 7 * 7);
-    assert(places[2].records == 3 && places[2].filled == "line {2|3|9}" && places[2].varying == "");
-    assert(t.log.placesOf(null, "x").length == 0);
+    const few = ComputedRecords(shorter, RecordNumbers.of([2, 3, 7, 9, 12])); // 12 past the snapshot of the set
+    const ofFew = t.log.placesOfKeys(few, byTemplate, [plain], size_t.max, "x");
+    assert(ofFew[0].numbers.array == [2, 3, 9] && ofFew[0].places.filled == "line {2|3|9}", "of the set alone");
+    assert(t.log.placesOfKeys(allOf(t.log), byTemplate, null, size_t.max, "x").length == 0);
 }
 
-@("LeasedLog.placesOf: a record of two sets counts for both; another generation, cancelled as for a scan")
+@("LeasedLog.placesOfKeys: the first keys within the budget, the first one whatever it keeps")
+unittest
+{
+    auto t = TestLog(storeOf(3 * scanBlockLength));
+    const byTemplate = groupingOf(t.log, Grouping.byTemplate());
+    const keys = t.log.keysAt(byTemplate, [uint(1), 0], "x");
+    const plain = keys[0].bytes, seven = keys[1].bytes;
+    const both = t.log.placesOfKeys(allOf(t.log), byTemplate, [seven, plain], size_t.max, "x");
+    const sevenBytes = both[0].numbers.length * uint.sizeof + both[0].places.memoryBytes;
+    const first = t.log.placesOfKeys(allOf(t.log), byTemplate, [seven, plain], sevenBytes + 1, "x");
+    assert(first.length == 1 && first[0].numbers.array == both[0].numbers.array, "the plain lines past the budget");
+    assert(first[0].places.filled == both[0].places.filled && first[0].places.records == both[0].places.records);
+    const one = t.log.placesOfKeys(allOf(t.log), byTemplate, [plain, seven], 1, "x");
+    assert(one.length == 1 && one[0].numbers.length == 3 * scanBlockLength - both[0].numbers.length,
+        "the first key whole, past the budget alone");
+}
+
+@("LeasedLog.placesOfKeys: another generation, cancelled as for a scan")
 unittest
 {
     auto t = TestLog(storeOf(30));
-    const a = ComputedRecords(t.log.reading, RecordNumbers.of([1, 4])), b = ComputedRecords(t.log.reading,
-        RecordNumbers.of([4, 5]));
-    const places = t.log.placesOf([a, b], "x");
-    assert(places[0].filled == "line {1|4}" && places[1].filled == "line {4|5}");
+    const byTemplate = groupingOf(t.log, Grouping.byTemplate());
+    const key = t.log.keysAt(byTemplate, [uint(0)], "x")[0].bytes;
     LogReading anew = t.log.reading;
     ++anew.log.generation;
-    assert(errorOf(t.log.placesOf([ComputedRecords.allBelow(anew, 5)], "x")) == CoreErrorKind.logClosed);
+    assert(errorOf(t.log.placesOfKeys(ComputedRecords.allBelow(anew, 5), byTemplate, [key], size_t.max, "x"))
+        == CoreErrorKind.logClosed);
     t.cancel.on = true;
-    assert(errorOf(t.log.placesOf([allOf(t.log)], "x")) == CoreErrorKind.cancelled);
+    assert(errorOf(t.log.placesOfKeys(allOf(t.log), byTemplate, [key], size_t.max, "x")) == CoreErrorKind.cancelled);
 }
 
 @("LeasedLog.group: a set written out, below its snapshot; another generation, cancelled as for a scan")
@@ -1417,6 +1497,8 @@ unittest
         });
     assert(calls == 1 && groups.groups.length == 2);
     assert(groups.groups[0].cells.length == 0 && textOf(groups.groups[1].cells[0]) == "line #", "the chosen one only");
+    assert(groups.groups[0].keyBytes > groups.groups[1].keyBytes && groups.groups[1].keyBytes > 0,
+        "the bytes of every key, of cells or not");
 }
 
 @("LeasedLog.timeCounts: the records of a set a step of time from an origin, in order; those without a time apart")
