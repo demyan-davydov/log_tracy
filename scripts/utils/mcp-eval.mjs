@@ -34,7 +34,7 @@ run only:
   --timeout <min>     the longest a run may take (default: 30)
   --out <folder>      where the runs are kept (default: build/mcp-eval/<date and time>)
   --delegate          the agent may hand questions to investigators: agents of its own model with a context of their own
-  --goal              run_script asks each call its goal (question, expect, ifNot), to read the intent of the agent
+  --goal              run_script asks each call its goal (question, expect, hypothesis), to read the intent of the agent
                       against its programs: a field of the stand, not of the tool users get
 score only:
   --entries           the entries found, missed and alarmed on by their ids (they tell the answers)

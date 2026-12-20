@@ -46,8 +46,13 @@ struct ScriptSettings
 enum string goalSchema = `{"type": "object", "properties": {
     "question": {"type": "string", "minLength": 1, "description": "The one question this program answers, of this log: 'does audiod start again after its crash at #620110?', not 'look at errors'"},
     "expect": {"type": "string", "minLength": 1, "description": "The answer you expect, as you will see it: a count, a record, the text of a message ('one record \"audiod started\" after #620110'), not 'something interesting'"},
-    "ifNot": {"type": "string", "minLength": 1, "description": "What you will do if the answer is otherwise: the next question ('look for the app that starts it in the records around'), not 'continue'"}},
-    "required": ["question", "expect", "ifNot"], "additionalProperties": false}`;
+    "hypothesis": {"type": "string", "minLength": 1, "description": "What you suspect and where, that this answer bears on: 'audiod crashes for want of memory: warnings of memory before #620110', not 'errors'"}},
+    "required": ["question", "expect", "hypothesis"], "additionalProperties": false}`;
+
+//! The fields of `goal`, all required (goalSchema). `hypothesis` took the place of `ifNot` (what the model would do if
+//! the answer is otherwise) after the probes of 946556ef: `ifNot` came empty of sense ("drill", "x"), the next step is
+//! seen in the next call anyway (docs/stories/top-messages-pages.md)
+immutable string[] goalFields = ["question", "expect", "hypothesis"];
 
 //! The most bytes of a program
 enum size_t maxScriptBytes = 64 << 10;
@@ -179,32 +184,33 @@ package final class ScriptRunner
         _investigations = investigations;
     }
 
-    // The answer of run_script; `cancelled`: of the call; `caller` makes it
-    // The goal of a call while askGoal: an object of question, expect and ifNot, each not blank. Nothing more is judged:
+    // The goal of a call while askGoal: an object of goalFields, each not blank. Nothing more is judged:
     // a refusal of a goal too vague would cost the model a turn and change what is measured; a vague one is told apart
     // in the reading of the runs
     private static void checkGoal(const JSONValue arguments)
     {
         import mcp.session : ToolError;
+        import std.algorithm.searching : canFind;
         import std.json : JSONType;
         import std.string : strip;
 
         enum usage = `goal: {"question": the one question the program answers, "expect": the answer you expect `
-            ~ `(a count, a record, a message), "ifNot": what you will do if the answer is otherwise}`;
+            ~ `(a count, a record, a message), "hypothesis": what you suspect and where}`;
         const goal = "goal" in arguments.object;
         if (goal is null || goal.type != JSONType.object)
             throw new ToolError("the call says its goal: " ~ usage);
-        foreach (field; ["question", "expect", "ifNot"])
+        foreach (field; goalFields)
         {
             const said = field in goal.object;
             if (said is null || said.type != JSONType.string || said.str.strip.length == 0)
                 throw new ToolError("the goal says " ~ field ~ ": " ~ usage);
         }
         foreach (field, _; goal.object)
-            if (field != "question" && field != "expect" && field != "ifNot")
+            if (!goalFields.canFind(field))
                 throw new ToolError("the goal has no " ~ field ~ ": " ~ usage);
     }
 
+    // The answer of run_script; `cancelled`: of the call; `caller` makes it
     ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
         import core.time : MonoTime;
@@ -1272,7 +1278,7 @@ unittest
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
 
-@("run_script: goal, of the stand only (askGoal): required then, its question, expect and ifNot each written; else none")
+@("run_script: goal, of the stand only (askGoal): required then, its question, expect and hypothesis each written; else none")
 unittest
 {
     import std.algorithm.searching : canFind;
@@ -1289,14 +1295,16 @@ unittest
     const tool = runScriptTool(f.logs, f.scans, UTC(), asking, f.investigations, null, TaskSettings.init);
     const goal = tool.inputSchema["properties"]["goal"];
     assert(tool.inputSchema["required"].array.canFind(JSONValue("goal")));
-    foreach (field; ["question", "expect", "ifNot"])
+    foreach (field; ["question", "expect", "hypothesis"])
         assert(field in goal["properties"].object && goal["required"].array.canFind(JSONValue(field)), field);
+    assert("ifNot" !in goal["properties"].object, "ifNot gave way to hypothesis");
 
     f.settings.askGoal = true;
-    enum full = `"goal": {"question": "how many records?", "expect": "4 records", "ifNot": "read the log's head"}`;
+    enum full = `"goal": {"question": "how many records?", "expect": "4 records", "hypothesis": "the log is cut short"}`;
     assert(!f.call(Fixture.program("return 1;", full)).isError);
     foreach (wrong; [``, `"goal": "count"`, `"goal": {"question": "q", "expect": "e"}`,
-            `"goal": {"question": "q", "expect": " ", "ifNot": "n"}`])
+            `"goal": {"question": "q", "expect": " ", "hypothesis": "h"}`,
+            `"goal": {"question": "q", "expect": "e", "ifNot": "n"}`])
         assert(errorOf({ f.call(Fixture.program("return 1;", wrong)); }).canFind("goal"), wrong);
 }
 

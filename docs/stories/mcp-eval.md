@@ -149,7 +149,7 @@ gadwall, whinchat, ruff, twite, serin. Расширение `.dlt` или `.log`
 
 ## Как прогонять
 
-`run --goal`: `run_script` требует у каждого вызова цель (`goal: {question, expect, ifNot}`, сервер с `--goal`), чтобы
+`run --goal`: `run_script` требует у каждого вызова цель (`goal: {question, expect, hypothesis}`, сервер с `--goal`), чтобы
 сравнить намерение агента с его программой; поле только стенда, в выпущенном инструменте его нет
 (docs/stories/top-messages-pages.md).
 
