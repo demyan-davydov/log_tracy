@@ -2,8 +2,17 @@
 //! and what a model tells when it changes. The table asks, it keeps no rows: the cells are read again
 //! by their row. Nothing here knows of logs: a row is cells of text and *extra data*, an opaque pair
 //! of a number and a pointer the table carries from the model to the painter without reading it. See docs/stories/painted-table.md.
+//!
+//! The words of the texts of a cell, kept by every comment of the package:
+//! - text: the model's text of a cell, what a copy of the whole cell gives; a head is cut from it;
+//!   `full` only where it stands against a part in a copy.
+//! - head / body: only the two parts `CellPartsExtractor` cuts of the text.
+//! - shown: what the cell shows: the column's own shown text (`CellData.shown`), else the body (`shownOf`).
+//!   Positions, the layout, the drawing, the hit tests and the parts copied are in it.
+//! In the entry of the table (ptable/rowreader) a cell keeps only what it shows: there `CellData.text` is the shown text.
 module ptable.model;
 
+import ptable.cellparts : CellPartsExtractor;
 import ptable.column : TableColumn;
 import ptable.layout : ColumnDef;
 
@@ -14,10 +23,12 @@ enum ItemKind : ubyte
     virtual_,
 }
 
-/// A part of a cell's text with data for the painter (what a search found and by which chip, a link)
+/// A part of a cell with data for the painter (what a search found and by which chip, a link). The model gives it in UTF-16
+/// units of the text (`CellData.text`), and none for a cell with a shown text of its own; the entry of the table has it in
+/// units of what the cell shows (ptable/rowreader)
 struct Fragment
 {
-    size_t start, end; /// UTF-16 units of the cell's text
+    size_t start, end;
     Extra extra;
 }
 
@@ -30,11 +41,22 @@ struct Extra
     const(void)* pointer;
 }
 
-/// The text of a cell and what the model attaches to it
+/// The text of a cell and what the model attaches to it. In the entry of the table (ptable/rowreader) `text` is what the cell
+/// shows, `shown` and `ownShown` unset: `shownOf` is a rule of the model's cells
 struct CellData
 {
     wstring text;
     Extra extra;
+    /// What the cell shows when it is not the body of its text (`ownShown`): a slice of the text or a text of its own
+    wstring shown;
+    bool ownShown; /// `shown` is the column's own shown text of this cell, an empty one too
+}
+
+/// What the cell `cell` of a column whose cells consist of `parts` shows: its own shown text, else the body of its text. The one
+/// rule of the entry (RowReader) and of the copy (RowCopier): the offsets of a selection and the parts copied are in the same text
+const(wchar)[] shownOf(return ref const CellData cell, immutable CellPartsExtractor parts) pure nothrow @nogc @safe
+{
+    return cell.ownShown ? cell.shown : parts.body(cell.text);
 }
 
 /// What a model gives for an item
@@ -190,6 +212,20 @@ unittest
     size_t index;
     assert(model.indexOf(row.id, index) && index == 3);
     assert(!model.indexOf(99, index));
+}
+
+@("shownOf: the column's own shown text, an empty one too, else the body of the text")
+unittest
+{
+    import ptable.cellparts : HeadedCellPartsExtractor, firstSpace, trivialCellParts;
+
+    auto timed = new immutable HeadedCellPartsExtractor(&firstSpace);
+    const plain = CellData("2026/11/18 12:00"w);
+    assert(shownOf(plain, timed) == "12:00" && shownOf(plain, trivialCellParts) == "2026/11/18 12:00", "the body");
+    const labelled = CellData("FLDA 3 0a 0b"w, Extra.init, "3 / 9"w, true);
+    assert(shownOf(labelled, timed) == "3 / 9" && shownOf(labelled, trivialCellParts) == "3 / 9", "its own, whatever the parts");
+    const empty = CellData("hidden"w, Extra.init, ""w, true);
+    assert(shownOf(empty, trivialCellParts).length == 0, "an empty own shown text is no body");
 }
 
 @("TableModel: the listeners hear the model grow until they unsubscribe")

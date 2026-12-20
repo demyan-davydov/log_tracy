@@ -228,6 +228,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   - A time cell shows the time by the kind of the record, not of the column. Hex cells are formatted by the backend.
   - The level colors the cells of columns with `ColumnInfo.byLevel` (an HTTP status shown as it is).
   - The Index shows its thousands apart by the width of its own text.
+  - A record of a file sent in the log (FLST, FLDA, FLFI, FLER) shows in the Payload the glyph of a file and a label (`transferLabel`
+    of `ui/row_cells`: the marker of the record first: `FLST name, 113.9MB, <its date>`, `FLDA 3 / 116681, 1024B` (the unit next to the number), `FLFI end`, `FLER error -400`; not translated), not its text: the label is the
+    cell's shown text (`Column.shownText`), the glyph is drawn by `PayloadColumn` in the band its `textInsets` leave, selected and
+    copied never. A part of the label copies as the label; the cell selected whole on Cmd+C, its row, the cell from the menu copy the
+    record's text, as a time cell gives its date. No search highlight inside it (no fragments asked). Glyphs: U+1F5CE for a file,
+    U+1F5CB for a packet (a trial).
 - Text is selected across cells and rows by the table (`ptable`), not by Sciter: a plain drag selects text, a plain click selects the row,
   Shift/Cmd work on rows (rule 29). Positions are (row, cell, caret).
 - Drawing a row is hot: see `.ai/rules/ui.md`; the table keeps no content of a row from one frame to the next.
@@ -328,6 +334,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   symbol, make the file again from the full font with fonttools, listing every code point it has and the new one:
   `pyftsubset DejaVuSansMono.ttf --unicodes=U+0030,U+2298,U+2693 --name-IDs='*' --notdef-outline --drop-tables+=FFTM`.
   Keep U+0030: the table reads the metrics of a font off a run of zeros.
+  The glyphs of a file sent in the log (`LogFont.transfer`, `transferFamily`, the Payload's size): `resources/fonts/NotoSansSymbols2-Files.ttf`,
+  a subset of Noto Sans Symbols 2 2.008 (OFL, `NotoSansSymbols2-OFL.txt`, `THIRD-PARTY-NOTICES.txt`), made the same way:
+  `pyftsubset NotoSansSymbols2-Regular.ttf --unicodes=U+0030,U+1F5CB,U+1F5CE --name-IDs='*' --notdef-outline --drop-tables+=FFTM`.
 - Settings: `settings.htm`, `settings-sections.js`, `column-settings.js`, `mcp-settings.js` (its
   MCP section); the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable

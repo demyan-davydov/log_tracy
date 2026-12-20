@@ -116,6 +116,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   version 1 and by ref: a record is not cleared first) and takes one of the looks by the number of arguments,
   `dltMayBePartAt` (one) or `dltMayBeTransferAt` (three or more): it is asked of every record,
   measure a change of it (`bench --bench index`). The catalog is the index's; the story: `docs/stories/file-transfer.md`.
+  `marksOf` and `transferOf` are asked at the read of a row of the table too (`Records.transferOf`, by `LogIndex` as it
+  fetches an item): the Payload shows such a record as a glyph and a label (`docs/stories/file-transfer.md`), and the
+  decode stays as it is.
 - `DltDetector` has two variants (`DltDetector.Variant`): `storageHeader` (files) and
   `noStorageHeader` (streams: a DLT daemon over TCP, an ECU over UDP), which creates
   `DltFormat(false)`. Without storage headers the format can only trust the lengths, so the

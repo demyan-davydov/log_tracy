@@ -37,14 +37,21 @@ struct Position
 }
 
 /// What a content is given of a cell: where it stands, what the model gave for it (the table never reads `data.extra`), the parts
-/// of its text the model marks
+/// the model marks of what it shows
 struct CellInput
 {
     size_t row;
     uint col;
-    const(CellData)* data;
+    const(CellData)* data; /// its `text` is what the cell shows (ptable/rowreader), not the model's text
     const(Fragment)[] fragments;
     MemoRef memo; /// what the column noted of the cell in frames before (ptable/cellmemo), while the row is near the window; null: nothing
+}
+
+/// The two texts of a cell for a copy: its full text (the model's, a head too) and what it shows (`shownOf`)
+struct CellTexts
+{
+    wstring full;
+    wstring shown;
 }
 
 /// What a content says of a cell by the rules of HTML: the least width it can be shown in without breaking what cannot
@@ -136,18 +143,17 @@ class TableColumn
     /// a cell that has fragments, of every cell of a column with `alwaysBack`
     void drawBack(Canvas canvas, ref const CellInput cell, ref const DrawState state) {}
 
-    /// The text of the part [from, to) of what the cell shows for the clipboard; `inFull`: the cell selected whole gives its full text, the head a
-    /// group goes by too (`bodyStart` is where what it shows begins)
-    wstring copyPart(wstring full, size_t bodyStart, size_t from, size_t to, bool inFull) const
+    /// The text of the part [from, to) of what the cell shows for the clipboard; `inFull`: the cell selected whole gives its full text (the
+    /// head a group goes by too, or the text a shown text of its own stands for)
+    wstring copyPart(const CellTexts texts, size_t from, size_t to, bool inFull) const
     {
-        const body = full[bodyStart .. $];
-        return inFull && from == 0 && to == body.length ? full : body[from .. to];
+        return inFull && from == 0 && to == texts.shown.length ? texts.full : texts.shown[from .. to];
     }
 
-    /// The text of the whole cell: its full text with the head if `inFull`, else as it is shown
-    wstring copyCell(wstring full, size_t bodyStart, bool inFull) const
+    /// The text of the whole cell: its full text if `inFull`, else what it shows
+    wstring copyCell(const CellTexts texts, bool inFull) const
     {
-        return inFull ? full : full[bodyStart .. $];
+        return inFull ? texts.full : texts.shown;
     }
 
     /// The range a double (`Unit.word`) or a triple click (`Unit.cell`) at the place `at` selects, as two places in the cell; the whole cell by

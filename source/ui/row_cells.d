@@ -1,5 +1,5 @@
-//! The texts of the cells of a row as the log table shows them, written through log_core/column_values, free of
-//! Sciter.
+//! The texts of the cells of a row as the log table shows them, written through log_core/column_values, and the label the
+//! Payload shows of a record of a file sent in the log (`transferLabel`); free of Sciter.
 module ui.row_cells;
 
 import log_core.column_values : writeColumnValues;
@@ -10,7 +10,8 @@ import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
 import utils.date_order : DateOrder;
-import utils.utf : putUtf16, utf16Of;
+import utils.utf : putUtf16, utf16Of, writeUtf16;
+import domain.attachments : RecordTransfer;
 import domain.time_search : TimeRange;
 import std.format : formattedWrite;
 
@@ -33,6 +34,15 @@ void putPadded(ref Buffer!wchar buffer, long value, size_t width) nothrow
 private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width) nothrow
 {
     wchar[20] digits;
+    const written = decimalOf(digits, magnitude);
+    foreach (_; 0 .. (width > written.length ? width - written.length : 0))
+        buffer.put('0');
+    buffer.put(written);
+}
+
+// `magnitude` in decimal, a slice of the end of `digits`
+private const(wchar)[] decimalOf(return ref wchar[20] digits, ulong magnitude) pure nothrow @nogc @safe
+{
     size_t at = digits.length;
     do
     {
@@ -40,9 +50,7 @@ private void putMagnitude(ref Buffer!wchar buffer, ulong magnitude, size_t width
         magnitude /= 10;
     }
     while (magnitude != 0);
-    foreach (_; 0 .. (width > digits.length - at ? width - (digits.length - at) : 0))
-        buffer.put('0');
-    buffer.put(digits[at .. $]);
+    return digits[at .. $];
 }
 
 // The date in the order `order`, "/" between its parts
@@ -317,9 +325,149 @@ wstring[] rowTexts(ref const(LogMessage!wchar) msg, size_t messageIndex, const(C
     return [messageIndex.to!wstring] ~ cells.texts;
 }
 
+/// The label the Payload shows of a record of a file sent in the log in place of its text, written into `into` (cut where it ends):
+/// the marker of the record, then a start `FLST trigger_79.tar.lz4, 113.9MB, <its date>`; a packet `FLDA 3 / 116681, 1024B`
+/// (`FLDA 3, 1024B` while the count of its transfer is not known); an end `FLFI end`; an error `FLER error -400`, with the name
+/// of the file if it tells one. Its parts joined by commas, not translated: they are the words of the protocol. `name`: the name the
+/// record tells (DocumentItem.transferName); `date`: the date a start tells, as the writer wrote it (DocumentItem.transferDate), last. A slice of
+/// `into`; null for a record of no transfer
+const(wchar)[] transferLabel(ref const RecordTransfer transfer, const(char)[] name, const(char)[] date, wchar[] into) nothrow @nogc
+{
+    import log_core.log_format : TransferKind;
+    import utils.byte_size : byteSizeText, UnitGap;
+
+    auto label = LabelWriter(into);
+    final switch (transfer.kind)
+    {
+    case TransferKind.none:
+        return null;
+    case TransferKind.start:
+        label.putMarker("FLST");
+        label.putUtf8(name);
+        label.putPart(byteSizeText(transfer.fileSize, "B", UnitGap.none).text); // B as a packet's size, next to the number
+        label.putPart(date);
+        break;
+    case TransferKind.data:
+        label.putMarker("FLDA");
+        label.putNumber(transfer.packet);
+        if (transfer.packets != 0)
+        {
+            label.putUtf8(" / ");
+            label.putNumber(transfer.packets);
+        }
+        label.putUtf8(", ");
+        label.putNumber(transfer.packetSize);
+        label.putUtf8("B"); // a packet in exact bytes, the unit next to the number
+        break;
+    case TransferKind.end:
+        label.putMarker("FLFI");
+        label.putUtf8("end");
+        break;
+    case TransferKind.error:
+        label.putMarker("FLER");
+        label.putUtf8("error ");
+        label.putNumber(transfer.error);
+        label.putPart(name);
+        break;
+    }
+    return label.written;
+}
+
+// Writes a label into a slice, cut where the slice ends: a character of two units whole or not at all
+private struct LabelWriter
+{
+    wchar[] into;
+    size_t at;
+    size_t partsFrom; // where the parts begin, after the marker
+
+    const(wchar)[] written() const pure nothrow @nogc @safe
+    {
+        return into[0 .. at];
+    }
+
+    // The marker of the record and a space: the parts begin after it
+    void putMarker(const(char)[] marker) nothrow @nogc
+    {
+        putUtf8(marker);
+        putUtf8(" ");
+        partsFrom = at;
+    }
+
+    // `text`, after ", " unless it is the first part; nothing for an empty one
+    void putPart(const(char)[] text) nothrow @nogc
+    {
+        if (text.length == 0)
+            return;
+        if (at != partsFrom)
+            putUtf8(", ");
+        putUtf8(text);
+    }
+
+    void putUtf8(const(char)[] text) nothrow @nogc
+    {
+        at += writeUtf16(text, into[at .. $]).written;
+    }
+
+    void putNumber(long value) nothrow @nogc
+    {
+        wchar[20] digits;
+        if (value < 0)
+            putUtf8("-");
+        const written = decimalOf(digits, value < 0 ? -cast(ulong) value : cast(ulong) value);
+        const fits = written.length < into.length - at ? written.length : into.length - at;
+        into[at .. at + fits] = written[0 .. fits];
+        at += fits;
+    }
+}
+
 version (unittest)
 {
     import log_core.log_message : LogMessage;
+}
+
+@("transferLabel: a start, a packet, an end and an error of a file sent in the log as the Payload shows them, after the marker of the record")
+unittest
+{
+    import log_core.log_format : TransferKind;
+
+    wchar[64] scratch;
+    wstring of(RecordTransfer t, string name = null, string date = null) { return transferLabel(t, name, date, scratch[]).idup; }
+
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 119_437_516, 116_681), "trigger_79.tar.lz4") == "FLST trigger_79.tar.lz4, 113.9MB");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 119_437_516, 116_681), "a.tar", "Mon Nov  3 10:16:27 2025")
+        == "FLST a.tar, 113.9MB, Mon Nov  3 10:16:27 2025", "the date as the writer wrote it");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 500, 1), "a.bin") == "FLST a.bin, 500B", "below a kilobyte in B, as a packet");
+    assert(of(RecordTransfer(TransferKind.start, true, 7, 0, 0)) == "FLST 0B", "no name: no comma after the marker");
+    RecordTransfer packet;
+    packet.kind = TransferKind.data;
+    packet.packet = 3;
+    packet.packetSize = 1024;
+    packet.packets = 116_681;
+    assert(of(packet) == "FLDA 3 / 116681, 1024B");
+    packet.packets = 0;
+    assert(of(packet) == "FLDA 3, 1024B", "the count not known");
+    assert(of(RecordTransfer(TransferKind.end, true, 7)) == "FLFI end");
+    RecordTransfer error;
+    error.kind = TransferKind.error;
+    error.error = -400;
+    assert(of(error) == "FLER error -400" && of(error, "/no/such") == "FLER error -400, /no/such");
+    const none = RecordTransfer.init;
+    assert(of(packet, "x", "today") == "FLDA 3, 1024B", "a date is only of a start");
+    assert(transferLabel(none, "x", null, scratch[]) is null, "no message of a transfer");
+}
+
+@("transferLabel: a name in UTF-8 is written in UTF-16, and a label longer than its room is cut there")
+unittest
+{
+    import log_core.log_format : TransferKind;
+
+    wchar[64] scratch;
+    const start = RecordTransfer(TransferKind.start, true, 7, 2048, 2);
+    assert(transferLabel(start, "журнал.dlt", null, scratch[]) == "FLST журнал.dlt, 2.0KB"w);
+    wchar[8] small;
+    assert(transferLabel(start, "a_long_name.bin", null, small[]) == "FLST a_l"w, "cut where the room ends");
+    wchar[16] two;
+    assert(transferLabel(start, "a.bin", null, two[]) == "FLST a.bin, 2.0K"w);
 }
 
 @("datePattern: the order of the date putTime writes, with the year or without it")

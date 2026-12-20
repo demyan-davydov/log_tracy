@@ -113,6 +113,8 @@
 @font-face { font-family: 'LogTracy Mono Medium'; font-weight: bold; src: url(fonts/JetBrainsMonoNL-Bold.ttf); }
 /* The marks of the table (the anchor, the sign of a refusal): a few glyphs of DejaVu Sans Mono */
 @font-face { font-family: 'LogTracy Symbols'; font-weight: normal; src: url(fonts/DejaVuSansMono-Symbols.ttf); }
+/* The glyphs of a file sent in the log before the label of its record in the Payload (U+1F5CE, U+1F5CB): two glyphs of Noto Sans Symbols 2 */
+@font-face { font-family: 'LogTracy Files'; font-weight: normal; src: url(fonts/NotoSansSymbols2-Files.ttf); }
 
 /* The columns of Settings imitate the header of the log table: .column-header-row and .column-header give them its look (the log table draws its
    own header, source/ui/log_table/painter.d) */

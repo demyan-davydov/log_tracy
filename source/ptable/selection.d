@@ -2,12 +2,12 @@
 //!
 //! A selection is an anchor (where the drag began) and a focus (where the mouse is now). A
 //! position is the row of the view, the cell of the row (as the cells stand on the screen) and a
-//! place between two characters of the text of that cell (`Position.at`, a caret); the text between
+//! place between two characters of what that cell shows (`Position.at`, a caret; ptable/model: the words); the text between
 //! the two ends is selected, `[start, end)`.
 module ptable.selection;
 
 version (unittest) import ptable.testing : plainText, tabbed, tabbedUpTo;
-import ptable.column : TableColumn;
+import ptable.column : CellTexts, TableColumn;
 
 import std.algorithm.comparison : max, min;
 
@@ -82,20 +82,17 @@ struct CopyFormat
     size_t limit;
 }
 
-/// A cell's text for a copy: all of it, and where its body (what the cell shows) begins after its head
+/// A cell's texts for a copy: its full text and what it shows, and its column
 struct CopyCell
 {
-    wstring full;
-    size_t bodyStart;
+    CellTexts texts;
     const(TableColumn) column; /// the column the cell is of: it cuts the text for the clipboard
-
-    wstring body() const pure nothrow @nogc @safe { return full[bodyStart .. $]; }
 }
 
 /// The selected text for the clipboard: the cells of a row and the rows joined as `format` says, at most its `limit` characters of
 /// whole rows. `cellTextsOf(row)` gives the texts of a row's cells, null
-/// if the row can't be read (it is left out); `rowCount` is the rows of the view. The offsets of `range` are in the
-/// bodies of the cells; a cell whose body is selected whole gives its full text (its head too) if `wholeCellsInFull`.
+/// if the row can't be read (it is left out); `rowCount` is the rows of the view. The offsets of `range` are in what the
+/// cells show; a cell selected whole gives its full text (its head too, or the text its own shown text stands for) if `wholeCellsInFull`.
 wstring rangeText(const TextRange range, scope const(CopyCell)[] delegate(size_t) cellTextsOf, in CopyFormat format,
     size_t rowCount, bool wholeCellsInFull)
 {
@@ -117,13 +114,12 @@ wstring rangeText(const TextRange range, scope const(CopyCell)[] delegate(size_t
         {
             if (!cellInRange(range, row, col))
                 continue;
-            const body = cell.body;
-            const part = cellPart(range, row, col, body.length);
+            const part = cellPart(range, row, col, cell.texts.shown.length);
             if (!firstCell)
                 line ~= format.cells;
             firstCell = false;
             if (part.any)
-                line ~= cell.column.copyPart(cell.full, cell.bodyStart, part.from, part.to, wholeCellsInFull);
+                line ~= cell.column.copyPart(cell.texts, part.from, part.to, wholeCellsInFull);
         }
         if (result[].length + (first ? 0 : format.rows.length) + line.length > format.limit)
             break;
@@ -193,7 +189,7 @@ version (unittest)
         {
             const(CopyCell)[] line;
             foreach (text; row)
-                line ~= CopyCell(text, 0, plainText);
+                line ~= CopyCell(CellTexts(text, text), plainText);
             cells ~= line;
         }
         return cells;
@@ -226,10 +222,10 @@ unittest
     assert(isDrag(10, 10, 13, 10));
 }
 
-@("rangeText: offsets are in the body of a cell; a whole body gives the full text when asked, a part of it never")
+@("rangeText: offsets are in what a cell shows; the whole of it gives the full text when asked, a part of it never")
 unittest
 {
-    const cells = [CopyCell("2026/11/18 12:34:56"w, 11, plainText), CopyCell("row"w, 0, plainText)];
+    const cells = [CopyCell(CellTexts("2026/11/18 12:34:56"w, "12:34:56"w), plainText), CopyCell(CellTexts("row"w, "row"w), plainText)];
     const(CopyCell)[] of(size_t row) { return cells; }
 
     const whole = textRange(Selection(Position(0, 0, 0), Position(0, 0, 8)));
@@ -250,14 +246,14 @@ unittest
     {
         this() { super(ColumnDef("b", "B")); }
 
-        override wstring copyPart(wstring full, size_t bodyStart, size_t from, size_t to, bool inFull) const
+        override wstring copyPart(const CellTexts texts, size_t from, size_t to, bool inFull) const
         {
-            return "["w ~ full[bodyStart + from .. bodyStart + to] ~ "]"w;
+            return "["w ~ texts.shown[from .. to] ~ "]"w;
         }
     }
 
     auto column = new Brackets;
-    const cells = [CopyCell("abcdef"w, 0, plainText), CopyCell("xyz"w, 0, column)];
+    const cells = [CopyCell(CellTexts("abcdef"w, "abcdef"w), plainText), CopyCell(CellTexts("xyz"w, "xyz"w), column)];
     const range = TextRange(Position(0, 0, 1), Position(0, 1, 2));
     assert(rangeText(range, (size_t row) => cells, tabbed, 1, false) == "bcdef\t[xy]"w, "the cell of the column is its own, the other is cut by the table");
 }

@@ -6,7 +6,7 @@ module ptable_text.wrap;
 import ptable_text.utf16 : decodeUtf16, isPairAt, unitsOf;
 import ptable.ports : FontId;
 import ptable_text.measurer : TextMeasurer;
-import ptable_text.runs : PieceWidth, graphemeCut, lineWidth, runEnd, shownGlyph;
+import ptable_text.runs : PieceWidth, graphemeCut, lineWidth, runEnd, drawnGlyph;
 
 /// A line of a wrapped text: [start, end) in UTF-16 units
 struct LineSpan
@@ -31,16 +31,16 @@ void wrapLines(ref LineSpan[] lines, const(wchar)[] text, double width, scope Pi
         size_t end = start;
         while (end < text.length && text[end] != '\n')
             ++end;
-        wrapLine(lines, text, start, shownEnd(text, start, end), width, piece, advance);
+        wrapLine(lines, text, start, drawnEnd(text, start, end), width, piece, advance);
         if (end >= text.length || end + 1 == text.length) // a break at the very end starts no empty line
             return;
         start = end + 1;
     }
 }
 
-/// Where what is shown of a line of `text`, [`start`, `end`) up to a hard break or the end of the text, ends: a CR there is the line break's
+/// Where what is drawn of a line of `text`, [`start`, `end`) up to a hard break or the end of the text, ends: a CR there is the line break's
 /// own and is not drawn (a CR within a line is: ptable_text/safetext)
-size_t shownEnd(const(wchar)[] text, size_t start, size_t end) pure nothrow @nogc @safe
+size_t drawnEnd(const(wchar)[] text, size_t start, size_t end) pure nothrow @nogc @safe
 {
     return end > start && text[end - 1] == '\r' ? end - 1 : end;
 }
@@ -148,7 +148,7 @@ enum size_t glyphRun = 32;
 /// space); 6 if the measurer fails
 double glyphWidth(TextMeasurer measurer, FontId font, dchar glyph) nothrow
 {
-    glyph = shownGlyph(glyph); // a tab as a space
+    glyph = drawnGlyph(glyph); // a tab as a space
     wchar[2] units;
     const length = unitsOf(glyph, units);
     wchar[2 * glyphRun] run;
@@ -170,7 +170,7 @@ double firstLineWidth(const(wchar)[] text, scope double delegate(const(wchar)[])
     size_t end = 0;
     while (end < text.length && text[end] != '\n')
         ++end;
-    end = shownEnd(text, 0, end);
+    end = drawnEnd(text, 0, end);
     const measured = end < maxMeasuredChars ? end : maxMeasuredChars;
     const part = width(text[0 .. measured]);
     return measured < end ? part * end / measured : part;

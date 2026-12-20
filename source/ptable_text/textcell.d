@@ -12,13 +12,20 @@ import ptable.memory : Arena;
 import ptable.ports : Canvas, Color, FontId, LineStyle, Rect, Span;
 import ptable_text.columnstyle : ColumnStyle, Halign, Valign, alignOffset, alignedTopInView, alignedX, alignedXInView, noFont;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
-import ptable_text.runs : eachRun, lineMemo, lineWidth, shown, xAt;
+import ptable_text.runs : eachRun, lineMemo, lineWidth, drawnRun, xAt;
 import ptable_text.texthit : TextSpot, caretInText, rectsInText, unitInText;
-import ptable_text.wrap : LineSpan, firstLineWidth, glyphWidth, maxMeasuredChars, shownEnd, wrapLines;
+import ptable_text.wrap : LineSpan, firstLineWidth, glyphWidth, maxMeasuredChars, drawnEnd, wrapLines;
 
 import std.algorithm.comparison : max, min;
 import std.conv : to;
 import std.math : ceil, round;
+
+/// How far in from the paddings of the style the text of a cell stands, left and right: the room a column draws a mark of its own in
+/// (`TextCell.textInsets`). The same in a cell of any width
+struct TextInsets
+{
+    double left = 0, right = 0;
+}
 
 /// A column of text. `measurer` null: a column that measures nothing (its widths are 0, its metrics too)
 class TextCell : TableColumn
@@ -80,6 +87,32 @@ class TextCell : TableColumn
         return style.group.font != noFont ? style.group.font : defaultGroupFont;
     }
 
+    /// The insets of the text of the cell (`TextInsets`): none by default. Answered from the data of the cell alone, cheap: every
+    /// path of the text asks them (measure, layout, the lines, the drawing, the hit tests, the selection)
+    protected TextInsets textInsets(ref const CellInput cell) const
+    {
+        return TextInsets.init;
+    }
+
+    // The room left and right of the text of a cell: the paddings of the style and the insets of the column
+    private struct Room
+    {
+        double left = 0, right = 0;
+
+        double inner(double width) const pure nothrow @nogc @safe
+        {
+            return width - left - right;
+        }
+    }
+
+    // The room of the text of the cell: the one place of it, every path of the text takes it from here
+    private Room roomOf(ref const CellInput cell) const
+    {
+        const style = this.style.cell;
+        const insets = textInsets(cell);
+        return Room(style.left(sidePad) + insets.left, style.right(sidePad) + insets.right);
+    }
+
     /// The fonts may have changed: their metrics are read again
     override void lookChanged()
     {
@@ -130,13 +163,13 @@ class TextCell : TableColumn
         m.height = heightOf(1);
         if (widths && cell.data !is null && _measurer !is null)
         {
-            const style = this.style.cell;
             const font = fontOf(cell);
             const text = cell.data.text;
             // as the line is drawn: by its runs (a whole layout would lay a tab out to its stop, and round once, not by the word)
             double runs(const(wchar)[] t) { return lineWidth(t, (const(wchar)[] piece) => _measurer.width(font, piece)); }
             const textWidth = def.flex ? firstLineWidth(text, &runs) : runs(text);
-            m.maxWidth = m.minWidth = style.left(sidePad) + max(textWidth, def.minWidth) + style.right(sidePad); // the least width is of the text
+            const room = roomOf(cell);
+            m.maxWidth = m.minWidth = room.left + max(textWidth, def.minWidth) + room.right; // the least width is of the text
         }
         return m;
     }
@@ -225,10 +258,10 @@ class TextCell : TableColumn
         const atLeft = style.halign == Halign.left || style.halign == Halign.inherit;
         const width = atLeft && !style.keepInViewX || _measurer is null ? 0.0
             : lineWidth(text, (const(wchar)[] piece) => _measurer.width(spot.font, piece)); // as drawn; kept in view: it stops at the far side
-        spot.x = alignedAcross(width, area, view);
+        spot.x = alignedAcross(cell, width, area, view);
         const above = style.top(linePad), under = style.bottom(linePad);
         // a paragraph's lines are the host's: asked only where they move it, so a column not kept in view stands as it did
-        const paragraphLines = _paragraph && style.keepInViewY && _measurer !is null ? _measurer.wrappedLines(spot.font, text, style.inner(area.w, sidePad)) : 0;
+        const paragraphLines = _paragraph && style.keepInViewY && _measurer !is null ? _measurer.wrappedLines(spot.font, text, roomOf(cell).inner(area.w)) : 0;
         const content = max(1, lines, paragraphLines) * spot.line;
         spot.top = style.keepInViewY ? alignedTopInView(style.valign, area.y, area.h, content, above, under, view.down)
             : area.y + above + alignOffset(style.valign, area.h - above - under, content);
@@ -236,15 +269,15 @@ class TextCell : TableColumn
         return spot;
     }
 
-    /// Where a content `width` wide starts across the cell `area` seen in `view`: by the alignment of the style between its paddings, in the
-    /// part seen if the style keeps it in view across. The text of the cell stands so (`spotOf`); a column that draws marks of its own places
-    /// them by it
-    protected final double alignedAcross(double width, Rect area, Rect view) const
+    /// Where a content `width` wide starts across the cell `area` seen in `view`: by the alignment of the style in the room of the text of
+    /// `cell` (between its paddings and insets), in the part seen if the style keeps it in view across. The text of the cell stands so
+    /// (`spotOf`); a column that draws marks of its own places them by it
+    protected final double alignedAcross(ref const CellInput cell, double width, Rect area, Rect view) const
     {
         const style = this.style.cell;
-        const left = style.left(sidePad), right = style.right(sidePad);
-        return style.keepInViewX ? alignedXInView(style.halign, area.x, area.w, width, left, right, view.across)
-            : alignedX(style.halign, area.x, area.w, width, left, right);
+        const room = roomOf(cell);
+        return style.keepInViewX ? alignedXInView(style.halign, area.x, area.w, width, room.left, room.right, view.across)
+            : alignedX(style.halign, area.x, area.w, width, room.left, room.right);
     }
 
     /// Whether the host wraps the cells (a paragraph, drawn by `Canvas.drawParagraph`): its lines are not the column's to know
@@ -263,10 +296,10 @@ class TextCell : TableColumn
             size_t end = 0;
             while (end < text.length && text[end] != '\n')
                 ++end;
-            _one[0] = LineSpan(0, shownEnd(text, 0, end));
+            _one[0] = LineSpan(0, drawnEnd(text, 0, end));
             return _one[];
         }
-        wrap(text, style.cell.inner(cellWidth, sidePad));
+        wrap(text, roomOf(cell).inner(cellWidth));
         return _lines;
     }
 
@@ -294,7 +327,7 @@ class TextCell : TableColumn
         const spot = spotOf(cell, state.area, state.clip, lines.length);
         if (_paragraph)
         {
-            canvas.drawParagraph(spot.font, text, spot.x, spot.top, style.cell.inner(state.area.w, sidePad), paragraphInk);
+            canvas.drawParagraph(spot.font, text, spot.x, spot.top, roomOf(cell).inner(state.area.w), paragraphInk);
             return;
         }
         if (lines.length == 0)
@@ -321,7 +354,7 @@ class TextCell : TableColumn
     // the end of the line is walked, from the last mark of the memo; a line measured whole (`measure`) is never: its column is as wide as it
     private bool drawCutLine(Canvas canvas, const(wchar)[] line, ref const CellInput cell, ref const DrawState state, ref const Spot spot, Color ink)
     {
-        const limit = state.area.right - style.cell.right(sidePad);
+        const limit = state.area.right - roomOf(cell).right;
         if (line.length <= maxMeasuredChars || state.clip.right < limit)
             return false;
         auto memo = lineMemo(cell.memo, 0, line.length, spot.font);
@@ -349,7 +382,7 @@ class TextCell : TableColumn
         }
         eachRun(line, clip.x - x, clip.right - x, (const(wchar)[] piece) => _measurer.width(font, piece), (size_t start, size_t end, double at) {
             const run = line[start .. end];
-            canvas.drawText(font, shown(run), x + at, baseline, ink);
+            canvas.drawText(font, drawnRun(run), x + at, baseline, ink);
         }, memo);
     }
 
@@ -404,7 +437,7 @@ class TextCell : TableColumn
             return done;
         }
         const text = cell.data.text;
-        const inner = style.cell.inner(width, sidePad);
+        const inner = roomOf(cell).inner(width);
         const own = _measurer.wrappedLines(cellFont, text, inner);
         if (own >= 0)
         {
@@ -747,4 +780,47 @@ unittest
     // a head stuck over the title, longer than it, ends at 200: the note 12 past it
     assert(column.placeHeaderNote(area, area, 200, Measured(85, 85, 20), at));
     assert(!column.placeHeaderNote(area, area, 200, Measured(86, 86, 20), at));
+}
+
+@("TextCell.textInsets: the text of a cell stands inside its insets: measured, laid out, hit and selected in the room they leave")
+unittest
+{
+    import ptable.memory : Arena, mallocAllocator;
+    import ptable.model : CellData, Extra;
+    import ptable_text.testing : TestText;
+
+    static final class Inset : TestText // a band of 20 left and 5 right of the text of a cell marked 1
+    {
+        this(ColumnDef def) { super(def); }
+
+        protected override TextInsets textInsets(ref const CellInput cell) const
+        {
+            return cell.data !is null && cell.data.extra.bits == 1 ? TextInsets(20, 5) : TextInsets.init;
+        }
+    }
+
+    auto column = new Inset(ColumnDef("c", "C"));
+    const plainData = CellData("ab"w), insetData = CellData("ab"w, Extra(1));
+    const plain = CellInput(0, 0, &plainData), inset = CellInput(0, 0, &insetData);
+    assert(column.measure(inset, 0, true).maxWidth == column.measure(plain, 0, true).maxWidth + 25, "the insets add to the width");
+    const area = Rect(100, 0, 200, 16);
+    Rect where(ref const CellInput cell)
+    {
+        Rect r;
+        column.rects(cell, area, area, 0, 2, (Rect got) { r = got; });
+        return r;
+    }
+
+    assert(where(inset).x == where(plain).x + 20 && where(inset).w == 20, "the text moved by the left inset");
+    assert(column.hitTest(inset, area, area, 105, 8) == 0, "a click on the band: the start of the text");
+    assert(column.hitTest(inset, area, area, 100 + 3 + 20 + 12, 8) == 1, "between the glyphs where they are drawn");
+
+    auto flex = new Inset(ColumnDef("text", "Text", 24, true));
+    const longPlain = CellData("ab cd ef gh"w), longInset = CellData("ab cd ef gh"w, Extra(1));
+    auto arena = Arena(mallocAllocator());
+    const cellPlain = CellInput(0, 0, &longPlain), cellInset = CellInput(0, 0, &longInset);
+    const wide = flex.layout(cellPlain, 66, arena).height;
+    const narrow = flex.layout(cellInset, 66, arena).height;
+    assert(narrow > wide, "a wrapped cell breaks in the width the insets leave");
+    arena.release();
 }

@@ -1,8 +1,10 @@
 //! The text of rows and of a selection for the clipboard. It reads the model apart from the row cache (a
-//! copy may be long and must not push the rows on the screen out), the cells in the order they stand on the screen.
+//! copy may be long and must not push the rows on the screen out), the cells in the order they stand on the screen, each as its
+//! text and what it shows (`shownOf`, the rule of the entry too): a part copies a part of what it shows, a whole cell its text.
 module ptable.rowcopy;
 
 version (unittest) import ptable.testing : tabbed, tabbedUpTo;
+import ptable.column : CellTexts;
 import ptable.columnset : ColumnSet;
 import ptable.layout : Placements;
 import ptable.model;
@@ -38,8 +40,8 @@ final class RowCopier
         _format = format;
     }
 
-    /// The texts of the selectable cells of an item, in the order they stand, with where their bodies begin (after a
-    /// head, `CellPartsExtractor`); null for a virtual or lost item. Valid until the next call.
+    /// The texts of the selectable cells of an item, in the order they stand: the full text of each and what it shows (`shownOf`);
+    /// null for a virtual or lost item. Valid until the next call.
     const(CopyCell)[] cellsOf(size_t item, const(bool)[] wanted, ref const Placements p)
     {
         if (!_model.item(item, _spare, wanted) || _spare.kind == ItemKind.virtual_)
@@ -49,8 +51,14 @@ final class RowCopier
         foreach (c; _columns.selectable(p))
         {
             const defIndex = c.defIndex;
-            const text = defIndex < _spare.cells.length ? _spare.cells[defIndex].text : ""w;
-            _cells ~= CopyCell(text, _columns.column(defIndex).cellParts.body(text).ptr - text.ptr, _columns.column(defIndex));
+            const column = _columns.column(defIndex);
+            if (defIndex >= _spare.cells.length)
+            {
+                _cells ~= CopyCell(CellTexts.init, column);
+                continue;
+            }
+            const cell = &_spare.cells[defIndex];
+            _cells ~= CopyCell(CellTexts(cell.text, cast(wstring) shownOf(*cell, column.cellParts)), column);
         }
         return _cells;
     }
@@ -133,7 +141,7 @@ final class RowCopier
     {
         wstring line;
         foreach (i, ref cell; cells)
-            line ~= (i ? _format.cells : ""w) ~ cell.column.copyCell(cell.full, cell.bodyStart, wholeCellsInFull);
+            line ~= (i ? _format.cells : ""w) ~ cell.column.copyCell(cell.texts, wholeCellsInFull);
         return line;
     }
 }
@@ -217,6 +225,27 @@ unittest
     assert(copier.ofRow(4, null, p, true) == "d1 t4\trow 4"w);
     const timeCell = textRange(Selection(Position(4, 0, 0), Position(4, 0, 2)));
     assert(copier.ofRange(timeCell, null, p, true) == "d1 t4"w && copier.ofRange(timeCell, null, p, false) == "t4"w);
+}
+
+@("RowCopier: a cell with a shown text of its own copies a part of what it shows, its text when selected whole or copied with its row")
+unittest
+{
+    import ptable.layout : ColumnLayout, placeColumns;
+    import ptable.selection : Position, Selection, textRange;
+    import ptable.testing : DatedModel;
+
+    auto model = new DatedModel(10, 3);
+    model.labelled = 4;
+    auto columns = new ColumnSet(new ColumnLayout);
+    columns.refresh(model.columns());
+    const p = placeColumns(columns.columns, new ColumnLayout, 300);
+    auto copier = new RowCopier(model, columns, tabbed);
+    const part = textRange(Selection(Position(4, 1, 2), Position(4, 1, 5)));
+    assert(copier.ofRange(part, null, p, true) == "bel"w, "a part of the label, by its offsets");
+    const whole = textRange(Selection(Position(4, 1, 0), Position(4, 1, 7)));
+    assert(copier.ofRange(whole, null, p, true) == "row 4 0a 0b"w && copier.ofRange(whole, null, p, false) == "label 4"w);
+    assert(copier.ofRow(4, null, p, true) == "d1 t4\trow 4 0a 0b"w && copier.ofRow(4, null, p, false) == "t4\tlabel 4"w);
+    assert(copier.cellText(4, 1, null) == "row 4 0a 0b"w, "a cell from the menu: its text");
 }
 
 @("RowCopier: a row is read once for the copy of rows, and a single row over the limit is cut, not dropped")

@@ -126,13 +126,15 @@ version (unittest)
     }
 
     /// Rows with a time column whose head is the day ("d<day> t<index>", `perDay` rows a day) and a text column; counts
-    /// the reads of each item; the time cell of item `marked` has a fragment over its body
+    /// the reads of each item; the time cell of item `marked` has a fragment over its body; the text cell of item `labelled` shows a
+    /// text of its own ("label <index>"), its text being "row <index> 0a 0b"
     final class DatedModel : TableModel
     {
         size_t count, perDay;
         wstring dayPrefix = "d"; /// the head is the prefix and the day
         size_t[size_t] reads;
         size_t marked = size_t.max;
+        size_t labelled = size_t.max;
         ModelListener[size_t] listeners;
         private TableColumn[] _columns;
         private Fragment[][] _fragments;
@@ -160,6 +162,8 @@ version (unittest)
             const time = wanted.length == 0 || wanted[0] ? dayPrefix ~ (index / perDay).to!wstring ~ " t"w ~ index.to!wstring : ""w;
             const text = wanted.length < 2 || wanted[1] ? "row "w ~ index.to!wstring : ""w;
             row.cells = [CellData(time), CellData(text)];
+            if (index == labelled)
+                row.cells[1] = CellData(text ~ " 0a 0b"w, Extra.init, "label "w ~ index.to!wstring, true);
             if (index == marked)
             {
                 const body = time.length - 2; // the fragment covers "t" and the first digit

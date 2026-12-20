@@ -18,7 +18,7 @@ import std.math : round;
 
 version (unittest)
 {
-    import ptable.column : TableColumn, Unit;
+    import ptable.column : CellTexts, TableColumn, Unit;
     import ptable.memory : Arena;
     import ptable_text.measurer : FontMetrics;
 
@@ -557,14 +557,14 @@ unittest
     assert(column.expand(cell, 4, Unit.cell) == [0, 15]);
     const empty = CellInput.init;
     assert(column.expand(empty, 0, Unit.word) == [0, 0], "no text: nothing");
-    const full = "2026/11/18 12:34"w;
+    const texts = CellTexts("2026/11/18 12:34"w, "12:34"w);
     foreach (inFull; [false, true])
     {
-        assert(column.copyCell(full, 11, inFull) == plain.copyCell(full, 11, inFull));
+        assert(column.copyCell(texts, inFull) == plain.copyCell(texts, inFull));
         foreach (range; [[0, 5], [0, 4], [1, 3], [2, 2]])
-            assert(column.copyPart(full, 11, range[0], range[1], inFull) == plain.copyPart(full, 11, range[0], range[1], inFull));
+            assert(column.copyPart(texts, range[0], range[1], inFull) == plain.copyPart(texts, range[0], range[1], inFull));
     }
-    assert(column.copyPart(full, 11, 0, 5, true) == full && column.copyPart(full, 11, 0, 5, false) == "12:34"w, "a cell selected whole is full");
+    assert(column.copyPart(texts, 0, 5, true) == texts.full && column.copyPart(texts, 0, 5, false) == "12:34"w, "a cell selected whole is full");
 }
 
 
