@@ -13,7 +13,7 @@ test("the Summary: the full path, the size with the number of records, the forma
         path: "/logs/a.dlt",
         size: "245.3 MB · 1 234 567 records",
         dropped: null,
-        format: { name: "DLT", current: "dlt", detected: "text" },
+        format: { name: "DLT", current: "dlt", detected: "text", unfit: [] },
         fibex: null,
     });
 });

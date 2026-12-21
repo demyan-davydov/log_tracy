@@ -23,7 +23,7 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, detectFormat, isTooShortToTell, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, isTooShortToTell, takesDescriptions, withDescriptions;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.held_wait : HeldWait;
@@ -246,10 +246,10 @@ class LogDocument : Document
         return _detected;
     }
 
-    override string detectedStreamFormat()
+    override DetectedFormat detectedStreamFormat()
     {
         // Asked at every progress of the File Info
-        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : "";
+        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : DetectedFormat.init;
     }
 
     override void giveUp()
@@ -2830,11 +2830,11 @@ unittest
     auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
-    assert(doc.detectedStreamFormat == "", "nothing to tell it by");
+    assert(doc.detectedStreamFormat.id == "", "nothing to tell it by");
     auto client = server.accept();
     send(client, line);
     dispatchUntil(doc, () => doc.messageCount == 1);
-    assert(doc.detectedStreamFormat == "logcat", doc.detectedStreamFormat);
+    assert(doc.detectedStreamFormat.id == "logcat", doc.detectedStreamFormat.id);
 
     const path = buildPath(tempDir(), "log_document_detected_" ~ thisProcessID.to!string ~ ".log");
     write(path, line);
@@ -2843,7 +2843,7 @@ unittest
     auto file = new LogDocument(path);
     scope (exit)
         file.destroy();
-    assert(file.detectedStreamFormat == "", "a file is detected by its path");
+    assert(file.detectedStreamFormat.id == "", "a file is detected by its path");
 }
 
 @("LogDocument: first bytes that confirm the guessed format tell it, to be remembered")
@@ -5601,7 +5601,7 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    assert(doc.detectedStreamFormat == "dlt");
+    assert(doc.detectedStreamFormat.id == "dlt");
 }
 
 @("LogDocument: the bytes past the tail of its source are not of the log yet")
@@ -5855,7 +5855,7 @@ unittest
         doc.destroy();
     waitIdle(doc);
     assert(doc.formatChoice.id == "logcat", doc.formatChoice.id);
-    assert(doc.detectedStreamFormat == "logcat");
+    assert(doc.detectedStreamFormat.id == "logcat");
     assert(doc.state.openedTrimmed, "its records count from 0, though some went");
     DocumentItem item;
     assert(doc.messageCount == 1 && doc.mainView.fetchItem(0, item) && item.message.payloadText.to!string == "text");

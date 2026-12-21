@@ -89,7 +89,7 @@ export function droppedText(info) {
 // format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
 // lines with no labels, the values tell what they are: the path (a stream's address) on the first; on the
 // second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
-// ({name, current, detected} to open the log anew in another; null for a log with no format, its file
+// ({name, current, detected, unfit} to open the log anew in another; null for a log with no format, its file
 // lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; the time
 // range of the log comes apart (timeRangeText of backend.timeRange) on the last. null if the
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with
@@ -107,7 +107,7 @@ export function fileSummary(info, status) {
         path: info.path,
         size: `${sizeText(info.bytes)} · ${records}`, // of what is kept
         dropped: dropped && `· ${dropped}`, // an element of its own after the size
-        format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId } : null,
+        format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId, unfit: info.unfit ?? [] } : null,
         fibex: info.descriptions ? descriptionsPart(info.descriptions) : null,
     };
 }

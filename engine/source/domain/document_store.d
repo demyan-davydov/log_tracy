@@ -10,6 +10,7 @@ import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.index.record_store : RecordsLease;
 import domain.anchors;
+import formats.registry : DetectedFormat;
 
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ChoiceOrigin, FormatChoice, LogFormat;
@@ -102,9 +103,9 @@ private class NullDocument : Document
         return false;
     }
 
-    override string detectedStreamFormat()
+    override DetectedFormat detectedStreamFormat()
     {
-        return "";
+        return DetectedFormat.init;
     }
 
     override void giveUp()

@@ -19,7 +19,7 @@ import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
-import formats.registry : formatInfo;
+import formats.registry : DetectedFormat, formatInfo;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
 import log_core.rule_filter : FilterSet, RuleId;
@@ -1243,7 +1243,7 @@ final class AppSession
         ]).toString();
     }
 
-    /// What the File Info page shows of the document: {name, path, format, formatId, detectedId,
+    /// What the File Info page shows of the document: {name, path, format, formatId, detectedId, unfit,
     /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
@@ -1272,13 +1272,15 @@ final class AppSession
                 "problem": JSONValue(d.problem.empty ? "" : _catalog.translate(d.problem))
             ]);
         }
+        const detected = isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path);
         return JSONValue([
             "name": JSONValue(sourceDisplayName(path)),
             "path": JSONValue(path),
             "stream": JSONValue(isStreamAddress(path)), // a stream has an address, not a file
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
-            "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
+            "detectedId": JSONValue(detected.id),
+            "unfit": JSONValue(detected.unfit),
             // The live part: the ring of a stream let the head go
             "records": JSONValue(live.records - live.firstRecord),
             "firstRecord": JSONValue(live.firstRecord), // the index of the first message left: Go to Message starts there
@@ -2363,8 +2365,8 @@ version (unittest)
         bool formatTentative() const { return tentative; }
         bool detected = true; // what formatDetected tells: an agent opens a log so
         bool formatDetected() const { return detected; }
-        string streamFormat; // what detectedStreamFormat tells
-        string detectedStreamFormat() { return streamFormat; }
+        DetectedFormat streamFormat; // what detectedStreamFormat tells
+        DetectedFormat detectedStreamFormat() { return streamFormat; }
         bool givenUp; // giveUp was asked: lost from then on, as a LogDocument
         void giveUp()
         {
@@ -2829,8 +2831,9 @@ unittest
     enum address = "tcp://127.0.0.1:3490";
     auto f = Fixture.make();
     const id = f.session.openFile(address).docId;
-    f.docOf(address).streamFormat = "logcat";
+    f.docOf(address).streamFormat = DetectedFormat("logcat", ["custom-text"]);
     assert(parseJSON(f.session.documentInfoJson(id))["detectedId"].str == "logcat");
+    assert(parseJSON(f.session.documentInfoJson(id))["unfit"][0].str == "custom-text", "the formats that can't open it");
 }
 
 @("AppSession: a file not open is detected again when the user asks it, not opened as it was last time")

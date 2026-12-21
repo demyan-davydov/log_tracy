@@ -513,7 +513,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     purpose: each is where the user is looking at that log or file. The list is the same in all
     three: "Detect automatically" first, then the formats by their own names, the one the log is
     open in bold (the menus have no check), the one detection picks for the file marked
-    "auto-detected" at the right, in the grey of a shortcut. In the recent list it is for a file
+    "auto-detected" at the right, in the grey of a shortcut. Custom text is disabled where no
+    columns are found in the lines of the log, a binary one too (user, 2026-12-21), and says
+    why in its tooltip, not in the item (user, 2026-12-21); not where nothing is known of the log (no byte yet, a file of
+    an archive not unpacked) and not where the log is open so. In the recent list it is for a file
     that is there and not open (an open one has its tab), and not for a file the system refused
     (no right, no disk: the format is not the matter), the item is disabled then. Picking opens
     the file anew in its tab (a file not open: in a new one), the filters stay (a rule of a

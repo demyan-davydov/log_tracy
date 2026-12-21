@@ -633,7 +633,7 @@ export class DocumentPane {
         list.innerHTML = "";
         list.append(<li disabled>{tr("Reopen as")}</li>);
         list.append(<hr />);
-        for (const item of openAsListItems(backend.formats(), format.current, format.detected)) list.append(item);
+        for (const item of openAsListItems(backend.formats(), format.current, format.detected, format.unfit)) list.append(item);
     }
 
     // Opens the file of the log anew in this tab in the format `formatId` ("": detected again);
@@ -788,6 +788,7 @@ export class DocumentPane {
         // The pick: the list is shut first and the log opened anew on the next turn, not under the
         // click that is still being handled inside the list
         on("click", ".file-info li[command=open-as-format]", (evt, item) => {
+            if (item.hasAttribute("disabled")) return;
             const format = item.getAttribute("format") ?? "";
             const list = item.closest("menu");
             if (list?.state.popup) list.state.popup = false;

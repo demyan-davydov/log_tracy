@@ -14,6 +14,7 @@ import domain.index.record_store : RecordsLease;
 import domain.document_id;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
+import formats.registry : DetectedFormat;
 import domain.anchors;
 
 import utils.event_bus.event_bus_interface : SignalConsumer;
@@ -266,10 +267,10 @@ interface Document
     //! asks to detect it again may take this document
     bool formatDetected() const;
 
-    //! @brief The id of the format detection picks for the bytes taken of a stream, whatever
-    //! format it is open in; "" before the first of them, when no format fits, and for a
+    //! @brief What the bytes taken of a stream tell of its format, whatever format it is open
+    //! in; DetectedFormat.init before the first of them and for a
     //! file (detected by its path: ui/detected_formats)
-    string detectedStreamFormat();
+    DetectedFormat detectedStreamFormat();
 
     //! @brief The same log opened anew in the format `choice` (`origin`: where it comes from)
     //! over the same bytes, when they can't be had again (a stream: a new connection would

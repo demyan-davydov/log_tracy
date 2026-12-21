@@ -185,6 +185,29 @@ bool isTooShortToTell(in FormatChoice choice, const(ubyte)[] data)
     return choice.id == plainTextFormatInfo.id && isTooShort(cast(const(char)[]) head);
 }
 
+//! What the first bytes of a log tell for the choice of its format by hand ("Open as")
+struct DetectedFormat
+{
+    string id; //!< what detection picks: what "Detect automatically" would open it as; "" if no format fits
+    //! The formats that can't open it, by their ids: those that need columns told by the lines (TemplateDetector)
+    //! and find none. Any other reads what it can; empty while nothing is known (no byte)
+    const(string)[] unfit;
+}
+
+//! @returns what `data`, the first bytes of the log at `path`, tells of its format
+DetectedFormat detectedFormatOf(string path, const(ubyte)[] data)
+{
+    const id = detectedFormatId(path, data);
+    if (data.length == 0)
+        return DetectedFormat(id);
+    string[] unfit;
+    foreach (detector; detectors())
+        if (cast(const TemplateDetector) detector && detector.info.id != id
+            && choiceFor(detector.info.id, path, data).lineTemplate.length == 0)
+            unfit ~= detector.info.id;
+    return DetectedFormat(id, unfit);
+}
+
 //! @returns the id of the format detection picks for `data` (the first bytes of the file at
 //! `path`), "" if no format fits: what "Detect automatically" would open it as
 string detectedFormatId(string path, const(ubyte)[] data)
@@ -721,6 +744,37 @@ unittest
 {
     assert(detectedFormatId("x.log", cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n") == "logcat");
     assert(detectedFormatId("x.bin", cast(const(ubyte)[]) [0x01, 0x00, 0x02]) == "", "no format reads it");
+}
+
+@("detectedFormatOf: custom text is unfit for a log with no columns in its lines, only for it")
+unittest
+{
+    import formats.custom_text.format : customTextFormatInfo;
+
+    static const(string)[] unfitOf(string text)
+    {
+        const told = detectedFormatOf("x.log", cast(const(ubyte)[]) text);
+        // What it tells is what a pick does
+        foreach (info; formatInfos())
+        {
+            bool opens = true;
+            const data = cast(const(ubyte)[]) text;
+            try
+                createFormat(choiceFor(info.id, "x.log", data), data);
+            catch (FormatException)
+                opens = false;
+            if (info.id == customTextFormatInfo.id)
+                assert(opens == (told.unfit.length == 0), text);
+        }
+        return told.unfit;
+    }
+
+    enum logcat = "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    assert(unfitOf("just notes\nnothing else here\nto see\n") == [customTextFormatInfo.id]);
+    assert(unfitOf("\x01\x00\x02") == [customTextFormatInfo.id], "no text");
+    assert(unfitOf("") == [], "a log with no byte yet: told by those to come");
+    assert(unfitOf("2026-10-24 07:56:46 INFO a\n2026-10-24 07:56:47 WARN is\n2026-10-24 07:56:48 INFO b c\n") == []);
+    assert(unfitOf(logcat ~ "11-03 14:22:01.124  1234  1251 W Net: is down\n" ~ logcat) == [], "of another format, with columns");
 }
 
 @("choiceFor: a format picked by hand gets the variant it reads in the data")
