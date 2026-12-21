@@ -3,7 +3,7 @@
 //! search, and the rows of the search view; the memory of the process after
 //! each step. Results on a reference log: docs/performance.md.
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
+//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource -Iengine/source -Iutils/source \
 //!     scripts/utils/bench_rows.d -of=/tmp/bench_rows && /tmp/bench_rows <log> [query...] [--ignore-case]
 //!     [--view-filter=Q]
 //! (--view-filter=Q: the main view filtered by the text Q, in any case, before the searches: its rows are

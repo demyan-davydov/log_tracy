@@ -5,8 +5,8 @@
 //! UTF-8 to UTF-16 (docs/experiments/2026-12-17-utf8-to-utf16.md): std.utf.toUTF16, the loop of
 //! LogMessage.copyUtf8to before utils/utf, writeUtf16 into a buffer; the same lines and one with bad bytes.
 //!
-//! ldc2 -O3 -release -boundscheck=off -preview=in -preview=dip1000 -preview=dtorfields -Isource scripts/utils/bench_utf.d \
-//!     source/utils/utf.d -of=build/tools/bench_utf && build/tools/bench_utf
+//! ldc2 -O3 -release -boundscheck=off -preview=in -preview=dip1000 -preview=dtorfields -Iutils/source scripts/utils/bench_utf.d \
+//!     utils/source/utils/utf.d -of=build/tools/bench_utf && build/tools/bench_utf
 import std.datetime.stopwatch : AutoStart, StopWatch;
 import std.stdio : writefln;
 import utils.utf : utf8Of, writeUtf16, writeUtf8;

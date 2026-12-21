@@ -16,7 +16,7 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost;
 
 import std.json : JSONValue;
-import utils.ui_text : plainText, say, TextForUser, UiText;
+import utils.tr_text : plainText, say, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ struct SearchCancelledView
 struct SearchFailedView
 {
     enum status = "searchFailed";
-    UiText error; // for the user, see toJson
+    TrText error; // for the user, see toJson
 }
 
 /// The file can't be read any more
@@ -98,7 +98,7 @@ JSONValue toJson(in SearchViewModel vm, scope TextForUser text = null)
         json["canCancel"] = __traits(hasMember, T, "canCancel");
         static foreach (name; FieldNameTuple!T)
         {
-            static if (is(typeof(__traits(getMember, v, name)) : const UiText))
+            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
                 json[name] = say(text, __traits(getMember, v, name));
             else
                 json[name] = JSONValue(__traits(getMember, v, name));
@@ -127,7 +127,7 @@ struct SearchViewContext
     SearchViewCommands commands;
     uint dataVersion; // see SearchResultsView.dataVersion
     bool filterRuns; // the main view is built by a filter, not only by the load
-    UiText error; // of the failed search, set before the transition to SearchFailed
+    TrText error; // of the failed search, set before the transition to SearchFailed
 }
 
 alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, Searching,
@@ -417,7 +417,7 @@ version (unittest) private
 
         void finish(Document.Operation op, Result result, string error = null)
         {
-            process(OperationFinished(op, result, error is null ? UiText.init : plainText(error)));
+            process(OperationFinished(op, result, error is null ? TrText.init : plainText(error)));
         }
 
         /// The file is loaded: the view shows the (empty) result

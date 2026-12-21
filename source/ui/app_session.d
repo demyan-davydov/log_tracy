@@ -42,7 +42,7 @@ import ui.main_view_fsm : toJson;
 import ui.search_view_fsm : toJson;
 
 import std.json : JSONValue;
-import utils.ui_text : english, uiText, uiTextOf, UiText, UiTextException;
+import utils.tr_text : english, trText, trTextOf, TrText, TrTextException;
 import ui.archive_listings : ArchiveListings, ListingEnd;
 import ui.attachment_saves : AttachmentSaves;
 import ui.attachment_text_reads : AttachmentTextReads;
@@ -309,9 +309,9 @@ final class AppSession
     ScriptCall[] takeScriptCalls()
     {
         takeArchiveNews();
-        foreach (news; _saves.take((UiText t) => _catalog.translate(t)))
+        foreach (news; _saves.take((TrText t) => _catalog.translate(t)))
             _scriptCalls ~= ScriptCall(news.name, idOf(news.docId), news.json);
-        foreach (news; _textReads.take((UiText t) => _catalog.translate(t)))
+        foreach (news; _textReads.take((TrText t) => _catalog.translate(t)))
             _scriptCalls ~= ScriptCall("onAttachmentText", idOf(news.docId), news.json, news.text, news.hasText);
 
         foreach (docId, ui; _documentUis)
@@ -600,7 +600,7 @@ final class AppSession
             // where it is, a new one goes on top
             _settings.recentFiles = withFailedFile(_settings.recentFiles, path);
             settingsChanged();
-            JSONValue failure = ["path": recentFilePath(path), "error": _catalog.translate(uiTextOf(e)),
+            JSONValue failure = ["path": recentFilePath(path), "error": _catalog.translate(trTextOf(e)),
                 "kind": failureKindOf(e)];
             if (request.kind == FormatRequest.Kind.picked)
                 failure["format"] = formatInfo(request.id).name; // the one that did not read it
@@ -648,7 +648,7 @@ final class AppSession
             {
                 _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive);
                 settingsChanged();
-                told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(uiTextOf(e.failure)),
+                told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(trTextOf(e.failure)),
                     "kind": failureKindOf(e.failure)];
             }
             else if (e.cancelled)
@@ -666,7 +666,7 @@ final class AppSession
     {
         const docId = findDocument(id);
         if (!docId.isValid)
-            return _catalog.translate(uiText("the document is not open"));
+            return _catalog.translate(trText("the document is not open"));
         return reopen(docId);
     }
 
@@ -710,7 +710,7 @@ final class AppSession
 
         const docId = findDocument(id);
         if (!docId.isValid)
-            return ReopenResult(DocumentId.init, _catalog.translate(uiText("the document is not open")));
+            return ReopenResult(DocumentId.init, _catalog.translate(trText("the document is not open")));
         const path = sourcePathOf(docId);
         auto current = _documents.doc(docId);
         const had = current.formatChoice;
@@ -740,7 +740,7 @@ final class AppSession
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
-            return ReopenResult(DocumentId.init, _catalog.translate(uiTextOf(e)));
+            return ReopenResult(DocumentId.init, _catalog.translate(trTextOf(e)));
         }
         if (formatChangeOf(had, fresh.formatChoice) != FormatChange.records)
         {
@@ -830,7 +830,7 @@ final class AppSession
         catch (Exception e)
         {
             writeln("Reopening failed for ", sourcePathOf(docId), ": ", e.msg);
-            return _catalog.translate(uiTextOf(e));
+            return _catalog.translate(trTextOf(e));
         }
         return replaceDocument(docId, fresh, openStart, anchors);
     }
@@ -915,7 +915,7 @@ final class AppSession
             writeln("Reopening failed for ", path, ": ", e.msg);
             if (!taken)
                 fresh.destroy(); // nobody else would close it, nor join its indexing
-            return _catalog.translate(uiTextOf(e));
+            return _catalog.translate(trTextOf(e));
         }
     }
 
@@ -984,7 +984,7 @@ final class AppSession
     string showInFolder(string path)
     {
         if (isStreamAddress(path))
-            return _catalog.translate(uiText("a stream has no folder to show"));
+            return _catalog.translate(trText("a stream has no folder to show"));
         import utils.archive.archive_path : diskFileOf;
 
         try
@@ -1177,7 +1177,7 @@ final class AppSession
             const chips = query.chips;
             auto filter = SearchFilter.fromChips(chips);
             if (!docId.isValid)
-                return _catalog.translate(uiText("the document is not open"));
+                return _catalog.translate(trText("the document is not open"));
             auto doc = _documents.doc(docId);
             doc.applySearchFilter(filter); // null clears the search
             if (auto ui = _documentUis.get(docId, null))
@@ -1199,7 +1199,7 @@ final class AppSession
         catch (Exception e)
         {
             writeln("Error starting search: ", e.msg);
-            return _catalog.translate(uiTextOf(e)); // a regex error of the library as it is
+            return _catalog.translate(trTextOf(e)); // a regex error of the library as it is
         }
     }
 
@@ -1322,10 +1322,10 @@ final class AppSession
         import formats.registry : takesDescriptions;
 
         if (!sourcePathOf(docId).length)
-            return _catalog.translate(uiText("the document is not open"));
+            return _catalog.translate(trText("the document is not open"));
         auto document = _documents.doc(docId);
         if (!takesDescriptions(document.format))
-            return _catalog.translate(uiText("this log can't be decoded by a FIBEX"));
+            return _catalog.translate(trText("this log can't be decoded by a FIBEX"));
         document.loadDescriptions(path);
         return "";
     }
@@ -1394,7 +1394,7 @@ final class AppSession
             return null;
         try
             return cast(immutable) readAttachment(_documents.doc(docId).openAttachment(named.id), size_t.max);
-        catch (UiTextException)
+        catch (TrTextException)
             return null;
     }
 
@@ -1406,24 +1406,24 @@ final class AppSession
     /// Returns: {read}, the number its end carries, or {error}: why it can't start
     string startAttachmentText(DocumentId docId, size_t id)
     {
-        string refused(UiText reason)
+        string refused(TrText reason)
         {
             return JSONValue(["error": _catalog.translate(reason)]).toString();
         }
 
         if (!sourcePathOf(docId).length)
-            return refused(uiText("the document is not open"));
+            return refused(trText("the document is not open"));
         _textReads.giveUp(docId); // even if this one can't start: the script waits for this one now
         try
             return JSONValue(["read": _textReads.start(docId, _documents.doc(docId).openAttachment(id))]).toString();
-        catch (UiTextException e)
-            return refused(uiTextOf(e));
+        catch (TrTextException e)
+            return refused(trTextOf(e));
         catch (Exception e) // its thread didn't start, a bug: said, never thrown at the script
         {
             import std.stdio : writeln;
 
             writeln("Reading the text of a file failed to start: ", e.msg);
-            return refused(uiText("an internal error"));
+            return refused(trText("an internal error"));
         }
     }
 
@@ -1435,25 +1435,25 @@ final class AppSession
     /// Returns: why it can't start, "" if it did
     string startSaveAttachment(DocumentId docId, size_t id, string path)
     {
-        UiText refused(UiText reason)
+        TrText refused(TrText reason)
         {
-            return uiText("Can't save the file: {reason}", "reason", reason);
+            return trText("Can't save the file: {reason}", "reason", reason);
         }
 
         if (!sourcePathOf(docId).length)
-            return _catalog.translate(refused(uiText("the document is not open")));
+            return _catalog.translate(refused(trText("the document is not open")));
         if (_saves.busy)
-            return _catalog.translate(refused(uiText("another file is being saved")));
+            return _catalog.translate(refused(trText("another file is being saved")));
         try
             _saves.start(docId, id, path, _documents.doc(docId).openAttachment(id));
-        catch (UiTextException e)
-            return _catalog.translate(refused(uiTextOf(e)));
+        catch (TrTextException e)
+            return _catalog.translate(refused(trTextOf(e)));
         catch (Exception e) // its thread didn't start, a bug: said, never thrown at the script
         {
             import std.stdio : writeln;
 
             writeln("Saving a file failed to start: ", e.msg);
-            return _catalog.translate(refused(uiText("an internal error")));
+            return _catalog.translate(refused(trText("an internal error")));
         }
         return "";
     }
@@ -1514,7 +1514,7 @@ final class AppSession
     /// DocumentFilters), also with a note (what a loaded .dlf lost).
     /// Returns: its message for the user (an error, a note) in the language of the interface, ""
     /// if none
-    string filterCommand(DocumentId docId, scope UiText delegate(DocumentFilters) command)
+    string filterCommand(DocumentId docId, scope TrText delegate(DocumentFilters) command)
     {
         auto filters = filters(docId);
         if (filters is null)
@@ -1613,7 +1613,7 @@ final class AppSession
     }
 
     /// `t` in the language of the interface: a text for the user the session answers with
-    string textForUser(const UiText t) @safe
+    string textForUser(const TrText t) @safe
     {
         return _catalog.translate(t);
     }
@@ -1726,7 +1726,7 @@ final class AppSession
         auto j = mcpToJson(_settings.mcp);
         j.object["enabled"] = JSONValue(mcpEnabled(_settings.mcp, _mcpDebugBuild));
         j.object["cores"] = JSONValue(totalCPUs);
-        j.object["state"] = _mcp !is null ? parseJSON(_mcp.stateJson((const UiText t) => _catalog.translate(t)))
+        j.object["state"] = _mcp !is null ? parseJSON(_mcp.stateJson((const TrText t) => _catalog.translate(t)))
             : JSONValue(["running": false]);
         return j.toString;
     }
@@ -1879,8 +1879,8 @@ final class AppSession
     string checkMcpPort(int port)
     {
         if (port < 1 || port > ushort.max)
-            return _catalog.translate(uiText("Use a port from 1024 to 65535"));
-        const why = _mcp !is null ? _mcp.checkPort(cast(ushort) port) : UiText.init;
+            return _catalog.translate(trText("Use a port from 1024 to 65535"));
+        const why = _mcp !is null ? _mcp.checkPort(cast(ushort) port) : TrText.init;
         return why.text.length ? _catalog.translate(why) : "";
     }
 
@@ -2395,7 +2395,7 @@ version (unittest)
         // whose save fails after its first packet (the log lost), or waits at its gate
         Attachment[] files;
         bool refuse, failMidway, gateClosed;
-        bool broken; // opening a file throws what is no UiTextException (a bug, a thread that doesn't start)
+        bool broken; // opening a file throws what is no TrTextException (a bug, a thread that doesn't start)
         immutable(ubyte)[] fileContent; // set: the file opened is these bytes
         import ui.attachment_job : FakeBytes;
         FakeBytes opened; // the file opened last
@@ -2403,10 +2403,10 @@ version (unittest)
         AttachmentBytes openAttachment(size_t id)
         {
             import core.atomic : atomicStore;
-            import utils.ui_text : uiText, UiTextException;
+            import utils.tr_text : trText, TrTextException;
 
             if (refuse)
-                throw new UiTextException(uiText("no such file in the log"));
+                throw new TrTextException(trText("no such file in the log"));
             if (broken)
                 throw new Exception("broken");
             opened = new FakeBytes;
@@ -2454,15 +2454,15 @@ version (unittest)
                 if (path.canFind("unreadable") && byHand)
                 {
                     import log_core.log_format : FormatException;
-                    import utils.ui_text : uiText;
-                    throw new FormatException(FormatException.Kind.unreadable, uiText("unknown log format"));
+                    import utils.tr_text : trText;
+                    throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format"));
                 }
                 if (path.canFind("refused"))
                 {
                     import log_core.log_format : FormatException;
-                    import utils.ui_text : uiText;
+                    import utils.tr_text : trText;
                     throw new FormatException(FormatException.Kind.unrecognized,
-                        uiText("not a log of {kinds}", "kinds", "DLT or text"));
+                        trText("not a log of {kinds}", "kinds", "DLT or text"));
                 }
                 auto doc = new FakeDocument();
                 doc.tentative = records.guess;
@@ -3544,7 +3544,7 @@ unittest
     auto f = Fixture.make(settings);
     const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
     auto failed = new FakeDocument;
-    failed.shownState.error = UiText("broken");
+    failed.shownState.error = TrText("broken");
     const failedHold = f.store.add(failed, a);
     auto other = new FakeDocument; // plain text, the file remembered as logcat
     const otherHold = f.store.add(other, b);
@@ -3560,7 +3560,7 @@ unittest
     // Of two held without a tab, the one that fits
     auto g = Fixture.make();
     auto broken = new FakeDocument;
-    broken.shownState.error = UiText("broken");
+    broken.shownState.error = TrText("broken");
     const first = g.store.add(broken, a);
     const second = g.store.add(new FakeDocument, a);
     assert(g.session.openFile(a).docId == second.docId);
@@ -3911,7 +3911,7 @@ unittest
 unittest
 {
     import formats.dlt.format : DltFormat;
-    import utils.ui_text : uiText;
+    import utils.tr_text : trText;
 
     auto f = Fixture.make();
     const text = f.session.openFile(testPath("/logs/b.log")).docId;
@@ -3927,7 +3927,7 @@ unittest
     doc.choice = FormatChoice("dlt", 0);
     doc.choice.descriptions = testPath("/fibex");
     doc.described = DescriptionsState(testPath("/fibex"), true, testPath("/fibex/new.xml"), false,
-        uiText("no such file"));
+        trText("no such file"));
     auto d = parseJSON(f.session.documentInfoJson(id))["descriptions"];
     assert(d["taken"].str == testPath("/fibex") && d["folder"].boolean && d["choice"].str == testPath("/fibex"));
     assert(d["read"].str == testPath("/fibex/new.xml") && !d["reading"].boolean);
@@ -4134,7 +4134,7 @@ unittest
     assert(parseJSON(f.session.startAttachmentText(DocumentId.init, 0))["error"].str == "the document is not open");
 }
 
-@("AppSession: a read or a save that fails to start by what is no UiTextException is refused, an internal error, not thrown at the script")
+@("AppSession: a read or a save that fails to start by what is no TrTextException is refused, an internal error, not thrown at the script")
 unittest
 {
     auto f = Fixture.make();
@@ -4647,7 +4647,7 @@ unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
-    assert(f.session.filterCommand(id, (DocumentFilters filters) { import utils.ui_text : plainText; filters.newSet(); return plainText("a.dlf: a note"); })
+    assert(f.session.filterCommand(id, (DocumentFilters filters) { import utils.tr_text : plainText; filters.newSet(); return plainText("a.dlf: a note"); })
         == "a.dlf: a note");
     assert(savedFilters(f.session.settings.recentFiles, testPath("/logs/a.log")).length == 1);
 }
@@ -5016,15 +5016,15 @@ version (unittest)
             applied ~= McpSettings(settings.enabled, settings.port, settings.token, settings.agents);
         }
 
-        string stateJson(scope string delegate(const UiText) translate)
+        string stateJson(scope string delegate(const TrText) translate)
         {
-            const why = error.length ? translate(uiText(error)) : "";
+            const why = error.length ? translate(trText(error)) : "";
             return JSONValue(["running": JSONValue(why == ""), "error": JSONValue(why), "sessions": JSONValue(2)]).toString;
         }
 
-        UiText checkPort(ushort port)
+        TrText checkPort(ushort port)
         {
-            return port == busy ? uiText("Port {port} is busy: another program listens on it", "port", port) : UiText.init;
+            return port == busy ? trText("Port {port} is busy: another program listens on it", "port", port) : TrText.init;
         }
 
         string connectJson(ushort port, string token)

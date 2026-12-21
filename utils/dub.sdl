@@ -1,0 +1,32 @@
+// The utilities the engine of Log Tracy needs (engine/), and the program with it: files and
+// archives, text and regular expressions, sockets and HTTP, threads and event buses. Nothing of
+// the window nor of logs: its imports are of druntime, Phobos and pcre2. A module of `utils` the
+// engine imports lives here, any other in source/utils of the program (the same package `utils`;
+// tests/js/engine-boundary.test.mjs). A subpackage of log_tracy (log_tracy:utils): a source
+// library, compiled with the program in one call of the compiler, under the program's flags,
+// versions and build type
+name "utils"
+description "The utilities of Log Tracy's engine: files, archives, texts, sockets, threads"
+authors "Demian Davidov"
+license "MIT"
+dependency "pcre2" version="~>0.3.0" // PCRE2 (UTF-16) from the DUB registry; its C library is built from source by its preGenerateCommands
+
+// The same previews as the program's (dub.sdl of log_tracy)
+dflags "-preview=in"
+dflags "-preview=dip1000"
+dflags "-preview=dtorfields"
+
+// What the program and the engine take: the sources, compiled with the program's
+configuration "library" {
+	targetType "sourceLibrary"
+}
+// Its own unittests (`dub test log_tracy:utils`, scripts/build.mjs test), by unit-threaded's
+// runner as the program's (dub.sdl of log_tracy): every module of this package, none of another
+configuration "unittest" {
+	targetType "executable"
+	targetPath "../build/$PLATFORM-$ARCH-$BUILD_TYPE/utils"
+	dependency "unit-threaded" version="~>2.2.6"
+	versions "unitUnthreaded"
+	mainSourceFile "../build/unittest/utils/ut.d"
+	preBuildCommands "\"$DUB\" run --compiler=\"$DC\" unit-threaded@2.2.6 -c gen_ut_main -- -f ../build/unittest/utils/ut.d -d \"$DUB\""
+}

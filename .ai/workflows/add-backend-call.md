@@ -7,7 +7,7 @@ Background: `.ai/knowledge/architecture.md` (Script ↔ Backend).
 1. Tests first: the behaviour as a unittest of `AppSession` (`ui/app_session`), or of the
    Sciter-free module that owns it (`ui/filter_commands`, ...).
 2. Implement it as a method of the session. A document's call takes its id first. An error for
-   the user is a `uiText` template in a `UiTextException` (`.ai/knowledge/i18n.md`).
+   the user is a `trText` template in a `TrTextException` (`.ai/knowledge/i18n.md`).
 3. In `MainWindow.handleEvent` (`ui/main_window`) add a `case` that only reads the parameters,
    calls the session and answers. No logic in the window.
 4. In `resources/backend.js` add one function for the xcall; JSON results come parsed. Add its

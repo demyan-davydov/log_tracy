@@ -1,0 +1,7 @@
+{
+	"fileVersion": 1,
+	"versions": {
+		"pcre2": "0.3.0+pcre2-10.49",
+		"unit-threaded": "2.2.6"
+	}
+}

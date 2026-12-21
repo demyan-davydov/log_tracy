@@ -9,7 +9,7 @@
 //! may not fit when it was done; "" when there is nothing to say.
 module ui.filter_commands;
 
-import utils.ui_text : english, say, TextForUser, uiText, uiTextOf, UiText;
+import utils.tr_text : english, say, TextForUser, trText, trTextOf, TrText;
 import std.algorithm.iteration : map;
 import std.array : array;
 import formats.dlt.dlf : canLoadDlf, fromDlf, readDlf, toDlf, writeDlf;
@@ -31,14 +31,14 @@ final class DocumentFilters
     private string _formatId; // FormatInfo.id of the log, written to the filter files
     private void delegate(LogFilter!wchar) _apply;
     private FilterSet[] _sets;
-    private UiText[RuleId] _problems; // why a rule isn't applied, by its id: found as it comes in
+    private TrText[RuleId] _problems; // why a rule isn't applied, by its id: found as it comes in
     private RuleMatcher _matcher; // compiled from _sets by rematch(); null: no rules
     private RuleIdGenerator _ruleIds; // the rules get their ids when they come in
     private bool[] _appliedSets; // the boxes of the sets and rules (by id) when the view was complete
     private bool[RuleId] _appliedRules;
     private bool _marked; // the view was complete once: the boxes above are what it showed
 
-    // The commands return their messages as UiText, the session puts them; what is made as text
+    // The commands return their messages as TrText, the session puts them; what is made as text
     // here (the JSON of the panel, the name of a new set or rule) is put by the TextForUser
     // given, english if none
 
@@ -84,7 +84,7 @@ final class DocumentFilters
     //! @brief Appends a copy of the rules of a file and filters the view with
     //! them: a .dlf (DLT logs only) or a filter file of Log Tracy (any log;
     //! one made for another format is taken, with a note)
-    UiText loadFile(string path)
+    TrText loadFile(string path)
     {
         import std.algorithm.searching : canFind;
         import std.file : readText;
@@ -93,15 +93,15 @@ final class DocumentFilters
         if (!canFilter())
             return noColumns();
         if (_sets.canFind!((ref s) => s.source == path))
-            return uiText("{file} is loaded already: remove it to load it again", "file", baseName(path));
+            return trText("{file} is loaded already: remove it to load it again", "file", baseName(path));
         FilterSet set;
-        UiText[] notes;
+        TrText[] notes;
         try
         {
             if (isDlf(path))
             {
                 if (!_canDlf)
-                    return uiText("DLT filters (.dlf) apply to DLT logs only");
+                    return trText("DLT filters (.dlf) apply to DLT logs only");
                 set.name = baseName(path);
                 set.rules = fromDlf(readDlf(path), notes);
             }
@@ -112,12 +112,12 @@ final class DocumentFilters
                 if (set.name.length == 0)
                     set.name = baseName(path);
                 if (file.logFormat.length && file.logFormat != _formatId)
-                    notes ~= uiText("made for {format} logs: the rules on columns this log doesn't have aren't applied",
+                    notes ~= trText("made for {format} logs: the rules on columns this log doesn't have aren't applied",
                         "format", file.logFormat);
             }
         }
         catch (Exception e)
-            return uiText("Can't load the filter: {reason}", "reason", uiTextOf(e));
+            return trText("Can't load the filter: {reason}", "reason", trTextOf(e));
         set.source = path;
         identify(set);
         _sets = set ~ _sets; // the newest on top
@@ -128,20 +128,20 @@ final class DocumentFilters
     }
 
     //! @brief Adds an empty set on top, to add rules to
-    UiText newSet(TextForUser text = null)
+    TrText newSet(TextForUser text = null)
     {
         if (!canFilter())
             return noColumns();
         FilterSet set;
-        set.name = say(text, uiText("New Filter")); // a name of the user's, in the language of now
+        set.name = say(text, trText("New Filter")); // a name of the user's, in the language of now
         _sets = set ~ _sets;
-        return UiText.init;
+        return TrText.init;
     }
 
     //! @brief Writes a set to a file, with the switches of its rules (all off
     //! if the set is): a .dlf (DLT logs only; what it can't hold is dropped
     //! and named) or a filter file of Log Tracy. The set remembers the file.
-    UiText exportSet(size_t set, string path)
+    TrText exportSet(size_t set, string path)
     {
         import std.file : write;
         import std.path : baseName;
@@ -154,13 +154,13 @@ final class DocumentFilters
         if (!written.enabled)
             foreach (ref rule; written.rules)
                 rule.enabled = false;
-        UiText[] notes;
+        TrText[] notes;
         try
         {
             if (isDlf(path))
             {
                 if (!_canDlf)
-                    return uiText("DLT filters (.dlf) are for DLT logs only");
+                    return trText("DLT filters (.dlf) are for DLT logs only");
                 writeDlf(path, toDlf(written.rules, notes));
                 _sets[set].name = baseName(path); // a .dlf has no name of its own
             }
@@ -168,7 +168,7 @@ final class DocumentFilters
                 write(path, filterFileJson(written, _formatId));
         }
         catch (Exception e)
-            return uiText("Can't export the filter: {reason}", "reason", uiTextOf(e));
+            return trText("Can't export the filter: {reason}", "reason", trTextOf(e));
         _sets[set].source = path;
         return noteOf(baseName(path), notes);
     }
@@ -227,7 +227,7 @@ final class DocumentFilters
     }
 
     //! @brief Removes a set
-    UiText remove(size_t set)
+    TrText remove(size_t set)
     {
         import std.algorithm.mutation : remove;
 
@@ -242,11 +242,11 @@ final class DocumentFilters
         rematch();
         if (changed)
             apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! @brief Switches a whole set on or off
-    UiText enableSet(size_t set, bool enabled)
+    TrText enableSet(size_t set, bool enabled)
     {
         if (set >= _sets.length)
             return noSuchSet();
@@ -254,12 +254,12 @@ final class DocumentFilters
         rematch();
         if (filtersView(_sets[set], true))
             apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! @brief Renames a set; the name is trimmed, an empty one (or one of
     //! spaces only) leaves the old name
-    UiText renameSet(size_t set, string name)
+    TrText renameSet(size_t set, string name)
     {
         import std.string : strip;
 
@@ -267,11 +267,11 @@ final class DocumentFilters
             return noSuchSet();
         if (name.strip.length)
             _sets[set].name = name.strip;
-        return UiText.init;
+        return TrText.init;
     }
 
     //! @brief Switches one rule of a set on or off
-    UiText enableRule(size_t set, size_t rule, bool enabled)
+    TrText enableRule(size_t set, size_t rule, bool enabled)
     {
         if (set >= _sets.length || rule >= _sets[set].rules.length)
             return noSuchSet();
@@ -280,7 +280,7 @@ final class DocumentFilters
         rematch();
         if (_sets[set].enabled && filters(*target, true)) // markers don't change what is shown
             apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! Remembers the boxes as the view shows them: its filter is complete
@@ -299,10 +299,10 @@ final class DocumentFilters
     //! first filter of a tab given to a document open for long, take; restore marks the view of a
     //! log just opened) they stay: the view shows none
     //! other, the cancel leaves it as it is
-    UiText restoreApplied()
+    TrText restoreApplied()
     {
         if (!_marked)
-            return UiText.init;
+            return TrText.init;
         foreach (i, ref set; _sets)
         {
             set.enabled = i < _appliedSets.length && _appliedSets[i];
@@ -311,14 +311,14 @@ final class DocumentFilters
         }
         rematch();
         apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! A new rule for the editor, as ruleJson gives a rule; named in the language of now
     JSONValue newRuleJson(TextForUser text = null) const
     {
         FilterRule rule;
-        rule.name = say(text, uiText("New Rule"));
+        rule.name = say(text, trText("New Rule"));
         return rulesToJson([rule])[0];
     }
 
@@ -331,7 +331,7 @@ final class DocumentFilters
     }
 
     //! @brief Appends a rule (as a filter file has it) to a set
-    UiText addRule(size_t set, string json)
+    TrText addRule(size_t set, string json)
     {
         if (set >= _sets.length)
             return noSuchSet();
@@ -339,7 +339,7 @@ final class DocumentFilters
     }
 
     //! @brief Replaces a rule of a set, as addRule takes it
-    UiText updateRule(size_t set, size_t rule, string json)
+    TrText updateRule(size_t set, size_t rule, string json)
     {
         if (set >= _sets.length || rule >= _sets[set].rules.length)
             return noSuchSet();
@@ -361,7 +361,7 @@ final class DocumentFilters
         try
             rule = ruleFromJson(parseJSON(json));
         catch (Exception e)
-            return JSONValue(["error": JSONValue(say(text, uiText("Invalid rule: {reason}", "reason", uiTextOf(e)))),
+            return JSONValue(["error": JSONValue(say(text, trText("Invalid rule: {reason}", "reason", trTextOf(e)))),
                 "conditions": JSONValue.emptyArray, "missing": JSONValue.emptyArray]);
         bool[] missing;
         foreach (ref c; rule.conditions)
@@ -374,7 +374,7 @@ final class DocumentFilters
     }
 
     //! @brief Removes a rule of a set
-    UiText removeRule(size_t set, size_t rule)
+    TrText removeRule(size_t set, size_t rule)
     {
         import std.algorithm.mutation : remove;
 
@@ -386,7 +386,7 @@ final class DocumentFilters
         rematch();
         if (changed)
             apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! The state of the filter panel: {canFilter, canDlf, active, sets: [{name,
@@ -428,8 +428,8 @@ final class DocumentFilters
         ]);
     }
 
-    private static UiText noSuchSet() => uiText("no such filter");
-    private static UiText noColumns() => uiText("this log has no columns to filter by");
+    private static TrText noSuchSet() => trText("no such filter");
+    private static TrText noColumns() => trText("this log has no columns to filter by");
 
     private static bool isDlf(string path)
     {
@@ -440,14 +440,14 @@ final class DocumentFilters
     }
 
     //! The notes of a command on a file, one per line; none if there are none
-    private static UiText noteOf(string file, const(UiText)[] notes)
+    private static TrText noteOf(string file, const(TrText)[] notes)
     {
         if (notes.length == 0)
-            return UiText.init;
-        UiText lines = notes[0];
+            return TrText.init;
+        TrText lines = notes[0];
         foreach (note; notes[1 .. $])
-            lines = uiText("{lines}\n{line}", "lines", lines, "line", note);
-        return uiText("{file}: {notes}", "file", file, "notes", lines);
+            lines = trText("{lines}\n{line}", "lines", lines, "line", note);
+        return trText("{file}: {notes}", "file", file, "notes", lines);
     }
 
     //! @brief Changes the rules of a set by a rule parsed from `json`. A rule
@@ -456,7 +456,7 @@ final class DocumentFilters
     //! can be renamed or switched off before it is fixed. A condition on a
     //! column the log doesn't have only keeps the rule from being applied.
     //! `change` puts the rule in the set and returns where it is.
-    private UiText edit(size_t set, string json, scope size_t delegate(FilterSet*, FilterRule) change)
+    private TrText edit(size_t set, string json, scope size_t delegate(FilterSet*, FilterRule) change)
     {
         import std.json : parseJSON;
 
@@ -464,7 +464,7 @@ final class DocumentFilters
         try
             rule = ruleFromJson(parseJSON(json));
         catch (Exception e)
-            return uiText("Invalid rule: {reason}", "reason", uiTextOf(e));
+            return trText("Invalid rule: {reason}", "reason", trTextOf(e));
         // A mistake in a condition on a column of the log is refused; one on a
         // column the log doesn't have only keeps the rule from being applied
         if (rule.enabled)
@@ -478,7 +478,7 @@ final class DocumentFilters
         rematch();
         if (before || filtersView(*target))
             apply();
-        return UiText.init;
+        return TrText.init;
     }
 
     //! @returns true if the log has the column
@@ -490,11 +490,11 @@ final class DocumentFilters
     }
 
     //! @returns why the rule can't be applied to this log (see ruleError), empty if it can
-    UiText problemOf(ref const(FilterRule) rule) const
+    TrText problemOf(ref const(FilterRule) rule) const
     {
         if (auto problem = rule.id in _problems)
             return *problem;
-        return UiText.init;
+        return TrText.init;
     }
 
     //! The rules that can't be applied to this log get their error kept by their id, so it is
@@ -1135,9 +1135,9 @@ unittest
 {
     import std.file : exists, remove, tempDir, write;
     import std.path : buildPath;
-    import utils.ui_text : render, UiText;
+    import utils.tr_text : render, TrText;
 
-    string russian(const UiText t) @safe
+    string russian(const TrText t) @safe
     {
         return render(t, (string s) {
             switch (s)

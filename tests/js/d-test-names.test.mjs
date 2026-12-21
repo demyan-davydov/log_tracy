@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unnamedUnittests, scanUnnamedUnittests } from "../../scripts/utils/d-test-names.mjs";
+import { dSourceRoots } from "../../scripts/utils/source-roots.mjs";
 
 test("a unittest without @(\"...\") before it is unnamed: its line", () => {
     const source = `module a;
@@ -52,6 +53,7 @@ enum getUnitTests = 1;
 });
 
 test("every D unittest of the project has a name", () => {
-    const root = join(fileURLToPath(new URL("../..", import.meta.url)), "source");
-    assert.deepEqual(scanUnnamedUnittests(root), [], "name them: @(\"<subject>: <what it checks>\")");
+    const project = fileURLToPath(new URL("../..", import.meta.url));
+    const unnamed = dSourceRoots().flatMap((root) => scanUnnamedUnittests(join(project, root)));
+    assert.deepEqual(unnamed, [], "name them: @(\"<subject>: <what it checks>\")");
 });

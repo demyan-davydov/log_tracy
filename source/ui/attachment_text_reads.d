@@ -8,7 +8,7 @@ module ui.attachment_text_reads;
 import domain.attachments : AttachmentBytes;
 import domain.document_id : DocumentId;
 import ui.attachment_text_read : AttachmentTextRead;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 
 //! The end of a read, for the script: onAttachmentText(docId, json[, text]). The text goes apart from
 //! the JSON, in UTF-16 as it was made: the UI thread neither converts nor escapes it, the script doesn't
@@ -56,7 +56,7 @@ final class AttachmentTextReads
     //! @brief What the script is to be told now: the end of each read wanted that ended; the reads
     //! given up that ended are joined
     //! @param translate - a failure in the language of the interface
-    TextNews[] take(scope string delegate(UiText) translate)
+    TextNews[] take(scope string delegate(TrText) translate)
     {
         import std.algorithm : remove;
         import std.json : JSONValue;
@@ -127,7 +127,7 @@ final class AttachmentTextReads
 version (unittest)
 {
     import ui.attachment_job : FakeBytes;
-    import utils.ui_text : english;
+    import utils.tr_text : english;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : msecs, seconds, MonoTime;
@@ -140,7 +140,7 @@ version (unittest)
         const until = MonoTime.currTime + 5.seconds;
         do
         {
-            all ~= reads.take((UiText t) => english(t));
+            all ~= reads.take((TrText t) => english(t));
             Thread.sleep(1.msecs);
         }
         while (reads.busy && MonoTime.currTime < until);
@@ -167,7 +167,7 @@ unittest
     assert(parseJSON(news[0].json).object.keys == ["read"] && parseJSON(news[0].json)["read"].integer == read,
         "the JSON carries no text: the script parses only it");
     assert(news[0].hasText && news[0].text == "abc"w);
-    assert(reads.take((UiText t) => english(t)).length == 0, "told once");
+    assert(reads.take((TrText t) => english(t)).length == 0, "told once");
 
     reads.start(doc, textBytes(""));
     const empty = newsTillIdle(reads);

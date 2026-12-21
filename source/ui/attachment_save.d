@@ -7,7 +7,7 @@ module ui.attachment_save;
 
 import domain.attachments : AttachmentBytes;
 import ui.attachment_job : AttachmentJob;
-import utils.ui_text : uiText;
+import utils.tr_text : trText;
 
 import core.atomic : atomicLoad, atomicOp;
 import std.stdio : File;
@@ -69,7 +69,7 @@ final class AttachmentSave
     {
         auto outcome = _job.outcome;
         if (outcome.failed)
-            outcome.failure = uiText("Can't save the file: {reason}", "reason", outcome.failure);
+            outcome.failure = trText("Can't save the file: {reason}", "reason", outcome.failure);
         return outcome;
     }
 
@@ -200,7 +200,7 @@ unittest
 @("AttachmentSave: a failure is told, the bytes written are not left behind")
 unittest
 {
-    import utils.ui_text : english;
+    import utils.tr_text : english;
 
     const dir = testDir("failure");
     scope (exit)
@@ -222,7 +222,7 @@ unittest
 @("AttachmentSave: an Error ends it failed, not written; the bytes written are not left behind")
 unittest
 {
-    import utils.ui_text : english;
+    import utils.tr_text : english;
 
     const dir = testDir("error");
     scope (exit)

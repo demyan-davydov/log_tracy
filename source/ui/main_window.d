@@ -14,7 +14,7 @@ import ui.app_menu : MenuItem, MenuPlatform;
 import ui.main_menu_loader : retitleAppMenu;
 import ui.row_cells : tableZone;
 import utils.file_url : pathOfFileUrl;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 import ui.app_resources : appResourceOfUrl, appResourceUrl, builtInCatalogs;
 import ui.attachment_url : attachmentUrlScheme;
 import ui.app_session : AppSession;
@@ -502,7 +502,7 @@ class MainWindow : SciterWindow
     }
 
     /// A command on the filter sets of a document, its message logged
-    private string filterCommand(DocumentId docId, scope UiText delegate(DocumentFilters) command)
+    private string filterCommand(DocumentId docId, scope TrText delegate(DocumentFilters) command)
     {
         const error = _session.filterCommand(docId, command);
         if (error.length)

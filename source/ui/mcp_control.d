@@ -13,7 +13,7 @@ import ui.app_settings : McpSettings;
 import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
 import std.datetime.systime : SysTime;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 
 //! A finding of the MCP server, of any client: records of one reading of a file (or of a stream), with the model's comment
 struct McpFinding
@@ -80,11 +80,11 @@ interface McpControl
     //! @returns {"enabled", "running", "port", "sessions", "error", "sharing"}: whether it is on,
     //!   serving, on which port, how many sessions are open, why it doesn't serve ("" if it does
     //!   or is off), translated by `translate`, whether the user shares the state of the app
-    string stateJson(scope string delegate(const UiText) translate);
+    string stateJson(scope string delegate(const TrText) translate);
 
     //! @returns why the server can't listen on `port` ("" text if it can): a port below 1024,
     //!   one another program has; the port it serves on now is fine
-    UiText checkPort(ushort port);
+    TrText checkPort(ushort port);
 
     //! @returns {"stdio", "http"}: the commands that add the server to Claude Code, with
     //!   `port` and `token` (as the Settings dialog shows them, saved or not)

@@ -7,7 +7,7 @@ module ui.attachment_saves;
 import domain.attachments : AttachmentBytes;
 import domain.document_id : DocumentId;
 import ui.attachment_save : AttachmentSave;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 
 //! What the script is told of the save: name(docId, json)
 struct SaveNews
@@ -55,7 +55,7 @@ final class AttachmentSaves
     //! @brief What the script is to be told now: its end once it ended (none runs then), else its
     //! progress if it changed since it was told; nothing else
     //! @param translate - the failure in the language of the interface
-    SaveNews[] take(scope string delegate(UiText) translate)
+    SaveNews[] take(scope string delegate(TrText) translate)
     {
         import std.format : format;
         import std.json : JSONValue;
@@ -114,7 +114,7 @@ version (unittest)
 {
     import ui.attachment_job : FakeBytes;
     import ui.attachment_save : testDir;
-    import utils.ui_text : english;
+    import utils.tr_text : english;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : msecs, seconds, MonoTime;
@@ -129,7 +129,7 @@ version (unittest)
         const until = MonoTime.currTime + 5.seconds;
         while (saves.busy && MonoTime.currTime < until)
         {
-            all ~= saves.take((UiText t) => english(t));
+            all ~= saves.take((TrText t) => english(t));
             Thread.sleep(1.msecs);
         }
         return all;
@@ -151,7 +151,7 @@ unittest
     const told = parseJSON(news[$ - 1].json);
     assert(told["id"].integer == 3 && told["path"].str == buildPath(dir, "a.bin"));
     assert(told["error"].str == "" && !told["cancelled"].boolean);
-    assert(saves.take((UiText t) => english(t)).length == 0, "told once");
+    assert(saves.take((TrText t) => english(t)).length == 0, "told once");
 }
 
 @("AttachmentSaves: the progress is told as it changes, in packets")
@@ -167,10 +167,10 @@ unittest
         atomicStore(bytes.gate, true); // a failed check leaves no thread waiting at it
     saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
     bytes.waitAtGate();
-    const first = saves.take((UiText t) => english(t));
+    const first = saves.take((TrText t) => english(t));
     assert(first.length == 1 && first[0] == SaveNews("onAttachmentSaveProgress", DocumentId(1),
         `{"id":0,"packets":3,"written":1}`));
-    assert(saves.take((UiText t) => english(t)).length == 0, "not again while it doesn't change");
+    assert(saves.take((TrText t) => english(t)).length == 0, "not again while it doesn't change");
     atomicStore(bytes.gate, true);
     newsTillEnd(saves);
 }
