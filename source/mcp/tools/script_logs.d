@@ -210,7 +210,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //!   maxOpenedByProgram logs; cancelled
     DocumentId openPath(string path, string format)
     {
-        import mcp.arguments : resolvePath;
+        import mcp.tools.arguments : resolvePath;
         import std.algorithm.searching : canFind;
 
         enum where = "openLog", usage = "an absolute path of a log file, ~/ for the home folder";

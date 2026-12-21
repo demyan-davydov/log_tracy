@@ -358,7 +358,7 @@
   скриптам (`mcp-smoke.mjs`, `bench-sets.mjs`, `script-passes.mjs`): `task` → `investigation` во
   всех формах, артикль «a» → «an». Модули: `mcp/investigations` (`Investigations`),
   `mcp/investigation_id` (`InvestigationId`), `mcp/investigation_fields` (`InvestigationFields`),
-  `mcp/tools/investigation_tools`, `log_script/script_investigation`; в журнале вызовов `InvestigationStep`.
+  `mcp/investigation_tools`, `log_script/script_investigation`; в журнале вызовов `InvestigationStep`.
 - Не тронуто: `TaskPool` и пул потоков `std.parallelism`, расширение `io.modelcontextprotocol/tasks`
   и всё про задачи MCP, `mcp-recorder.mjs` (он про задачи MCP).
 - `bench-sets.mjs` и `script-passes.mjs` сравнивают и меряют сборки разных времён, поэтому узнают

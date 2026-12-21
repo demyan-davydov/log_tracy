@@ -20,7 +20,7 @@ private enum size_t intervalsListed = 20; // of the records selected in a tab
 //! @returns the tool list_tabs over the tabs `logs` reads
 Tool[] tabTools(InvestigationLogs logs)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
@@ -125,7 +125,7 @@ private size_t[] sortedAnchors(const ref TabInfo tab)
 
 private JSONValue tabData(const ref TabInfo tab)
 {
-    import mcp.record_range : rangesData;
+    import mcp.tools.record_range : rangesData;
     import mcp.tools.tab_words : chipsText, markersText, rulesText;
     import std.algorithm.iteration : map;
     import std.array : array;

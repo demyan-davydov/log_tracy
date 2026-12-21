@@ -110,7 +110,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 // The answer of create_investigation
 private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments, Caller caller)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : notedResult;
     import std.format : format;
 
@@ -200,7 +200,7 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
 private ToolResult closeInvestigation(Investigations investigations, const JSONValue arguments)
 {
     import mcp.investigation_id : InvestigationId;
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.log_texts : bytesText;
     import mcp.session : notedResult;
     import std.algorithm.iteration : map;
@@ -317,7 +317,7 @@ private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint lo
 private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments,
     Caller caller)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : ToolError;
     import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;

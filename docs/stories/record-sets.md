@@ -1156,7 +1156,7 @@ direction)` (ключи без счетчиков; `group` с остановко
   модели не изменились, тесты `mcp` прошли без правок.
 - 2026-11-23, ревью этапа 2 (линзы правил, архитектуры, производительности и
   `/code-review`): значения условия вынесены из `rule_filter` в свой модуль; текст ошибки
-  «нет колонки» — `mcp/tools/record_text.noColumnError`, общий для `chosenColumns` и
+  «нет колонки» — `mcp/record_text.noColumnError`, общий для `chosenColumns` и
   `timeColumnOf`. Отличие от плана: ключ шага времени (`floorDiv(t + offset, step)` в
   `mcp/counts`, `floorDiv` в `mcp/time_text`) вниз не спущен — спустить на этапе 9 вместе с
   `histogram`, когда станет ясно, где ему место. Поиск колонки по id теперь в трех местах

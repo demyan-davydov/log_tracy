@@ -100,7 +100,7 @@ enum size_t maxValueChars = 20_000;
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `investigations`: the investigations of the server, their fields and zones of files; `home`, the
-//!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath). A call may become a task of MCP, for the
+//!   folder ~/ of a path stands for (openLog, mcp/tools/arguments.resolvePath). A call may become a task of MCP, for the
 //!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the server
 Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     Investigations investigations, string home, TaskSettings tasks)
@@ -245,7 +245,7 @@ package final class ScriptRunner
     ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
         import core.time : MonoTime;
-        import mcp.arguments : Arguments;
+        import mcp.tools.arguments : Arguments;
         import mcp.session : ToolError;
         import std.format : format;
 

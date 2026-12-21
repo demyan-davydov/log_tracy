@@ -1,13 +1,15 @@
 //! The tools of the findings of a server over their store (mcp/findings; docs/stories/mcp.md, «Находки»;
 //! docs/stories/mcp-stateless.md, stage 5): add_finding, list_findings and remove_finding. The investigation a finding
-//! names is checked as it is added. A finding is of a log of an investigation or of a tab of the user, and takes none
-//! (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering).
+//! names is checked as it is added. A finding is of a log of an investigation or of a tab of the user, and takes no
+//! hold of the log (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering). The
+//! records are read as models write them too: a JSON array of pairs, a text quoted once more (intervalText). The
+//! errors of the store (its limits, a missing id) are passed on as they are.
 module mcp.tools.finding_tools;
 
 import mcp.findings : Finding, FindingLog, Findings;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
-import mcp.record_range : rangesData, recordsText;
+import mcp.tools.record_range : rangesData, recordsText;
 import mcp.tool_texts : toolText;
 import mcp.session : ClientInfo, clientText, notedResult, Tool, ToolError, ToolResult;
 import mcp.time_text : wallTimeText;
@@ -70,7 +72,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             "description": "Id of the finding"}}, "required": ["id"]}`),
         annotations: ToolAnnotations(false, false, true),
         run: (const JSONValue arguments, CallContext context) {
-            import mcp.arguments : Arguments;
+            import mcp.tools.arguments : Arguments;
             import std.format : format;
 
             auto args = Arguments(arguments, ["id"]);
@@ -89,7 +91,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
 {
     import std.datetime.systime : Clock;
 
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.log_texts : goneText, loadStatus, markGone;
     import std.format : format;
     import std.json : JSONType;
@@ -152,7 +154,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
 // The answer of list_findings; it stops before the finding that would pass the budget
 private ToolResult listFindings(InvestigationLogs logs, Findings findings, const JSONValue arguments)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : answerBudget;
     import std.format : format;
 

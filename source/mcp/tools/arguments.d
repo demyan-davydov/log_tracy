@@ -2,7 +2,7 @@
 //! (resolvePath), each mistake a ToolError that tells the model what to send instead. The
 //! JSON Schema of a tool says the same to the model before the call; this checks it after,
 //! so a tool never runs on a wrong argument.
-module mcp.arguments;
+module mcp.tools.arguments;
 
 import mcp.session : ToolError;
 import std.json : JSONValue;

@@ -7,7 +7,7 @@ module mcp.tools.script_answer_kinds;
 import log_algebra.value : EngineValue = Value;
 import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
-import mcp.record_range : rangesData, recordsText;
+import mcp.tools.record_range : rangesData, recordsText;
 import utils.interval_set : intervalsText;
 import mcp.log_texts : realText;
 import mcp.tools.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;

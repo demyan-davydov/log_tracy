@@ -572,8 +572,9 @@ ptable  ←  ptable_text  ←  ui
   every request of 2026-07-28 of a transport goes to one session shared by those clients (over HTTP
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
   investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
-  (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with its logs, waits and
-  answer, `tab_tools`, `investigation_tools`, `finding_tools`; the transport, the session, the server, the stores the window or the
+  (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with `script_logs`,
+  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `tab_tools` with
+  `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
@@ -642,8 +643,8 @@ ptable  ←  ptable_text  ←  ui
   the investigation not closed, the limit kept) or none (`mcp/tools/script_answer.noteSaving` says which; `noteRest` how to read
   the rest of a field returned as it is). `create_investigation`, `list_investigations` (stale by `logsOf`: a set, a record or a
   table of sets of a log closed or read anew), `close_investigation` and `close_log` are `mcp/tools/investigation_tools`; records named in answers,
-  `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
-  `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
+  `mcp/tools/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
+  `[[from, to], ...]`); arguments read by `mcp/tools/arguments` (a path of the model too: `resolvePath`), a
   record written as a line of text by `mcp/tools/record_text` over `log_core/column_values`, times
   written by `mcp/time_text` (a time of the axis as UTC for the answers of
   `run_script` is `utils/iso_time.isoUtcText`, which `Time.toJSON` of a program calls too, and an

@@ -14,7 +14,6 @@ import log_core.log_format : FormatChoice;
 import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
 
-
 //! The log of a finding: the reading of a file its numbers are of
 struct FindingLog
 {
