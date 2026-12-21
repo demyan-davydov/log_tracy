@@ -1815,15 +1815,14 @@ final class AppSession
     }
 
     /// Goes to the finding `id` of the MCP server: shows the tab of its log, or opens
-    /// its file in the finding's format (a stream is never opened by it). Returns: {"docId", "record", "last"}, the document that
-    /// has it and the first range of its records left (`rangeLeft`: a jump selects it),
+    /// its file in the finding's format (a stream is never opened by it). Returns: {"docId"}, the document that
+    /// has it (which of its records to go to the script knows: the range pressed),
     /// {"refused": FindingJump, or "gone": no such finding} if it leads nowhere, {"failure":
     /// {"path", "error"}} if its file can't be opened
     string goToMcpFinding(int id)
     {
         import std.conv : to;
         import std.json : parseJSON;
-        import ui.finding_jump : rangeLeft;
 
         if (_mcp is null)
             return `{"refused": "gone"}`;
@@ -1834,7 +1833,6 @@ final class AppSession
             const jump = findingJumpOf(f, sourceStamp(f.path));
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
-            const range = rangeLeft(f.records, firstRecordOf(f, jump));
             DocumentId docId;
             if (isStreamAddress(f.path)) // the tab of its document, never another connection
             {
@@ -1848,8 +1846,7 @@ final class AppSession
                     return JSONValue(["failure": parseJSON(opened.failureJson)]).toString;
                 docId = opened.docId;
             }
-            return JSONValue(["docId": JSONValue(idOf(docId)), "record": JSONValue(range.first),
-                "last": JSONValue(range.last)]).toString;
+            return JSONValue(["docId": idOf(docId)]).toString;
         }
         return `{"refused": "gone"}`;
     }
@@ -5244,7 +5241,6 @@ unittest
 
     f.session.takeScriptCalls();
     const opened = parseJSON(f.session.goToMcpFinding(2));
-    assert(opened["record"].integer == 0 && opened["last"].integer == 3, "its first range");
     assert(f.lastChoice == dlt, "opened in the finding's format, not detected nor the recent one");
     assert(opened["docId"].integer == f.session.findDocument(cast(int) opened["docId"].integer).toInt);
     assert(namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"), "the script shows it");
@@ -5318,13 +5314,9 @@ unittest
     assert(f.session.workspaceInfoJson().parseJSON.array.length == 2, "no tab more");
     JSONValue found() => parseJSON(f.session.mcpFindingsJson()).array[0];
     assert(found["name"].str == "TCP 127.0.0.1:3490" && found["firstRecord"].integer == 0, "named as its tab");
-    assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 2);
-    assert(parseJSON(f.session.goToMcpFinding(1))["last"].integer == 4, "to the end of its range");
 
     f.docOf(address).shownState.firstRecord = 3;
     assert(jumpOf(0) == "tab" && found["firstRecord"].integer == 3);
-    assert(parseJSON(f.session.goToMcpFinding(1))["record"].integer == 3, "the first record of it left");
-    assert(parseJSON(f.session.goToMcpFinding(1))["last"].integer == 4);
     f.docOf(address).shownState.firstRecord = 5;
     assert(jumpOf(0) == "trimmed" && parseJSON(f.session.goToMcpFinding(1))["refused"].str == "trimmed");
     f.session.closeTab(id.toInt);

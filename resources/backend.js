@@ -79,7 +79,8 @@ export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify
 // lastCallAt, running, closing, totals }], closed: [{ name, goal, by ("model",
 // "idle", "sessionEnded", "user"), when, lastCallBy, lastCallAt, totals }], clients: [{ client,
 // lastCall }] } (times in ms since 1970; totals, once a call of it ended:
-// { spent, busy (ms), characters }) }, null if none. onMcpChanged() tells
+// { spent, busy (ms), characters }), journal, results (the revisions of
+// mcpJournal() and mcpResults(): another once they changed) }, null if none. onMcpChanged() tells
 // when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
 // The findings of the MCP server, of every session: [{ id, path, name (as its
@@ -111,9 +112,9 @@ export const closeMcpInvestigation = name => !!xcall("closeMcpInvestigation", na
 // switch on the page (docs/backlog.md); onMcpChanged() tells the state
 // ("sharing") once changed
 export const setMcpSharing = on => xcall("setMcpSharing", !!on);
-// Goes to the finding `id` of the MCP server: { docId, record, last }:
+// Goes to the finding `id` of the MCP server: { docId }:
 // the document whose tab now shows its log (opened in the finding's format if no
-// tab had it) and the first range of its records left (record..last), { refused } (a jump of mcpFindings, or "gone") or { failure:
+// tab had it), { refused } (a jump of mcpFindings, or "gone") or { failure:
 // { path, error } } as openFile()
 export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refused: "gone" });
 

@@ -1,6 +1,6 @@
-//! ClosedNames: the names of investigations closed, each with why and when, remembered till an investigation is made
-//! under it again; the last maxClosedNames, the oldest forgotten first. Investigations keeps it and tells a call naming
-//! one why it is gone. Not thread-safe: Investigations reads and changes it under its lock.
+//! ClosedNames: the names of investigations closed, each with why and when and who called it last, remembered till
+//! an investigation is made under it again; the last maxClosedNames, the oldest forgotten first. Investigations keeps it
+//! and tells a call naming one why it is gone. Not thread-safe: Investigations reads and changes it under its lock.
 module mcp.closed_names;
 
 import core.time : Duration;
@@ -26,7 +26,7 @@ struct ClosedName
     SysTime when;
     Duration idle; //!< the limit it went past, for ClosedBy.idle
     InvestigationId id; //!< of the investigation closed
-    Caller lastCaller; //!< of the last call that named it before
+    Caller lastCaller; //!< of the last call that named it: before the close, or one that set its result after
     SysTime lastCallAt; //!< when that call came
 }
 
@@ -64,6 +64,17 @@ final class ClosedNames
             if (c.name == name)
                 return &c;
         return null;
+    }
+
+    //! @brief Notes the call of `caller` at `at` as the last one of the name closed `name`, if remembered
+    void noteCall(string name, Caller caller, SysTime at)
+    {
+        foreach (ref c; _names)
+            if (c.name == name)
+            {
+                c.lastCaller = caller;
+                c.lastCallAt = at;
+            }
     }
 
     //! @returns true if `name` is remembered closed by the user (ClosedBy.user)

@@ -5,7 +5,8 @@
 // the link "Configure...", the clients that called within the hour;
 // then a list on the left (the findings of the server, its investigations open,
 // closed and forgotten by it with a result left, the calls outside them) and the item selected on the right: of
-// an investigation its goal, times, its logs, its result (each finding it names a link to its first records), findings
+// an investigation its goal, times, its logs, its result (each finding it names a link that scrolls to it,
+// then its records), findings
 // (each range of records a link selecting it, «Этап 10») and calls, those of each time it was
 // made parted from the others by a line, with no head of their own. What it
 // shows is decided by
@@ -26,7 +27,7 @@ import { tr, trc, trn } from "i18n/i18n.js";
 import { isMac, markTokens, markRanges } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
-import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
+import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, canDismiss, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
     investigationLine, investigationCost, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
     linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "mcp-page-model.js";
 
@@ -68,7 +69,7 @@ export class McpPage {
         this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
         this.resultsRevision = 0; // of detail.results: asked again only for another (data.results)
         this.recordPress = null; // a press on the link of a range of a finding (recordAt), till its release: a click or a drag
-        this.pointed = null; // the finding marked last (showFinding)
+        this.pointed = null; // the id of the finding marked now (showFinding); null: none
         this.pointedTimer = null; // takes its mark off
         this.items = []; // of the list on the left (listItems) in the order of its areas (listAreas), as rendered last
         this.selected = null; // the key of the item selected
@@ -188,11 +189,16 @@ export class McpPage {
         const above = 6; // dip, of the page left over it
         const top = finding.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop - above;
         detail.scrollTo(0, Math.max(0, top));
-        finding.setAttribute("pointed", "true");
         if (this.pointedTimer !== null) clearTimeout(this.pointedTimer); // of a press before: it would take this mark off early
-        if (this.pointed && this.pointed !== finding) this.pointed.removeAttribute("pointed");
-        this.pointed = finding;
-        this.pointedTimer = setTimeout(() => finding.removeAttribute("pointed"), 1500);
+        this.markPointed(id);
+        this.pointedTimer = setTimeout(() => this.markPointed(null), 1500);
+    }
+
+    // Marks the finding `id` alone, null: none. Rendered too (renderFindings): the page made anew meanwhile keeps it
+    markPointed(id) {
+        if (this.pointed !== null) this.findingElement(this.pointed, null)?.classList.remove("pointed");
+        this.pointed = id;
+        if (id !== null) this.findingElement(id, null)?.classList.add("pointed");
     }
 
     // True while the server runs (the dot of the MCP Server tab)
@@ -343,7 +349,7 @@ export class McpPage {
         const now = Date.now();
         const waiting = waitingTasks(this.detail.journal);
         const row = item => {
-            const gone = ["closed", "forgotten"].includes(itemState(item)); // greyed, the bin removes it from the page
+            const gone = canDismiss(item); // greyed, the bin removes it from the page
             const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
             const line = itemLine(item, waiting, now);
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
@@ -466,7 +472,8 @@ export class McpPage {
         if (!findings.length) return [<div key="no findings" class="mcp-none">{tr("No findings yet")}</div>];
         return [<div key="findings" class="mcp-findings">{findings.map(f => {
             const reason = findingReason(f.jump);
-            return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"} finding={String(f.id)}>
+            const classes = ["mcp-finding", reason ? "unavailable" : "", f.id === this.pointed ? "pointed" : ""];
+            return <div key={`finding ${f.id}`} class={classes.filter(c => c).join(" ")} finding={String(f.id)}>
                 <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>
                 <div class="mcp-finding-body">
                     <div class="mcp-finding-head">
@@ -548,7 +555,7 @@ export class McpPage {
             const link = release.link;
             const named = link.closest(".mcp-result-named"); // null: a range of the finding itself
             if (link.closest(".mcp-result-finding")) {
-                const id = named.getAttribute("finding");
+                const id = Number(named.getAttribute("finding"));
                 setTimeout(() => this.showFinding(id), 0); // it may render: after the press ended (released)
             } else this.goTo(named ?? link.closest(".mcp-finding"), { first: parseInt(link.getAttribute("record")),
                 last: parseInt(link.getAttribute("last")) }, named?.getAttribute("place") ?? null);
@@ -563,7 +570,7 @@ export class McpPage {
         });
         on("click", ".mcp-dismiss", (evt, button) => {
             const item = this.items.find(i => i.key === button.closest(".mcp-item").getAttribute("item"));
-            if (!["closed", "forgotten"].includes(itemState(item ?? {}))) return;
+            if (!item || !canDismiss(item)) return;
             this.dismissed.set(item.name, closedOrConcludedAt(item));
             this.reselect();
             this.renderNew();

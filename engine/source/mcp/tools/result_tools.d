@@ -87,12 +87,13 @@ private ToolResult setResult(Investigations investigations, Findings findings, I
     const name = Arguments(arguments, "investigation" in arguments.object ? arguments.object.keys : resultArguments)
         .text("investigation");
     const earlier = results.find(name);
-    // One there is or was, told before the faults of the rest
-    const goal = investigations.goalForResult(name, caller, earlier.isNull ? null : earlier.get.goal);
+    // Noted as its last call, a refused one too; that there is none and was none is told before the faults of the rest
+    const called = investigations.noteResultCall(name, caller, earlier.isNull ? null : earlier.get.goal);
     auto content = readContent(arguments, findings.ids);
     if (content.question.length == 0)
-        content.question = goal;
-    const before = results.set(InvestigationResult(name, goal, content, caller.client, Clock.currTime));
+        content.question = called.goal;
+    const before = results.set(InvestigationResult(name, called.goal, content, caller.client, Clock.currTime));
+    investigations.tellIfMadeSince(name, called.open);
     auto text = format!"Result of investigation %s set: %s"(quoted(name), cast(string) content.outcome);
     if (!before.isNull)
         text ~= format!", in the place of the one of %s"(wallTimeText(before.get.when));
@@ -220,12 +221,10 @@ private struct ContentReader
 }
 
 // The items of the list `name` of `json`; none if it isn't there. As models write it: the array as a text of JSON is
-// read, one item without its array is the list of it
+// read, one item without its array is the list of it, an empty text is none
 private const(JSONValue)[] listOf(const JSONValue json, string name)
 {
-    import std.algorithm.searching : startsWith;
-    import std.conv : ConvException;
-    import std.json : JSONException, JSONType, parseJSON;
+    import std.json : JSONType;
     import std.string : strip;
 
     const value = json.type == JSONType.object ? name in json.object : null;
@@ -233,21 +232,61 @@ private const(JSONValue)[] listOf(const JSONValue json, string name)
         return null;
     if (value.type == JSONType.array)
         return value.array;
-    if (value.type == JSONType.string && value.str.strip.startsWith("["))
-        try
-        {
-            // With an item after it: what follows the array then is a fault or in the place of that item, not dropped
-            const parsed = parseJSON("[" ~ value.str ~ ",0]").array;
-            if (parsed.length == 2 && parsed[0].type == JSONType.array)
-                return parsed[0].array;
-        }
-        catch (JSONException) // a text that only begins so: "[1200, 1300): quiet", "[1200, 1300] is quiet"
-        {
-        }
-        catch (ConvException) // a number no JSON of Phobos takes
-        {
-        }
+    if (value.type == JSONType.string)
+    {
+        if (value.str.strip.length == 0)
+            return null;
+        const read = jsonOfText(value.str);
+        if (read.type == JSONType.array)
+            return read.array;
+    }
     return [*value];
+}
+
+// The items of the list `name` of `json` (listOf) that are to be objects: one as a text of JSON is read
+private const(JSONValue)[] objectsOf(const JSONValue json, string name)
+{
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    import std.json : JSONType;
+
+    static const(JSONValue) read(const JSONValue item)
+    {
+        const found = item.type == JSONType.string ? jsonOfText(item.str) : JSONValue(null);
+        return found.type == JSONType.object ? found : item;
+    }
+
+    return listOf(json, name).map!read.array;
+}
+
+// The array or object of JSON that is the whole of `text`, a comma after it aside; null if it is another text, one that
+// only begins with it too: "[1200, 1300): quiet", "[1200, 1300] is quiet"
+private JSONValue jsonOfText(string text)
+{
+    import std.algorithm.searching : startsWith;
+    import std.conv : ConvException;
+    import std.json : JSONException, parseJSON;
+    import std.string : chomp, strip;
+
+    const whole = text.strip.chomp(",");
+    if (!whole.startsWith("[") && !whole.startsWith("{"))
+        return JSONValue(null);
+    try
+    {
+        // With an item of its own after it: what follows the value then is a fault or in the place of that item,
+        // while parseJSON alone drops it
+        enum end = "end of the text of set_investigation_result";
+        auto parsed = parseJSON("[" ~ whole ~ `,"` ~ end ~ `"]`).array;
+        if (parsed.length == 2 && parsed[1] == JSONValue(end))
+            return parsed[0];
+    }
+    catch (JSONException)
+    {
+    }
+    catch (ConvException) // a number no JSON of Phobos takes
+    {
+    }
+    return JSONValue(null);
 }
 
 // What the model wrote of a result, `findingIds` the ids of the findings there are; its question empty if none was given
@@ -263,7 +302,7 @@ private ResultContent readContent(const JSONValue arguments, const(uint)[] findi
     content.question = reader.optionalText("", args, "question");
     content.outcome = reader.word!Outcome("", args, "outcome");
     content.answer = reader.text("", args, "answer");
-    foreach (i, item; listOf(arguments, "conclusions"))
+    foreach (i, item; objectsOf(arguments, "conclusions"))
     {
         const where = format!"conclusions[%s]: "(i);
         const of = reader.open(where, item, ["statement", "confidence", "findings", "against", "doubts"]);
@@ -276,7 +315,7 @@ private ResultContent readContent(const JSONValue arguments, const(uint)[] findi
             reader.faults ~= where ~ `"proven" needs a finding that shows it in "findings": note its records with add_finding, or say likely`;
         content.conclusions ~= c;
     }
-    foreach (i, item; listOf(arguments, "hypotheses"))
+    foreach (i, item; objectsOf(arguments, "hypotheses"))
     {
         const where = format!"hypotheses[%s]: "(i);
         const of = reader.open(where, item, ["statement", "status", "why"]);
@@ -606,6 +645,68 @@ unittest
         "conclusions": "[{\"statement\": \"s\", \"confidence\": \"guess\"}, ]", "unchecked": "[\"e\"]] of it"}`);
     const content = x.results.find("boot").get.content;
     assert(content.checked == ["c", "d"] && content.conclusions.length == 1 && content.unchecked == [`["e"]] of it`]);
+}
+
+@("set_investigation_result: a text that goes on after an array as a list would is kept whole")
+unittest
+{
+    auto x = Fixture.make();
+    foreach (said; [`["c"], 7] tail of it`, `["c"],0] tail`, `[1200, 1300], 1400] quiet`])
+    {
+        auto arguments = parseJSON(least);
+        arguments["checked"] = said;
+        x.set(arguments.toString);
+        assert(x.results.find("boot").get.content.checked == [said], said);
+    }
+}
+
+@("set_investigation_result: a conclusion as a text of JSON is read, alone or in the list; a comma after a list is nothing")
+unittest
+{
+    auto x = Fixture.make();
+    enum one = `{\"statement\": \"s\", \"confidence\": \"proven\", \"findings\": [1]}`;
+    foreach (said; [`"` ~ one ~ `"`, `["` ~ one ~ `"]`, `"` ~ one ~ `,"`])
+    {
+        x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "conclusions": ` ~ said ~ `,
+            "hypotheses": "{\"statement\": \"h\", \"status\": \"rejected\", \"why\": \"w\"}",
+            "checked": "[\"c\"], ", "unchecked": "{\"code\": 5} of audiod"}`);
+        const content = x.results.find("boot").get.content;
+        assert(content.conclusions.length == 1 && content.conclusions[0].findings == [1], said);
+        assert(content.hypotheses[0].why == "w" && content.checked == ["c"] && content.unchecked == [`{"code": 5} of audiod`]);
+    }
+    assert(errorOf({ x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": ["c"],
+        "conclusions": "{\"statement\": \"s\"} and more"}`); }).canFind("conclusions[0]: must be an object"));
+}
+
+@("set_investigation_result: of an investigation made anew while it was being set, the result is said to be of before")
+unittest
+{
+    auto x = Fixture.make();
+    x.investigations.close("boot");
+    // Made between the look at the closed one and the end of the call, its creation told before the result was there
+    x.results.onChanged = () nothrow {
+        x.results.onChanged = null;
+        try
+            x.investigations.create("boot", "why audiod is late", Caller.init);
+        catch (Exception e)
+            assert(false, e.msg);
+        x.investigations.onWork = &x.results.markWentOn;
+    };
+    x.set(least);
+    const kept = x.results.find("boot").get;
+    assert(kept.wentOn && kept.goal == "why audiod is late" && kept.content.question == "why the ECU restarts");
+}
+
+@("set_investigation_result: a list given as an empty text is none; of what was checked there must be some")
+unittest
+{
+    auto x = Fixture.make();
+    x.set(`{"investigation": "boot", "outcome": "nothing_found", "answer": "a", "checked": ["c"], "unchecked": " ",
+        "conclusions": "", "hypotheses": ""}`);
+    const content = x.results.find("boot").get.content;
+    assert(content.conclusions.length == 0 && content.hypotheses.length == 0 && content.unchecked.length == 0);
+    assert(errorOf({ x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": ""}`); })
+        .canFind(`"checked"`));
 }
 
 @("set_investigation_result: an argument it doesn't take is told with the other faults")

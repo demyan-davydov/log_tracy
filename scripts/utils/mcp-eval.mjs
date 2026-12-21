@@ -322,15 +322,13 @@ export function serverConfig({ run, program, goal = false }) {
         env: { TMPDIR: join(run, "tmp"), HOME: run } } } };
 }
 
-// The refusal of a call the server didn't answer: its run was cut; kept so in result.json
-const notAnswered = "not answered";
-
 /// The `results` of a run (readStream) counted: taken, refused by the server, unanswered (the run was cut), and the
 /// outcome of the last one taken (null: none)
 export function resultCounts(results) {
-    const taken = results.filter((r) => r.refusal === null);
-    const unanswered = results.filter((r) => r.refusal === notAnswered).length;
-    return { taken: taken.length, refused: results.length - taken.length - unanswered, unanswered,
+    const stateOf = (r) => r.state ?? (r.refusal === null ? "taken" : "refused"); // the first runs kept have no state
+    const inState = (state) => results.filter((r) => stateOf(r) === state);
+    const taken = inState("taken");
+    return { taken: taken.length, refused: inState("refused").length, unanswered: inState("unanswered").length,
         outcome: taken.at(-1)?.given.outcome ?? null };
 }
 
@@ -347,8 +345,8 @@ export function resultLine({ taken, refused, unanswered, outcome }) {
 /// with a parent_tool_use_id) apart, each its calls, tool errors, requests of the model, the tokens it read (input,
 /// with the cache; the output of a request is not told whole until `result`) and the largest context of a request
 /// (peak), and how many investigators the agent called (the tool Agent, Task in stream-json); `results`: each call of
-/// set_investigation_result in order, what it gave and its refusal (null: taken; notAnswered: the run was cut before
-/// the answer); `failure` when there is no report
+/// set_investigation_result in order, what it gave, its state ("taken", "refused", "unanswered": the run was cut
+/// before the answer) and the text of its refusal (null: none); `failure` when there is no report
 export function readStream(text) {
     const out = { report: null, opened: [], calls: {}, toolErrors: 0, turns: null, costUsd: null, durationMs: null,
         apiMs: null, tokens: null, byModel: null, results: [], failure: "the agent ended without a result" };
@@ -380,7 +378,7 @@ export function readStream(text) {
                 out.calls[c.name] = (out.calls[c.name] ?? 0) + 1;
                 own.calls++;
                 if (c.name === "mcp__log-tracy__set_investigation_result") {
-                    const set = { given: c.input, refusal: notAnswered };
+                    const set = { given: c.input, state: "unanswered", refusal: null };
                     out.results.push(set);
                     resultCalls.set(c.id, set);
                 }
@@ -396,7 +394,7 @@ export function readStream(text) {
                 const body = typeof c.content === "string" ? c.content
                     : (c.content ?? []).map((x) => x.text ?? "").join("\n");
                 const set = resultCalls.get(c.tool_use_id);
-                if (set) set.refusal = c.is_error ? body : null;
+                if (set) Object.assign(set, c.is_error ? { state: "refused", refusal: body } : { state: "taken" });
                 for (const o of body.matchAll(/Opened log \d+: (.+?), [\d,]+ records/g)) out.opened.push(o[1]);
             }
         if (m.type === "result") {

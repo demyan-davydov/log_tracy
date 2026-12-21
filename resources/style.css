@@ -1130,7 +1130,7 @@ frameset > splitter:active {
 }
 
 /* Come to from a result (McpPage.showFinding), for a moment */
-.mcp-finding[pointed] {
+.mcp-finding.pointed {
     background: var(--bg-item-selected);
 }
 

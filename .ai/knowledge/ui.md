@@ -112,8 +112,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
   all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
-  jump selects the range: `record`..`last`; a click on the card goes to the first range left (`rangeLeft`, the answer of
-  `goToMcpFinding`). A jump waits in `script.js` (`pendingJump`) until its
+  jump selects the range: `record`..`last` (`goToMcpFinding` gives the document alone). A jump waits in `script.js` (`pendingJump`) until its
   first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
   else the range would be cut where the load or the filter is), dropped when another
   panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the

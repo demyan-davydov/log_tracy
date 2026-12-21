@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setCatalog } from "../../resources/i18n/i18n.js";
-import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
+import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, canDismiss, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
     findingsOf, logsOf, investigationLine, investigationCost, tokensText, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "../../resources/mcp-page-model.js";
 
@@ -89,7 +89,7 @@ test("the line under an investigation: its program, a result waiting till when, 
     assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), none, now), "unnamed client · 10:41");
     assert.equal(itemLine(item({ ...boot, running: 1 }), none, now), "a program runs");
     const waiting = waitingTasks([call(44, "boot", { task: "waiting", keptUntil: at(10, 54) })]);
-    assert.equal(itemLine(item(boot), waiting, now), "the answer of a call waits for the client till 10:54");
+    assert.equal(itemLine(item(boot), waiting, now), "an answer waits till 10:54");
     assert.equal(itemLine(item(boot), waiting, at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
     assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, none, now),
         "closing: a program runs");
@@ -114,6 +114,15 @@ test("an investigation is closed by the user while open, not while closing nor o
     assert.equal(canClose(item({ ...boot, closing: true }, can)), false);
     assert.equal(canClose(item(null, can)), false);
     assert.equal(canClose({ key: "findings", kind: "findings" }), false);
+});
+
+test("an investigation is removed from the page once closed or forgotten, not while open or closing", () => {
+    const item = (info, closed, result = null) => ({ key: "inv:boot", kind: "investigation", name: "boot", info, closed, result });
+    assert.equal(canDismiss(item(boot, null)), false);
+    assert.equal(canDismiss(item({ ...boot, closing: true }, can)), false);
+    assert.equal(canDismiss(item(null, can)), true);
+    assert.equal(canDismiss(item(null, null, { outcome: "found" })), true, "forgotten, its result left");
+    assert.equal(canDismiss({ key: "findings", kind: "findings" }), false);
 });
 
 test("the names of the items; the key of a call: its id with its start (the ids begin anew with the server)", () => {
@@ -331,7 +340,6 @@ test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
     assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
     assert.equal(jumpNotice("trimmed", 1234), "Record 1234 was removed with the earlier ones");
-    assert.equal(jumpNotice("trimmed", null), "Removed with the earlier records", "the whole finding");
     assert.equal(jumpNotice("gone", 1), "The finding is gone");
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
 });
@@ -507,7 +515,7 @@ test("itemLine: the outcome of the result, open or closed; what goes on now firs
     assert.equal(line({ info: boot }, { ...bootResult, outcome: "nothing_found" }), "nothing found · 10:40");
     assert.equal(line({ info: boot }, { ...bootResult, outcome: "not_enough_data" }), "not enough data · 10:40");
     assert.equal(line({ info: { ...boot, running: 1 } }), "a program runs");
-    assert.equal(line({ info: boot }, bootResult, new Map([["boot", at(10, 54)]])), "the answer of a call waits for the client till 10:54");
+    assert.equal(line({ info: boot }, bootResult, new Map([["boot", at(10, 54)]])), "an answer waits till 10:54");
     const past = { ...bootResult, wentOn: true };
     assert.equal(line({ info: boot }, past), "claude-code 2.1 · 10:41");
     assert.equal(line({ closed: { ...can, by: "model" } }, past), "closed by the model");

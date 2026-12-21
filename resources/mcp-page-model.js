@@ -153,7 +153,7 @@ export function itemLine(item, waiting, now) {
     if (state === "closing") return tr("closing: a program runs");
     if (info.running) return tr("a program runs");
     const until = waiting.get(item.name) ?? 0;
-    if (until > now) return tr("the answer of a call waits for the client till {time}", { time: clockText(until) });
+    if (until > now) return tr("an answer waits till {time}", { time: clockText(until) });
     return outcome || `${clientName(info.lastCallBy)} · ${clockText(info.lastCallAt)}`;
 }
 
@@ -269,8 +269,8 @@ export function investigationCost({ info, closed }) {
     };
 }
 
-// The line of the investigation selected under its goal: when it was made and its last call, when and why it was
-// closed; what its calls came to follows it (investigationCost); of one forgotten
+// The line of the investigation selected under its goal: when it was made (while it is open) and its last call,
+// when and why it was closed; what its calls came to follows it (investigationCost); of one forgotten
 // (itemState) only who set its result and when is known
 export function investigationLine({ info, closed, result }) {
     const parts = [];
@@ -285,6 +285,11 @@ export function investigationLine({ info, closed, result }) {
 // Whether the user may close the investigation of `item` ("Close Investigation"): one open, not closing
 export function canClose(item) {
     return itemState(item) === "open";
+}
+
+// Whether the user may remove `item` from the page (the bin): an investigation closed or forgotten
+export function canDismiss(item) {
+    return ["closed", "forgotten"].includes(itemState(item));
 }
 
 // The name of an item of the list
@@ -414,7 +419,7 @@ function taskText(call, now) {
 // refused; not one that set its result, which is taken), "" else. What a call did to
 // its investigation is the backend's word (call.investigationStep): "opens" begins a block of its
 // own, "closes" closes it; a call of the name of an investigation closed, made again by
-// nothing, goes with that investigation (it was refused)
+// nothing, goes with that investigation (it was refused, or set its result)
 export function journalGroups(journal) {
     const groups = [];
     const blocks = new Map(); // the last block of each name, closed or not
@@ -463,9 +468,7 @@ export function jumpNotice(step, record) {
     switch (step) {
         case "hidden": return tr("Record {n} is hidden by the filters", { n: record });
         case "missing": return tr("The log has no record {n}", { n: record });
-        case "trimmed":
-            if (record === null) break; // the whole finding
-            return tr("Record {n} was removed with the earlier ones", { n: record });
+        case "trimmed": return tr("Record {n} was removed with the earlier ones", { n: record });
         case "gone": return tr("The finding is gone");
     }
     return findingReason(step) ?? "";

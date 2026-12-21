@@ -70,7 +70,8 @@ last hour, and lists:
   selected in the log. You can name a finding to the model by its number.
 - **Investigations**: one per question, with its goal, its logs, its result and its findings.
   The result is the model's own word on the question: the answer, its conclusions and how sure it
-  is of each, what it checked and what it didn't. The number of a finding in it goes to its records. Close one to
+  is of each, what it checked and what it didn't. The number of a finding in it scrolls to the finding, the
+  record numbers after it go to the records. Close one to
   let its logs and data go. Its head says how long it took, from its first call to the end of its
   latest (pauses included), the work of the server in brackets, and an estimate of the tokens the
   tools gave the model and took from it: the characters of the calls divided by 3.5, so the model

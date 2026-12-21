@@ -900,7 +900,7 @@ UI-поток.
     останутся.
   - Проверить: видно ли предупреждение о перезапуске без прокрутки; не уходит ли «Подключить клиент…» за край низкой
     панели.
-- **`WindowMcpHost`: 16 полей, `WindowMcp.start`: 12 параметров** (запах «Many Fields, Many
+- **`WindowMcpHost`: 18 полей, `WindowMcp.start`: 12 параметров** (запах «Many Fields, Many
   Parameters»). Состояние сервера — четыре поля (`_server`, `_on`, `_failure`, `_stopped`):
   одно `off | serving | failed | stopped`. Параметры хоста, которые ходят вместе, — в структуру.
   `McpServer`: реестр сессий под своим замком просится в `SessionRegistry`.

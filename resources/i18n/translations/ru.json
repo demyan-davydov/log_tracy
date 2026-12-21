@@ -328,6 +328,7 @@
     "a stream has no folder to show": "у потока нет папки, которую можно показать",
     "against:": "против:",
     "all cores": "все ядра",
+    "an answer waits till {time}": "ответ ждет до {time}",
     "an internal error": "внутренняя ошибка",
     "and {n} more range": {
       "one": "и еще {n} диапазон",
@@ -403,7 +404,6 @@
     "task": "задача",
     "text|file type": "текст",
     "the address in brackets is not closed": "адрес в скобках не закрыт",
-    "the answer of a call waits for the client till {time}": "ответ вызова ждет клиента до {time}",
     "the archive can't be read: no memory": "архив не прочитать: не хватает памяти",
     "the archive ends too early": "архив обрывается раньше времени",
     "the archive ends too early: its last volume may be missing": "архив обрывается раньше времени: возможно, не хватает его последнего тома",

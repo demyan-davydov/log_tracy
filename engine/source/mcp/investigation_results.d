@@ -6,7 +6,7 @@
 //! investigation is open and after: it outlives the close, and a restart of the server. In memory only, as the
 //! findings. So what is said of the investigation is kept in the result, not asked of it: whether it went on since
 //! (wentOn), and its goal, by which a result is replaced once the server remembers the investigation no more
-//! (Investigations.goalForResult). The tool over it is mcp/tools/result_tools, which checks what the model wrote.
+//! (Investigations.noteResultCall). The tool over it is mcp/tools/result_tools, which checks what the model wrote.
 module mcp.investigation_results;
 
 import mcp.session : ClientInfo;

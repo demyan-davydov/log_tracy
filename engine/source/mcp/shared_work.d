@@ -56,7 +56,8 @@ final class SharedWork
         // (close_log) by InvestigationLogs.releaseOne
         _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
         assert(server.results !is null, "the results of the server, given before its work is made");
-        _investigations.onWork = &server.results.markWentOn; // its result may be of the past from now
+        // Its result may be of the past from now, and keeps its goal
+        _investigations.onWork = &server.results.markWentOn;
         _costs = new InvestigationCosts(&_investigations.openId);
         _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
         _logs.onChanged = &held; // under the lock of the logs: only a leaf here

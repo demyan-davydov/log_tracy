@@ -261,10 +261,12 @@ test("readStream: each result the agent set of its investigation, a refused one 
     const read = readStream([call("r1", { name: "boot", outcome: "found" }), answered("r1", "no checked", true),
         call("r2", { name: "boot", outcome: "suspected" }), answered("r2", [{ type: "text", text: "Result set" }], false),
         call("r3", { name: "boot" })].map((l) => JSON.stringify(l)).join("\n"));
-    assert.deepEqual(read.results, [{ given: { name: "boot", outcome: "found" }, refusal: "no checked" },
-        { given: { name: "boot", outcome: "suspected" }, refusal: null },
-        { given: { name: "boot" }, refusal: "not answered" }]);
+    assert.deepEqual(read.results, [{ given: { name: "boot", outcome: "found" }, state: "refused", refusal: "no checked" },
+        { given: { name: "boot", outcome: "suspected" }, state: "taken", refusal: null },
+        { given: { name: "boot" }, state: "unanswered", refusal: null }]);
     assert.deepEqual(resultCounts(read.results), { taken: 1, refused: 1, unanswered: 1, outcome: "suspected" }, "a run cut is no refusal");
+    assert.deepEqual(resultCounts([{ given: { outcome: "found" }, refusal: null }]),
+        { taken: 1, refused: 0, unanswered: 0, outcome: "found" }, "of a run kept before the state was");
     assert.deepEqual(resultCounts([]), { taken: 0, refused: 0, unanswered: 0, outcome: null });
     assert.equal(resultLine(resultCounts(read.results)), "; result suspected, refused 1, not answered 1");
     assert.equal(resultLine(resultCounts([])), "");

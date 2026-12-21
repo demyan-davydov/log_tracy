@@ -166,11 +166,12 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     auto fields = investigations.fields;
     auto args = Arguments(arguments, ["name"]);
     const named = args.text("name", null); // empty: all of them
+    // Before the investigations: one made since is then among those open, not among those that left a result
+    auto kept = results.list;
     const all = investigations.list.filter!(i => named.length == 0 || i.name == named).array;
-    const findingIds = findings.ids;
     if (named.length && all.length == 0)
-        return resultOfNotOpen(investigations, results, named, findingIds);
-    const left = named.length ? null : resultsLeft(results, all);
+        return resultOfNotOpen(investigations, results, findings, named);
+    const left = named.length ? null : resultsLeft(kept, all);
     const shownLeft = left[0 .. min($, leftNamed)];
     const leftNote = left.length ? format!"\nResults left by investigations not open (name gives one): %s%s"(quotedNames(shownLeft),
         left.length > leftNamed ? format!" and %s more"(left.length - leftNamed) : "") : "";
@@ -212,6 +213,8 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
         const result = results.find(investigation.name);
         if (!result.isNull)
         {
+            // After the result: a finding it names is there, or removed
+            const findingIds = named.length ? findings.ids : null;
             item["result"] = named.length ? resultData(result.get, findingIds) : resultLineData(result.get);
             rows ~= "\n  result: " ~ (named.length ? resultText(result.get, findingIds) : resultLine(result.get));
         }
@@ -245,22 +248,23 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
         "bytes": JSONValue(cast(long) total), "limit": limit])));
 }
 
-// The names of the investigations that left one of `results` and are not among `open`, the one set last first
-private string[] resultsLeft(InvestigationResults results, in InvestigationInfo[] open)
+// The names of the investigations that left one of `results` (in the order set) and are not among `open`, the one
+// set last first
+private string[] resultsLeft(InvestigationResult[] results, in InvestigationInfo[] open)
 {
     import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;
     import std.array : array;
     import std.range : retro;
 
-    return results.list.retro.map!(r => r.investigation).filter!(name => !open.canFind!(i => i.name == name)).array;
+    return results.retro.map!(r => r.investigation).filter!(name => !open.canFind!(i => i.name == name)).array;
 }
 
 // The answer of list_investigations of the investigation `name` alone, not open (closed, or no longer remembered by the
-// server): the result it left; `findingIds`, of the findings there are. Throws ToolError if it left none: why it is not
-// there; and if another client made it since the list was taken
-private ToolResult resultOfNotOpen(Investigations investigations, InvestigationResults results, string name,
-    in uint[] findingIds)
+// server): the result it left, the findings it names looked up in `findings`. Throws ToolError if it left none: why
+// it is not there; and if another client made it since the list was taken
+private ToolResult resultOfNotOpen(Investigations investigations, InvestigationResults results, Findings findings,
+    string name)
 {
     import mcp.session : notedResult, ToolError;
     import std.format : format;
@@ -270,6 +274,7 @@ private ToolResult resultOfNotOpen(Investigations investigations, InvestigationR
         cast(void) investigations.idOf(name); // throws why there is none
     if (result.isNull || investigations.openId(name) != InvestigationId.init)
         throw new ToolError(format!"investigation %s was made this moment: ask again"(quoted(name)));
+    const findingIds = findings.ids; // after the result: one it names is there, or removed
     JSONValue item = ["name": JSONValue(name), "goal": JSONValue(result.get.goal),
         "open": JSONValue(false), "fields": JSONValue(JSONValue[].init),
         "result": resultData(result.get, findingIds)];

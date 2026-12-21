@@ -626,7 +626,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   (what an investigation came to, as the model says it: `InvestigationResults` of the server, `LogServer.results`, one a
   name, a later one in its place, kept as the findings are and so past the close of the investigation; `wentOn`, a
   program started or an investigation made again under the name since, is marked in the result by
-  `Investigations.onWork` (`markWentOn`), as the investigation may be gone; its tool, `mcp/tools/result_tools`, checks the form alone,
+  `Investigations.onWork` (`markWentOn`), as the investigation may be gone; the result keeps the goal too, that of the
+  investigation made last under the name (the same call rewrites it): by it a result is replaced and shown once the
+  server remembers the investigation no more; its tool, `mcp/tools/result_tools`, checks the form alone,
   every fault in one refusal, and writes what `list_investigations`, `create_investigation` and `close_investigation`
   say of a result; the page of the window has a JSON of its own, `WindowMcpHost.resultsJson`, so what the model reads
   changes apart from it; `docs/stories/investigation-result.md`),
