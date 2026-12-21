@@ -2098,10 +2098,6 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
 Журнал — `docs/experiments/2026-12-18-mcp-assist.md`. Делать в следующей ветке, ветка `mcp-eval` — только набор,
 скрипты проверки и замер текущего состояния.
 
-- После инспекции имён API `run_script`: ревью описаний всех остальных инструментов MCP (`engine/source/mcp/texts/`:
-  add_finding, list_findings, remove_finding, create/close/list investigations, close_log, list_tabs, инструкции
-  сервера) на ясность, единообразие с `run_script` и длину (решено 2026-12-20).
-
 - Опись форм диапазонов в D (2026-12-20, после инспекции имён API): правило «`from`/`to` — `to` не включён, `first`/`last`
   — оба включены» пока держат API программы, ответы, `Span` и `TimeInterval`. В движке остаются свои формы: `TimeRun
   {begin, end}`, `MomentExtent`/`TimeExtent {from, end}`, `time_summary {first, end}`, `node_plan {lo, hi}`,
@@ -2144,8 +2140,7 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
 - Описание `run_script` — 2040 байт из 2048 (ветка `script-api`, 2026-12-21, `docs/stories/script-api.md`); длину
   держит тест `run_script: its description whole within what clients show of a tool`: новая строка в нём — значит
   что-то вычеркнуть. Остальной API — у `describe_script_api` (тексты `engine/source/mcp/texts/api/`), что описан
-  каждый метод — тест `describe_script_api: the text of each object names every method of its class…`.
-  Сжать описания других инструментов и инструкции сервера.
+  каждый метод — тест `apiReference: the text of each object names every method of its class`.
 - Отложено со `script-api`: ручка подходов (стратегии: «найди странное» против конкретного вопроса), развёрнутая
   версия строк «Question → call»; вторая «страница» подсказок в описании `create_investigation`; поиск похожих имён
   в `describe_script_api` при опечатке (если замер покажет нужду); `mcp-eval` считает вызовы `describe_script_api`

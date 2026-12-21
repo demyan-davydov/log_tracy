@@ -31,7 +31,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             ~ `,
             "logId": {"type": "integer", "description": "Id of the log: of an investigation (log.id() of a program) or of a tab of the user (list_tabs)"},
             "records": {"type": ["string", "integer"],
-                "description": "A record number, or records and intervals [from, to), to excluded: [1200, 1211), 1300, as the answer of a record set of run_script gives them"},
+                "description": "Record numbers and intervals [from, to), to excluded: 1300, [1200, 1211), as run_script's answers give them"},
             "comment": {"type": "string", "maxLength": 4000,
                 "description": "What the records show, in the language of your conversation with the user"}},
             "required": ["logId", "records", "comment"]}`),

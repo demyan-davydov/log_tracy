@@ -113,7 +113,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
         name: "run_script", title: "Run a program over logs",
         description: description(settings.time, tasks),
         inputSchema: parseJSON(`{"type": "object", "properties": {
-            "investigation": ` ~ investigationNameSchema("The investigation the program runs in (create_investigation): its fields are the program's investigation")
+            "investigation": ` ~ investigationNameSchema("The investigation it runs in (create_investigation); a program reads and writes its fields as `investigation.<name>`")
                 ~ `,
             "script": {"type": "string", "description": "The body of a function of JavaScript, ending with return"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 20,
