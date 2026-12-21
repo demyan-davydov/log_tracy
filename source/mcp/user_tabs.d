@@ -28,7 +28,7 @@ struct TabInfo
 final class UserTabs
 {
     //! The most intervals of the records selected or anchored in a tab a program is given (selection, and the anchors
-    //! by mcp/script_logs): past them it is told there are more. A trial value
+    //! by mcp/tools/script_logs): past them it is told there are more. A trial value
     enum size_t intervalsLimit = 1000;
 
     //! The `max` of selection that asks for no interval: the current row and the count only

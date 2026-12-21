@@ -12,7 +12,7 @@
 //! session), once no run of it goes on, so that the answer of a run still going reads them: by close if none goes on,
 //! else by the end of the last one. So does one log an investigation lets go apart from the others (closeLog,
 //! close_log: the delegate releaseLog). Letting logs go may wait for the store's thread (a busy window): Investigations
-//! does it outside its lock, on the thread of close or end, and end is called where a wait may be (mcp/run_script: out
+//! does it outside its lock, on the thread of close or end, and end is called where a wait may be (mcp/tools/run_script: out
 //! of the queue of the scans). Thread-safe, its lock a leaf: InvestigationFields, releaseLogs and releaseLog are called
 //! outside it.
 module mcp.investigations;

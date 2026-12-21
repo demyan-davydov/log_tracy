@@ -1,7 +1,7 @@
 //! Records of a log as the answers name them: a range of record numbers in the text (`[#10, #20)`, to
 //! excluded) and intervals of records in the data of an answer (`[[from, to], ...]`), the same in every
 //! answer: of a record set of a program, of a finding, of the records a tab of the user selected.
-module mcp.record_range;
+module mcp.tools.record_range;
 
 import std.json : JSONValue;
 

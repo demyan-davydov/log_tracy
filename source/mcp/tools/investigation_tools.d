@@ -4,14 +4,14 @@
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
 //! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
 //! log. The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
-module mcp.investigation_tools;
+module mcp.tools.investigation_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
 import mcp.log_info : LogInfo;
 import mcp.tool_texts : toolText;
 import mcp.logs : InvestigationLogs;
-import mcp.script_answer : cutText;
+import mcp.tools.script_answer : cutText;
 import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
@@ -110,7 +110,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 // The answer of create_investigation
 private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments, Caller caller)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : notedResult;
     import std.format : format;
 
@@ -200,7 +200,7 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
 private ToolResult closeInvestigation(Investigations investigations, const JSONValue arguments)
 {
     import mcp.investigation_id : InvestigationId;
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.log_texts : bytesText;
     import mcp.session : notedResult;
     import std.algorithm.iteration : map;
@@ -317,7 +317,7 @@ private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint lo
 private ToolResult closeLog(InvestigationLogs logs, Investigations investigations, const JSONValue arguments,
     Caller caller)
 {
-    import mcp.arguments : Arguments;
+    import mcp.tools.arguments : Arguments;
     import mcp.session : ToolError;
     import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;

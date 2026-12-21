@@ -147,7 +147,7 @@ final class InvestigationLogs
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
     //!   checked here
     //! @param path - absolute and normalized: as a model's path is resolved
-    //!   (mcp/arguments.resolvePath); a file, or a file of an archive by its path in it
+    //!   (mcp/tools/arguments.resolvePath); a file, or a file of an archive by its path in it
     //!   (utils/archive/archive_path), never a stream
     //! @param cancelled - checked while it waits for the store's thread, as of lease; the file being
     //!   read there is not stopped

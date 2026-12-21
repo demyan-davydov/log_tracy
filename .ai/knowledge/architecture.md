@@ -182,7 +182,7 @@ ptable  ←  ptable_text  ←  ui
   `LogRef` of a set or a record, of the sets of a table; none for a value of its own and for
   windows, which are times), `readingsOf` (the snapshots of the records a value holds, none for windows:
   `run_script` notes those of what a field of the investigation read as it was kept, and names no range of a log past them,
-  `mcp/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
+  `mcp/tools/script_logs.keptRead`; a set kept with its query goes on with its log and bounds none),
   `compacted` of a value kept by a caller: sets, scalars, tables and windows, their sets compacted
   (`Table.bytes`), spans by `Span.sizeof` and their readings (an empty set of spans keeps the log
   it was found in: `SpanSet.of`), windows by their
@@ -403,7 +403,7 @@ ptable  ←  ptable_text  ←  ui
   `timeoutMs`) and given in milliseconds, in a condition too; an old name stays only as a form models write (`neq`,
   `gte`, `lte`), and a rename keeps its reason in a comment.
 - `log_script/`: the programs of AI over the record sets (`docs/stories/scripts.md`, being
-  built by its stages; `mcp/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
+  built by its stages; `mcp/tools/run_script` calls it): pure D over `log_algebra` and QuickJS-NG (the DUB
   package `quickjs_ng`), no MCP, sessions or output. `script_run` (`runScript`: the body of a JS
   function on a thread and a runtime of its own, answering what it returns with the
   caveats of all it asked, or a `ScriptError`), `script_result` (`ScriptResult`: any structure of
@@ -426,7 +426,7 @@ ptable  ←  ptable_text  ←  ui
   QuickJS places it on the last call among its arguments), `script_kinds` (the time, the record and the table of a program and the
   calls that give them, through the same `guarded`; `toJSON` of its classes: a time as UTC text, a
   record as `{log, record}`, a value of many records a wrong argument), `script_stop` (`ScriptStop`: the time and the cancel of a run, the room its logs
-  need back (`roomWanted`, asked after the cancel: `ScriptLogs.yields` of `mcp/script_logs`, any lease of the
+  need back (`roomWanted`, asked after the cancel: `ScriptLogs.yields` of `mcp/tools/script_logs`, any lease of the
   run whose ring of a stream asks its room, read without a lock from a snapshot), and the limits of
   the passes of the engine (`passGroups`, `passBytes` of `ScriptLimits`): `grown` past them stops
   the run for memory and keeps the growth for the error; for the scans of the evaluation too; `endProgram` when the program has ended: what renders its answer
@@ -467,7 +467,7 @@ ptable  ←  ptable_text  ←  ui
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
   interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
   the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
-  [a, b), and a text quoted once more: `mcp/findings.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  [a, b), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -545,7 +545,7 @@ ptable  ←  ptable_text  ←  ui
   (`around`, the global `timeWindow`; the class `TimeWindows` of `script_kinds`, its methods `count`, `at` and
   `slice` here, a part made anew by `TimeWindows.of` with every log of the windows; their times counted in `valueBytes`), `within`, the neighbourhoods (`precededBy`, `followedBy`,
   `notPrecededBy`, `notFollowedBy`; `{undecided: true}` is `Verdict.undecided`), `clockOffsets`
-  (a table). Windows are answered (`mcp/script_answer`: each kind of value by `mcp/script_answer_kinds`, an array or an object by `mcp/script_answer_structure`; its rows by `AnswerRows` like those of a
+  (a table). Windows are answered (`mcp/tools/script_answer`: each kind of value by `mcp/tools/script_answer_kinds`, an array or an object by `mcp/tools/script_answer_structure`; its rows by `AnswerRows` like those of a
   set and a table) and kept in a field of an investigation like every value. An option true or false of a
   call is read by `script_api.flagOf`.
   `script_spans`: spans, each one call of `log_algebra/span_operations` (`blocks` with
@@ -559,7 +559,7 @@ ptable  ←  ptable_text  ←  ui
   expression, group and column `regexKeyOf`, `extract`'s too; a grouping of a key
   `Grouping.byKey` (`log_algebra/grouping`)); the options of every call are checked by
   `script_api.optionsOf`. A set of spans of a program is of one log (`SpanSet.onlyLog`, an internal
-  fault else); its answer (`mcp/script_answer.valueAnswer`) reads the clock of that log from the
+  fault else); its answer (`mcp/tools/script_answer.valueAnswer`) reads the clock of that log from the
   evaluation of the run (`ClockOf`: the answer is written before it is closed); it is kept by
   in a field like a set and read again (`operations.rebound`).
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
@@ -572,11 +572,15 @@ ptable  ←  ptable_text  ←  ui
   every request of 2026-07-28 of a transport goes to one session shared by those clients (over HTTP
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
   investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
-  (the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
+  (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with `script_logs`,
+  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `tab_tools` with
+  `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
+  server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
+  the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
   `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
   `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `InvestigationLogs` and
-  `UserTabs` import it, not the other way), `mcp/tab_tools` the tool `list_tabs`; the files sent in a log are
+  `UserTabs` import it, not the other way), `mcp/tools/tab_tools` the tool `list_tabs`; the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
   first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
@@ -594,22 +598,23 @@ ptable  ←  ptable_text  ←  ui
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
-  gave, checked as it is added; its id is the number the user sees, "5.", and names to the model:
-  `list_findings` with `id` gives that one, `Findings.get`; in memory only, the ids start again with Log Tracy),
-  `mcp/run_script`
+  gave; its id is the number the user sees, "5.", and names to the model (`Findings.get`); in memory only, the ids
+  start again with Log Tracy; its tools, `mcp/tools/finding_tools`: `add_finding` reads the records and checks the
+  investigation as it adds one, `list_findings` with `id` gives that one),
+  `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
-  scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/script_logs` (`ScriptLogs`:
+  scans taking turns by portions, its time counted from its admission; no job, no progress), with `mcp/tools/script_logs` (`ScriptLogs`:
   the `LogOpener` and `LogDescriber` of its evaluation over `InvestigationLogs.lease` /
   `describe`; what a program opens (`openPath`, `maxOpenedByProgram`, the logs named in every
   answer by `noteOpened`) and waits for (`wait`: lets its leases go, so the run holds nothing of a
-  stream meanwhile, then `mcp/log_waits.LogWaits` polls `InvestigationLogs.info`, one wait of a log a poll at most; up to
+  stream meanwhile, then `mcp/tools/log_waits.LogWaits` polls `InvestigationLogs.info`, one wait of a log a poll at most; up to
   `AgentScans.maxWaiting` waiting runs leave their places among the admitted to others and go on at once after, so
   for a while that many more run, `AgentScans.waiting`); the errors of the logs of the server told
   from their types, `NoSuchLog` and `StoreRefused`, never from their text; a lease of its own per log
   for the answer (a log not read again after a wait is leased for it by `leaseAgain`, its range of the
   answer still what the program computed over; what names records of a log closed or read anew meanwhile (a set, a
-  record, spans, a table of sets) is `logClosed`, `mcp/script_answer_kinds`; one read again that grew meanwhile is said up to where it was read
+  record, spans, a table of sets) is `logClosed`, `mcp/tools/script_answer_kinds`; one read again that grew meanwhile is said up to where it was read
   first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
@@ -618,7 +623,7 @@ ptable  ←  ptable_text  ←  ui
   nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and
-  `mcp/script_answer`
+  `mcp/tools/script_answer`
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
   one budget of characters, the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a server keep between calls
@@ -635,16 +640,16 @@ ptable  ←  ptable_text  ←  ui
   `bytesOfTree`); it knows no log: a set or a record is judged when read). `run_script` takes a `investigation`; its
   `InvestigationReads` read the fields for the program and note the versions it saw; once its answer is built without an
   error, what the program wrote and the zones it gave are saved at once by `InvestigationFields.commit` (versions the same,
-  the investigation not closed, the limit kept) or none (`mcp/script_answer.noteSaving` says which; `noteRest` how to read
+  the investigation not closed, the limit kept) or none (`mcp/tools/script_answer.noteSaving` says which; `noteRest` how to read
   the rest of a field returned as it is). `create_investigation`, `list_investigations` (stale by `logsOf`: a set, a record or a
-  table of sets of a log closed or read anew), `close_investigation` and `close_log` are `mcp/investigation_tools`; records named in answers,
-  `mcp/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
-  `[[from, to], ...]`); arguments read by `mcp/arguments` (a path of the model too: `resolvePath`), a
-  record written as a line of text by `mcp/record_text` over `log_core/column_values`, times
+  table of sets of a log closed or read anew), `close_investigation` and `close_log` are `mcp/tools/investigation_tools`; records named in answers,
+  `mcp/tools/record_range` (`recordsText` writes a slice of records as `[#from, #to)`, `rangesData` intervals as
+  `[[from, to], ...]`); arguments read by `mcp/tools/arguments` (a path of the model too: `resolvePath`), a
+  record written as a line of text by `mcp/tools/record_text` over `log_core/column_values`, times
   written by `mcp/time_text` (a time of the axis as UTC for the answers of
   `run_script` is `utils/iso_time.isoUtcText`, which `Time.toJSON` of a program calls too, and an
   absolute time of `timeText` is written by `utils/iso_time` as well: one writer, so the model reads one time one way; the rules, markers and search of a tab of the user
-  told in words by `mcp/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
+  told in words by `mcp/tools/tab_words`: `rulesText`, `markersText`, `chipsText`, a program filtering as the tab does
   with its own `where`); the state of the app
   the user shares (`mcp/app_state.AppState`: the tabs of the window, their filters, search and
   records selected, given by the window, read on the store's thread only while shared, by `mcp/user_tabs`
@@ -1660,7 +1665,7 @@ the one place. The tests make their archives with `utils/archive/samples`.
   (decoded), read in the background by `ui/attachment_text_read` (`AppSession.startAttachmentText`), every text of a log for the DOM `ui/dom_text` (cleaned as the table's text:
   `ptable_text/safetext`); in the script
   `resources/attachment-list.js` and `resources/attachment-panel.js` (File Info). For a program of MCP:
-  `log_script/script_attachments` (`AttachmentHost`), `mcp/script_logs` (`ScriptLogs` the host),
+  `log_script/script_attachments` (`AttachmentHost`), `mcp/tools/script_logs` (`ScriptLogs` the host),
   `domain/attachment_kind` (the kind and the format of a file by its first bytes), `InvestigationLogs.openAttachedLog`
   and `mcp/attachment_files` (a file opened as a log, written to the temp folder)
 - Backend texts for the user: `utils/ui_text`, `ui/translations` (see `.ai/knowledge/i18n.md`)

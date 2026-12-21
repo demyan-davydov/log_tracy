@@ -10,7 +10,7 @@ import mcp.tool_texts : toolText;
 import mcp.findings : Findings;
 import mcp.logs : OpenDocument;
 import mcp.mcp_tasks : TaskSettings;
-import mcp.run_script : ScriptSettings;
+import mcp.tools.run_script : ScriptSettings;
 import mcp.session : ServerInfo;
 import mcp.store_thread : StoreThread;
 import std.datetime.timezone : TimeZone;

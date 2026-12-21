@@ -1,10 +1,10 @@
-//! ScriptLogs: the logs of one run of a program (mcp/run_script), opened for the engine as it
+//! ScriptLogs: the logs of one run of a program (mcp/tools/run_script), opened for the engine as it
 //! asks for them (open: a log_algebra/evaluation.LogOpener over InvestigationLogs.lease), those the program opens
 //! (openPath, openById, and the files sent in a log opened as logs: openAttachment) held for the investigation of the
 //! run, the files sent in a log as the program lists them (AttachmentHost: their kinds by their first bytes, read a few
 //! at a time) and the tabs of the user as the program reads them (TabHost), each
 //! with a lease of its own beside the evaluation's, for the answer to read. A wait of the program
-//! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/log_waits); a log read again takes the lease's
+//! lets them go, so that it holds nothing of a stream meanwhile (the waits: mcp/tools/log_waits); a log read again takes the lease's
 //! place, and one not read again is leased for the answer alone (leaseAgain). A log still loading
 //! is read as far as it is loaded (whileLoading); and what the answer says of
 //! the logs read (mark); each read by the zone its investigation gave its file (mcp/log_zones), or the one the program
@@ -13,7 +13,7 @@
 //! (yields, asked by the stop of the run from any thread). Its errors are of the engine (CoreException), told from the types of
 //! InvestigationLogs, never from their text. Used by the thread of the script while it runs, by the
 //! thread of the call after it; closed on every path (docs/stories/scripts.md, the plan of scripts, stage 2).
-module mcp.script_logs;
+module mcp.tools.script_logs;
 
 import domain.document_id : DocumentId;
 import domain.index.record_store : RecordsLease;
@@ -21,7 +21,7 @@ import log_algebra.evaluation : DescribedLog, OpenedLog;
 import core.time : Duration;
 import log_algebra.log_ref : LogReading;
 import mcp.agent_scans : AgentScans;
-import mcp.log_waits : LogWaits;
+import mcp.tools.log_waits : LogWaits;
 import mcp.log_zones : GivenZone, GivenZones, LogZones, utcText;
 import log_core.rule_filter : FilterSet;
 import log_script.script_attachments : AttachedFile, AttachmentHost;
@@ -210,7 +210,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //!   maxOpenedByProgram logs; cancelled
     DocumentId openPath(string path, string format)
     {
-        import mcp.arguments : resolvePath;
+        import mcp.tools.arguments : resolvePath;
         import std.algorithm.searching : canFind;
 
         enum where = "openLog", usage = "an absolute path of a log file, ~/ for the home folder";
@@ -850,7 +850,7 @@ private string rangeText(size_t from, size_t to, size_t nowFrom, size_t nowTo)
 version (unittest)
 {
     import core.time : MonoTime, msecs;
-    import mcp.log_waits : pollSlice;
+    import mcp.tools.log_waits : pollSlice;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import mcp.tool_testing : notesOf, RefusingWhenCancelled, ToolFixture;
     import std.algorithm.searching : canFind, startsWith;

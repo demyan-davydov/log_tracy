@@ -1,14 +1,14 @@
 //! The tool run_script: a program of the record sets (log_script) over the logs of the server,
 //! run while the call waits, under a time of its own counted from its admission to the agent scans
 //! (mcp/agent_scans), its scans taking turns by portions; its logs opened, waited for and read as it
-//! names them (mcp/script_logs), its answer written before they are let go (mcp/script_answer). A program
+//! names them (mcp/tools/script_logs), its answer written before they are let go (mcp/tools/script_answer). A program
 //! answers whole or not at all (docs/stories/scripts.md, the plan of scripts, stage 2). It runs in an investigation
 //! (mcp/investigations): its fields read through InvestigationReads, which notes the versions seen; what it wrote to
 //! them and the zones it gave its logs are saved at once after an answer with no error, or none
 //! (InvestigationFields.commit, save), the answer saying which. A run ends (Investigations.end) out of the queue of the
 //! scans: the last run of an investigation closed meanwhile lets the investigation's logs go as it ends, which waits
 //! for the store's thread, which a busy window holds, and no other run is to wait so.
-module mcp.run_script;
+module mcp.tools.run_script;
 
 import core.time : Duration, minutes, seconds;
 import log_script.script_result : ScriptResult;
@@ -18,7 +18,7 @@ import mcp.agent_scans : AgentScans;
 import mcp.logs : InvestigationLogs;
 import mcp.session : answerBudget;
 import log_script.script_run : ScriptOutcome;
-import mcp.script_answer : AnswerShape, Saving;
+import mcp.tools.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
 import mcp.investigations : quoted, Investigations, InvestigationRun, investigationNameSchema;
 import std.typecons : Nullable;
@@ -100,7 +100,7 @@ enum size_t maxValueChars = 20_000;
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `investigations`: the investigations of the server, their fields and zones of files; `home`, the
-//!   folder ~/ of a path stands for (openLog, mcp/arguments.resolvePath). A call may become a task of MCP, for the
+//!   folder ~/ of a path stands for (openLog, mcp/tools/arguments.resolvePath). A call may become a task of MCP, for the
 //!   time of its turn and its program (Tool.taskLimit); its description tells how, by `tasks`: those of the server
 Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     Investigations investigations, string home, TaskSettings tasks)
@@ -173,10 +173,10 @@ private string description(Duration time, size_t tableRows, TaskSettings tasks)
 
 // How a run ended, for what its answer says of its logs: an answer that is an error (of the program or of its
 // answer), past its time or not
-private imported!"mcp.script_logs".RunEnd runEnd(in ToolResult result, in imported!"log_script.script_run".ScriptOutcome outcome)
+private imported!"mcp.tools.script_logs".RunEnd runEnd(in ToolResult result, in imported!"log_script.script_run".ScriptOutcome outcome)
 {
     import log_script.script_error : ScriptErrorKind;
-    import mcp.script_logs : RunEnd;
+    import mcp.tools.script_logs : RunEnd;
 
     if (!result.isError)
         return RunEnd.answered;
@@ -245,7 +245,7 @@ package final class ScriptRunner
     ToolResult call(const JSONValue arguments, bool delegate() cancelled, Caller caller)
     {
         import core.time : MonoTime;
-        import mcp.arguments : Arguments;
+        import mcp.tools.arguments : Arguments;
         import mcp.session : ToolError;
         import std.format : format;
 
@@ -296,8 +296,8 @@ package final class ScriptRunner
         import log_script.script_error : ScriptErrorKind;
         import log_script.script_run : runScript, ScriptHost, InvestigationHost;
         import log_script.script_stop : ScriptStop;
-        import mcp.script_answer : AnswerShape, errorAnswer, valueAnswer;
-        import mcp.script_logs : ScriptLogs;
+        import mcp.tools.script_answer : AnswerShape, errorAnswer, valueAnswer;
+        import mcp.tools.script_logs : ScriptLogs;
         import mcp.session : ToolError;
 
         // Its time from now: it is admitted, the waits for the turns of its scans count
@@ -348,7 +348,7 @@ package final class ScriptRunner
             : errorAnswer(outcome.error, script);
         if (outcome.ok && !result.isError)
         {
-            import mcp.script_answer : noteRest, noteSaving;
+            import mcp.tools.script_answer : noteRest, noteSaving;
 
             const saving = save(investigation, fields, outcome, scriptLogs.givenZones);
             if (saving.why.length || saving.written.length || saving.deleted.length || saving.zoned.length)
@@ -1106,7 +1106,7 @@ version (unittest)
 
         f.settings.time = 10.seconds; // a timeout without the room asked
         import core.atomic : atomicLoad;
-        import mcp.script_logs : zonesGiven;
+        import mcp.tools.script_logs : zonesGiven;
 
         const before = atomicLoad(zonesGiven);
         ToolResult result;

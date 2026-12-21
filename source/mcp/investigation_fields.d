@@ -32,7 +32,7 @@ struct FieldVersion
 
 //! What a run commits: its writes, and the versions it saw of the fields it read or wrote (0: the field
 //! was not there). A commit with any of them changed since is refused whole. A write not deleted is its value: the
-//! writes of a run refused (InvestigationWrites.refused, no value read) are never committed (mcp/run_script save)
+//! writes of a run refused (InvestigationWrites.refused, no value read) are never committed (mcp/tools/run_script save)
 struct FieldsCommit
 {
     ulong[string] versions;

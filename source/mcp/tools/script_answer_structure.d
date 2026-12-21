@@ -1,14 +1,14 @@
-//! The answer of an array or an object a program returned (mcp/script_answer valueAnswer): its text an outline, a
+//! The answer of an array or an object a program returned (mcp/tools/script_answer valueAnswer): its text an outline, a
 //! line a value and the rows of a set under it, its data the same structure with the data of each value, written to
 //! any depth within one budget of characters.
-module mcp.script_answer_structure;
+module mcp.tools.script_answer_structure;
 
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
 import mcp.log_texts : realText;
-import mcp.script_answer : AnswerShape, ClockOf, cutText;
-import mcp.script_answer_kinds : leafAnswer;
-import mcp.script_logs : ScriptLogs;
+import mcp.tools.script_answer : AnswerShape, ClockOf, cutText;
+import mcp.tools.script_answer_kinds : leafAnswer;
+import mcp.tools.script_logs : ScriptLogs;
 import mcp.session : ToolResult;
 import std.conv : to;
 
@@ -52,7 +52,7 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             text = node.flag.to!string;
             break;
         case ScriptResult.Kind.log:
-            import mcp.script_answer : logItem;
+            import mcp.tools.script_answer : logItem;
 
             logItem(node.log, logs, text, data);
             break;

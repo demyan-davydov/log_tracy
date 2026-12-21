@@ -1,11 +1,11 @@
-//! The answer of a run of a program for the model (mcp/run_script), as text and as data: its
+//! The answer of a run of a program for the model (mcp/tools/run_script), as text and as data: its
 //! value of the record sets (a time in UTC; a number; null; a record set, a record, a table, windows and spans by
-//! mcp/script_answer_kinds; an array or an object by mcp/script_answer_structure), its caveats as notes, within one budget of
+//! mcp/tools/script_answer_kinds; an array or an object by mcp/tools/script_answer_structure), its caveats as notes, within one budget of
 //! characters; or its error (the kind, the operation, the line of the program marked under the
 //! column, the hint); what came of the fields it wrote (noteSaving); a log returned: its summary (logAnswer), or one line
 //! of it inside a structure (logItem; mcp/log_texts). A set is read from the leases of
-//! the run (mcp/script_logs): before its evaluation is closed (docs/stories/scripts.md, the plan of scripts, stage 2).
-module mcp.script_answer;
+//! the run (mcp/tools/script_logs): before its evaluation is closed (docs/stories/scripts.md, the plan of scripts, stage 2).
+module mcp.tools.script_answer;
 
 import domain.document_id : DocumentId;
 import log_algebra.value : EngineValue = Value;
@@ -14,9 +14,9 @@ import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
 import mcp.logs : LogInfo;
-import mcp.script_logs : LoadingRead, ScriptLogs;
-import mcp.script_answer_kinds : leafAnswer;
-import mcp.script_answer_structure : structureAnswer;
+import mcp.tools.script_logs : LoadingRead, ScriptLogs;
+import mcp.tools.script_answer_kinds : leafAnswer;
+import mcp.tools.script_answer_structure : structureAnswer;
 import mcp.session : answerBudget, ToolResult;
 import std.datetime.timezone : TimeZone;
 
