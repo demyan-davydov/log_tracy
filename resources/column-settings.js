@@ -1,7 +1,8 @@
 // The Columns section of the Settings dialog, without Sciter (tests/js).
-// A format is as getColumnSettings gives it: { id, name, payload (the title
-// of the last column), defaults (the ids in the order of the format),
-// columns: [{ id, title, visible }] in the order shown }. Index and Payload
+// A format is as getColumnSettings gives it: { layoutKey (what its layout is
+// kept by), name, payload (the title of the last column), defaults: [{ id,
+// visible }] (without a layout, in the order of the format), columns: [{ id,
+// title, visible, sample }] in the order shown }. Index and Payload
 // are not in `columns`: they are always shown, first and last. Every
 // function returns a new format and leaves the one it got as it is.
 import { moveItem } from "./drag-order.js";
@@ -22,7 +23,7 @@ export function moveColumn(format, from, to) {
 // stays hidden
 export function resetColumns(format) {
     const columns = format.defaults
-        .map(id => format.columns.find(c => c.id === id))
+        .map(d => format.columns.find(c => c.id === d.id))
         .filter(c => c);
     return { ...format, columns };
 }
@@ -31,14 +32,18 @@ export function resetColumns(format) {
 // is nothing for resetColumns to change
 export function isDefaultLayout(format) {
     return format.columns.length === format.defaults.length
-        && format.columns.every((c, i) => c.id === format.defaults[i]);
+        && format.columns.every((c, i) => c.id === format.defaults[i].id);
 }
 
-// The layouts of `formats` for setColumnLayouts: { id: [{ id, visible }] }
+// The layouts of `formats` for setColumnLayouts: { layoutKey: { columns: [{ id,
+// visible }], defaults } }, the defaults to tell a layout that changes nothing
 export function layoutsOf(formats) {
     const layouts = {};
     for (const format of formats)
-        layouts[format.id] = format.columns.map(c => ({ id: c.id, visible: c.visible }));
+        layouts[format.layoutKey] = {
+            columns: format.columns.map(c => ({ id: c.id, visible: c.visible })),
+            defaults: format.defaults,
+        };
     return layouts;
 }
 
@@ -46,11 +51,11 @@ export function layoutsOf(formats) {
 // active document) if it has columns to arrange, else the first one
 export function initialFormat(formats, current) {
     if (!formats.length) return -1;
-    return Math.max(0, formats.findIndex(f => f.id === current));
+    return Math.max(0, formats.findIndex(f => f.layoutKey === current));
 }
 
 // The name of a format in the list of formats; that of the active document
 // (`current`) is marked
 export function formatLabel(format, current) {
-    return format.id === current ? tr("{format} (current file)", { format: format.name }) : format.name;
+    return format.layoutKey === current ? tr("{format} (current file)", { format: format.name }) : format.name;
 }

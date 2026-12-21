@@ -273,6 +273,7 @@
     "TCP": "TCP",
     "Table": "Таблица",
     "Text Logs": "Текстовые журналы",
+    "The columns of Custom text can be set while such a log is open, for the logs whose lines are written the same way.": "Колонки Custom text можно настроить, пока открыт такой журнал; настройка действует на журналы, строки которых записаны так же.",
     "The columns of the log tables, the same for every log of a format. Drag a header to move its column, untick it to hide the column.": "Колонки таблиц журнала, одни для всех журналов формата. Перетащите заголовок, чтобы переместить колонку, снимите отметку, чтобы скрыть ее.",
     "The connection is tried again until it succeeds": "Соединение повторяется, пока не получится",
     "The file is no longer available": "Файл больше недоступен",

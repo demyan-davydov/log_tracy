@@ -76,7 +76,7 @@ struct ColumnInfo
     string[2][] aliases; // Enum: other names of its labels a filter takes too, [name, label] (["CONTROL", "CTRL"])
     //! Of a column each log tells (TemplateDetector): what a line begins with up to it, with it.
     //! The id alone doesn't tell it: "c2" of another log is another column. "": the id does. Stable: compared
-    //! as it is with the one the filters of the settings and the files keep
+    //! as it is with the one kept by the filters of the settings and the files, and by the column layouts (layoutKey)
     string lineStart;
 
     //! @returns true if the column shows a field, not the core
@@ -322,6 +322,9 @@ struct FormatInfo
     // capture): a format created with no head decodes less, so a document opened empty is opened
     // anew once its first bytes confirm the choice (domain/log_document)
     bool readsHead;
+    // Each log tells its columns (TemplateDetector): no two logs need have the same ones, so nothing about them is
+    // known by the id alone (column_layout.layoutKey, registry.formatColumns)
+    bool columnsByLog;
 }
 
 //! Where the format choice a log is opened with comes from

@@ -26,7 +26,7 @@
 //!   before a column, at the first space.
 module formats.custom_text.line_template;
 
-import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, trimmed, wordLength;
+import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, isSoftSign, trimmed, wordLength;
 import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, usualKind;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind, timeKindName;
@@ -134,9 +134,9 @@ struct LineTemplate
     }
 
     //! @returns what a line begins with up to each text column, with it, in the order of LineFields.fields: a key
-    //!   to compare (ColumnInfo.lineStart), no template to parse. Filters keep it: the notation is not to be
-    //!   changed. Left out is what the guess may tell otherwise of another log of the same program: spaces, the
-    //!   signs of a separator, the style of the time, how a value is read, its name
+    //!   to compare (ColumnInfo.lineStart), no template to parse. Filters and column layouts (layoutKey) keep it: the
+    //!   notation is not to be changed. Left out is what the guess may tell otherwise of another log of the same program: spaces, the
+    //!   signs of a separator (all seen in one log, one of them in most lines of another), the style of the time, how a value is read, its name
     string[] lineStarts() const pure @safe
     {
         string[] all;
@@ -148,7 +148,7 @@ struct LineTemplate
             case RuleKind.blank:
                 break;
             case RuleKind.literal:
-                line ~= rule.text;
+                line ~= withoutSigns(rule.text);
                 break;
             case RuleKind.sep:
                 line ~= "{sep}";
@@ -529,6 +529,30 @@ version (unittest)
             return null;
         return f.fields[0 .. f.count] ~ f.rest;
     }
+}
+
+// `text` of a template with each run of the signs of a separator in it as `{sep}` (lineStarts)
+private string withoutSigns(string text) pure @safe
+{
+    string line;
+    bool inSigns;
+    foreach (char c; text)
+    {
+        const sign = isSoftSign(c) || isHardSign(c);
+        if (!sign)
+            line ~= c;
+        else if (!inSigns)
+            line ~= "{sep}";
+        inSigns = sign;
+    }
+    return line;
+}
+
+@("LineTemplate.lineStarts: the signs of a separator are {sep}, a bracket stays")
+unittest
+{
+    assert(withoutSigns("-") == "{sep}" && withoutSigns("->") == "{sep}" && withoutSigns("\t") == "{sep}");
+    assert(withoutSigns("]:") == "]{sep}" && withoutSigns("[") == "[" && withoutSigns("a=b") == "a{sep}b");
 }
 
 @("LineTemplate.split: a time, words, a number in brackets, a level, what is between them not shown")

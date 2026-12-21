@@ -1020,10 +1020,10 @@ final class AppSession
     // ── The views ────────────────────────────────────────────────────────────
 
     /// The columns the tables of `document` show: those of its format as the
-    /// layout of the format arranges them
+    /// layout of the user arranges them (column_layout.layoutKey)
     const(ColumnInfo)[] tableColumns(Document document)
     {
-        return _tableColumns.of(document.columns, document.formatInfo.id, _settings.columnLayouts);
+        return _tableColumns.of(document.columns, document.formatInfo, _settings.columnLayouts);
     }
 
     /// The first filter rule with a color a row of the document matches
@@ -1930,10 +1930,24 @@ final class AppSession
     /// The Columns section of the Settings dialog, the format of the active document first
     string columnSettingsJson()
     {
-        return ui.app_settings.columnSettingsJson(_settings.columnLayouts, _documents.doc(_tabs.active).formatInfo.id);
+        return ui.app_settings.columnSettingsJson(_settings.columnLayouts, currentFormat);
     }
 
-    /// Saved by the Settings dialog: {format id: [{"id", "visible"}]}
+    private CurrentFormat currentFormat()
+    {
+        import ui.column_samples : columnSamples;
+
+        auto document = _documents.doc(_tabs.active);
+        auto current = CurrentFormat(document.formatInfo, document.columns);
+        if (current.info.columnsByLog && !document.sourceLost)
+        {
+            auto lease = document.leaseRecords();
+            current.samples = columnSamples(lease.records, current.columns);
+        }
+        return current;
+    }
+
+    /// Saved by the Settings dialog: as withColumnLayouts reads it
     void setColumnLayouts(string json)
     {
         _settings.columnLayouts = withColumnLayouts(_settings.columnLayouts, json);
@@ -2696,6 +2710,26 @@ unittest
         if (c.name == "onArchiveListed" && parseJSON(c.json)["archive"].str == second)
             cancelled = parseJSON(c.json)["cancelled"].boolean;
     assert(cancelled);
+}
+
+@("AppSession.columnSettingsJson: custom text with the columns of the active tab")
+unittest
+{
+    import formats.registry : createFormat;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    f.session.openFile(testPath("/logs/a.log"));
+    auto choice = FormatChoice("custom-text");
+    choice.lineTemplate = "{time:ymd} [{word}] {rest}";
+    f.docOf(testPath("/logs/a.log")).shown = cast(LogFormat) createFormat(choice, null);
+
+    const settings = parseJSON(f.session.columnSettingsJson);
+    assert(settings["current"].str == "custom-text {time}[{}");
+    bool listed;
+    foreach (ref format; settings["formats"].array)
+        listed |= format["layoutKey"] == settings["current"] && format["columns"][1]["id"].str == "c2";
+    assert(listed);
 }
 
 @("AppSession: a file opened gets a document; the script is told later, not during the call")

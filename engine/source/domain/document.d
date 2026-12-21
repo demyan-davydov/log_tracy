@@ -347,7 +347,7 @@ interface Document
     }
 
     //! What the user and the settings know the format of the document by (its id keys the
-    //! column layouts and the filter files); empty without a format
+    //! filter files and, by column_layout.layoutKey, the column layouts); empty without a format
     final FormatInfo formatInfo()
     {
         const f = format();

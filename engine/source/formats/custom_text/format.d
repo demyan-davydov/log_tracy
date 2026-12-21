@@ -13,7 +13,7 @@ import log_core.text.text_format;
 import utils.tr_text : trText;
 
 //! How the user and the settings know CustomTextFormat
-enum FormatInfo customTextFormatInfo = FormatInfo("custom-text", "Custom text", "CTX");
+enum FormatInfo customTextFormatInfo = FormatInfo("custom-text", "Custom text", "CTX", columnsByLog: true);
 
 //! The columns of a template: the time, the level, its text columns (`c2`: the second in the table), the message.
 //! With no template (a log of no bytes yet) a record is a line, its text the message
@@ -218,6 +218,7 @@ unittest
 
     assert(startOfLast("{time:ymd} [{level} ] {word}: {rest}") == startOfLast("{time:ymd} [{level}] {word} {rest}"), "levels padded");
     assert(startOfLast("{level}{sep:-:}{word} {rest}") == startOfLast("{level}{sep:-:|}{word} {rest}"), "more signs seen");
+    assert(startOfLast("{level} - {word} {rest}") == startOfLast("{level}{sep:->}{word} {rest}"), "one sign seen in most lines");
     assert(startOfC2("{time:ymd} {word:Thread} {level} {rest}") != start, "no bracket");
     assert(startOfC2("[{level}] {word} {time:ymd} {rest}") != start);
     const columns = formatBy(testTemplate).columns;

@@ -400,7 +400,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     strip may grow wider than the dialog and scroll.
 40. **Table columns are arranged per format.** For each format (by its id, all variants
     together) the user orders the columns and hides some; the layout is global for every log
-    of that format. Index stays first and Payload last. Columns are reordered by dragging with
+    of that format. Custom text, whose columns each log tells, is listed while the active tab is
+    of it, with the columns of that log; its layout is of the logs whose lines have the same
+    ones (user, 2026-12-21). Index stays first and Payload last. Columns are reordered by dragging with
     the feedback of rule 18. The editor shows the columns as they look: a strip of headers
     styled exactly like the table header, the visibility checkbox under each; a hidden
     column's header is faded.

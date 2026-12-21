@@ -50,7 +50,7 @@ export const startFiles = () => parsed(xcall("getStartFiles"), []);
 export const useLanguage = locale => parsed(xcall("useLanguage", locale), null);
 // The Columns section of Settings: { current, formats: [...] }, null if none
 export const columnSettings = () => parsed(xcall("getColumnSettings"), null);
-// The layouts the Settings dialog closed with: { format id: [{ id, visible }] }
+// The layouts the Settings dialog closed with: layoutsOf of column-settings.js
 export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.stringify(layouts));
 
 // ── The MCP server ───────────────────────────────────────────────────────────

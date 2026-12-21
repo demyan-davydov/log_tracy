@@ -301,14 +301,15 @@
         const params = platform.dialogParameters() || {
             theme: "light", tableFontSize: 100, columns: {
                 current: "dlt", formats: [{
-                    id: "dlt", name: "DLT", payload: "Payload",
-                    defaults: ["time", "timestamp", "counter", "ecu", "app", "ctx", "session", "type", "level", "msgid"],
+                    layoutKey: "dlt", name: "DLT", payload: "Payload",
+                    defaults: ["time", "timestamp", "counter", "ecu", "app", "ctx", "session", "type", "level", "msgid"]
+                        .map(id => ({ id, visible: id !== "session" })),
                     columns: [["time", "Time"], ["timestamp", "Timestamp"], ["counter", "Count"], ["ecu", "EcuId"],
                         ["app", "AppId"], ["ctx", "CtxId"], ["session", "SessionId"], ["type", "Type"],
                         ["level", "Level"], ["msgid", "MsgId"]].map(([id, title]) => ({ id, title, visible: id !== "session" }))
                 }, {
-                    id: "logcat", name: "Android logcat", payload: "Message",
-                    defaults: ["time", "pid", "tid", "level", "tag"],
+                    layoutKey: "logcat", name: "Android logcat", payload: "Message",
+                    defaults: ["time", "pid", "tid", "level", "tag"].map(id => ({ id, visible: true })),
                     columns: [["time", "Time"], ["pid", "PID"], ["tid", "TID"], ["level", "Level"], ["tag", "Tag"]]
                         .map(([id, title]) => ({ id, title, visible: true }))
                 }]
@@ -340,7 +341,8 @@
 
         // A short value like a real one under each header, by the id of the
         // column (the same id means the same kind of value in every format).
-        // The time is a word: a real one would stretch the strip
+        // The time is a word: a real one would stretch the strip. The columns a log tells
+        // itself come with a value of its first record (c.sample)
         const SAMPLES = {
             time: "date time", timestamp: "12.3456", counter: "42", ecu: "ECU1", app: "NAV",
             ctx: "UI", session: "1", type: "LOG", level: "info", msgid: "100",
@@ -372,7 +374,7 @@
                 list.append(<div class={c.visible ? "column-cell movable" : "column-cell movable hidden-column"} index={String(i)}>
                     <div class="column-header-row column-header">{c.title}</div>
                     <div class="visibility"><input type="checkbox" /></div>
-                    <div class="sample">{SAMPLES[c.id] || ""}</div>
+                    <div class="sample">{c.sample || SAMPLES[c.id] || "\u00A0"}</div>
                     <div class="least-width"></div>
                 </div>);
                 list.lastElementChild.$("input").value = c.visible; // not by the attribute: see AGENTS.md
@@ -794,6 +796,7 @@
                         </div>
                     </div></div>
                     <div class="hint" data-tr="The columns of the log tables, the same for every log of a format. Drag a header to move its column, untick it to hide the column."></div>
+                    <div class="hint" data-tr="The columns of Custom text can be set while such a log is open, for the logs whose lines are written the same way."></div>
                     <div id="columns-footer">
                         <button id="btn-reset-columns" data-tr="Original Order"></button>
                     </div>

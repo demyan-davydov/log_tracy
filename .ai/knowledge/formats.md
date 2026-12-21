@@ -32,7 +32,7 @@
   or whose lines are not written by the saved template is detected.
   Never change a format's `id`: settings refer to it.
 - A format tells its own `FormatInfo` (`LogFormat.info`, `Document.formatInfo`): what keys
-  the column layouts and the filter files of a document, also of one made from a `ByteSource`
+  the column layouts (with the columns, where each log tells them: `columnsByLog`, `layoutKey`) and the filter files of a document, also of one made from a `ByteSource`
   with no `FormatChoice`. `FormatChoice` is only how to open a file the same way again.
 - A format instance is created per document (it may hold a variant) and must stay immutable:
   the UI thread, the indexing thread (`scanRecords`) and the threads of a filter or a search
@@ -59,7 +59,7 @@
   choice of descriptions, it opens at once and takes them once read, or tells why they can't
   be (`Document.descriptions`), the choice kept.
 - `formats/registry.formatColumns` gives the columns of all variants of a format (a column
-  layout is one per format id).
+  layout is one per format id); of custom text Payload only, each log tells its own (`layoutKey`).
 - A format with a Time column is a `TimedFormat` (`log_core/log_format`): `timeOf` tells the
   time of a record found by `scanRecords` without decoding it, exactly what `decode` puts into
   `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
