@@ -1684,10 +1684,12 @@ unittest
     }
 }
 
-@("runScriptTool: its description declares each global function with the parameters of its text in describe_script_api, none narrower")
+@("runScriptTool: its description declares each global of a program, taken from its context, a function with the parameters of its text in describe_script_api, none narrower")
 unittest
 {
+    import quickjs_ng : Runtime;
     import std.algorithm.searching : findSplitAfter;
+    import std.json : parseJSON;
     import std.string : strip;
 
     // The parameters of `declare function name(…)` in `text` as written ("o?: {per?: Col}"), split at the commas
@@ -1718,10 +1720,30 @@ unittest
         return part.strip.length ? parts ~ part.strip : parts;
     }
 
+    // The globals of a program are those of its context the API put there: a global added without its text fails here
+    enum names = `JSON.stringify(Object.getOwnPropertyNames(globalThis).map(n => [n, typeof globalThis[n]]))`;
+    auto runtime = Runtime.create();
+    auto bare = runtime.createContext();
+    bool[string] ofJs;
+    foreach (pair; parseJSON(bare.eval(names).to!string).array)
+        ofJs[pair[0].str] = true;
+    auto f = Fixture.make("description_globals");
+    scope (exit)
+        f.close();
+    const listed = f.call(Fixture.program("return " ~ names ~ ";"));
+    assert(!listed.isError, listed.text);
+    string[] functions, objects;
+    foreach (pair; parseJSON(valueLine(listed)).array)
+        if (pair[0].str !in ofJs)
+            (pair[1].str == "function" ? functions : objects) ~= pair[0].str;
+    assert(functions.canFind("openLog") && objects.canFind("investigation"), functions.to!string ~ objects.to!string);
+
     const short_ = description(10.minutes, TaskSettings.init);
+    foreach (global; objects)
+        assert(short_.canFind("declare const " ~ global ~ ": ")
+            && apiReference([global], 1000).canFind("declare const " ~ global ~ ": "), global);
     // A parameter of the description is as its text in the reference writes it, or its name alone: never another type
-    foreach (global; ["openLog", "openLogById", "tab", "col", "changes", "re", "text", "isTimeComparable",
-            "timeWindow"])
+    foreach (global; functions)
     {
         const given = parametersOf(short_, global), whole = parametersOf(apiReference([global], 1000), global);
         assert(given.length == whole.length, global);
@@ -1729,8 +1751,6 @@ unittest
             assert(parameter == whole[i] || (whole[i].startsWith(parameter) && whole[i][parameter.length] == ':'),
                 global ~ ": " ~ parameter ~ " against " ~ whole[i]);
     }
-    assert(short_.canFind("declare const investigation: {[field: string]: any}")
-        && apiReference(["investigation"], 1000).canFind("declare const investigation: {[field: string]: any}"));
 }
 
 @("run_script: its description whole within what clients show of a tool (Claude Code cut past 2048 a while)")

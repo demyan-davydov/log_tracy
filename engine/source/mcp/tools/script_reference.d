@@ -3,9 +3,10 @@
 //! names asked, each name's text the file `engine/source/mcp/texts/api/<name>.md`; script_api_overview gives the
 //! description of run_script again. The list of names here is the one place they are named: the schema's enum and the
 //! texts come from it. That the texts tell every method of the classes of log_script, and that the description of
-//! run_script declares the global functions as these texts do, is held by the tests of mcp/tools/run_script, which run
-//! programs ("apiReference: the text of each object names every method of its class", "runScriptTool: its description
-//! declares each global function…").
+//! run_script declares every global of a program (taken from its context) as these texts do, is held by the tests of
+//! mcp/tools/run_script, which run programs ("apiReference: the text of each object names every method of its class",
+//! "runScriptTool: its description declares each global of a program…"). A global or a method added without its text
+//! fails them; a new class is seen only once the methods test lists it, a signature changed not at all.
 module mcp.tools.script_reference;
 
 import mcp.session : Tool;
