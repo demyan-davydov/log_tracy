@@ -7,7 +7,7 @@ module log_algebra.clock;
 
 import log_algebra.log_ref : LogRef;
 import log_core.log_format : ColumnInfo;
-import log_core.log_message : TimeKind;
+import log_core.log_message : isCounted, TimeKind;
 import std.typecons : Nullable;
 
 //! @brief How the record sets read the time of a log. LogClock.init: as its time column, no offset
@@ -79,6 +79,13 @@ struct LogClock
     long valueTime(long ns) const pure nothrow @nogc
     {
         return bootTimeOnly ? ns : onAxis(ns);
+    }
+
+    //! @returns true if its times lack their date or year, which is counted from the first record of the log: a time
+    //!   written alike in another log may be of another day or year here
+    bool counted() const pure nothrow @nogc
+    {
+        return isCounted(reading);
     }
 
     //! @returns true if its times are UTC: the log is written in UTC (needs no check), or its

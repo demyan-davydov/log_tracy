@@ -9,7 +9,8 @@
 //! (domain/index/time_summary), the blocks given by the holder (a stage of its own, on
 //! request: domain/index/time_scan), read below the length of a Records as its records are.
 //! A stream has no summary: its head goes (trim), and the blocks count from the first record.
-//! Times of a day with no date are read with their day (domain/index/clock_days), counted as the records are appended.
+//! Times with no date or no year are read with their day or year (domain/index/counted_periods), counted as the records are
+//! appended.
 //!
 //! Not thread-safe, but for two promises. The records from first to a length a reader was given
 //! (Records, records()) may be read by any number of threads at once while one writer appends
@@ -41,16 +42,17 @@
 //! reader is never asked.
 module domain.index.record_store;
 
-import domain.index.clock_days : ClockDays, dayLength;
+import domain.index.counted_periods : CountedPeriods;
 import domain.index.message_parts : JoinsSeen, MessageParts, Placement;
 import domain.index.offset_index : OffsetIndex, OffsetIndexItem;
 import domain.index.record_holds : RecordHolds;
 import domain.index.time_summary : TimeBlock, TimeBlocks, TimeSummary, TimeSummaryOptions;
+import domain.index.times_to_count : CountedTimes, TimesToCount;
 import domain.index.transfers : Transfers;
 import log_core.byte_source : ByteSource, liveBytesOf = liveBytes, PolledSource, ReadableSource, RingSource;
 
 import log_core.column_lookup : firstTimeColumn;
-import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, ScanTimedFormat, TimedFormat,
+import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, RecordMark, ScanResult, TimedFormat,
     TransferMessage, TransferringFormat;
 import log_core.log_message : LogMessage, maxRecordLength, TimeKind, timeSet;
 import utils.chunked_array : lowerBoundBy;
@@ -67,7 +69,7 @@ struct Bunch
 
     ubyte[RecordStore.bunchSize] marks; // of a MarkedFormat: what each record may be (RecordMark)
     ubyte anyMarks; // the marks of all the records together
-    long[RecordStore.bunchSize] clocks; // of a format of times with no date: the time of each record as written, or noTime (ScanTimedFormat)
+    TimesToCount!(RecordStore.bunchSize) times; // of a format of counted times (CountedTimes): the day or year goes by them
 
     //! The offsets found
     const(size_t)[] records() const pure nothrow @nogc return
@@ -93,7 +95,7 @@ private struct FormatFacets
     Rebindable!(const TransferringFormat) transferring; // its records may send files
     Rebindable!(const MarkedFormat) marked; // it is either: what each record may be
     Rebindable!(const TimedFormat) timed; // it has a Time column: the times of the summary
-    Rebindable!(const ScanTimedFormat) clocked; // the times of the column have no date: the day of a record is counted (ClockDays)
+    CountedTimes counted; // the times of the column have no date or no year, counted: of no kind if not
 
     this(const LogFormat format) nothrow
     {
@@ -104,9 +106,8 @@ private struct FormatFacets
         if (format !is null && firstTimeColumn(format.columns) >= 0)
             timed = cast(const TimedFormat) format;
         // The records of a PartedFormat are not one for one what is found (Bunch): none has such times
-        if (timed.get !is null && parted.get is null
-            && format.columns[firstTimeColumn(format.columns)].timeKind == TimeKind.LocalNoDate)
-            clocked = cast(const ScanTimedFormat) format;
+        if (timed.get !is null && parted.get is null)
+            counted = CountedTimes(format);
     }
 }
 
@@ -146,7 +147,7 @@ final class RecordStore
     private Transfers _transfers; // the files sent in the log
     private TimeSummary _times; // the times of the records in the first Time column, by blocks
 
-    private ClockDays _days; // of the times of a format whose times have no date
+    private CountedPeriods _periods; // of a format of counted times
 
     private shared size_t _users = 1; // its holder and the leases: the last one closes it
     private shared bool _closing; // its holder is done with it: the readers of leases stop
@@ -160,6 +161,8 @@ final class RecordStore
         _source = source;
         _ring = cast(RingSource) source;
         _format = FormatFacets(format);
+        if (_format.counted.kind != TimeKind.None)
+            _periods = CountedPeriods(_format.counted.kind);
         _maxRecords = maxRecords;
         _liveFrom = source.state.head; // a capture opened anew over a ring: from its head
         _scannedBytes = _liveFrom;
@@ -191,6 +194,7 @@ final class RecordStore
         assert(format !is null && format.info.id == _format.format.info.id, "a format of other records");
         const facets = FormatFacets(format);
         assert((facets.timed.get is null) == (_format.timed.get is null), "a format of other times");
+        assert(facets.counted.kind == _format.counted.kind, "a format of times counted another way");
         assert(!_times.usable
             || format.columns[_times.column].timeKind == _format.format.columns[_times.column].timeKind,
             "a format of times of another kind");
@@ -556,8 +560,9 @@ final class RecordStore
         assert(_scannedBytes >= base, "the window starts after what is scanned");
         Bunch bunch;
         const from = _scannedBytes - base;
-        bunch.found = _format.clocked.get is null ? _format.format.scanRecords(window, from, bunch.offsets[], final_)
-            : _format.clocked.scanTimes(window, from, bunch.offsets[], bunch.clocks[], final_);
+        bunch.found = _format.counted.kind == TimeKind.None
+            ? _format.format.scanRecords(window, from, bunch.offsets[], final_)
+            : _format.counted.scan(window, from, bunch.offsets, final_, _periods.date, bunch.times);
         bunch.end = final_ && bunch.found.next == window.length;
         // Here, not in append(): the holder calls this without its lock
         if (_format.marked.get !is null)
@@ -625,30 +630,22 @@ final class RecordStore
         // message left open, which would keep its bytes and all after them from being trimmed
         if (_parts.holding && _scannedBytes - _lastFound > lastRecordRoom)
             _parts.flush();
-        if (_format.clocked.get !is null)
-            countDays(bunch, first);
+        if (_format.counted.kind != TimeKind.None)
+            _periods.add(first, bunch.times, bunch.found.count);
         if (_format.transferring.get !is null && (bunch.anyMarks & RecordMark.transfer))
             addTransfers(bunch, items[0 .. count], first);
         return true;
     }
 
-    //! Counts the days of the records of a bunch appended, numbered from `first`
-    private void countDays(ref const Bunch bunch, size_t first) nothrow @nogc
-    {
-        foreach (i, ns; bunch.clocks[0 .. bunch.found.count])
-            if (ns != ScanTimedFormat.noTime)
-                _days.add(first + i, ns);
-    }
-
     // The records before it have their times for good: a block of the summary once built isn't built again
     private size_t timesDecided() const pure nothrow @nogc
     {
-        const decided = _days.decided;
+        const decided = _periods.decided;
         return decided < length ? decided : length;
     }
 
     //! @returns true if the time summary of the records is usable and doesn't cover their
-    //!   full blocks (but those whose times may still change, ClockDays.decided): the holder appends them (appendTimeBlock), when asked for the summary.
+    //!   full blocks (but those whose times may still change, CountedPeriods.decided): the holder appends them (appendTimeBlock), when asked for the summary.
     //!   Not while a record is being appended
     bool timesBehind() const pure nothrow @nogc
     {
@@ -763,7 +760,7 @@ final class RecordStore
         _parts.clear();
         _transfers.clear();
         _times.clear();
-        _days.clear();
+        _periods.clear();
         _broken = false;
         _anyMarks = 0;
         _scannedBytes = 0;
@@ -787,7 +784,7 @@ struct Records
     // The marks of the records below _length together (RecordStore._anyMarks), taken with them: a mark there may be of a record
     // gone with the head of a ring; a shortcut to no mark, never an answer
     private ubyte _anyMarks;
-    private ClockDays.Seen _days; // of _store._days, taken with them; of one day if the times have dates
+    private CountedPeriods.Seen _periods; // of _store._periods, taken with them; none if the times are not counted
     private bool _growing; // of a lease: more records could come, when it was taken
     private size_t _heldFrom = size_t.max; // of a lease: the offset it holds the log from
 
@@ -804,7 +801,7 @@ struct Records
         _scanned = scanned;
         _timeBlocks = store._times.blocks(length);
         _anyMarks = store._anyMarks;
-        _days = store._days.seen;
+        _periods = store._periods.seen;
     }
 
     //! The records it reads
@@ -886,9 +883,9 @@ struct Records
     }
 
     //! @brief The time of the record `record` < length in the column of the time summary
-    //! (the first Time column), by TimedFormat: what decode gives it, if of the column's kind. A time with no date goes on
-    //! past midnight, 00:01 of the second day is 24:01 (domain/index/clock_days), as decode gives it. The day of the last records may be another in Records
-    //! taken later, once more of them tell (ClockDays)
+    //! (the first Time column), by TimedFormat: what decode gives it, if of the column's kind. A time with no
+    //! date or no year goes on past midnight or the New Year, 00:01 of the second day is 24:01 (domain/index/counted_periods), as
+    //! decode gives it. The day of the last records may be another in Records taken later, once more of them tell
     //! @returns false if it has none there (an unset time, timeSet, is none), or the format has no Time column
     bool timeOf(size_t record, out long ns) const nothrow @nogc
     {
@@ -901,15 +898,15 @@ struct Records
         if (!_format.timed.timeOf(dataOf(record, item.joined), item.offset, ns, kind)
             || kind != _format.format.columns[column].timeKind || !timeSet(ns, kind))
             return false;
-        if (!_days.sameDay)
-            ns += dayOffset(record);
+        if (!_periods.none)
+            ns += addedTo(record);
         return true;
     }
 
-    // What the time of the record `record` as written lacks: its day, if the times have no date (ClockDays)
-    private long dayOffset(size_t record) const pure nothrow @nogc
+    // The day or year of the record `record`, ns: to add to its time as written
+    private long addedTo(size_t record) const pure nothrow @nogc
     {
-        return _store._days.dayOf(record, _days) * dayLength;
+        return _store._periods.addedTo(record, _periods);
     }
 
     //! @brief What the record `record` < length is to a file sent in the log (TransferringFormat), asked with the row it is read
@@ -932,7 +929,8 @@ struct Records
         return _format.transferring.transferOf(data, item.offset);
     }
 
-    //! @brief Decodes the record `record` < length into `msg`; a time with no date is given its day, as timeOf
+    //! @brief Decodes the record `record` < length into `msg`; a time with no date or no year is
+    //! given its day or year, as timeOf
     //! @return false if there is no valid record there: e.g. the file was lost and read
     //! as zeros (lost())
     bool decode(size_t record, ref LogMessage!wchar msg) const nothrow @nogc
@@ -943,12 +941,12 @@ struct Records
         if (!item.joined)
         {
             const decoded = format.decode(msg, format.recordAt(dataOf(record, false), item.offset));
-            if (!_days.sameDay && timeSet(msg.timeNs, msg.timeKind))
-                msg.timeNs += dayOffset(record);
+            if (!_periods.none && msg.timeKind == _format.counted.kind && timeSet(msg.timeNs, msg.timeKind))
+                msg.timeNs += addedTo(record);
             return decoded;
         }
 
-        // A PartedFormat has no times without a date (FormatFacets): no day to add
+        // A PartedFormat has no counted times (FormatFacets): nothing to add
         const split = dataOf(record, true);
         size_t[MessageParts.maxParts - 1] fragments = void;
         const count = _store._parts.fragmentsOf(_joins, record, fragments[]);
@@ -2330,6 +2328,92 @@ unittest
     const later = store.records;
     assert(minutes(later, 2) == 120 && minutes(later, 3) == 12 * 60, "the same day");
     assert(minutes(later, 5) == 10 * 60, "an hour back, twice: the same day too");
+}
+
+@("Records.timeOf, decode: dates with no year go on past the New Year, however the bytes came; a line with its year is as it is")
+unittest
+{
+    import domain.index.test_store : scanRest, TestSource;
+    import formats.registry : detectFormat;
+    import log_core.log_format : FormatChoice;
+    import log_core.log_message : asWritten, noYearLength;
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
+
+    static string logcat(string date) => date ~ " 10:00:00.000  1  2 I Tag: text\n";
+    static string syslog(string date) => "<13>" ~ date ~ " 10:00:00 host app[1]: text\n";
+    // Many of a date over the bunches, lines of no time, of a year, one late over the New Year
+    string[] ofLogcat, ofSyslog;
+    int[] years;
+    void put(int times, string a, string b, int year)
+    {
+        foreach (i; 0 .. times)
+        {
+            ofLogcat ~= logcat(a);
+            ofSyslog ~= syslog(b);
+            years ~= year;
+        }
+    }
+
+    put(40, "12-31", "Dec 31", 0);
+    put(1, "01-01", "Jan  1", 1);
+    put(1, "12-31", "Dec 31", 0);
+    put(70, "01-01", "Jan  1", 1);
+    put(3, "02-29", "Feb 29", 1);
+    put(3, "03-01", "Mar  1", 1);
+    ofLogcat = "--------- beginning of main\n" ~ ofLogcat[0 .. 20] ~ "2025-12-31 10:00:00.000  1  2 I Tag: a year\n" ~ ofLogcat[20 .. $];
+    ofSyslog = "no time\n" ~ ofSyslog[0 .. 20] ~ "Dec 31 garbage\n" ~ ofSyslog[20 .. $];
+    years = 0 ~ years[0 .. 20] ~ 0 ~ years[20 .. $];
+
+    foreach (lines; [ofLogcat, ofSyslog])
+        foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16be])
+            foreach (step; [1, 7, 1000])
+            {
+                import std.algorithm : min;
+                import std.array : join;
+
+                const all = lines.join;
+                FormatChoice choice;
+                auto format = detectFormat("a.log", encoding == TextEncoding.utf8 ? cast(const(ubyte)[]) all
+                    : utf16Bytes(all, encoding), choice);
+                auto source = new TestSource("");
+                auto store = new RecordStore(source, format);
+                scope (exit)
+                    store.release();
+                foreach (from; 0 .. (lines.length + step - 1) / step)
+                {
+                    const part = lines[from * step .. min(lines.length, (from + 1) * step)].join;
+                    source.write(encoding == TextEncoding.utf8 ? part : cast(string) utf16Bytes(part, encoding));
+                    scanRest(store, false);
+                }
+                scanRest(store);
+                const records = store.records;
+                assert(records.length == lines.length);
+                foreach (i; 0 .. records.length)
+                {
+                    long ns, written;
+                    TimeKind kind;
+                    LogMessage!wchar msg;
+                    const has = records.timeOf(i, ns);
+                    assert(has == (i != 0 && i != 21), "no time, or of a line with its year");
+                    assert(records.decode(i, msg) && (!has || msg.timeNs == ns));
+                    assert(i != 21 || msg.timeKind != TimeKind.LocalNoYear);
+                    if (!has)
+                        continue;
+                    assert(store._format.timed.timeOf(store.data, records.offsetOf(i), written, kind));
+                    assert(ns == written + years[i] * noYearLength && asWritten(ns, kind) == written);
+                }
+                // The head gone, as of a stream: the years of the records left stay
+                store.trim(records.offsetOf(45));
+                const left = store.records;
+                foreach (i; store.first .. left.length)
+                {
+                    long before, after;
+                    assert(records.timeOf(i, before) == left.timeOf(i, after) && before == after);
+                }
+                LogMessage!wchar msg;
+                assert(store.first == 45 && records.decode(45, msg));
+                assert(msg.timeKind != TimeKind.Local || msg.timeNs == 1_767_175_200_000_000_000, "2025-12-31, no year added");
+            }
 }
 
 @("Records.timeOf: the last step back is a new day until a return, however the bytes of a file came")

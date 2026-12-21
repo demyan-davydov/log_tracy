@@ -16,7 +16,7 @@
   `formatColumns` of its id gives the message only. The kind of its time is in the template
   (`{time:ymd:absolute}`): a Time column has one kind. Plain text told by a line or two is a guess, not
   remembered (`registry.isTooShortToTell`). A time of day alone is `TimeKind.LocalNoDate`:
-  the format tells it as written, the store adds its day (`domain/index/clock_days`).
+  the format tells it as written, the store adds its day, and its year to a date with no year (`domain/index/counted_periods`).
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
@@ -259,7 +259,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   forget it. A format reads the time there by the same parsing of the line as `decodeText`
   (the line parsed whole: a line that doesn't parse has no time, as `decode` gives it); a
   format of no time says so (`PlainTextFormat`). It is a `ScanTimedFormat` too (the scan gives the times of the records, for a
-  log whose times have no date): a format whose `isRecordStart` reads the time overrides `readRecordStart`, to read it once. UTF-16 goes through `inEncoding` likewise.
+  log whose times have no date): a format whose `isRecordStart` reads the time overrides `readRecordStart`, to read it once. One
+  whose dates have no year and whose `isRecordStart` reads nothing gives the bytes of the date (`givesDateKeys`,
+  `DateKeysBy`; `DatedFormat`): the store reads the time only where they change. UTF-16 goes through `inEncoding` likewise.
 - Text formats parse UTF-8 only. UTF-16 is read by `inEncoding` (`log_core/text/text_format`):
   a `LogFormat` over the text format that finds lines and records in UTF-16 (a line ends at
   the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`readRecordStart`/`decodeText`/`timeOfText` their

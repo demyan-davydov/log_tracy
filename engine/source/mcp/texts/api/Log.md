@@ -4,7 +4,7 @@ interface Log {  // not a set
   id(): number
   count(): number
   columns(): {id: string, title: string, kind: string, time?: string, values?: string[]}[]
-  timeKind(): "absolute" | "local" | "localnoyear" | "localnodate" | "sinceboot" | "none"  // "localnodate": a time of day; days counted from the first record, dated 2000-01-01, not written in its text
+  timeKind(): "absolute" | "local" | "localnoyear" | "localnodate" | "sinceboot" | "none"  // "localnodate": a time of day; days counted from the first record, dated 2000-01-01, not written in its text. "localnoyear": years counted from the first record, dated from 2000, 366 days each: take a date from the text of a record, a Time may be days off after the first year. So the times of two such logs may be a year or a day apart
   growing(): boolean  // more may come: a stream, a file written on
   firstRecordNumber(): number  // of a stream: those before are gone
 }

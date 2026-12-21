@@ -1,6 +1,7 @@
 //! TextFormat: the base of the line-oriented text formats.
 module log_core.text.text_format;
 
+import log_core.column_lookup : firstTimeColumn;
 import log_core.log_format;
 import log_core.log_message : LogMessage, TimeKind;
 static import log_core.log_message;
@@ -17,7 +18,7 @@ import core.stdc.string : memchr;
 //! continuation line that doesn't fit starts a record, and a line longer than
 //! that is cut into records of that size, so any data has records of bounded size.
 //! The first line of the data always starts a record.
-abstract class TextFormat : LogFormat, ScanTimedFormat
+abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
 {
     //! A record longer than this is cut at its next line, a line longer than
     //! this is cut into records of this size (see log_core.log_message)
@@ -63,6 +64,25 @@ abstract class TextFormat : LogFormat, ScanTimedFormat
         return true;
     }
 
+    //! What tells the date of a record is given of its text at most (DateKeysBy)
+    protected enum size_t dateKeyRoom = 16;
+
+    // The key of the date of a record by the start of its text, for text not in UTF-8 as its bytes (DateKeysBy)
+    protected ulong dateKeyOfText(const(char)[] start) const nothrow @nogc
+    {
+        return 0;
+    }
+
+    override bool givesDateKeys() const pure nothrow @nogc
+    {
+        return false;
+    }
+
+    override void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
+    {
+        keys[] = 0;
+    }
+
     //! @brief Puts the whole text into the payload of a record begun: how a
     //! format shows a record it can't parse, and plain text all of them
     //! @returns true: the record is decoded
@@ -73,8 +93,8 @@ abstract class TextFormat : LogFormat, ScanTimedFormat
         return true;
     }
 
-    // These are final: inEncoding() reads UTF-16 past them, by isRecordStart(), readRecordStart(), decodeText() and
-    // timeOfText() only; what a format does differently goes into those
+    // These are final: inEncoding() reads UTF-16 past them, by isRecordStart(), readRecordStart(), decodeText(),
+    // timeOfText() and dateKeyOfText() only; what a format does differently goes into those
     final override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
     {
         return scanIn!(TextEncoding.utf8)(this, data, from, offsets, null, final_);
@@ -107,6 +127,28 @@ abstract class TextFormat : LogFormat, ScanTimedFormat
     }
 }
 
+//! @brief The dates of the records of a text format as DatedFormat tells them, by `keyOf` of the start of a text: for a format
+//! whose times have no year and that doesn't read them to tell where a record starts. Mixed into its class, not a virtual call
+//! of each record: that costs more than the key itself
+//! @param keyOf - ulong(const(char)[] start), a key of DatedFormat.dateKeysOf; `start` is dateKeyRoom bytes at most, which may
+//!   go on past the end of the line
+mixin template DateKeysBy(alias keyOf)
+{
+    override void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
+    {
+        foreach (i, offset; offsets)
+        {
+            const text = cast(const(char)[]) data[offset .. $];
+            keys[i] = keyOf(text.length > dateKeyRoom ? text[0 .. dateKeyRoom] : text);
+        }
+    }
+
+    protected override ulong dateKeyOfText(const(char)[] start) const nothrow @nogc
+    {
+        return keyOf(start);
+    }
+}
+
 //! @returns `format` reading its text in `encoding`: itself for UTF-8, else a
 //! format of the same records and columns that reads UTF-16
 LogFormat inEncoding(TextFormat format, TextEncoding encoding) pure nothrow @safe
@@ -124,7 +166,7 @@ LogFormat inEncoding(TextFormat format, TextEncoding encoding) pure nothrow @saf
 
 //! A text format reading UTF-16: it finds the lines and records in UTF-16 and
 //! gives the format their text in UTF-8
-private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat
+private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat, DatedFormat
 {
     private const TextFormat _text;
 
@@ -174,6 +216,39 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTime
     {
         return timeIn!encoding(_text, data, offset, ns, kind);
     }
+
+    override bool givesDateKeys() const pure nothrow @nogc
+    {
+        return _text.givesDateKeys;
+    }
+
+    override void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
+    {
+        char[TextFormat.dateKeyRoom] buffer = void;
+        foreach (i, offset; offsets)
+        {
+            const text = data[offset .. $];
+            const start = text.length > 2 * buffer.length ? text[0 .. 2 * buffer.length] : text;
+            // Nearly every start is ASCII, and the transcoder is dear for so few characters; else as many whole ones as fit
+            const length = start.length == 2 * buffer.length && narrowed!encoding(start[0 .. 2 * TextFormat.dateKeyRoom], buffer)
+                ? buffer.length : transcodeUtf16(start, encoding, buffer[]);
+            keys[i] = _text.dateKeyOfText(buffer[0 .. length]);
+        }
+    }
+}
+
+// Writes the characters of UTF-16 text as ASCII. @returns false if they are not
+private bool narrowed(TextEncoding encoding)(ref const ubyte[2 * TextFormat.dateKeyRoom] text,
+    ref char[TextFormat.dateKeyRoom] ascii) pure nothrow @nogc @safe
+{
+    enum low = encoding == TextEncoding.utf16le ? 0 : 1;
+    ubyte other;
+    foreach (i, ref c; ascii)
+    {
+        c = text[2 * i + low];
+        other |= text[2 * i + 1 - low] | (text[2 * i + low] & 0x80);
+    }
+    return other == 0;
 }
 
 // ─── Records in an Encoding ─────────────────────────────────────────────────
@@ -197,13 +272,17 @@ private alias Utf8Line = char[TextFormat.maxRecordLength + 8];
 private struct StartTime
 {
     bool read;
-    long ns; // ScanTimedFormat.noTime: the record has none
+    long ns;
+    TimeKind kind; // None: the record has none
 }
 
 // `times`: as ScanTimedFormat.scanTimes takes them; null: not wanted
 private ScanResult scanIn(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t from,
     size_t[] offsets, long[] times, bool final_) nothrow @nogc
 {
+    // The kind of the times wanted
+    const column = times is null ? -1 : firstTimeColumn(format.columns);
+    const wanted = column < 0 ? TimeKind.None : format.columns[column].timeKind;
     StartTime start; // of the record at `pos`: read with the end of the one before
     size_t pos = from == 0 ? bomLength(data, encoding) : from;
     const size_t limit = pos + TextFormat.maxScanBytes;
@@ -219,9 +298,10 @@ private ScanResult scanIn(TextEncoding encoding)(const TextFormat format, const(
         {
             TimeKind kind;
             if (start.read)
-                times[count] = start.ns;
-            else if (!timeIn!encoding(format, data, pos, times[count], kind))
-                times[count] = ScanTimedFormat.noTime;
+                kind = start.kind;
+            else if (!timeIn!encoding(format, data, pos, start.ns, kind))
+                kind = TimeKind.None;
+            times[count] = kind == TimeKind.None || kind != wanted ? ScanTimedFormat.noTime : start.ns;
             start = next;
         }
         offsets[count++] = pos;
@@ -318,7 +398,7 @@ private bool startsRecord(const TextFormat format, const(char)[] line, scope Sta
     TimeKind kind;
     if (!format.readRecordStart(line, ns, kind))
         return false;
-    *time = StartTime(true, kind == TimeKind.None ? ScanTimedFormat.noTime : ns);
+    *time = StartTime(true, ns, kind);
     return true;
 }
 

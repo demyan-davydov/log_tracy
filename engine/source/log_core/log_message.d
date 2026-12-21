@@ -1,6 +1,6 @@
 //! LogMessage: one decoded record (its fields, time, level and payload) in one reused
 //! buffer, and the limits of a record. The kinds of time (TimeKind) and which time is unset
-//! (timeSet), the rule of every reading by time. A payload that does not fit the buffer ends with `…`.
+//! (timeSet), the rule of every reading by time; the year a date with none is stored in and how to write such a date (asWritten). A payload that does not fit the buffer ends with `…`.
 //! A format joining a record of parts may lay their bytes out in a second buffer (scratch).
 module log_core.log_message;
 
@@ -21,10 +21,44 @@ enum TimeKind : ubyte
     None, // the record has no time
     Absolute, // a moment: nanoseconds since the Unix epoch (UTC); shown in the user's zone
     Local, // wall-clock time of the source without a zone, stored as if it were UTC; shown as is
-    LocalNoYear, // Local without a year (logcat, syslog): stored in the year 2000
+    LocalNoYear, // Local without a year (logcat, syslog): stored in the year 2000, by a format; the records of a log are read
+                 // with their years after it (domain/index/counted_periods). To write the time of a record: asWritten
     SinceBoot, // nanoseconds since the device started (dmesg)
     LocalNoDate, // Local without a date, a time of day alone: stored on the first day of the year 2000, by a
-                 // format; the records of a log are read with their days after it (domain/index/clock_days)
+                 // format; the records of a log are read with their days after it (domain/index/counted_periods)
+}
+
+//! @returns true if times of this kind have no date or no year: it is counted from the first record of a log as it loads
+//!   (domain/index/counted_periods)
+bool isCounted(TimeKind kind) pure nothrow @nogc @safe
+{
+    return kind == TimeKind.LocalNoDate || kind == TimeKind.LocalNoYear;
+}
+
+//! The start of the year of LocalNoYear and LocalNoDate times, 2000-01-01 (text_parsing.noYear), ns since the epoch
+enum long noYearStart = 946_684_800_000_000_000;
+
+//! A year of LocalNoYear times, ns: 366 days each, as 2000 has, so that every date of a log keeps its place in it
+enum long noYearLength = 366 * 86_400_000_000_000;
+
+//! @returns the time to write a date from: `ns` of a record without the years added to it (LocalNoYear: within 2000), so the
+//!   date of the log; of any other kind `ns` itself, the
+//!   days added to a time of day (LocalNoDate) too: who writes that writes the time of the day alone. Never to order, find or subtract times by
+long asWritten(long ns, TimeKind kind) pure nothrow @nogc @safe
+{
+    import utils.time_steps : floorMod;
+
+    return kind == TimeKind.LocalNoYear ? noYearStart + floorMod(ns - noYearStart, noYearLength) : ns;
+}
+
+@("asWritten: a date with no year in the year 2000, whatever year was added")
+unittest
+{
+    enum long leapDay = noYearStart + 59 * 86_400_000_000_000 + 5;
+    foreach (year; [-1, 0, 1, 7])
+        assert(asWritten(leapDay + year * noYearLength, TimeKind.LocalNoYear) == leapDay);
+    assert(asWritten(noYearStart - 1, TimeKind.LocalNoYear) == noYearStart + noYearLength - 1, "December 31");
+    assert(asWritten(leapDay + noYearLength, TimeKind.Local) == leapDay + noYearLength);
 }
 
 //! @returns the name of a kind of time as a tool or a program writes it: lower case ("localnoyear")

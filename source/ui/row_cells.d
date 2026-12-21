@@ -5,7 +5,7 @@ module ui.row_cells;
 import log_core.column_values : writeColumnValues;
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_level : LogLevel;
-import log_core.log_message : LogMessage, TimeKind, timeSet;
+import log_core.log_message : asWritten, LogMessage, TimeKind, timeSet;
 import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
@@ -74,12 +74,12 @@ private void putDate(ref Buffer!wchar buffer, int year, int month, int day, bool
 }
 
 /// Appends the text of a time cell: `ns` since the epoch (Absolute: shown in `zone`; Local*: the
-/// wall clock stored as if it were UTC, shown as is) or since the boot. The date in the order `order`. "-" for no time.
+/// wall clock stored as if it were UTC, shown as is, a date with no year as written) or since the boot. The date in the order `order`. "-" for no time.
 /// `fraction` false: to the second, the fraction not written (cut, not rounded)
 void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd,
     bool fraction = true) nothrow
 {
-    const us = ns / 1000;
+    const us = asWritten(ns, kind) / 1000;
     const seconds = us / 1_000_000;
     const micros = us - seconds * 1_000_000;
     if (kind == TimeKind.SinceBoot)
@@ -490,11 +490,12 @@ unittest
     import std.datetime : UTC;
 
     enum long ns = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873000 UTC
+    enum long noYear = 974562616_873_000_000L; // the same in 2000, where a date with no year is stored
     string written(TimeKind kind, DateOrder order)
     {
         import std.conv : to;
 
-        return formatTime(ns, kind, UTC(), order).to!string;
+        return formatTime(kind == TimeKind.LocalNoYear ? noYear : ns, kind, UTC(), order).to!string;
     }
 
     assert(written(TimeKind.Local, DateOrder.dmy) == "18/11/2026 15:50:16.873000");
@@ -512,7 +513,8 @@ unittest
     const ns = (1_767_323_045L * 1_000_000 + 678) * 1000;
     assert(formatTime(ns, TimeKind.Absolute, UTC()) == "2026/01/02 03:04:05.000678");
     assert(formatTime(ns, TimeKind.Local, UTC()) == "2026/01/02 03:04:05.000678", "Local is shown as it is stored");
-    assert(formatTime(ns, TimeKind.LocalNoYear, UTC()) == "01/02 03:04:05.000678");
+    assert(formatTime((946782245L * 1_000_000 + 678) * 1000, TimeKind.LocalNoYear, UTC()) == "01/02 03:04:05.000678",
+        "stored in 2000");
 }
 
 @("formatTime: to the second, no fraction, of every kind of time")
@@ -522,7 +524,7 @@ unittest
 
     enum long ns = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873000 UTC
     assert(formatTime(ns, TimeKind.Absolute, UTC(), DateOrder.dmy, false) == "18/11/2026 15:50:16");
-    assert(formatTime(ns, TimeKind.LocalNoYear, UTC(), DateOrder.ymd, false) == "11/18 15:50:16");
+    assert(formatTime(974562616_873_000_000L, TimeKind.LocalNoYear, UTC(), DateOrder.ymd, false) == "11/18 15:50:16");
     assert(formatTime(ns, TimeKind.LocalNoDate, UTC(), DateOrder.ymd, false) == "15:50:16", "a time of day alone");
     assert(formatTime(12_945_678_000, TimeKind.SinceBoot, UTC(), DateOrder.ymd, false) == "12", "not rounded");
     assert(formatTime(0, TimeKind.Absolute, UTC(), DateOrder.ymd, false) == "-");
@@ -540,6 +542,7 @@ unittest
 unittest
 {
     import domain.time_search : TimeRange;
+    import log_core.log_message : noYearStart;
 
     enum long from = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873 UTC
     const day = timeRangeTexts(TimeRange(from, from + 86_400_123_456_789L, TimeKind.Absolute), UTC(), DateOrder.dmy);
@@ -554,6 +557,9 @@ unittest
     enum long hour = 3600 * second;
     const night = timeRangeTexts(TimeRange(22 * hour, 27 * hour, TimeKind.LocalNoDate), UTC(), DateOrder.ymd);
     assert(night == TimeRangeTexts("22:00:00", "03:00:00", 5 * 3_600_000), "past midnight, no date");
+    enum long daily = 24 * hour, december31 = noYearStart + 365 * daily;
+    const newYear = timeRangeTexts(TimeRange(december31, december31 + 61 * daily, TimeKind.LocalNoYear), UTC(), DateOrder.ymd);
+    assert(newYear == TimeRangeTexts("12/31 00:00:00", "03/01 00:00:00", 61 * 86_400_000L), "past the New Year, the dates of the log");
 }
 
 @("formatDuration: seconds and the fraction of the unit, - for zero")

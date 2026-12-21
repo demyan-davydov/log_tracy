@@ -300,7 +300,7 @@ unittest
     same(O.subtract(everything, some), RecordNode.subtract(all_, leaf(some)), "subtract from every record");
     same(O.after(lost, 4), RecordNode.range(leaf(lost), 5, ulong.max), "a range keeps the caveats of its set");
     same(O.sliceByCount(some, 1, 1), RecordNode.sliceByCount(leaf(some), 1, 1), "so does a slice");
-    const marked = Caveats(null, false, [DocumentId(7)]);
+    const marked = Caveats(trimmed: [DocumentId(7)]);
     assert(caveatsOf(RecordNode.range(leaf(some), 0, 9, marked), now) == some.caveats.join(marked),
         "and those of the records of its bounds");
     const eager = O.unite(whereOf(some), O.subtract(other, whereOf(some)));

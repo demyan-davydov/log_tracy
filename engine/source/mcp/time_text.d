@@ -8,7 +8,7 @@ module mcp.time_text;
 
 import core.time : Duration;
 import domain.time_column : TimeColumn;
-import log_core.log_message : TimeKind;
+import log_core.log_message : asWritten, TimeKind;
 import std.datetime.systime : SysTime;
 import std.datetime.timezone : TimeZone;
 import utils.time_steps : floorDiv;
@@ -36,7 +36,7 @@ string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
     // A local time is stored as if it were UTC: it is written as it is, whatever the zone
     if (kind != TimeKind.LocalNoYear && kind != TimeKind.LocalNoDate)
         return isoTimeText(nanoseconds, UTC(), false);
-    const at = SysTime(unixTimeToStdTime(0) + floorDiv(nanoseconds, 100), UTC());
+    const at = SysTime(unixTimeToStdTime(0) + floorDiv(asWritten(nanoseconds, kind), 100), UTC());
     if (kind == TimeKind.LocalNoDate)
         return format!"%02d:%02d:%02d.%s"(at.hour, at.minute, at.second, fractionText(nanoseconds));
     return format!"%02d-%02d %02d:%02d:%02d.%s"(at.month, at.day, at.hour, at.minute, at.second,
@@ -104,8 +104,11 @@ unittest
     const plusOne = new immutable SimpleTimeZone(1.hours);
     // A local time is stored as if it were UTC: the zone of the reader changes nothing
     assert(timeText(moment + 5_000_000, TimeKind.Local, plusOne) == "2025-11-03T09:19:51.005");
+    import log_core.log_message : noYearLength;
+
     const noYear = 973_243_191L * 1_000_000_000; // 2000-11-03T09:19:51 as stored
     assert(timeText(noYear, TimeKind.LocalNoYear, plusOne) == "11-03 09:19:51.000");
+    assert(timeText(noYear + noYearLength, TimeKind.LocalNoYear, plusOne) == "11-03 09:19:51.000", "of the next year");
     assert(timeText(noYear, TimeKind.LocalNoDate, plusOne) == "09:19:51.000");
     assert(timeText(1_234_567_890_000, TimeKind.SinceBoot, plusOne) == "1234567.890 ms");
     assert(timeText(5_000_000, TimeKind.SinceBoot, plusOne) == "5.000 ms");

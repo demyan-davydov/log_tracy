@@ -93,6 +93,30 @@ final class SyslogFormat : TextFormat
         return kind != TimeKind.None;
     }
 
+    override bool givesDateKeys() const pure nothrow @nogc
+    {
+        return _kind == Kind.Bsd;
+    }
+
+    mixin DateKeysBy!dateKey;
+
+    //! "Dec 31", "Jan  1" as its bytes, after the priority
+    private static ulong dateKey(const(char)[] start) pure nothrow @nogc @safe
+    {
+        import log_core.text.text_parsing : bytesKey;
+
+        if (start.length && start[0] == '<')
+        {
+            size_t end = 1;
+            while (end < start.length && start[end] != '>')
+                ++end;
+            start = end < start.length ? start[end + 1 .. $] : null;
+        }
+        // The day is whole in the six bytes: a digit is the last of them, or the one before the space
+        const whole = start.length >= 7 && (start[6] == ' ' ? start[5] != ' ' : start[5] == ' ' && start[4] != ' ');
+        return whole ? bytesKey(start[0 .. 6]) : 0;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

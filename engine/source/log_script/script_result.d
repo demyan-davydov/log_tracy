@@ -466,9 +466,9 @@ unittest
 @("ScriptResult.packed: the caveats of its values and inner structures go to the node")
 unittest
 {
-    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    const trimmed = Caveats(trimmed: [DocumentId(2)]);
     auto inner = ScriptResult.arrayOf([number(1)]);
-    inner.value.caveats = Caveats(null, true, null);
+    inner.value.caveats = Caveats(undecided: true);
     const packed = ScriptResult.arrayOf([number(4, trimmed), inner]).packed;
     assert(packed.kind == ScriptResult.Kind.packedArray);
     assert(packed.value.caveats.trimmed == [DocumentId(2)] && packed.value.caveats.undecided);

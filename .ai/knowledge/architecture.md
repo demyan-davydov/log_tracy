@@ -168,7 +168,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
   one definition of a growing log. Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
-  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat`).
+  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat` and `DatedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
   document and its generation, no lease) and `LogReading` (with the length of the log then, its first record left
@@ -218,7 +218,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   the offset to the common axis; checked; `aligned`: one log, or both UTC or checked; `zoned`, the
   clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
   year);
-  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
+  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of days or years counted apart, a flag of records left undecided,
   logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
@@ -378,7 +378,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `y` read only in the windows of `x` (`inTimes`) when `x` is small for it
-  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
+  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, of its own only `counted` (days or years counted from each log's first record): it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
@@ -1426,12 +1426,14 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
     first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
     readers' the leases') and built by its holder on request (below: the time summary stage);
-    the load reads no time, but of a log whose times have no date (`TimeKind.LocalNoDate`): the store counts the days of its
-    records as they are appended (`clock_days.ClockDays`, one writer, in order), by the times the scan itself gives
-    (`ScanTimedFormat.scanTimes`), and `Records` adds the day to every time
+    the load reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
+    days or years of its records as they are appended (`counted_periods.CountedPeriods` by the rules of `clock_days.ClockDays` and
+    `calendar_years.CalendarYears`, over a `period_list.PeriodList`; one writer, in order), by the times the scan itself gives
+    (`ScanTimedFormat.scanTimes`) or those read where the bytes of the date change (`DatedFormat.dateKeysOf`: syslog, logcat; `times_to_count.CountedTimes` chooses, off the lock),
+    and `Records` adds the day or year to every time
     it reads, `timeOf` and `decode` alike (24:01 after midnight, written 00:01). The day after the last step back may be
-    another in `Records` taken later, so no block of the summary goes past it (`ClockDays.decided`). Switched off in one place:
-    `FormatFacets.clocked` not set. The store gives the blocks to build (`timesBehind`,
+    another in `Records` taken later, so no block of the summary goes past it (`CountedPeriods.decided`). Switched off in one place:
+    `FormatFacets.counted` not set. A date with no year is written out by `log_message.asWritten` (a year added is 366 days). The store gives the blocks to build (`timesBehind`,
     `timesCovered`) and takes them built (`appendTimeBlock`, under the holder's lock). A summary
     that can't grow is of no use from then on. A reader reads the blocks built below the length
     of its `Records`, counted with them under the lock (`Records.timeBlocks`, a `TimeBlocks`:
@@ -1446,7 +1448,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     read of the catalog for a packet only, under the lock taken once more (`LogIndex.packetsOfPacketAt`,
     `Transfers.packetsOfTransferAt`, a binary search of the packets in turn by offset: a packet keeps the index of its
     transfer, 16 bytes still; between the two locks the catalog only grows: the UI thread fetches and trims). What a `Records` reads of the format (`FormatFacets`: the
-    format, parted, transferring, marked, timed, clocked) is taken with it. The catalog keeps numbers only (the record
+    format, parted, transferring, marked, timed, counted) is taken with it. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
     reads the opening record and the first packet of each (on the UI thread, without a hold: the
     trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any

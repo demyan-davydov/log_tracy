@@ -648,7 +648,8 @@ unittest
     const(wchar)[] written(TimeKind kind)
     {
         buffer.clear();
-        putTime(buffer, 1_795_017_016_873_000_123L, kind, UTC()); // 2026-11-18 15:50:16.873000 UTC
+        // 2026-11-18 15:50:16.873000 UTC; a date with no year is stored in 2000
+        putTime(buffer, kind == TimeKind.LocalNoYear ? 974562616_873_000_123L : 1_795_017_016_873_000_123L, kind, UTC());
         return buffer[];
     }
 

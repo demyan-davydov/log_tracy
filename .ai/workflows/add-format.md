@@ -43,6 +43,8 @@ Background: `.ai/knowledge/formats.md`.
 8. A variant with a Time column gets a sample in `timedSamples` of `formats/registry` (lines
    with a time, without one, of another kind): the contract test of `TimedFormat` fails
    without it.
+   Dates with no year (`TimeKind.LocalNoYear`): override `givesDateKeys` and mix in `DateKeysBy` (see `formats/logcat`), or
+   every time is read as the log loads.
 9. Update `docs/formats.md`.
 
 ## Binary Format
@@ -55,7 +57,8 @@ decode one into a `LogMessage` without allocating. See `formats/dlt/` and `forma
 With a Time column it is a `TimedFormat` too: `timeOf` reads the time of a record the scan
 found by its headers, the same rule as `decode` (one function for both, as
 `formats/dlt/parser.recordTime`), and a sample in `timedSamples` of `formats/registry`. With times of a day and no date
-(`TimeKind.LocalNoDate`) it must be a `ScanTimedFormat`, or its days are not counted: the contract test fails.
+(`TimeKind.LocalNoDate`) it must be a `ScanTimedFormat`, or its days are not counted; with
+dates and no year (`LocalNoYear`) a `DatedFormat` that gives keys, or a `ScanTimedFormat`: the contract test fails.
 
 ## Messages Cut into Parts
 

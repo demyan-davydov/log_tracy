@@ -1076,7 +1076,8 @@ version (unittest)
 
         TimedSample[] all;
         all ~= TimedSample(logcatFormatInfo.id, LogcatFormat.Variant.Threadtime,
-            text("11-03 14:22:01.123  1234  1250 I Tag: no year\n--------- beginning of main\n"
+            text("11-03 14:22:01.123  1234  1250 I Tag: no year\n--------- beginning of main\n12-03 14:22:01.123  1234  1250 I Tag: a month\n"
+                ~ "12-04 14:22:01.123  1234  1250 I Tag: a day\n"
                 ~ "2026-11-03 14:22:01.123  1234  1250 W Tag: a year\n"));
         all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Monotonic,
             text("[    3.141592] usb 1-1: new\n<6>[    4.5] x\nno time\n"));
@@ -1094,6 +1095,9 @@ version (unittest)
             const pri = priority ? "<34>" : "";
             all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Bsd, priority),
                 text(pri ~ "Nov  3 14:22:01 host sshd[812]: a\n" ~ pri ~ "Nov 03 14:22:01.123456 host systemd[1]: b\n"
+                    ~ pri ~ "Dec  3 14:22:01 host a: x\n" ~ pri ~ "Dec 4 14:22:01 host a: x\n" ~ pri ~ "Dec 13 14:22:01 host a: x\n"
+                    ~ pri ~ "Dec   1 14:22:01 host a: x\n" ~ pri ~ "Dec   2 14:22:01 host a: x\n"
+                    ~ pri ~ "Dec    1 14:22:01 host a: x\n" ~ pri ~ "Dec    2 14:22:01 host a: x\n"
                     ~ "no time\n"));
             all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Iso, priority),
                 text(pri ~ "2026-11-03T14:22:01.123456+01:00 host app[1]: a zone\n" ~ pri
@@ -1145,6 +1149,8 @@ version (unittest)
     //! Asserts that `format` tells the time of every record of `data` as decode gives it
     private void assertTimesAsDecoded(const LogFormat format, const(ubyte)[] data, string what)
     {
+        import log_core.column_lookup : firstTimeColumn;
+
         auto timed = cast(const TimedFormat) format;
         assert(timed !is null, what ~ ": a format with a Time column is a TimedFormat");
         size_t[64] offsets;
@@ -1167,21 +1173,39 @@ version (unittest)
         }
         assert(timedRecords > 0, what ~ ": a sample with a time");
 
+        const column = format.columns[firstTimeColumn(format.columns)].timeKind;
         const scanTimed = cast(const ScanTimedFormat) format;
-        foreach (column; format.columns)
-            assert(column.timeKind != TimeKind.LocalNoDate || scanTimed !is null, what ~ ": the days of its times are counted");
-        if (scanTimed is null)
-            return;
+        const dated = cast(const DatedFormat) format;
+        assert(column != TimeKind.LocalNoDate || scanTimed !is null, what ~ ": the days of its times are counted");
+        assert(column != TimeKind.LocalNoYear || scanTimed !is null || dated !is null && dated.givesDateKeys,
+            what ~ ": the years of its times are counted");
         size_t[64] again;
         long[64] times;
-        assert(scanTimed.scanTimes(data, 0, again[], times[], true) == r && again[0 .. r.count] == offsets[0 .. r.count]);
+        if (scanTimed !is null)
+            assert(scanTimed.scanTimes(data, 0, again[], times[], true) == r && again[0 .. r.count] == offsets[0 .. r.count]);
+        long[ulong] dates; // the day of each key
+        ulong[64] keys;
+        if (dated !is null)
+            dated.dateKeysOf(data, offsets[0 .. r.count], keys[0 .. r.count]);
         foreach (i, offset; offsets[0 .. r.count])
         {
+            import utils.time_steps : floorDiv;
+
             long ns;
             TimeKind kind;
             const has = timed.timeOf(data, offset, ns, kind);
-            assert(times[i] == (has ? ns : ScanTimedFormat.noTime), what ~ ": the times found with the records are those of timeOf");
+            if (scanTimed !is null)
+                assert(times[i] == (has && kind == column ? ns : ScanTimedFormat.noTime),
+                    what ~ ": the times found with the records are those of timeOf");
+            const key = keys[i];
+            assert(dated is null || dated.givesDateKeys || key == 0, what);
+            if (key == DatedFormat.noDate)
+                assert(!has || kind != column, what ~ ": a time of the column is told to be none");
+            else if (key != 0 && has)
+                assert(kind == column && dates.require(key, floorDiv(ns, 86_400_000_000_000)) == floorDiv(ns, 86_400_000_000_000),
+                    what ~ ": a key of one date and one kind");
         }
+        assert(dated is null || !dated.givesDateKeys || dates.length > 2, what ~ ": dates of other days and months with their keys");
     }
 }
 

@@ -1,6 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
 //! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
-//! TransferringFormat, TimedFormat, ScanTimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! TransferringFormat, TimedFormat, ScanTimedFormat, DatedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -252,16 +252,36 @@ interface TimedFormat
 
 //! A TimedFormat that reads the time of a line to tell whether a record starts there, and gives it with the records
 //! found: a time read again would nearly double the load. A format whose times have no date (LocalNoDate) must be
-//! one: the index counts their days as the log loads (domain/index/clock_days). Every text format is
+//! one: the index counts their days as the log loads (domain/index/counted_periods); one whose times have no year is a
+//! DatedFormat or gives them so. Every text format is
 interface ScanTimedFormat : TimedFormat
 {
     //! No time, in the times scanTimes writes
     enum long noTime = long.min;
 
     //! @brief scanRecords, with the time of each record
-    //! @param times - as long as `offsets`: what timeOf gives of each record found, noTime where it gives none
+    //! @param times - as long as `offsets`: what timeOf gives of each record found; noTime where it gives none, or one of
+    //!   another kind than that of the first Time column
     ScanResult scanTimes(const(ubyte)[] data, size_t from, size_t[] offsets, long[] times, bool final_) const nothrow @nogc
     in (times.length == offsets.length);
+}
+
+//! A TimedFormat that shows the date of a record without reading its time. The year of a log whose dates have none
+//! (LocalNoYear) may turn only where the date changes, so the index reads the times of those records only: each time read
+//! would make the load many times slower
+interface DatedFormat : TimedFormat
+{
+    //! A key: the record has no time of the kind of the first Time column (its date has a year, it has no time)
+    enum ulong noDate = ulong.max;
+
+    //! @returns false if dateKeysOf tells nothing of any record: the times are read as ScanTimedFormat gives them
+    bool givesDateKeys() const pure nothrow @nogc;
+
+    //! @brief Tells the dates of the records at `offsets` of the data (as scanRecords found them) as keys: two records with a
+    //! time and one key are of one date, and their times of the kind of the first Time column. 0: not told, the time is to
+    //! be read; noDate. The key of a record with no time means nothing else. Cheap: asked of every record as the log loads
+    void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
+    in (keys.length == offsets.length);
 }
 
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)

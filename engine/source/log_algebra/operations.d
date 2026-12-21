@@ -227,7 +227,7 @@ Caveated!SpanSet rebound(LogSources logs, const Caveated!SpanSet stored, string 
         foreach (ref span; stored.value.ofLog(kept.log.log).spans)
             if (span.from < reading.first)
             {
-                caveats = caveats.join(Caveats(null, false, [kept.log.log]));
+                caveats = caveats.join(Caveats(trimmed: [kept.log.log]));
                 break;
             }
     }
@@ -251,7 +251,7 @@ Caveated!(Nullable!RecordRef) reboundRecord(LogSources logs, const Caveated!Reco
     Nullable!RecordRef record;
     Caveats caveats = stored.caveats;
     if (kept.record < now.first)
-        caveats = caveats.join(Caveats(null, false, [kept.log.log]));
+        caveats = caveats.join(Caveats(trimmed: [kept.log.log]));
     else
         record = kept;
     return Caveated!(Nullable!RecordRef)(record, caveats);

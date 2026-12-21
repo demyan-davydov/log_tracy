@@ -267,7 +267,17 @@ long toEpochNs(int year, uint month, uint day, long timeOfDayNs) pure nothrow @n
     return daysFromCivil(year, month, day) * 86_400_000_000_000L + timeOfDayNs;
 }
 
-//! The year of LocalNoYear times: a leap year, so that Feb 29 exists
+//! @returns up to 8 bytes as a number, another for other bytes of the same length: to compare a few of them at once
+ulong bytesKey(const(char)[] bytes) pure nothrow @nogc @safe
+in (bytes.length <= 8)
+{
+    ulong key;
+    foreach (c; bytes)
+        key = key << 8 | c;
+    return key;
+}
+
+//! The year of LocalNoYear times (log_message.noYearStart): a leap year, so that Feb 29 exists
 enum int noYear = 2000;
 
 @("text parsing: numbers, fractions and times")
@@ -311,6 +321,14 @@ unittest
     assert(!isValidDate(2000, 0, 5));
     assert(!isValidDate(2000, 5, 0));
     assert(!isValidDate(2000, 0, 0));
+}
+
+@("text parsing: the first moment of the year of times without one is noYearStart")
+unittest
+{
+    import log_core.log_message : noYearLength, noYearStart;
+
+    assert(toEpochNs(noYear, 1, 1, 0) == noYearStart && toEpochNs(noYear + 1, 1, 1, 0) == noYearStart + noYearLength);
 }
 
 @("text parsing: month names")
