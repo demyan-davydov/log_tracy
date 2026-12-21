@@ -160,14 +160,17 @@ private int runMcpHeadless(bool askGoal)
 	debug
 	{
 		import ui.app_version : appVersion;
+		import ui.full_speed : AgentsFullSpeed;
 		import mcp.headless : serveHeadless;
 
 		auto protocol = protocolOutput();
+		// The client runs the program in the background: the system would slow its scans down
+		auto speed = new AgentsFullSpeed(true);
 		stderr.writeln("Log Tracy ", appVersion, ": MCP over stdio, without a window");
 		// The log goes to stderr, which the client reads (a client that doesn't would stop the
 		// writes once the pipe is full: docs/mcp-debug.md)
 		serveHeadless(stdin, protocol, toDelegate(&openDocument), appVersion, (string line) { stderr.writeln("mcp ", line); },
-			askGoal);
+			askGoal, &speed.busyChanged);
 		stderr.writeln("MCP session ended");
 		return 0;
 	}
@@ -225,11 +228,15 @@ private int runMcpHttp(string port)
 		lineBufferedOutput();
 		// A new token each run: without a window there are no settings to keep it in
 		const token = secureRandomId();
+		import ui.full_speed : AgentsFullSpeed;
+
+		// Without a window the program may be in the background: the system would slow its scans down
+		auto speed = new AgentsFullSpeed(true);
 		try
 			serveHttp(number, token, toDelegate(&openDocument), appVersion, () => atomicLoad(stopAsked), (ushort listened) {
 				stderr.writeln("Log Tracy ", appVersion, ": MCP over HTTP at http://127.0.0.1:", listened, mcpPath,
 					", header Authorization: Bearer ", token);
-			}, (string line) { stderr.writeln("mcp ", line); });
+			}, (string line) { stderr.writeln("mcp ", line); }, &speed.busyChanged);
 		catch (McpPortUnavailable e)
 		{
 			stderr.writeln("--mcp-http: ", e.msg);

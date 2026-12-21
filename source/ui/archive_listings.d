@@ -114,7 +114,7 @@ private final class Listing
 {
     import core.atomic : atomicLoad, atomicStore;
     import utils.background_slot : BackgroundSlot;
-    import utils.ui_text : UiTextException, uiText;
+    import utils.tr_text : TrTextException, trText;
 
     const string archive;
     private BackgroundSlot _slot;
@@ -129,7 +129,7 @@ private final class Listing
         _slot = BackgroundSlot(null);
         if (!_slot.runTask(&run))
         {
-            _end = ListingEnd(archive, null, new UiTextException(uiText("the listing of the archive didn't start")));
+            _end = ListingEnd(archive, null, new TrTextException(trText("the listing of the archive didn't start")));
             atomicStore(_ended, true);
         }
     }
@@ -172,7 +172,7 @@ private final class Listing
 
         auto end = ListingEnd(archive);
         // Whatever ends it, an Error too (a range, the memory): it ends failed, and the listings after it go on
-        auto internal = new UiTextException(uiText("an internal error")); // made before: the memory may be what fails
+        auto internal = new TrTextException(trText("an internal error")); // made before: the memory may be what fails
         bool told; // its end is set: listed, cancelled or failed
         scope (exit)
         {

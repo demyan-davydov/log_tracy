@@ -17,6 +17,7 @@ import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from
 import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchStem, benchUsage, compareAnswers, compareRuns,
     defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
+import { dSourceRoots } from "./utils/source-roots.mjs";
 
 export const commands = ["build", "test", "dist", "gen-log", "bench", "pack-libs"];
 
@@ -170,9 +171,10 @@ export function parseCommand(argv) {
 }
 
 /// The arguments of dub for `build` or `test` (whose build type is always unittest); `filters`
-/// go to unit-threaded's runner of `test`.
-export function dubArgs(command, { release, installed, arch, debugChannel, filters = [] }) {
-    const args = [command, "--compiler=ldc2"];
+/// go to unit-threaded's runner of `test`, `subpackage` (log_tracy:utils) tests that one instead
+/// of the program.
+export function dubArgs(command, { release, installed, arch, debugChannel, filters = [], subpackage = null }) {
+    const args = [command, ...(subpackage ? [subpackage] : []), "--compiler=ldc2"];
     // dist: the release of an installed program, settings in the user's folder (dub.sdl)
     if (command === "build") args.push(`--build=${installed ? "dist" : release ? "release" : "debug"}`);
     // the debug channel (ui/debug_channel) is in a build only when asked, a debug one too
@@ -594,9 +596,59 @@ export function targetPath(options) {
     return describe("target-path", dubArgs("build", options))[0];
 }
 
+/// The runners of the D unittests, each of the modules of its own folder of sources (`roots`,
+/// source-roots): the program's, and that of every subpackage whose dub.sdl (`dubSdlOf` its
+/// folder) has a configuration "unittest". `{ subpackage, root }`: subpackage by the name its dub.sdl
+/// gives (log_tracy:engine), null for the program.
+export function testRunners(roots, dubSdlOf) {
+    return roots.flatMap((root) => {
+        if (root === "source") return [{ subpackage: null, root }];
+        const dubSdl = dubSdlOf(root.split("/")[0]) ?? "";
+        const name = /^\s*name\s+"([^"]+)"/m.exec(dubSdl)?.[1];
+        return name && /^\s*configuration\s+"unittest"/m.test(dubSdl) ? [{ subpackage: `log_tracy:${name}`, root }] : [];
+    });
+}
+
+/// Whether the runner of `root` has a module that `filter` names, or one of whose tests: its
+/// first names are folders of `root` down to a module (utils.archive.zip, utils.fsm.Machine: a
+/// test's own name), or all of them are (utils.archive: a package). `kindOf(path)`: "file",
+/// "dir" or null. A package of D may lie in several roots (utils): each of them is reached.
+export function filterReaches(filter, root, kindOf) {
+    let path = root;
+    for (const name of filter.split(".")) {
+        if (kindOf(`${path}/${name}.d`) === "file") return true;
+        if (kindOf(`${path}/${name}`) !== "dir") return false;
+        path = `${path}/${name}`;
+    }
+    return true;
+}
+
+function kindOfPath(path) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat === undefined ? null : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : null;
+}
+
+// The D unittests of every runner (testRunners), or of those a filter reaches, with the filters
+// that reach each; true when all of them passed
+function testD(options) {
+    const runners = testRunners(dSourceRoots(), (folder) => {
+        const file = join(folder, "dub.sdl");
+        return existsSync(file) ? readFileSync(file, "utf8") : null;
+    });
+    let ran = 0, passed = true;
+    for (const runner of runners) {
+        const filters = options.filters?.filter((filter) => filterReaches(filter, runner.root, kindOfPath));
+        if (filters?.length === 0) continue;
+        ran++;
+        if (run("dub", dubArgs("test", { ...options, filters, subpackage: runner.subpackage })).status !== 0) passed = false;
+    }
+    if (ran === 0) throw new BuildError(`no D module is named by ${options.filters.join(", ")}`);
+    return passed;
+}
+
 function test(options) {
     checkSciterLibrary(options.arch ?? process.arch);
-    const dub = run("dub", dubArgs("test", options)).status === 0;
+    const dub = testD(options);
     // a filter asks for some D tests: the rest would only be in the way
     if (options.filters) {
         console.log(`D unittests: ${dub ? "OK" : "FAILED"}`);
@@ -792,7 +844,7 @@ export function moduleTestArgs(dubFlags, file, platform) {
         `-od=build/tools/obj/${name}`, "-oq"];
 }
 
-/// The flags and import paths of dub.sdl, as dub describes them for a build in `cwd`. dub
+/// The flags, import paths and string import paths of dub.sdl, as dub describes them for a build in `cwd`. dub
 /// checks the files of copyFiles even to describe: here the Sciter library is unpacked as for
 /// a build; another tree (the base of bench, its LFS files not fetched) gets an empty file in
 /// its place, which nothing there loads. `configuration`: the one of dub.sdl to describe, the
@@ -808,7 +860,8 @@ export function dubCompilerFlags(cwd, configuration) {
         if (described.status !== 0) throw new BuildError(`dub describe failed:\n${described.stderr}`);
         return compilerArgs(described.stdout);
     };
-    return [...describeData("dflags,import-paths"), ...linkerArgs(describeData("lflags,libs"))];
+    // the string import paths too: the texts of MCP are imported by their names (engine/dub.sdl)
+    return [...describeData("dflags,import-paths,string-import-paths"), ...linkerArgs(describeData("lflags,libs"))];
 }
 
 /// The arguments of ldc2 that link what the dependencies of dub.sdl bring (the C libraries of

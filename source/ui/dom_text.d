@@ -5,7 +5,7 @@ module ui.dom_text;
 
 import ptable.memory : mallocAllocator;
 import std.experimental.allocator : RCIAllocator;
-import utils.ui_text : uiText, UiTextException;
+import utils.tr_text : trText, TrTextException;
 
 //! @brief `text` (a name, a date a writer sent, the text of a file) safe for the DOM of Sciter
 string safeForDom(string text)
@@ -16,7 +16,7 @@ string safeForDom(string text)
 }
 
 //! @brief `text` safe for the DOM of Sciter, in UTF-16 as Sciter takes it: a big text (the text of a
-//! file) made so off the UI thread, which then only hands it on. Throws UiTextException: no memory for
+//! file) made so off the UI thread, which then only hands it on. Throws TrTextException: no memory for
 //! the copy of a text with something unsafe in it
 //! @param scratchMemory - where that copy is made
 wstring safeForDomUtf16(string text, RCIAllocator scratchMemory = mallocAllocator())
@@ -29,7 +29,7 @@ wstring safeForDomUtf16(string text, RCIAllocator scratchMemory = mallocAllocato
     const wide = utf16Of(text); // an invalid byte U+FFFD
     const safe = safeText(wide, scratch);
     if (safe.length != wide.length) // no memory for the copy: never shown as a text of nothing
-        throw new UiTextException(uiText("not enough memory for the text"));
+        throw new TrTextException(trText("not enough memory for the text"));
     return safe is wide ? wide : safe.idup; // nothing unsafe: no copy; else out of the scratch, which goes
 }
 
@@ -56,10 +56,10 @@ unittest
     import std.exception : assertThrown;
     import std.experimental.allocator : allocatorObject;
     import std.experimental.allocator.building_blocks.null_allocator : NullAllocator;
-    import utils.ui_text : UiTextException;
+    import utils.tr_text : TrTextException;
 
     auto noMemory = allocatorObject(NullAllocator.instance); // gives no memory
-    assertThrown!UiTextException(safeForDomUtf16("a\x00b", noMemory), "a copy needed, none made");
+    assertThrown!TrTextException(safeForDomUtf16("a\x00b", noMemory), "a copy needed, none made");
     assert(safeForDomUtf16("plain", noMemory) == "plain"w, "nothing unsafe: no copy, no memory needed");
     assert(safeForDomUtf16("", noMemory) == ""w);
 }

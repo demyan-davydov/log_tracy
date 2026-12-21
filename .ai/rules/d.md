@@ -69,7 +69,7 @@ A format instance is immutable after creation: the UI thread and the indexing th
 ## Red Flag: Matching User-Facing Text
 
 Never match, parse or compare text meant for the user (error messages, labels). A text for the
-user made by the backend is a `uiText` template thrown in a `UiTextException`; carry what
+user made by the backend is a `trText` template thrown in a `TrTextException`; carry what
 logic needs in types.
 
 ## Red Flag: A Value of JS or Sciter in the Memory of D's Collector

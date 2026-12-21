@@ -6,7 +6,7 @@ module ui.translations;
 
 import std.json;
 import std.stdio : writeln;
-import utils.ui_text : render, UiText;
+import utils.tr_text : render, TrText;
 
 /// A file that may be a catalog: its name, without a folder ("ru.json"), and its text.
 struct CatalogFile
@@ -146,7 +146,7 @@ struct Catalog
 
     /// `t` in the language of the catalog: its templates translated, its plain parameters
     /// (the texts of the OS, names, paths) as they are
-    string translate(const UiText t) const @safe
+    string translate(const TrText t) const @safe
     {
         return render(t, (string text) => translate(text));
     }
@@ -303,15 +303,15 @@ unittest
 @("Catalog.translate: a text for the user, its templates translated, plain parameters as they are")
 unittest
 {
-    import utils.ui_text : uiText;
+    import utils.tr_text : trText;
 
     const catalog = parseCatalog(`{"messages": {
         "Can't load the filter: {reason}": "Не удалось загрузить фильтр: {reason}",
         "no column \"{column}\" in this log": "в этом журнале нет колонки «{column}»"}}`);
-    const t = uiText("Can't load the filter: {reason}", "reason",
-        uiText("no column \"{column}\" in this log", "column", "ecu"));
+    const t = trText("Can't load the filter: {reason}", "reason",
+        trText("no column \"{column}\" in this log", "column", "ecu"));
     assert(catalog.translate(t) == "Не удалось загрузить фильтр: в этом журнале нет колонки «ecu»");
-    assert(catalog.translate(uiText("Can't load the filter: {reason}", "reason", "Permission denied"))
+    assert(catalog.translate(trText("Can't load the filter: {reason}", "reason", "Permission denied"))
         == "Не удалось загрузить фильтр: Permission denied", "the text of the OS as it is");
     assert(Catalog.init.translate(t) == "Can't load the filter: no column \"ecu\" in this log");
 }

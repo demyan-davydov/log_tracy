@@ -1,0 +1,37 @@
+// The engine of Log Tracy: reads logs of any size and answers about them, without a window. The
+// sources and their formats (log_core, formats), the documents and their indexes (domain), the
+// algebra of record sets (log_algebra), the scripts of agents (log_script) and the MCP server
+// (mcp). Its imports are of druntime, Phobos, the utilities (utils/), dxml and quickjs_ng: never
+// of the window. A subpackage of log_tracy (log_tracy:engine): a source library, compiled with
+// the program in one call of the compiler, under the program's flags, versions and build type
+name "engine"
+description "The engine of Log Tracy: log formats, indexes, record sets, scripts, the MCP server"
+authors "Demian Davidov"
+license "MIT"
+// The utilities, by the path of the repository: the runner of the unittests describes this
+// package alone (gen_ut_main), where log_tracy is not the package around it
+dependency "log_tracy:utils" path=".."
+dependency "dxml" version="~>0.4.5"
+dependency "quickjs_ng" version="~>0.2.1" // QuickJS-NG (the scripts of agents) from the DUB registry; its C library is built from source by its preGenerateCommands
+// The texts the MCP server gives the model (mcp/tool_texts), imported by their names
+stringImportPaths "source/mcp/texts"
+
+// The same previews as the program's (dub.sdl of log_tracy)
+dflags "-preview=in"
+dflags "-preview=dip1000"
+dflags "-preview=dtorfields"
+
+// What the program takes: the sources, compiled with its own
+configuration "library" {
+	targetType "sourceLibrary"
+}
+// Its own unittests (`dub test log_tracy:engine`, scripts/build.mjs test), by unit-threaded's
+// runner as the program's (dub.sdl of log_tracy): every module of this package, none of another
+configuration "unittest" {
+	targetType "executable"
+	targetPath "../build/$PLATFORM-$ARCH-$BUILD_TYPE/engine"
+	dependency "unit-threaded" version="~>2.2.6"
+	versions "unitUnthreaded"
+	mainSourceFile "../build/unittest/engine/ut.d"
+	preBuildCommands "\"$DUB\" run --compiler=\"$DC\" unit-threaded@2.2.6 -c gen_ut_main -- -f ../build/unittest/engine/ut.d -d \"$DUB\""
+}

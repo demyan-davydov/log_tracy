@@ -1283,7 +1283,7 @@ void queueCase(Setup first, string kase, size_t reps, string temp)
             // The same long and short scans through the real AgentScans: a run each, portions by its time
             const ms = parts[1].to!double;
             const offset = parts[2].to!double;
-            auto scans = new AgentScans(AgentPool(AgentThreads.count, first.threads, false, false));
+            auto scans = new AgentScans(AgentPool(AgentThreads.count, first.threads, false));
             scope (exit)
                 scans.finish();
             if (ms > 0)

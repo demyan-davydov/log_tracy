@@ -18,7 +18,7 @@ import domain.document : ContentGrown, Document, DocumentState, OperationFinishe
     SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
-import utils.ui_text : plainText, say, TextForUser, UiText;
+import utils.tr_text : plainText, say, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -38,7 +38,7 @@ struct LoadingFileView
 struct LoadFailedView
 {
     enum status = "loadFailed";
-    UiText error; // for the user, see toJson
+    TrText error; // for the user, see toJson
 }
 
 /// The view shows the messages
@@ -74,7 +74,7 @@ struct FilterCancelledView
 struct FilterFailedView
 {
     enum status = "filterFailed";
-    UiText error; // for the user, see toJson
+    TrText error; // for the user, see toJson
 }
 
 /// A stream with no record: its server or port is not there yet, or gone (a local port that
@@ -137,7 +137,7 @@ JSONValue toJson(in MainViewModel vm, scope TextForUser text = null)
         json["canCancel"] = __traits(hasMember, T, "canCancel");
         static foreach (name; FieldNameTuple!T)
         {
-            static if (is(typeof(__traits(getMember, v, name)) : const UiText))
+            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
                 json[name] = say(text, __traits(getMember, v, name));
             else
                 json[name] = JSONValue(__traits(getMember, v, name));
@@ -168,7 +168,7 @@ struct MainViewContext
     float loadProgress = 0; // of the file being loaded, 0..1
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
-    UiText error; // of the failed operation, set before the transition to the failed state
+    TrText error; // of the failed operation, set before the transition to the failed state
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
     bool byPort; // the stream is had from a port: only carried to its views, which word it so
 }
@@ -522,7 +522,7 @@ version (unittest) private
 
         void finish(Document.Operation op, OperationFinished.Result result, string error = null)
         {
-            process(OperationFinished(op, result, error is null ? UiText.init : plainText(error)));
+            process(OperationFinished(op, result, error is null ? TrText.init : plainText(error)));
         }
 
         /// Loads the file and shows the view
@@ -780,13 +780,13 @@ unittest
 @("MainViewModel: the error of a view is put in by the text given, its parameters as they are")
 unittest
 {
-    import utils.ui_text : uiText;
+    import utils.tr_text : trText;
 
-    const view = MainViewModel(LoadFailedView(uiText("can't read the file: {reason}", "reason", "I/O error")));
+    const view = MainViewModel(LoadFailedView(trText("can't read the file: {reason}", "reason", "I/O error")));
     assert(toJson(view)["error"].str == "can't read the file: I/O error");
-    string russian(const UiText t) @safe
+    string russian(const TrText t) @safe
     {
-        import utils.ui_text : render;
+        import utils.tr_text : render;
         return render(t, (string s) => s == "can't read the file: {reason}" ? "не удалось прочитать файл: {reason}" : s);
     }
     assert(toJson(view, &russian)["error"].str == "не удалось прочитать файл: I/O error");

@@ -89,7 +89,7 @@
     `TextRegex.of` for the portable dialect; `regexSetCondition` any of several on one column
     in one pass; a condition holds its expressions as a `RegexSet`, of one or several): for whoever builds its own tree of conditions, the record sets
     (`docs/stories/record-sets.md`, `log_algebra/predicate`); its errors are texts of the
-    window (`UiTextException`). A condition as a model writes it is read apart, in
+    window (`TrTextException`). A condition as a model writes it is read apart, in
     `log_core/condition_values`, with English errors (`ConditionValueError`):
     `modelCondition` of a `ModelCondition` (a value is a text or a JSON number, read by the kind of the column:
     milliseconds of a duration, a decimal number in a hex column, a level by name; an open bound of a range for

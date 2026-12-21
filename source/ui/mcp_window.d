@@ -7,7 +7,9 @@
 //! the commands that add it to a client. WindowStoreThread makes the window's thread the store's
 //! thread of the core: a work of another thread is posted to the window's event loop
 //! (utils/posted_work) and waited for; on the window's thread it runs at once. Free of Sciter:
-//! main() gives the poster (postToWindowThread).
+//! main() gives the poster (postToWindowThread). The agent scans of the server tell when they are
+//! busy (AgentScans.BusyChanged): WindowMcp keeps the program at full speed meanwhile, if the
+//! settings say (ui/full_speed); reconfigure splits the settings between the two.
 module ui.mcp_window;
 
 import core.time : Duration;
@@ -27,7 +29,7 @@ import std.datetime.timezone : UTC;
 import mcp.app_state : AppState, SharedSelection, SharedTab;
 import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.posted_work : Poster;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 
 //! The commands that add the server of the window to an AI client, each for every project of
 //! the user (`opencode` and `json` blocks to paste, not commands). All but `http` run the
@@ -121,11 +123,11 @@ AgentPool agentPoolOf(in McpAgents agents) pure nothrow @nogc @safe
     final switch (agents.threads)
     {
     case McpAgentThreads.half:
-        return AgentPool(AgentThreads.half, agents.count, agents.lowPriority, agents.fullSpeed);
+        return AgentPool(AgentThreads.half, agents.count, agents.lowPriority);
     case McpAgentThreads.max:
-        return AgentPool(AgentThreads.max, agents.count, agents.lowPriority, agents.fullSpeed);
+        return AgentPool(AgentThreads.max, agents.count, agents.lowPriority);
     case McpAgentThreads.count:
-        return AgentPool(AgentThreads.count, agents.count, agents.lowPriority, agents.fullSpeed);
+        return AgentPool(AgentThreads.count, agents.count, agents.lowPriority);
     }
 }
 
@@ -143,7 +145,7 @@ final class WindowMcpHost : McpControl
     private WindowMcp _server; // null: none serves
     private McpSettings _applied;
     private bool _on; // as applied last
-    private UiText _failure; // why it doesn't serve though on; "": it does
+    private TrText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
     private Findings _findings; // of every server it starts: they outlive a restart
     private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
@@ -184,11 +186,11 @@ final class WindowMcpHost : McpControl
         if (!restart)
         {
             if (_server !is null)
-                _server.reconfigure(agentPoolOf(settings.agents));
+                _server.reconfigure(settings.agents);
             return;
         }
         stopServer();
-        _failure = UiText.init;
+        _failure = TrText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
                 &markChanged, _state, _findings);
@@ -349,7 +351,7 @@ final class WindowMcpHost : McpControl
         _server = null;
     }
 
-    string stateJson(scope string delegate(const UiText) translate)
+    string stateJson(scope string delegate(const TrText) translate)
     {
         import std.json : JSONValue;
 
@@ -361,15 +363,15 @@ final class WindowMcpHost : McpControl
         return j.toString;
     }
 
-    UiText checkPort(ushort port)
+    TrText checkPort(ushort port)
     {
         import std.socket : InternetAddress, SocketException, SocketOption, SocketOptionLevel, TcpSocket;
-        import utils.ui_text : uiText;
+        import utils.tr_text : trText;
 
         if (port < 1024)
-            return uiText("Use a port from 1024 to 65535");
+            return trText("Use a port from 1024 to 65535");
         if (_server !is null && _server.port == port)
-            return UiText.init;
+            return TrText.init;
         auto socket = new TcpSocket;
         scope (exit)
             socket.close();
@@ -381,8 +383,8 @@ final class WindowMcpHost : McpControl
             socket.listen(1); // another program may have bound it without listening yet
         }
         catch (SocketException)
-            return uiText("Port {port} is busy: another program listens on it", "port", port);
-        return UiText.init;
+            return trText("Port {port} is busy: another program listens on it", "port", port);
+        return TrText.init;
     }
 
     string connectJson(ushort port, string token)
@@ -434,20 +436,23 @@ final class WindowMcp
 {
     import mcp.agent_scans : AgentScans;
     import mcp.server : McpServer;
+    import ui.full_speed : AgentsFullSpeed;
     import mcp.shared_work : SharedWork;
 
     private WindowStoreThread _storeThread;
     private AgentScans _scans;
+    private AgentsFullSpeed _speed;
     private SharedWork _work;
     private McpServer _server;
     private string _endpointPath;
     private bool _stopped;
 
-    private this(WindowStoreThread storeThread, AgentScans scans, SharedWork work, McpServer server,
-        string endpointPath)
+    private this(WindowStoreThread storeThread, AgentScans scans, AgentsFullSpeed speed, SharedWork work,
+        McpServer server, string endpointPath)
     {
         _storeThread = storeThread;
         _scans = scans;
+        _speed = speed;
         _work = work;
         _server = server;
         _endpointPath = endpointPath;
@@ -461,7 +466,7 @@ final class WindowMcp
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log)
     {
-        UiText failure;
+        TrText failure;
         return start(store, post, open, version_, settings, endpointPath, log, failure);
     }
 
@@ -469,7 +474,7 @@ final class WindowMcp
     //! @param changed - told that the logs held or the journal changed, from any thread
     //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
-        McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref UiText failure,
+        McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref TrText failure,
         void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
     {
         import core.time : seconds;
@@ -479,7 +484,8 @@ final class WindowMcp
         import std.process : thisProcessID;
 
         auto storeThread = new WindowStoreThread(post, 5.seconds);
-        auto scans = new AgentScans(agentPoolOf(settings.agents));
+        auto speed = new AgentsFullSpeed(settings.agents.fullSpeed);
+        auto scans = new AgentScans(agentPoolOf(settings.agents), &speed.busyChanged);
         McpServer server;
         SharedWork work;
         try
@@ -494,14 +500,14 @@ final class WindowMcp
         }
         catch (McpPortUnavailable e)
         {
-            import utils.ui_text : uiText;
+            import utils.tr_text : trText;
 
             scans.finish();
-            failure = uiText("Port {port} is busy: another program listens on it", "port", e.port);
+            failure = trText("Port {port} is busy: another program listens on it", "port", e.port);
             log("MCP server not started: " ~ e.msg);
             return null;
         }
-        auto mcp = new WindowMcp(storeThread, scans, work, server, endpointPath);
+        auto mcp = new WindowMcp(storeThread, scans, speed, work, server, endpointPath);
         server.start();
         try
             writeEndpoint(endpointPath, Endpoint(thisProcessID, server.port, settings.token));
@@ -558,9 +564,10 @@ final class WindowMcp
     }
 
     //! @brief The next agent scans run as `agents` say: the sessions go on
-    void reconfigure(in AgentPool agents)
+    void reconfigure(in McpAgents agents)
     {
-        _scans.reconfigure(agents);
+        _speed.want(agents.fullSpeed);
+        _scans.reconfigure(agentPoolOf(agents));
     }
 
     //! @brief Stops, in the order of «Потоки: правила»: works of other threads refused, the
@@ -987,7 +994,7 @@ version (unittest)
         {
             import std.json : parseJSON;
 
-            return parseJSON(host.stateJson((const UiText t) => t.text));
+            return parseJSON(host.stateJson((const TrText t) => t.text));
         }
 
         Endpoint endpoint()
@@ -1004,18 +1011,23 @@ version (unittest)
 
     import mcp.endpoint_file : Endpoint, findEndpoint;
     import std.json : JSONValue;
-    import utils.ui_text : UiText;
+    import utils.tr_text : TrText;
 }
 
-@("agentPoolOf: the pool of the settings as the core takes it, field by field")
+@("agentPoolOf: the pool of the settings as the core takes it, field by field; full speed is the window's, not the pool's")
 unittest
 {
     import mcp.agent_scans : AgentPool, AgentThreads;
     import ui.app_settings : McpAgents, McpAgentThreads;
 
     assert(agentPoolOf(McpAgents.init) == AgentPool.init, "the defaults agree");
-    assert(agentPoolOf(McpAgents(McpAgentThreads.max, 0, false, false)) == AgentPool(AgentThreads.max, 0, false, false));
-    assert(agentPoolOf(McpAgents(McpAgentThreads.count, 3, true, true)) == AgentPool(AgentThreads.count, 3, true, true));
+    McpAgents agents = McpAgents(McpAgentThreads.max, 0, false);
+    foreach (fullSpeed; [false, true])
+    {
+        agents.fullSpeed = fullSpeed;
+        assert(agentPoolOf(agents) == AgentPool(AgentThreads.max, 0, false), "the same pool either way");
+    }
+    assert(agentPoolOf(McpAgents(McpAgentThreads.count, 3, true)) == AgentPool(AgentThreads.count, 3, true));
 }
 
 @("WindowMcpHost: applied, it serves; the agent pool changed, it goes on as it is; the token changed, it restarts")

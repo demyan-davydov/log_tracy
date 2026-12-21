@@ -1,20 +1,22 @@
 // Brings the catalogs of resources/i18n/translations up to the texts of the code, as lupdate
-// does: finds the tr / trc / trn / trParts / uiText (D) calls and the marked elements (data-tr) in
-// resources/ (*.js, the scripts and markup of *.htm) and source/ (*.d), outside comments,
+// does: finds the tr / trc / trn / trParts / trText (D) calls and the marked elements (data-tr) in
+// resources/ (*.js, the scripts and markup of *.htm) and the D sources of every folder of them
+// (*.d: source/, engine/source/, utils/source/; scripts/utils/source-roots), outside comments,
 // adds new texts untranslated (""), moves the texts gone from the code to "obsolete" (and
 // back when they return), sorts the keys. A call or mark whose text is not a literal is an
 // error: it can't be found.
 //   node scripts/utils/i18n-extract.mjs            update the catalogs
 //   node scripts/utils/i18n-extract.mjs --check    only tell what is out of date (exit code 1)
 // See resources/i18n/i18n.js for the calls and the catalog; tests: tests/js/i18n-*.test.mjs.
-import { readFileSync, writeFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluralCategories } from "../../resources/i18n/plural.js";
+import { dSourceRoots } from "./source-roots.mjs";
 
 const translationsDir = "resources/i18n/translations";
 // Where the calls are defined, not made.
-const implementations = new Set(["resources/i18n/i18n.js", "resources/i18n/dom.js", "source/utils/ui_text.d"]);
+const implementations = new Set(["resources/i18n/i18n.js", "resources/i18n/dom.js", "utils/source/utils/tr_text.d"]);
 
 // The string literals a text may be: of JS (no substitutions in a template), and of D (with
 // the postfix of its width; WYSIWYG strings are not: their escapes are not escapes).
@@ -24,7 +26,7 @@ const literals = {
 };
 const comma = /\s*,/y;
 const end = /\s*[,)]/y;
-const call = /(?<![\w.$])(trn|trc|trParts|tr|uiText)\s*\(/g;
+const call = /(?<![\w.$])(trn|trc|trParts|tr|trText)\s*\(/g;
 
 const escapes = { n: "\n", t: "\t", r: "\r", 0: "\0", b: "\b", f: "\f", v: "\v" };
 
@@ -225,7 +227,7 @@ export function extractTexts(source, language = "js") {
         const pos = m.index + m[0].length;
         const name = m[1];
         let text = null;
-        if (name === "tr" || name === "trParts" || name === "uiText") {
+        if (name === "tr" || name === "trParts" || name === "trText") {
             const first = readLiteral(code, pos, end, literal);
             text = first && { key: first[0], source: first[0], plural: false };
         } else {
@@ -378,11 +380,11 @@ function filesOf(dir, extension) {
 const languageOf = (path) => (path.endsWith(".js") ? "js" : path.endsWith(".htm") ? "htm" : path.endsWith(".d") ? "d" : null);
 
 // The texts of the code under `root` (the scripts and pages of resources/, the D sources of
-// source/) and the calls without a literal ({file, line, call}).
+// every root: source-roots) and the calls without a literal ({file, line, call}).
 export function scanSources(root) {
     const texts = [], errors = [];
     const files = [...filesOf(join(root, "resources"), ".js"), ...filesOf(join(root, "resources"), ".htm"),
-        ...filesOf(join(root, "source"), ".d")];
+        ...dSourceRoots().filter((dir) => existsSync(join(root, dir))).flatMap((dir) => filesOf(join(root, dir), ".d"))];
     for (const path of sorted(files)) {
         const file = relative(root, path).split("\\").join("/");
         if (implementations.has(file))

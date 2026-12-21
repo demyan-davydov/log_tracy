@@ -2,7 +2,7 @@
 //! text becomes a space), so that `bench_regex` can measure an engine on real texts without
 //! reading a log in its own measure.
 //!
-//! ldc2 -O2 -i -preview=in -preview=dip1000 -preview=dtorfields -Isource scripts/utils/dump_texts.d \
+//! ldc2 -O2 -i -preview=in -preview=dip1000 -preview=dtorfields -Isource -Iengine/source -Iutils/source scripts/utils/dump_texts.d \
 //!     -of=/tmp/dump_texts   (+ the pcre2 package: its source folder and library)
 //! /tmp/dump_texts <log> <out.txt> [records (all)]
 module dump_texts;

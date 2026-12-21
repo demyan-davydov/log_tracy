@@ -1,7 +1,7 @@
 //! Measures how long the indexes of a log take to build: the offset index, then
 //! a filter and a search with the given query over it, each a few rounds.
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
+//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource -Iengine/source -Iutils/source \
 //!     scripts/utils/bench_index.d -of=/tmp/bench_index && /tmp/bench_index <log> [query] [text|regex] [ic|cs]
 //! (the query is a text that ignores case by default)
 //!

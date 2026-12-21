@@ -4,8 +4,8 @@
 //! engine of it keeps, so one file measures any version of that module: compile it with
 //! the module of each side (`master` and the working tree) and compare.
 //!
-//! ldc2 -O3 -release -enable-inlining -preview=in -preview=dip1000 -preview=dtorfields -Isource \
-//!     scripts/utils/bench_regex.d source/utils/text_regex.d -of=/tmp/bench_regex   (+ the pcre2 package)
+//! ldc2 -O3 -release -enable-inlining -preview=in -preview=dip1000 -preview=dtorfields -Iutils/source \
+//!     scripts/utils/bench_regex.d utils/source/utils/text_regex.d -of=/tmp/bench_regex   (+ the pcre2 package)
 //! /tmp/bench_regex [records (200000)] [rounds (5)] [texts.txt]
 //!
 //! Records are `svc<N>: ` and 8-16 words of a small dictionary (seed 1); a second set has `ж ` before

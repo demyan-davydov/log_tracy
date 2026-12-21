@@ -6,7 +6,9 @@ code in this repository. `CLAUDE.md` only imports it, so Claude Code loads it in
 Log Tracy: a desktop viewer for DLT and text logs (macOS, Linux, Windows), written in D with
 the Sciter UI framework through its own minimal binding (the C API in the DUB subpackage `sciter-capi/`;
 the D wrapper over it in `source/sciter`, the only code that imports it). The UI is vanilla HTML/CSS/JS in `resources/`, not
-Reactor style. Files can be ~1 GB: nothing loads a whole log into memory.
+Reactor style. Files can be ~1 GB: nothing loads a whole log into memory. What reads the logs and answers about
+them, MCP included, is the engine (`engine/`), which never imports the window; it and its utilities (`utils/`) are
+DUB subpackages too (Packages below).
 
 The shared context of the repository is in `.ai/`: start at `.ai/INDEX.md`. This file keeps only
 what every session needs.
@@ -47,11 +49,12 @@ node scripts/build.mjs --debug-channel          # the debug channel is in a buil
 node scripts/run.mjs                            # builds as above (same options) and starts the app, its stdout here
 node scripts/test.mjs                           # D unittests ("N test(s) run, 0 failed."), JS tests, stale names of .ai/
 node scripts/test.mjs --filter utils.fsm        # only the D unittests whose names start with it (repeatable), no JS tests
-node scripts/test.mjs --module source/log_core/text/text_format.d  # one Sciter-free module, without dub's build
+node scripts/test.mjs --module engine/source/log_core/text/text_format.d  # one Sciter-free module, without dub's build
+dub test log_tracy:engine --compiler=ldc2       # the engine's unittests alone, built without Sciter (log_tracy:utils likewise)
 node scripts/test.mjs --brief                   # any build/test command: only what failed, the rest in build/brief.log
 node scripts/build.mjs dist                     # release distribution in build/dist/<macos|linux|windows>/
 node scripts/build.mjs --help                   # the commands and options (run.mjs --help too)
-dub build --compiler=ldc2                       # the same build without the script; dub test likewise
+dub build --compiler=ldc2                       # the same build without the script; dub test: the program's tests only
 node --test "tests/js/*.test.mjs"               # JS unit tests only (pure modules such as resources/new-tab.js)
 node scripts/utils/i18n-extract.mjs             # brings the translation catalogs up to the texts of the code
 node scripts/utils/stream-server.mjs [log]      # a TCP server sending a log line by line, to try streams by hand (--help)
@@ -76,9 +79,11 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
   (`<library>.br`) in Git LFS and a clone fetches none of them (`.lfsconfig`):
   `scripts/build.mjs` fetches the one archive a build needs and unpacks it next to itself
   (ignored by git), while a plain `dub build` on a fresh clone finds no library. The Sciter version is in `libs/SCITER_VERSION`; the app's version is `VERSION`.
-- `dub test` runs unit-threaded's runner (`dub.sdl`, configuration `unittest`, one thread):
-  every `unittest` block is a test of its own, named by its `@("...")` string, and the ones
-  after a failed one still run. `test --module` compiles one module and what it imports with
+- `dub test` runs unit-threaded's runner (`dub.sdl`, configuration `unittest`, one thread) of
+  the program's modules only; the engine and its utilities have runners of their own (`dub test
+  log_tracy:engine`, `log_tracy:utils`), and `scripts/test.mjs` runs all three. Every `unittest`
+  block is a test of its own, named by its `@("...")` string, and the ones after a failed one
+  still run. `test --module` compiles one module and what it imports with
   the flags of `dub.sdl` and druntime's runner: no filter, a module stops at its first failing
   `unittest`. It, `gen-log` and `bench` link the C libraries of the `pcre2` and `quickjs_ng`
   packages, which only a dub build makes (their `preGenerateCommands`): on a fresh clone run
@@ -103,8 +108,17 @@ sciter-capi  ←  sciter     (a DUB subpackage, the C API of Sciter: imports onl
 ptable  ←  ptable_text  ←  ui     (ptable imports only std: a package of its own; ptable_text, the text columns, only ptable and std)
 ```
 
-`log_algebra/utils/` holds the utilities of the engine only (`key_table`): they go with the engine
-and MCP if those become a module of their own; what the window shares with them stays in `utils`.
+The folders: `engine/source/` holds `log_core` … `mcp` (the DUB subpackage `log_tracy:engine`),
+`utils/source/utils/` the utilities the engine needs (`log_tracy:utils`), `source/` the program: `ui`,
+`sciter`, `ptable`, `ptable_text`, `app.d` and the utilities only it uses (`source/utils/`, the
+same package `utils`: a module of `utils` the engine imports lives in `utils/source/utils/`, any
+other in `source/utils/`; `tests/js/engine-boundary.test.mjs` fails an import of the engine that
+reaches the program). Both subpackages are source libraries: compiled with the program in one
+call of ldc2, under the program's flags, versions and build type. Each has its own runner of unittests, of its own modules only:
+`scripts/test.mjs` runs all three, a `--filter` only the runners whose sources have the module it
+names. A script that walks the D sources takes their folders from `scripts/utils/source-roots.mjs`.
+`log_algebra/utils/` holds the utilities of the algebra only (`key_table`); what the window shares
+with them stays in `utils`.
 
 The script reaches the backend only through `resources/backend.js` (one function per xcall,
 done by `ui/app_session`) and Sciter's services only through `resources/platform.js`. Logic

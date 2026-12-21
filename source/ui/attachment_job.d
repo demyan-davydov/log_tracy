@@ -8,7 +8,7 @@ module ui.attachment_job;
 
 import domain.attachments : AttachmentBytes;
 import utils.background_slot : BackgroundSlot;
-import utils.ui_text : UiText;
+import utils.tr_text : TrText;
 
 import core.atomic : atomicLoad, atomicStore;
 
@@ -22,7 +22,7 @@ struct AttachmentJob
     struct Outcome
     {
         bool cancelled, failed;
-        UiText failure;
+        TrText failure;
     }
 
     //! The work, on the thread of the job: reads `file`, asks `cancelled` between its steps.
@@ -82,7 +82,7 @@ struct AttachmentJob
 
     private void run(BackgroundSlot.Ctx* ctx)
     {
-        import utils.ui_text : uiText, uiTextOf;
+        import utils.tr_text : trText, trTextOf;
 
         bool told; // its outcome is set: done, cancelled or failed
         // Whatever ends it, an Error too (an assert, a range, the memory): it ends failed, the log is let
@@ -92,7 +92,7 @@ struct AttachmentJob
             if (!told)
             {
                 _outcome.failed = true;
-                _outcome.failure = uiText("an internal error");
+                _outcome.failure = trText("an internal error");
             }
             _file.close();
             atomicStore(_ended, true);
@@ -105,7 +105,7 @@ struct AttachmentJob
         catch (Exception e)
         {
             _outcome.failed = true;
-            _outcome.failure = uiTextOf(e);
+            _outcome.failure = trTextOf(e);
             told = true;
         }
     }
@@ -113,7 +113,7 @@ struct AttachmentJob
 
 version (unittest)
 {
-    import utils.ui_text : english;
+    import utils.tr_text : english;
     import core.atomic : atomicStore;
     import core.thread : Thread;
     import core.time : msecs, seconds, MonoTime;
@@ -138,7 +138,7 @@ version (unittest)
 
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled)
         {
-            import utils.ui_text : uiText, UiTextException;
+            import utils.tr_text : trText, TrTextException;
 
             if (content !is null)
             {
@@ -152,7 +152,7 @@ version (unittest)
             if (cancelled())
                 return 2;
             if (atomicLoad(failMidway))
-                throw new UiTextException(uiText("the log is no longer available"));
+                throw new TrTextException(trText("the log is no longer available"));
             if (atomicLoad(errorMidway))
                 throw new Error("a bug"); // an assert, a range, the memory
             write([3, 4]);

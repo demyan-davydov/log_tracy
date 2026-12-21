@@ -157,18 +157,22 @@ JS needs a rebuild.
 
 ### Tests
 
-`node scripts/test.mjs` (the same as `node scripts/build.mjs test`) runs the D unittests (`dub test`) and the JS tests (`node --test "tests/js/*.test.mjs"`), the second
-even when the first fail, and tells the result of both.
+`node scripts/test.mjs` (the same as `node scripts/build.mjs test`) runs the D unittests and the JS tests (`node --test "tests/js/*.test.mjs"`), the second
+even when the first fail, and tells the result of both. The D unittests have three runners, each
+of the modules of its own folder: the program's (`dub test`, `source/`), the engine's (`dub test
+log_tracy:engine`, `engine/source/`) and its utilities' (`dub test log_tracy:utils`,
+`utils/source/`). The engine's is built without Sciter: it is the proof that the engine needs no
+window.
 
-`dub test` builds the configuration `unittest` of `dub.sdl`: the runner of
+`dub test` builds the configuration `unittest` of `dub.sdl` (a subpackage, of its own `dub.sdl`): the runner of
 [unit-threaded](https://github.com/atilaneves/unit-threaded), whose `main` its `gen_ut_main`
-generates into `build/unittest/ut.d` before every build. It runs in one thread
+generates into `build/unittest/ut.d` (a subpackage: `build/unittest/<name>/ut.d`) before every build. It runs in one thread
 (`unitUnthreaded`), so tests that share a global state are safe. Every `unittest` block is a
 test of its own, named by its `@("...")` string: a failed one doesn't stop the ones after it,
 and the report lists every failed test by name. `test --filter <name>` runs only the D
 unittests whose names start with `<name>` (a module such as `utils.fsm`, or a test's full
 name; the option may be repeated), without the JS tests; it is `dub test --compiler=ldc2 --
-<name>`. The runner's own options: `dub test --compiler=ldc2 -- -h` (`-l` lists the tests). The JS tests also check that the
+<name>` for each runner whose folder has the module or package the name begins with. The runner's own options: `dub test --compiler=ldc2 -- -h` (`-l` lists the tests). The JS tests also check that the
 translation catalogs are up to date with the code (`node scripts/utils/i18n-extract.mjs` updates
 them). Last, `scripts/utils/check-ai-context.mjs` looks up what `.ai/`, `AGENTS.md`, `CLAUDE.md` and
 `.claude/` name in backquotes (paths, identifiers, options) and lists those the code no longer
@@ -337,7 +341,7 @@ fragments, SOME/IP-TP, retransmissions, frames overtaken, ACKs); the other text 
 the weights of the levels, the length of the texts, the shares of multiline texts, Cyrillic
 words, bytes that are not UTF-8 and non-verbose messages, and records broken on purpose: junk
 between records, a broken header or length, a time going back, a line too long for a record,
-a cut last record. The generator (`source/formats/generator/`) is built into
+a cut last record. The generator (`engine/source/formats/generator/`) is built into
 `build/tools/gen_log` by every run, optimized: about 13.5 seconds for a gigabyte of DLT on an M1 Pro.
 It is not in the program: its modules are compiled only for the unittests and with
 `-d-version=LogGenerator`.

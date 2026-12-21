@@ -18,7 +18,7 @@ Error parsing the state of the script: Key not found: width
 Error opening file /refused.log: not a log of DLT or text
 Pattern with error: \`(\` <--HERE-- \`\`
 S62 modules passed unittests
-utils.ui_text.uiText: a template with no parameters is its english:
+utils.tr_text.trText: a template with no parameters is its english:
 Time taken: 5 secs, 527 ms, 108 μs, and 5 hnsecs
 858 test(s) run, 0 failed.
 
@@ -83,25 +83,25 @@ Error Program exited with code 1
 
 test("failed unittests of unit-threaded: the exceptions, the frames of the project, the names, the summary", () => {
     const output = `     Running build/osx-aarch64-unittest/log_tracy
-utils.ui_text.probe: passes after:
+utils.tr_text.probe: passes after:
 -------------------------------
 
-core.exception.AssertError@source/utils/ui_text.d(197): one is not two
+core.exception.AssertError@source/utils/tr_text.d(197): one is not two
 ----------------
 ??:? _d_assert_msg [0x102f6cadb]
-/p/dlt/source/utils/ui_text.d:197 void utils.ui_text.__unittest_L197_C26() [0x102c1f097]
+/p/dlt/source/utils/tr_text.d:197 void utils.tr_text.__unittest_L197_C26() [0x102c1f097]
 
 
-    object.Exception@source/utils/ui_text.d(198): boom
+    object.Exception@source/utils/tr_text.d(198): boom
 ----------------
-/p/dlt/source/utils/ui_text.d:198 void utils.ui_text.__unittest_L198_C20() [0x102c1f123]
+/p/dlt/source/utils/tr_text.d:198 void utils.tr_text.__unittest_L198_C20() [0x102c1f123]
 /p/dlt/../../../.dub/packages/unit-threaded/2.2.6/unit-threaded/subpackages/runner/source/unit_threaded/runner/testcase.d:293 void unit_threaded.runner.testcase.FunctionTestCase.test() [0x102f2702b]
 /p/dlt/../../../.dub/packages/unit-threaded/2.2.6/unit-threaded/subpackages/runner/source/unit_threaded/runner/runner.d:22 _Dmain [0x102e668c7]
 
 
 
-Test 'utils.ui_text.probe: assert fails' failed.
-Test 'utils.ui_text.probe: throws' failed.
+Test 'utils.tr_text.probe: assert fails' failed.
+Test 'utils.tr_text.probe: throws' failed.
 
 
 Time taken: 582 ms, 580 μs, and 3 hnsecs
@@ -112,12 +112,12 @@ Tests failed!
 Error Program exited with code 1
 `;
     assert.deepEqual(filterBuildOutput(output, { failed: true, root }), [
-        "source/utils/ui_text.d(197): AssertError: one is not two",
-        "    at source/utils/ui_text.d:197 void utils.ui_text.__unittest_L197_C26()",
-        "source/utils/ui_text.d(198): Exception: boom",
-        "    at source/utils/ui_text.d:198 void utils.ui_text.__unittest_L198_C20()",
-        "Test 'utils.ui_text.probe: assert fails' failed.",
-        "Test 'utils.ui_text.probe: throws' failed.",
+        "source/utils/tr_text.d(197): AssertError: one is not two",
+        "    at source/utils/tr_text.d:197 void utils.tr_text.__unittest_L197_C26()",
+        "source/utils/tr_text.d(198): Exception: boom",
+        "    at source/utils/tr_text.d:198 void utils.tr_text.__unittest_L198_C20()",
+        "Test 'utils.tr_text.probe: assert fails' failed.",
+        "Test 'utils.tr_text.probe: throws' failed.",
         "10 test(s) run, 2 failed.",
         "Error Program exited with code 1",
     ]);

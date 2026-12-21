@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCommand, dubArgs, distArches, distArchName, lipoArgs, dubEnv, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
+import { parseCommand, dubArgs, testRunners, filterReaches, distArches, distArchName, lipoArgs, dubEnv, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
     compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
     makeDebRoot, signScript, dmgCommand, noticesFile } from "../../scripts/build.mjs";
@@ -46,6 +46,29 @@ test("the dub calls: ldc2 always, the build type, the architecture as dub names 
         ["build", "--compiler=ldc2", "--build=release", "--arch=x86_64"]);
     assert.deepEqual(dubArgs("test", { release: false, arch: "arm64" }),
         ["test", "--compiler=ldc2", "--arch=aarch64"]);
+});
+
+test("the D unittests: the program's runner and the runner of every subpackage with a configuration unittest", () => {
+    const dubSdl = { utils: `name "utils"\nconfiguration "library" {}\nconfiguration "unittest" {}`,
+        "sciter-capi": `name "sciter-capi"`, core: `name "engine"\nconfiguration "unittest" {}` };
+    assert.deepEqual(testRunners(["source", "utils/source", "sciter-capi/source", "core/source"], (folder) => dubSdl[folder]),
+        [{ subpackage: null, root: "source" }, { subpackage: "log_tracy:utils", root: "utils/source" },
+            { subpackage: "log_tracy:engine", root: "core/source" }], "a subpackage by its name, not by its folder");
+    assert.deepEqual(dubArgs("test", { release: false, arch: null, subpackage: "log_tracy:utils", filters: ["utils.utf"] }),
+        ["test", "log_tracy:utils", "--compiler=ldc2", "--", "utils.utf"]);
+});
+
+test("a filter reaches the runner whose sources have the module or package it names", () => {
+    const kinds = { "source/utils": "dir", "source/utils/fsm.d": "file", "utils/source/utils": "dir",
+        "utils/source/utils/utf.d": "file", "utils/source/utils/archive": "dir", "utils/source/utils/archive/zip.d": "file" };
+    const kindOf = (path) => kinds[path] ?? null;
+    assert.ok(filterReaches("utils.fsm", "source", kindOf), "a module");
+    assert.ok(!filterReaches("utils.fsm", "utils/source", kindOf), "the same package, another root");
+    assert.ok(filterReaches("utils.utf.decodeUtf8: a test's own name", "utils/source", kindOf), "a test of a module");
+    assert.ok(filterReaches("utils.archive", "utils/source", kindOf), "a package");
+    assert.ok(filterReaches("utils.archive.zip", "utils/source", kindOf), "a module of a package");
+    assert.ok(filterReaches("utils", "source", kindOf) && filterReaches("utils", "utils/source", kindOf), "in both");
+    assert.ok(!filterReaches("ui.app_session", "utils/source", kindOf));
 });
 
 test("a distribution builds the installed program: dub's build type dist", () => {

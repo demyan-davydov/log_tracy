@@ -14,7 +14,7 @@ test("the rules are checked for every change, docs only too", () => {
 });
 
 test("clarity: every change of the code of source/ or of the script", () => {
-    for (const path of ["source/log_algebra/evaluation.d", "source/mcp/tools/run_script.d",
+    for (const path of ["engine/source/log_algebra/evaluation.d", "engine/source/mcp/tools/run_script.d",
         "source/ptable/table.d", "resources/new-tab.js"])
         assert.ok(lensesFor([path]).includes("clarity"), path);
 });
@@ -27,8 +27,8 @@ test("no clarity for styles, pages, texts, tests, scripts and docs", () => {
 });
 
 test("performance and threads: the indexing, the formats, the filters, the hot rows", () => {
-    for (const path of ["source/domain/log_index.d", "source/formats/dlt/parser.d",
-        "source/log_core/rule_filter.d", "source/utils/parallel_scan.d", "source/ui/main_window.d",
+    for (const path of ["engine/source/domain/log_index.d", "engine/source/formats/dlt/parser.d",
+        "engine/source/log_core/rule_filter.d", "utils/source/utils/parallel_scan.d", "source/ui/main_window.d",
         "source/ui/app_session.d"])
         assert.deepEqual(lensesFor([path]), ["rules", "clarity", "performance"], path);
     assert.deepEqual(lensesFor(["scripts/utils/bench_rows.d"]), ["rules", "performance"]);
@@ -50,7 +50,7 @@ test("the log table in the script is both hot and seen", () => {
 });
 
 test("architecture: a change across packages, or of the composition root", () => {
-    assert.deepEqual(lensesFor(["source/log_core/log_format.d", "source/formats/logcat.d"]),
+    assert.deepEqual(lensesFor(["engine/source/log_core/log_format.d", "engine/source/formats/logcat.d"]),
         ["rules", "architecture", "clarity", "performance"]);
     assert.deepEqual(lensesFor(["source/ui/app_session.d", "resources/backend.js"]),
         ["rules", "architecture", "clarity", "performance"]);
@@ -59,7 +59,7 @@ test("architecture: a change across packages, or of the composition root", () =>
 });
 
 test("no architecture for a change inside one package, its tests or the docs", () => {
-    assert.deepEqual(lensesFor(["source/formats/logcat.d", "source/formats/registry.d"]),
+    assert.deepEqual(lensesFor(["engine/source/formats/logcat.d", "engine/source/formats/registry.d"]),
         ["rules", "clarity", "performance"]);
     assert.deepEqual(lensesFor(["resources/tabs.js", "resources/style.css", "tests/js/new-tab.test.mjs"]),
         ["rules", "clarity", "ux"]);
@@ -68,7 +68,7 @@ test("no architecture for a change inside one package, its tests or the docs", (
 });
 
 test("lenses come in a fixed order, each once", () => {
-    assert.deepEqual(lensesFor(["resources/tabs.js", "source/domain/workspace.d", "resources/main-menu.js"]),
+    assert.deepEqual(lensesFor(["resources/tabs.js", "engine/source/domain/workspace.d", "resources/main-menu.js"]),
         ["rules", "architecture", "clarity", "performance", "ux"]);
     assert.deepEqual(lenses, ["rules", "architecture", "clarity", "performance", "ux"]);
 });
@@ -76,4 +76,13 @@ test("lenses come in a fixed order, each once", () => {
 test("the backend bridge is code; the build scripts need the rules only", () => {
     assert.deepEqual(lensesFor(["resources/backend.js"]), ["rules", "clarity"]);
     assert.deepEqual(lensesFor(["scripts/build.mjs", "tests/js/backend.test.mjs"]), ["rules"]);
+});
+
+test("the packages are known by their module, wherever their folder of sources is", () => {
+    assert.deepEqual(lensesFor(["source/utils/fsm.d", "utils/source/utils/parallel_scan.d"]),
+        ["rules", "clarity", "performance"], "utils in the program and in its subpackage: one layer");
+    assert.deepEqual(lensesFor(["engine/source/mcp/agent_scans.d", "source/ui/full_speed.d"]),
+        ["rules", "architecture", "clarity"], "the engine and the window: two layers");
+    assert.deepEqual(lensesFor(["engine/dub.sdl"]), ["rules", "architecture"], "the build of a subpackage");
+    assert.deepEqual(lensesFor(["sciter-capi/source/sciter/capi/api.d"]), ["rules"], "the declarations of the C API");
 });
