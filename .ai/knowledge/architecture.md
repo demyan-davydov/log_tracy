@@ -467,7 +467,7 @@ ptable  ←  ptable_text  ←  ui
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
   interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
   the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
-  [a, b), and a text quoted once more: `mcp/findings.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  [a, b), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -573,7 +573,7 @@ ptable  ←  ptable_text  ←  ui
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
   investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
   (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with its logs, waits and
-  answer, `tab_tools`, `investigation_tools`; the transport, the session, the server, the stores the window or the
+  answer, `tab_tools`, `investigation_tools`, `finding_tools`; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
@@ -597,8 +597,9 @@ ptable  ←  ptable_text  ←  ui
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
   server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
-  gave, checked as it is added; its id is the number the user sees, "5.", and names to the model:
-  `list_findings` with `id` gives that one, `Findings.get`; in memory only, the ids start again with Log Tracy),
+  gave; its id is the number the user sees, "5.", and names to the model (`Findings.get`); in memory only, the ids
+  start again with Log Tracy; its tools, `mcp/tools/finding_tools`: `add_finding` reads the records and checks the
+  investigation as it adds one, `list_findings` with `id` gives that one),
   `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its

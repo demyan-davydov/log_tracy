@@ -928,7 +928,7 @@ UI-поток.
 
 - Окно и MCP больше не раздают документ с потерянным источником (`DocumentState.mayBeTaken`), а `log.loading()`
   ложно для потерянного и упавшего лога (`DocumentState.loadGoesOn`). Остались тексты MCP, которые судят по
-  `!loaded`: `add_finding` о логе, потерянном при загрузке, говорит «loading 43%» (`mcp/findings`); `logData` в
+  `!loaded`: `add_finding` о логе, потерянном при загрузке, говорит «loading 43%» (`mcp/tools/finding_tools`); `logData` в
   `mcp/log_texts` дает `remainingSeconds` при статусе `lost`; в `mcp/tools/script_logs` ответ `openLog` ставит
   `loading: true` и пишет «loading N%» (около строки 452) для потерянного. Перевести их на `loadGoesOn`.
 - File Info по-прежнему видит загрузку, кончившуюся потерей между проходами, как `loaded == false` без ошибки.

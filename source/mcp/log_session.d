@@ -39,7 +39,7 @@ final class LogSession
     this(LogServer server, SharedWork work, MessageSink sink, StartCall startCall = null)
     {
         import core.atomic : atomicOp;
-        import mcp.findings : findingTools;
+        import mcp.tools.finding_tools : findingTools;
         import mcp.tools.investigation_tools : investigationTools;
         import mcp.mcp_tasks : McpTasks;
         import mcp.tools.run_script : runScriptTool;
