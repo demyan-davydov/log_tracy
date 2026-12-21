@@ -1734,7 +1734,7 @@ final class AppSession
     /// The MCP page: {"state" (McpControl.stateJson),
     /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
     /// "investigations" (McpControl.investigationsJson), "journal" (the revision of the journal:
-    /// McpControl.journalRevision)}
+    /// McpControl.journalRevision), "results" (the revision of the results: McpControl.resultsRevision)}
     string mcpStateJson()
     {
         import std.json : parseJSON;
@@ -1748,6 +1748,7 @@ final class AppSession
         j.object["investigations"] = parseJSON(_mcp !is null ? _mcp.investigationsJson()
             : `{"investigations": [], "closed": [], "clients": []}`);
         j.object["journal"] = JSONValue(_mcp !is null ? _mcp.journalRevision() : 0);
+        j.object["results"] = JSONValue(_mcp !is null ? _mcp.resultsRevision() : 0);
         return j.toString;
     }
 
@@ -1757,6 +1758,13 @@ final class AppSession
     string mcpJournalJson()
     {
         return _mcp !is null ? _mcp.journalJson() : "[]";
+    }
+
+    /// The results of the investigations of the MCP server for its page (McpControl.resultsJson), asked only once their
+    /// revision (mcpStateJson "results") changed. As McpControl writes them, not parsed and written again
+    string mcpResultsJson()
+    {
+        return _mcp !is null ? _mcp.resultsJson() : "[]";
     }
 
     /// Closes the MCP investigation `name` as the user asks (McpControl.closeInvestigation): onMcpChanged tells once
@@ -5053,9 +5061,19 @@ version (unittest)
             return `[{"id": 1, "tool": "search", "state": "done"}]`;
         }
 
+        string resultsJson()
+        {
+            return `[{"investigation": "boot", "outcome": "found"}]`;
+        }
+
         string investigationsJson()
         {
             return `{"investigations": [{"name": "boot"}], "closed": [], "clients": []}`;
+        }
+
+        ulong resultsRevision()
+        {
+            return 3;
         }
 
         ulong journalRevision()
@@ -5161,9 +5179,11 @@ unittest
     assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
     assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
+    assert(j["results"].integer == 3, "the revision of its results, as of the journal");
     assert(j["journal"].integer == 7, "the revision of its journal: the journal itself is asked only when it changed");
     assert(parseJSON(f.session.mcpFindingsJson()).array.length == 0, "its findings, apart");
     assert(parseJSON(f.session.mcpJournalJson()).array[0]["tool"].str == "search", "its journal, apart");
+    assert(parseJSON(f.session.mcpResultsJson()).array[0]["investigation"].str == "boot", "the results, apart");
     assert(f.session.closeMcpInvestigation("boot") && mcp.closed == ["boot"]);
 
     f.session.takeScriptCalls();

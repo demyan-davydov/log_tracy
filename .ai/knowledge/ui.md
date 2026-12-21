@@ -66,13 +66,14 @@ behaviour: `.ai/knowledge/sciter.md`.
   before a panel it has been in is destroyed (`McpPage.wasIn`), made anew in `#mcp-park` and put back into the panel
   shown, rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element when any element it was in is
   removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
-  server, its investigations or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
+  server, its investigations, their results or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
-  programs running, the names closed, the clients of the last hour, and `journal`, the revision of the journal) and marks the tab of every panel (`markMcpTab`:
+  programs running, the names closed, the clients of the last hour, and `journal` and `results`, the revisions of the journal and of the results) and marks the tab of every panel (`markMcpTab`:
   the mark while the server runs). The page is built around the investigations (docs/stories/mcp-stateless.md, 5d):
   the clients at the end of the summary's line, after a bar; a list on the left (`listItems`: the findings, the investigations
-  open and closing as created, the closed ones of this start of the server greyed, the latest first, a bin removing one
-  from the page only, `dismissKey`; the calls outside investigations if any; the findings pinned at its top and the
+  open and closing as created, the closed ones of this start of the server greyed, and those the server forgot of
+  which a result is left (`itemState`), the latest first, a bin removing one
+  from the page only till it is closed or gets a result later, `closedOrConcludedAt`; the calls outside investigations if any; the findings pinned at its top and the
   calls outside at its bottom, each with an icon at the right of its title (`icons/gem.svg`, `icons/bolt.svg`) and
   parted by a line, only the investigations scrolled in
   `.mcp-items-scroll`, while `.mcp-items` keeps the focus and the arrows; an open investigation's row has its
@@ -80,14 +81,16 @@ behaviour: `.ai/knowledge/sciter.md`.
   is told so), keyed by the name, so an investigation
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
   selected: of an investigation its head on a plate (goal, times and what its calls came to, `investigationCost`, its hint on that part alone, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
+  its result (`resultView`, `backend.mcpResults`, asked once their revision changed, `mcpState` "results"; the findings it names are looked for among
+  all of them and are links, `.mcp-result-finding`, which scroll the page to the finding, `McpPage.showFinding`, each followed by the ranges of its records; a notice of a range is by the place pressed: its `place` goes with the jump, `McpPage.findingElement`),
   findings and calls; all the findings, each with whose it is (`findingOwner`); the calls outside. A finding shows
   its number first (`findingNumber`, "5.": the id of the server, which the user names to the AI). Of the item
-  selected three parts are `selectable` each on its own (the head, `.mcp-findings`, `.mcp-calls`), not the whole
+  selected four parts are `selectable` each on its own (the head, `.mcp-result`, `.mcp-findings`, `.mcp-calls`), not the whole
   item; the findings are a numbered list copied as selected text, with nothing pressed but the links of their
   ranges: a selectable element keeps the click, so a link is pressed and released in the sinking phase
   (`linkClicked`, a drag selects text instead). The arrows move the selection of the list, scrolled to it. The line
   under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
-  journal for the whole list). The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
+  journal for the whole list), else the outcome of its result, if it is not of the past. The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
   limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
   journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
   its result waits for the client, or that it was fetched or let go: `callText`) are asked again on a change only
@@ -102,7 +105,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   place (`CallEntry.errorPlace`, from the structured error of the answer), the page carries it as the attribute `error-place` of the block, and
   `McpPage.markError` marks the line and the character (`platform.js markRanges`, `::mark(error-line/error-char)`). The calls of an investigation have no name of their own (it is in the head
   of the item); the call that closed it in the color of a thing done, those after it
-  (refused) grey, the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
+  (refused) grey but for the one that set its result ("concludes"), the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
   (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or

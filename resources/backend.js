@@ -77,7 +77,7 @@ export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify
 // (the names of those that hold it) }] (those the investigations of the server
 // hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
 // lastCallAt, running, closing, totals }], closed: [{ name, goal, by ("model",
-// "idle", "sessionEnded", "user"), when, totals }], clients: [{ client,
+// "idle", "sessionEnded", "user"), when, lastCallBy, lastCallAt, totals }], clients: [{ client,
 // lastCall }] } (times in ms since 1970; totals, once a call of it ended:
 // { spent, busy (ms), characters }) }, null if none. onMcpChanged() tells
 // when it changed
@@ -90,6 +90,13 @@ export const mcpState = () => parsed(xcall("getMcpState"), null);
 // (ms since 1970) }]. The file of each is looked at: asked while the page is
 // shown only
 export const mcpFindings = () => parsed(xcall("getMcpFindings"), []);
+// The results of the investigations of the MCP server, also of those it knows no more, the one set the longest ago
+// first: [{ investigation, goal, question, outcome ("found", "suspected", "nothing_found", "not_enough_data"), answer,
+// conclusions: [{ statement, confidence ("proven", "likely", "guess"), findings, against (ids of mcpFindings, or of
+// ones removed), doubts }], hypotheses: [{ statement, status ("rejected", "undecided"), why }], checked, unchecked
+// (texts), client (that set it; "" if unnamed), when (ms since 1970), wentOn (it may be of the past) }]. Asked while the page is
+// shown only, once their revision (mcpState "results") changed
+export const mcpResults = () => parsed(xcall("getMcpResults"), []);
 // The journal of the calls of the MCP server, of every client: [{ id, tool,
 // client, investigation, investigationStep, arguments, code, started (ms since
 // 1970), took (ms), state ("running", "done", "failed", "cancelled"), error,

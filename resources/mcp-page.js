@@ -3,9 +3,9 @@
 // into the panel of the document on screen (placeIn), so the item selected and
 // the scroll stay whichever tab is shown. A summary line of the server with
 // the link "Configure...", the clients that called within the hour;
-// then a list on the left (the findings of the server, its investigations open
-// and closed, the calls outside them) and the item selected on the right: of
-// an investigation its goal, times, its logs, findings
+// then a list on the left (the findings of the server, its investigations open,
+// closed and forgotten by it with a result left, the calls outside them) and the item selected on the right: of
+// an investigation its goal, times, its logs, its result (each finding it names a link to its first records), findings
 // (each range of records a link selecting it, «Этап 10») and calls, those of each time it was
 // made parted from the others by a line, with no head of their own. What it
 // shows is decided by
@@ -16,7 +16,7 @@
 // itself is made anew (renew) before a panel it has been in is removed: Sciter
 // drops the handlers of an element with any element it was in. The state, the
 // logs and the investigations come from backend.mcpState() on each change
-// (update()); the findings from backend.mcpFindings() and the journal from
+// (update()); the findings from backend.mcpFindings(), the results from backend.mcpResults() (once their revision changed, mcpState "results") and the journal from
 // backend.mcpJournal(), asked only while the page is shown, once more when it
 // is shown again; the journal only once its revision (mcpState "journal")
 // changed.
@@ -26,13 +26,14 @@ import { tr, trc, trn } from "i18n/i18n.js";
 import { isMac, markTokens, markRanges } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
-import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
+import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
     investigationLine, investigationCost, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
     linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "mcp-page-model.js";
 
-// The link of a range of a finding a press or release `evt` is on (null: none) and where, as linkClicked takes them
+// The link of a range of a finding, or of a finding a result names, a press or release `evt` is on (null: none) and
+// where, as linkClicked takes them
 function recordAt(evt) {
-    return { link: evt.target?.closest?.(".mcp-record") ?? null, x: evt.clientX, y: evt.clientY };
+    return { link: evt.target?.closest?.(".mcp-record, .mcp-result-finding") ?? null, x: evt.clientX, y: evt.clientY };
 }
 
 // Whether the press `evt` may click a link: the left button, not the press of a context menu (Ctrl on a Mac)
@@ -59,17 +60,19 @@ function placeOf(block) {
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
-    //   goToFinding(id, range) - goes to the records `range` ({ first, last }) of the finding `id`, selected (null: its
-    //     first range left)
+    //   goToFinding(id, range, place) - goes to the records `range` ({ first, last }) of the finding `id`, selected; its notices are by findingElement(id, place)
     constructor(host) {
         this.host = host;
-        this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0 };
-        this.detail = { findings: [], journal: [] }; // of the server, asked while the page is shown
+        this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0, results: 0 };
+        this.detail = { findings: [], results: [], journal: [] }; // of the server, asked while the page is shown
         this.journalRevision = 0; // of detail.journal: asked again only for another (data.journal)
+        this.resultsRevision = 0; // of detail.results: asked again only for another (data.results)
         this.recordPress = null; // a press on the link of a range of a finding (recordAt), till its release: a click or a drag
+        this.pointed = null; // the finding marked last (showFinding)
+        this.pointedTimer = null; // takes its mark off
         this.items = []; // of the list on the left (listItems) in the order of its areas (listAreas), as rendered last
         this.selected = null; // the key of the item selected
-        this.dismissed = new Set(); // the closed investigations removed from the page (dismissKey)
+        this.dismissed = new Map(); // the investigations removed from the page, their names to their closedOrConcludedAt then (listItems)
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
         this.detailTop = 0; // and of the item selected
         this.renders = new PageRenders();
@@ -122,25 +125,29 @@ export class McpPage {
     update() {
         const next = backend.mcpState();
         this.data = { state: next?.state ?? null, settings: next?.settings ?? null, logs: next?.logs ?? [],
-            investigations: next?.investigations ?? noInvestigations, journal: next?.journal ?? 0 };
+            investigations: next?.investigations ?? noInvestigations, journal: next?.journal ?? 0, results: next?.results ?? 0 };
         if (this.updates.changed(this.shown())) this.refresh();
     }
 
-    // The findings asked again, the journal once its revision changed, the item selected kept, rendered if anything is
+    // The findings asked again, the results and the journal once their revisions changed, the item selected kept, rendered if anything is
     // new
     refresh() {
         if (this.data.journal !== this.journalRevision) {
             this.detail.journal = this.data.journal ? backend.mcpJournal() : [];
             this.journalRevision = this.data.journal;
         }
-        this.detail = { findings: backend.mcpFindings(), journal: this.detail.journal };
+        if (this.data.results !== this.resultsRevision) {
+            this.detail.results = backend.mcpResults();
+            this.resultsRevision = this.data.results;
+        }
+        this.detail = { ...this.detail, findings: backend.mcpFindings() };
         this.reselect();
         this.renderNew();
     }
 
     // The items of the list as the data says now, the one selected kept (selectedAfter)
     reselect() {
-        const after = listAreas(listItems(this.data.investigations, this.detail.journal, this.dismissed)).order;
+        const after = listAreas(listItems({ ...this.data.investigations, results: this.detail.results }, this.detail.journal, this.dismissed)).order;
         this.selected = selectedAfter(this.items, after, this.selected);
         this.items = after;
     }
@@ -161,13 +168,31 @@ export class McpPage {
     }
 
     renderNew() {
-        const content = [this.data, this.detail.findings, this.journalRevision, this.selected, [...this.dismissed]];
+        const content = [this.data, this.detail.findings, this.resultsRevision, this.journalRevision, this.selected, [...this.dismissed]];
         if (this.renders.needed(JSON.stringify(content))) this.render();
     }
 
-    // The element of the finding `id` shown, null if none: what a notice of it is by
-    findingElement(id) {
-        return this.root.$(`.mcp-finding[finding="${id}"]`);
+    // What a notice of the finding `id` is by: where a result names it at `place` (resultView; null: the jump was from
+    // the finding itself), else the finding; null if neither is shown
+    findingElement(id, place) {
+        const named = place === null ? null : this.root.$(`.mcp-result-named[finding="${id}"][place="${place}"]`);
+        return named ?? this.root.$(`.mcp-finding[finding="${id}"]`);
+    }
+
+    // Scrolls to the finding `id` a result names and marks it for a moment. One of another investigation is shown among
+    // all the findings
+    showFinding(id) {
+        if (!this.findingElement(id, null)) this.select("findings");
+        const finding = this.findingElement(id, null), detail = this.root.$(".mcp-detail");
+        if (!finding) return; // removed since the press
+        const above = 6; // dip, of the page left over it
+        const top = finding.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop - above;
+        detail.scrollTo(0, Math.max(0, top));
+        finding.setAttribute("pointed", "true");
+        if (this.pointedTimer !== null) clearTimeout(this.pointedTimer); // of a press before: it would take this mark off early
+        if (this.pointed && this.pointed !== finding) this.pointed.removeAttribute("pointed");
+        this.pointed = finding;
+        this.pointedTimer = setTimeout(() => finding.removeAttribute("pointed"), 1500);
     }
 
     // True while the server runs (the dot of the MCP Server tab)
@@ -318,7 +343,7 @@ export class McpPage {
         const now = Date.now();
         const waiting = waitingTasks(this.detail.journal);
         const row = item => {
-            const gone = item.kind === "investigation" && !item.info; // closed: greyed, the bin removes it from the page
+            const gone = ["closed", "forgotten"].includes(itemState(item)); // greyed, the bin removes it from the page
             const classes = ["mcp-item", gone ? "closed" : "", item.key === this.selected ? "selected" : ""];
             const line = itemLine(item, waiting, now);
             return <div key={item.key} class={classes.join(" ")} item={item.key}>
@@ -345,34 +370,92 @@ export class McpPage {
         </div>;
     }
 
-    // What the item `item` shows at `now`. Three parts of it are selectable text, each on its own: the head, the
-    // findings and the calls (several calls at once); the links of the ranges of the findings are pressed in the
+    // What the item `item` shows at `now`. Its parts are selectable text, each on its own: the head, the result, the
+    // findings and the calls (several calls at once), each with a key: a result that comes, or goes with the item, adds
+    // its parts and leaves the others as they are, their selection too; the links of the findings and of their ranges are pressed in the
     // sinking phase (bind), as a selectable element keeps the click
     renderItem(item, now) {
         const { findings, journal } = this.detail;
         if (item.kind === "findings") return this.renderFindings(findingsOf(findings, item), { owners: true });
-        const calls = [<div class="mcp-label">{tr("Calls")}</div>,
-            <div class="mcp-calls">{this.renderJournal(callsOf(journal, item), now)}</div>];
+        const forgotten = itemState(item) === "forgotten"; // "none yet" of its logs, findings and calls would be untrue
+        const itsCalls = callsOf(journal, item), itsFindings = findingsOf(findings, item);
+        const calls = forgotten && !itsCalls.length ? [] : [<div key="calls label" class="mcp-label">{tr("Calls")}</div>,
+            <div key="calls" class="mcp-calls">{this.renderJournal(itsCalls, now)}</div>];
         if (item.kind === "outside") return calls;
         const logs = logsOf(this.data.logs, item);
         // The head, a plate of selectable text: the goal, the times, the logs by the names of their files, each its
         // path in its title (user, 2026-12-17)
         const cost = investigationCost(item); // its hint on it alone
+        const line = investigationLine(item);
+        const result = resultView(item, findings);
         const names = [];
         logs.forEach((log, i) => {
             if (i) names.push(", "); // text, not a span: Sciter drops the space at the end of a span
             names.push(<span class="mcp-log" title={log.path}>{log.name}</span>);
         });
         return [
-            <div class="mcp-detail-head">
-                <div class="mcp-detail-goal">{(item.info ?? item.closed).goal}</div>
-                <div class="mcp-detail-line">{investigationLine(item)}{cost ? [", ", <span title={cost.title}>{cost.text}</span>] : []}</div>
-                <div class="mcp-detail-line">{logs.length ? [tr("Logs:") + " ", ...names] : tr("Logs: none")}</div>
+            <div key="head" class="mcp-detail-head">
+                <div class="mcp-detail-goal">{itemGoal(item)}</div>
+                {line || cost ? <div class="mcp-detail-line">{line}{cost ? [", ", <span title={cost.title}>{cost.text}</span>] : []}</div> : []}
+                {forgotten ? [] : <div class="mcp-detail-line">{logs.length ? [tr("Logs:") + " ", ...names] : tr("Logs: none")}</div>}
             </div>,
-            <div class="mcp-label">{tr("Findings")}</div>,
-            ...this.renderFindings(findingsOf(findings, item), { owners: false }),
+            ...(result ? this.renderResult(result) : []),
+            ...(forgotten && !itsFindings.length ? [] : [<div key="findings label" class="mcp-label">{tr("Findings")}</div>,
+                ...this.renderFindings(itsFindings, { owners: false })]),
             ...calls,
         ];
+    }
+
+    // The result of an investigation (resultView), before the findings, on a plate as a call's (user, 2026-12-21): in its
+    // head when it was set and the outcome, under them the answer over the whole width; then the conclusions, a line
+    // between them, and the bulleted lists, each under a grey bar with its title. Selectable text; pressed are the findings named (shown on the page:
+    // showFinding) and their ranges of records, as those of the findings
+    renderResult(result) {
+        // Text between the links, not spans: Sciter drops the space at the end of a span
+        const named = f => <div class={f.reason ? "mcp-result-named unavailable" : "mcp-result-named"} finding={String(f.id)} place={f.place}>
+            {f.against ? tr("against:") + " " : ""}
+            <span class={f.finding ? "mcp-result-finding" : "mcp-result-removed"}>{tr("finding {id}", { id: f.id })}</span>
+            {f.finding ? ["  ", ...this.renderRecords(f.finding)] : []}
+            {f.reason ? " · " + f.reason : ""}
+        </div>;
+        return [<div key="result label" class="mcp-label">{tr("Result")}</div>,
+            <div key="result" class="mcp-result">
+                <div class="mcp-result-head">
+                    <span class="mcp-call-time">{result.time}</span>
+                    <span class="mcp-result-outcome">{result.outcome}</span>
+                </div>
+                <div class="mcp-result-under mcp-result-answer">{result.answer}</div>
+                {result.question ? <div class="mcp-result-under">{tr("Question: {question}", { question: result.question })}</div> : []}
+                {result.past ? <div class="mcp-result-under mcp-result-past">{result.past}</div> : []}
+                {result.conclusions.map(c => <div class="mcp-result-part">
+                    <div class="mcp-result-text">{c.statement}</div>
+                    <div class="mcp-result-note">{c.confidence}</div>
+                    {c.findings.map(named)}
+                    {c.doubts ? <div class="mcp-result-text mcp-result-note">{tr("Doubts: {doubts}", { doubts: c.doubts })}</div> : []}
+                </div>)}
+                {result.lists.flatMap(list => [<div class="mcp-result-bar">{list.title}</div>,
+                    <div class="mcp-result-part">
+                        <ul class="mcp-result-items">{list.items.map(({ text, note }) => <li>
+                            <div class="mcp-result-text">{text}</div>
+                            {note ? <div class="mcp-result-text mcp-result-note">{note}</div> : []}
+                        </li>)}</ul>
+                    </div>])}
+            </div>];
+    }
+
+    // The records of the finding `f` left, after their icon: each range a link (recordPress), pressed in an element with
+    // the number of the finding (goTo)
+    renderRecords(f) {
+        const left = recordsLeft(f.records, f.firstRecord);
+        const { parts, more } = recordLinks(left.records);
+        const links = [];
+        parts.forEach((part, i) => {
+            if (i) links.push(", "); // text, not a span: Sciter drops the space at the end of a span
+            const text = part.last === part.first ? String(part.first) : `${part.first}–${part.last}`;
+            links.push(<span class="mcp-record" record={String(part.first)} last={String(part.last)}>{text}</span>);
+        });
+        if (more) links.push(" " + trn("and {n} more range", "and {n} more ranges", more));
+        return [<span class="mcp-records-icon" title={trn("Record", "Records", left.count)} />, ...links];
     }
 
     // The findings as a numbered list of selectable text, each by its own number (findingNumber: they skip, so no <ol>):
@@ -380,23 +463,14 @@ export class McpPage {
     // else is pressed: no copy button, no click or focus of a finding (user, 2026-12-17)
     // @param owners - each finding says whose it is (findingOwner): all of them are shown
     renderFindings(findings, { owners }) {
-        if (!findings.length) return [<div class="mcp-none">{tr("No findings yet")}</div>];
-        return [<div class="mcp-findings">{findings.map(f => {
+        if (!findings.length) return [<div key="no findings" class="mcp-none">{tr("No findings yet")}</div>];
+        return [<div key="findings" class="mcp-findings">{findings.map(f => {
             const reason = findingReason(f.jump);
-            const left = recordsLeft(f.records, f.firstRecord);
-            const { parts, more } = recordLinks(left.records);
-            const links = [];
-            parts.forEach((part, i) => {
-                if (i) links.push(", "); // text, not a span: Sciter drops the space at the end of a span
-                const text = part.last === part.first ? String(part.first) : `${part.first}–${part.last}`;
-                links.push(<span class="mcp-record" record={String(part.first)} last={String(part.last)}>{text}</span>);
-            });
-            if (more) links.push(" " + trn("and {n} more range", "and {n} more ranges", more));
             return <div key={`finding ${f.id}`} class={reason ? "mcp-finding unavailable" : "mcp-finding"} finding={String(f.id)}>
                 <span class="mcp-finding-number" title={tr("Name this number to the AI to point to this finding")}>{findingNumber(f)}</span>
                 <div class="mcp-finding-body">
                     <div class="mcp-finding-head">
-                        <span class="mcp-records"><span class="mcp-records-icon" title={trn("Record", "Records", left.count)} />{links}</span>
+                        <span class="mcp-records">{this.renderRecords(f)}</span>
                         <span class="mcp-finding-file" title={f.path}>{f.name}</span>
                     </div>
                     <div class="mcp-finding-comment">{f.comment}</div>
@@ -408,7 +482,7 @@ export class McpPage {
     }
 
     // The calls `journal` at `now`, of one investigation or of none: under the name in the head of the item, so no
-    // name of their own; the one that closed it marked, those after it (refused) greyed; the calls of each time it
+    // name of their own; the one that closed it marked, those after it greyed (refused; not one that set the result); the calls of each time it
     // was made apart, a line between them (journalGroups). Keyed by the calls: a patch keeps each while the journal
     // grows, or loses its oldest calls once full
     renderJournal(journal, now) {
@@ -445,13 +519,14 @@ export class McpPage {
         </div>];
     }
 
-    // Goes to the records `range` ({ first, last }) of the finding of `element`, selected, or says why it can't
-    goTo(element, range) {
+    // Goes to the records `range` ({ first, last }) of the finding of `element`, selected, or says why it can't. `place`:
+    // of the finding named by a result the range was pressed at (findingElement); null: in the finding itself
+    goTo(element, range, place) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);
         const reason = finding ? findingReason(finding.jump) : null;
         if (reason) return showNotice(element, reason);
-        this.host.goToFinding(id, range);
+        this.host.goToFinding(id, range, place);
     }
 
     bind() {
@@ -463,15 +538,20 @@ export class McpPage {
             this.renders.press();
             this.recordPress = leftPress(evt) ? recordAt(evt) : null; // a right click jumps nowhere
         });
-        // A range of a finding: the list is selectable and keeps the click from it, so the link is pressed and released
-        // in the sinking phase, where a selectable element lets them by; a drag from it selects text, no jump
+        // A range of a finding, or a finding a result names: its part is selectable and keeps the click from it, so the
+        // link is pressed and released in the sinking phase, where a selectable element lets them by; a drag from it selects text, no jump
         this.root.on("^mouseup", evt => {
             const press = this.recordPress;
             this.recordPress = null;
             const release = recordAt(evt);
             if (!linkClicked(press, release)) return;
             const link = release.link;
-            this.goTo(link.closest(".mcp-finding"), { first: parseInt(link.getAttribute("record")), last: parseInt(link.getAttribute("last")) });
+            const named = link.closest(".mcp-result-named"); // null: a range of the finding itself
+            if (link.closest(".mcp-result-finding")) {
+                const id = named.getAttribute("finding");
+                setTimeout(() => this.showFinding(id), 0); // it may render: after the press ended (released)
+            } else this.goTo(named ?? link.closest(".mcp-finding"), { first: parseInt(link.getAttribute("record")),
+                last: parseInt(link.getAttribute("last")) }, named?.getAttribute("place") ?? null);
         });
         // Released outside the window: no mouseup came here
         this.root.on("mousemove", evt => { if (this.renders.pressing && !evt.buttons) this.released(); });
@@ -483,8 +563,8 @@ export class McpPage {
         });
         on("click", ".mcp-dismiss", (evt, button) => {
             const item = this.items.find(i => i.key === button.closest(".mcp-item").getAttribute("item"));
-            if (!item?.closed) return;
-            this.dismissed.add(dismissKey(item.closed));
+            if (!["closed", "forgotten"].includes(itemState(item ?? {}))) return;
+            this.dismissed.set(item.name, closedOrConcludedAt(item));
             this.reselect();
             this.renderNew();
         });

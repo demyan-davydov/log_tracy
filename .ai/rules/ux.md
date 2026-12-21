@@ -96,6 +96,14 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     selected, with no copy button, no hover, no focus or click of a finding (user, 2026-12-17). Rows of the range hidden by the filters are not selected;
     the first one hidden: the selection begins at the first one shown, with the notice that it
     is hidden; a range hidden whole: the nearest row, as Go to Message (user, 2026-12-14).
+    A finding named by the result of an investigation is a link that scrolls the page to the
+    finding; after it come the same links of its ranges as in the finding (user, 2026-12-21).
+
+73. **The result of an investigation comes before its findings.** On the MCP Server page it is
+    right under the head (user, 2026-12-21). It
+    looks as a call of a script: a plate with the time and the outcome in its head, the answer on the line
+    under them over the whole width, its conclusions parted by horizontal lines, its lists
+    ("Checked", "Not checked") bulleted, their titles grey bars of the whole width. The client is in the head of the investigation, not in the result (user, 2026-12-21).
 
 ## Shapes and Drawing
 

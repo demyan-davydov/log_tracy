@@ -96,6 +96,9 @@ test("the MCP Server page: its state", () => {
 test("the findings and the journal of the MCP server; an investigation closed; a jump to a finding", () => {
     assert.deepEqual(callOf(() => backend.mcpFindings(), `[{"id": 1}]`), { call: ["getMcpFindings"], value: [{ id: 1 }] });
     assert.deepEqual(callOf(() => backend.mcpFindings(), "").value, []);
+    assert.deepEqual(callOf(() => backend.mcpResults(), `[{"investigation": "boot"}]`),
+        { call: ["getMcpResults"], value: [{ investigation: "boot" }] });
+    assert.deepEqual(callOf(() => backend.mcpResults(), "").value, []);
     assert.deepEqual(callOf(() => backend.mcpJournal(), `[{"id": 1}]`), { call: ["getMcpJournal"], value: [{ id: 1 }] });
     assert.deepEqual(callOf(() => backend.mcpJournal(), "").value, []);
     assert.deepEqual(callOf(() => backend.closeMcpInvestigation("boot"), true),

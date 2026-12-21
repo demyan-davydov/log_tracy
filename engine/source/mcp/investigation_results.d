@@ -2,10 +2,11 @@
 //! as the model says it at its end: the answer, the conclusions with how sure each is and the findings for and against
 //! it, the hypotheses not taken, what was checked. One an investigation, by its name, as the findings name it: a later
 //! one takes its place. InvestigationResults keeps them, thread-safe (its lock a leaf: nothing is called under it); the
-//! owner of the server keeps it (LogServer.results: the window over a restart of its server), so a result outlives its
-//! investigation, whose close is when it is read. In memory only, as the findings. Whether an investigation went on
-//! after its result is kept in the result (wentOn), not asked of the investigation: that may be closed, or gone with
-//! its server; so is its goal, for a result to be replaced once the server knows its investigation no more. The tool over it is mcp/tools/result_tools, which checks what the model wrote.
+//! owner of the server keeps it (LogServer.results: the window over a restart of its server). A result is read while its
+//! investigation is open and after: it outlives the close, and a restart of the server. In memory only, as the
+//! findings. So what is said of the investigation is kept in the result, not asked of it: whether it went on since
+//! (wentOn), and its goal, by which a result is replaced once the server remembers the investigation no more
+//! (Investigations.goalForResult). The tool over it is mcp/tools/result_tools, which checks what the model wrote.
 module mcp.investigation_results;
 
 import mcp.session : ClientInfo;
@@ -70,7 +71,9 @@ struct ResultContent
 struct InvestigationResult
 {
     string investigation; //!< its name
-    string goal; //!< of the investigation: it may be gone when the result is read or replaced
+    //! of the investigation, which may be gone when the result is read or replaced. Made again under its name, it is
+    //! the goal of the new one (markWentOn), what the result answers stays in its question
+    string goal;
     ResultContent content;
     ClientInfo client; //!< of the call that set it
     SysTime when;
@@ -145,17 +148,19 @@ final class InvestigationResults
         return at < 0 ? typeof(return).init : typeof(return)(_results[at]);
     }
 
-    //! @brief The investigation `name` goes on: its result, if it has one, is said to be of before (wentOn)
-    void markWentOn(string name) nothrow
+    //! @brief The investigation `name`, its goal `goal` (another one if it was made again), goes on: its result, if it
+    //!   has one, is said to be of before (wentOn) and keeps the goal
+    void markWentOn(string name, string goal) nothrow
     {
         {
             _lock.lock_nothrow();
             scope (exit)
                 _lock.unlock_nothrow();
             const at = indexOf(name);
-            if (at < 0 || _results[at].wentOn)
+            if (at < 0 || _results[at].wentOn && _results[at].goal == goal)
                 return;
             _results[at].wentOn = true;
+            _results[at].goal = goal;
         }
         tell();
     }
@@ -209,18 +214,20 @@ unittest
     assert(list.length == 2 && list[0].investigation == "net" && list[1].investigation == "boot");
 }
 
-@("InvestigationResults.markWentOn: marks the result there is, told once; a result set again is not of the past")
+@("InvestigationResults.markWentOn: marks the result there is and keeps the goal, told once; a result set again is not of the past")
 unittest
 {
     auto results = new InvestigationResults;
     results.set(resultOf("boot"));
     int told;
     results.onChanged = () nothrow { ++told; };
-    results.markWentOn("net");
+    results.markWentOn("net", "a goal");
     assert(told == 0, "no result: nothing changed");
-    results.markWentOn("boot");
-    results.markWentOn("boot");
+    results.markWentOn("boot", "a goal");
+    results.markWentOn("boot", "a goal");
     assert(results.find("boot").get.wentOn && told == 1);
+    results.markWentOn("boot", "another goal");
+    assert(results.find("boot").get.goal == "another goal" && told == 2, "made again of another goal");
     results.set(resultOf("boot"));
     assert(!results.find("boot").get.wentOn);
 }

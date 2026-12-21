@@ -211,9 +211,10 @@ final class Investigations
     private ClosedNames _closed; // the names closed, till one is made under them again
     private uint _last; // the last id given
 
-    //! Told the name of an investigation as a program of it starts and as one is made under the name (its result, if it
-    //! has one, is of before: InvestigationResults.markWentOn), outside the lock; null: none. Set before the first call
-    void delegate(string name) nothrow onWork;
+    //! Told the name and the goal of an investigation as a program of it starts (begin) and as it is made (create): a
+    //! result there is under the name is of before (InvestigationResults.markWentOn). Outside the lock; null: none. Set
+    //! before the first call
+    void delegate(string name, string goal) nothrow onWork;
 
     //! @param fields - of the investigations: let go as an investigation is closed
     //! @param releaseLogs - lets the logs of an investigation go once it is closed and no run of it goes on: called
@@ -318,13 +319,13 @@ final class Investigations
         return _fields;
     }
 
-    //! @returns the investigation made of `name` and `goal`, by `caller`
+    //! @returns the investigation made of `name` and `goal`, by `caller`; onWork is told: read what it changes before
     //! @throws ToolError for a name not allowed or taken, a goal empty or too long
     InvestigationInfo create(string name, string goal, Caller caller)
     {
         auto made = createLocked(name, goal, caller);
         if (onWork !is null)
-            onWork(name);
+            onWork(name, goal);
         return made;
     }
 
@@ -408,18 +409,19 @@ final class Investigations
         investigation.info.lastActivity = MonoTime.currTime;
     }
 
-    //! @returns the investigation `name`, held by a run until end; the time of its call noted
+    //! @returns the investigation `name`, held by a run until end; the time of its call noted, onWork told
     //! @throws ToolError if there is no such investigation: the names of the investigations and how to create one
     InvestigationRun begin(string name)
     {
-        auto run = beginLocked(name);
+        string goal;
+        auto run = beginLocked(name, goal);
         if (onWork !is null)
-            onWork(name);
+            onWork(name, goal);
         return run;
     }
 
-    // begin, but for telling onWork
-    private InvestigationRun beginLocked(string name)
+    // begin, but for telling onWork; `goal`: of the investigation
+    private InvestigationRun beginLocked(string name, out string goal)
     {
         _lock.lock();
         scope (exit)
@@ -429,6 +431,7 @@ final class Investigations
             throw missing(name);
         ++investigation.running;
         investigation.info.lastRun = now;
+        goal = investigation.info.goal;
         return InvestigationRun(investigation.info.id, name, investigation.zones, investigation.ranks,
             &investigation.stopped);
     }
@@ -531,8 +534,8 @@ final class Investigations
         return _closed.list;
     }
 
-    // close of the investigation `name` if `still` says so of it under the lock; `record` remembered of it, its goal
-    // and time filled in here
+    // close of the investigation `name` if `still` says so of it under the lock; `record` remembered of it, its goal,
+    // times and last caller filled in here
     private Closed closeIf(string name, ClosedName record, scope bool delegate(Investigation) still)
     {
         import std.algorithm.mutation : remove;
@@ -548,6 +551,8 @@ final class Investigations
             record.goal = investigation.info.goal;
             record.when = now;
             record.id = investigation.info.id;
+            record.lastCaller = investigation.info.lastCaller;
+            record.lastCallAt = investigation.info.lastCallAt;
             _closed.remember(record);
             investigation.closed = true;
             if (record.by == ClosedBy.user)
@@ -780,13 +785,13 @@ unittest
 {
     auto f = Fixture.make();
     string[] told;
-    f.investigations.onWork = (string name) nothrow { told ~= name; };
+    f.investigations.onWork = (string name, string goal) nothrow { told ~= name ~ ": " ~ goal; };
     f.investigations.create("boot", "a goal", Caller.init);
-    assert(told == ["boot"]);
+    assert(told == ["boot: a goal"]);
     f.investigations.check("boot", Caller.init);
     assert(told.length == 1, "a call is no program");
     f.investigations.end(f.investigations.begin("boot"));
-    assert(told == ["boot", "boot"]);
+    assert(told == ["boot: a goal", "boot: a goal"]);
 }
 
 @("Investigations.goalForResult: of one open, its call noted; of one closed; of none an error")
@@ -801,6 +806,7 @@ unittest
     assert(f.investigations.goalForResult("boot", caller) == "why");
     assert(f.investigations.list[0].lastCaller == caller && f.investigations.list[0].lastCallAt == *f.time);
     f.investigations.close("boot");
+    assert(f.investigations.closedNames[0].lastCaller == caller && f.investigations.closedNames[0].lastCallAt == *f.time);
     assert(f.investigations.goalForResult("boot", caller) == "why");
     assert(errorOf({ f.investigations.goalForResult("net", caller); }).canFind(`no investigation "net"`));
 }

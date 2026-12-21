@@ -596,7 +596,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   text of its object, held by the test «apiReference: the text of each object names every method of its class» of
   `run_script`); `tab_tools` with
   `tab_words`; `investigation_tools`; `finding_tools`; `result_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
-  server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
+  server use too (findings, investigations, their results, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
   `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
@@ -628,7 +628,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   program started or an investigation made again under the name since, is marked in the result by
   `Investigations.onWork` (`markWentOn`), as the investigation may be gone; its tool, `mcp/tools/result_tools`, checks the form alone,
   every fault in one refusal, and writes what `list_investigations`, `create_investigation` and `close_investigation`
-  say of a result; `docs/stories/investigation-result.md`),
+  say of a result; the page of the window has a JSON of its own, `WindowMcpHost.resultsJson`, so what the model reads
+  changes apart from it; `docs/stories/investigation-result.md`),
   `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its
@@ -754,8 +755,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
   window's `DocumentStore` (a log an agent holds without a tab gets the tab when the user opens it:
   `AppSession.open`, `findBySourcePath(path, accept)`) and writes the endpoint file. The user sees no session, only the
-  work of the server: the journal of the calls, the logs held and the findings (`SharedWork.journal`,
-  `SharedWork.heldLogs` (`mcp/logs.HeldLog`) with the investigations that hold each, `LogServer.findings`, one subscriber each,
+  work of the server: the journal of the calls, the logs held, the findings and the results of the investigations (`SharedWork.journal`,
+  `SharedWork.heldLogs` (`mcp/logs.HeldLog`) with the investigations that hold each, `LogServer.findings`, `LogServer.results`, one subscriber each,
   `WindowMcpHost`), the journal kept up to date by `LogSession` from the threads of its calls: `RunningCalls` tells a `CallObserver` of each call, by
   the call's own number, on the call's thread (started before the tool runs, with its client, `clientText`; became a
   task of MCP, maybe twice, always before it ended; ended done, failed or cancelled; its task's result fetched, once,
@@ -807,7 +808,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 
   `mcp/shared_work.SharedWork` is what the sessions of one start of a server share (docs/stories/mcp-stateless.md,
   stage 5): it makes the parts (`StoreAccess`, `IdHistory`, `UserTabs`, then `InvestigationLogs` given them, then
-  `Investigations` given `InvestigationLogs.release` and `releaseOne`); `runStore` (headless) and `WindowMcp.start`
+  `Investigations` given `InvestigationLogs.release` and `releaseOne`, its `onWork` the `markWentOn` of the results); `runStore` (headless) and `WindowMcp.start`
   make it beside `LogServer`, and it keeps the order of the end, `end(endSessions)`: refuse the calls waiting for the
   store, end the sessions (`McpServer.stop`, or the one session of stdio), let the logs go. `mcp/log_session.LogSession`
   is one session over it: its tools, its `McpSession`; its `end` ends its calls, then closes the investigations whose
@@ -825,8 +826,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
   never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then
   adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
-  `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne` outside its own
-  lock.
+  `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne`, and
+  `onWork` (`InvestigationResults.markWentOn`, its lock a leaf), outside its own lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
   server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). The texts the server gives the model
   (its instructions, the description of each tool, the texts of the API of programs in its folder api) are files of `engine/source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
-    readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
+    readStream, resultCounts, resultLine, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
 const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
     model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, goal: false, series: [], entries: false };
@@ -264,6 +264,10 @@ test("readStream: each result the agent set of its investigation, a refused one 
     assert.deepEqual(read.results, [{ given: { name: "boot", outcome: "found" }, refusal: "no checked" },
         { given: { name: "boot", outcome: "suspected" }, refusal: null },
         { given: { name: "boot" }, refusal: "not answered" }]);
+    assert.deepEqual(resultCounts(read.results), { taken: 1, refused: 1, unanswered: 1, outcome: "suspected" }, "a run cut is no refusal");
+    assert.deepEqual(resultCounts([]), { taken: 0, refused: 0, unanswered: 0, outcome: null });
+    assert.equal(resultLine(resultCounts(read.results)), "; result suspected, refused 1, not answered 1");
+    assert.equal(resultLine(resultCounts([])), "");
 });
 
 test("strayPaths: every log opened but the one of the run", () => {

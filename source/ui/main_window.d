@@ -242,6 +242,9 @@ class MainWindow : SciterWindow
         case "getMcpFindings":
             answer(_session.mcpFindingsJson());
             return true;
+        case "getMcpResults":
+            answer(_session.mcpResultsJson());
+            return true;
         case "getMcpJournal":
             answer(_session.mcpJournalJson());
             return true;

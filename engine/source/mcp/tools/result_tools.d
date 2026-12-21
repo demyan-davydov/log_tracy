@@ -6,6 +6,7 @@
 //! refusal, and a list written as a text of JSON, or as its one item, is read as models write it.
 module mcp.tools.result_tools;
 
+import mcp.call_journal : InvestigationStep;
 import mcp.findings : Findings;
 import mcp.investigation_results : Conclusion, Confidence, Hypothesis, HypothesisStatus, InvestigationResult,
     InvestigationResults, Outcome, ResultContent;
@@ -22,12 +23,12 @@ enum size_t maxResultChars = 16_000;
 private enum size_t lineAnswerChars = 300, saidChars = 40, missingListed = 10;
 
 //! The schema of a result as list_investigations gives it (resultData), an object of JSON as text
-enum string resultSchema = `{"type": "object", "properties": {"question": {"type": "string"}, "outcome": {"type": "string"},
-    "answer": {"type": "string"}, "set": {"type": "string"},
+enum string resultSchema = `{"type": "object", "description": "without name: outcome, answer (a long one cut), setAt and wentOn alone", "properties": {"question": {"type": "string"}, "outcome": {"type": "string"},
+    "answer": {"type": "string"}, "setAt": {"type": "string"},
     "wentOn": {"type": "boolean", "description": "the investigation went on since (a program started, or it was made again): the result may be of the past"},
     "conclusions": {"type": "array", "items": {"type": "object"}}, "hypotheses": {"type": "array", "items": {"type": "object"}},
     "checked": {"type": "array", "items": {"type": "string"}}, "unchecked": {"type": "array", "items": {"type": "string"}},
-    "removedFindings": {"type": "array", "items": {"type": "integer"}}}}`;
+    "removedFindings": {"type": "array", "items": {"type": "integer"}, "description": "ids of the findings it names that were removed since"}}}`;
 
 //! @returns the tool set_investigation_result over `results`, for the investigations of `investigations`, naming the
 //!   findings of `findings`
@@ -64,7 +65,7 @@ Tool setResultTool(Investigations investigations, Findings findings, Investigati
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigation": {"type": "string"},
             "outcome": {"type": "string"}, "replaced": {"type": "boolean"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["investigation", "outcome", "replaced"]}`),
-        investigationArgument: "investigation",
+        investigationArgument: "investigation", investigationStep: InvestigationStep.concludes,
         annotations: ToolAnnotations(false, false, true),
         run: (const JSONValue arguments, CallContext context) => setResult(investigations, findings, results,
             arguments, context.caller),
@@ -82,7 +83,9 @@ private ToolResult setResult(Investigations investigations, Findings findings, I
     import std.datetime.systime : Clock;
     import std.format : format;
 
-    const name = Arguments(arguments, resultArguments).text("investigation");
+    // An argument it doesn't take is a fault with the rest of them (readContent), but of a call that names no investigation
+    const name = Arguments(arguments, "investigation" in arguments.object ? arguments.object.keys : resultArguments)
+        .text("investigation");
     const earlier = results.find(name);
     // One there is or was, told before the faults of the rest
     const goal = investigations.goalForResult(name, caller, earlier.isNull ? null : earlier.get.goal);
@@ -147,11 +150,14 @@ private struct ContentReader
         return found;
     }
 
+    // Empty if it wasn't given or is of spaces
     string optionalText(string where, ref const Arguments args, string name)
     {
+        import std.string : strip;
+
         string found;
         attempt(where, { found = args.text(name, null); });
-        return found;
+        return found.strip.length ? found : null;
     }
 
     Words word(Words)(string where, ref const Arguments args, string name)
@@ -218,6 +224,7 @@ private struct ContentReader
 private const(JSONValue)[] listOf(const JSONValue json, string name)
 {
     import std.algorithm.searching : startsWith;
+    import std.conv : ConvException;
     import std.json : JSONException, JSONType, parseJSON;
     import std.string : strip;
 
@@ -229,11 +236,15 @@ private const(JSONValue)[] listOf(const JSONValue json, string name)
     if (value.type == JSONType.string && value.str.strip.startsWith("["))
         try
         {
-            const parsed = parseJSON(value.str);
-            if (parsed.type == JSONType.array)
-                return parsed.array;
+            // With an item after it: what follows the array then is a fault or in the place of that item, not dropped
+            const parsed = parseJSON("[" ~ value.str ~ ",0]").array;
+            if (parsed.length == 2 && parsed[0].type == JSONType.array)
+                return parsed[0].array;
         }
-        catch (JSONException) // a text that only begins so: "[1200, 1300): quiet"
+        catch (JSONException) // a text that only begins so: "[1200, 1300): quiet", "[1200, 1300] is quiet"
+        {
+        }
+        catch (ConvException) // a number no JSON of Phobos takes
         {
         }
     return [*value];
@@ -366,7 +377,7 @@ private JSONValue headData(in InvestigationResult result, string answer)
     import mcp.time_text : wallTimeText;
 
     return JSONValue(["outcome": JSONValue(cast(string) result.content.outcome), "answer": JSONValue(answer),
-        "set": JSONValue(wallTimeText(result.when)), "wentOn": JSONValue(result.wentOn)]);
+        "setAt": JSONValue(wallTimeText(result.when)), "wentOn": JSONValue(result.wentOn)]);
 }
 
 //! @returns the whole of `result` as data (resultSchema)
@@ -550,6 +561,24 @@ unittest
     assert(again.structured["replaced"].boolean && x.results.find("boot").get.content.question == "why the ECU restarts");
 }
 
+@("set_investigation_result: the goal kept is of the investigation made last under the name, not of the one the result was of")
+unittest
+{
+    import mcp.investigation_fields : InvestigationFields;
+
+    auto x = Fixture.make();
+    x.investigations.onWork = &x.results.markWentOn;
+    x.set(least);
+    x.investigations.close("boot");
+    x.investigations.create("boot", "why audiod is late", Caller.init);
+    const old = x.results.find("boot").get;
+    assert(old.wentOn && old.goal == "why audiod is late" && old.content.question == "why the ECU restarts", "it answers the old one");
+    x.investigations = new Investigations(new InvestigationFields, null); // the server restarted
+    x.tool = setResultTool(x.investigations, x.findings, x.results);
+    x.set(least);
+    assert(x.results.find("boot").get.content.question == "why audiod is late");
+}
+
 @("set_investigation_result: conclusions that are no objects, texts and ids of another type are said, a text that begins with [ is read")
 unittest
 {
@@ -560,6 +589,43 @@ unittest
         assert(why.canFind(part), part ~ " in: " ~ why);
     x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": "[1200, 1300): quiet"}`);
     assert(x.results.find("boot").get.content.checked == ["[1200, 1300): quiet"]);
+    // A text whose beginning is an array of JSON whole
+    foreach (said; [`[1200, 1300] audiod is quiet`, `[\"errors\"] of audiod: 5`, `[] nothing in the set`, `[99999999999999999999] x`])
+    {
+        x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": "` ~ said ~ `", "unchecked": "` ~ said ~ `"}`);
+        const content = x.results.find("boot").get.content;
+        assert(content.checked == [parseJSON(`"` ~ said ~ `"`).str] && content.unchecked == content.checked, said);
+    }
+}
+
+@("set_investigation_result: a list as a text of JSON with a comma after its last item is read as the list")
+unittest
+{
+    auto x = Fixture.make();
+    x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": "[\"c\", \"d\",]",
+        "conclusions": "[{\"statement\": \"s\", \"confidence\": \"guess\"}, ]", "unchecked": "[\"e\"]] of it"}`);
+    const content = x.results.find("boot").get.content;
+    assert(content.checked == ["c", "d"] && content.conclusions.length == 1 && content.unchecked == [`["e"]] of it`]);
+}
+
+@("set_investigation_result: an argument it doesn't take is told with the other faults")
+unittest
+{
+    auto x = Fixture.make();
+    const why = errorOf({ x.set(`{"investigation": "boot", "outcome": "bad", "answer": "", "checked": [], "extra": 1}`); });
+    foreach (part; [`"extra"`, `"outcome"`, `"answer"`, `"checked"`])
+        assert(why.canFind(part), part ~ " in: " ~ why);
+    assert(errorOf({ x.set(`{"name": "boot"}`); }).canFind(`unknown argument "name"`), "no investigation: what it takes");
+}
+
+@("set_investigation_result: a question or doubts of spaces are none")
+unittest
+{
+    auto x = Fixture.make();
+    x.set(`{"investigation": "boot", "question": "  ", "outcome": "found", "answer": "a", "checked": ["c"],
+        "conclusions": [{"statement": "s", "confidence": "guess", "doubts": " "}]}`);
+    const content = x.results.find("boot").get.content;
+    assert(content.question == "why the ECU restarts" && content.conclusions[0].doubts.length == 0);
 }
 
 @("set_investigation_result: an id written 1.0 is read, one given twice kept once; ids missing are one fault, a long word cut")
@@ -584,6 +650,7 @@ unittest
     const caller = Caller(ClientInfo("codex", "1"), 7);
     x.set(least, caller);
     assert(x.investigations.list[0].lastCaller == caller && x.tool.investigationArgument == "investigation");
+    assert(x.tool.investigationStep == InvestigationStep.concludes, "for the journal: taken after the close too");
 }
 
 @("resultLine, resultLineData: a long answer cut; resultText and resultData give it whole")

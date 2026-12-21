@@ -322,13 +322,33 @@ export function serverConfig({ run, program, goal = false }) {
         env: { TMPDIR: join(run, "tmp"), HOME: run } } } };
 }
 
+// The refusal of a call the server didn't answer: its run was cut; kept so in result.json
+const notAnswered = "not answered";
+
+/// The `results` of a run (readStream) counted: taken, refused by the server, unanswered (the run was cut), and the
+/// outcome of the last one taken (null: none)
+export function resultCounts(results) {
+    const taken = results.filter((r) => r.refusal === null);
+    const unanswered = results.filter((r) => r.refusal === notAnswered).length;
+    return { taken: taken.length, refused: results.length - taken.length - unanswered, unanswered,
+        outcome: taken.at(-1)?.given.outcome ?? null };
+}
+
+/// The words of the line of a run on its results (resultCounts), after the others; "" if it set none
+export function resultLine({ taken, refused, unanswered, outcome }) {
+    if (taken + refused + unanswered === 0) return "";
+    return `; result ${outcome ?? "none"}${taken > 1 ? `, set ${taken} times` : ""}${refused > 0 ? `, refused ${refused}` : ""}`
+        + `${unanswered > 0 ? `, not answered ${unanswered}` : ""}`;
+}
+
 /// What the stream-json of a run says: the report, the logs the server opened ("Opened log N: <path>, ..."), the
 /// calls of each tool, the tool results that were errors, turns, cost, tokens, the time of the whole attempt and of it
 /// the time the model took to answer (apiMs); `sides`: the agent (`main`) and its investigators (`sub`, the messages
 /// with a parent_tool_use_id) apart, each its calls, tool errors, requests of the model, the tokens it read (input,
 /// with the cache; the output of a request is not told whole until `result`) and the largest context of a request
 /// (peak), and how many investigators the agent called (the tool Agent, Task in stream-json); `results`: each call of
-/// set_investigation_result in order, what it gave and its refusal (null: taken); `failure` when there is no report
+/// set_investigation_result in order, what it gave and its refusal (null: taken; notAnswered: the run was cut before
+/// the answer); `failure` when there is no report
 export function readStream(text) {
     const out = { report: null, opened: [], calls: {}, toolErrors: 0, turns: null, costUsd: null, durationMs: null,
         apiMs: null, tokens: null, byModel: null, results: [], failure: "the agent ended without a result" };
@@ -360,7 +380,7 @@ export function readStream(text) {
                 out.calls[c.name] = (out.calls[c.name] ?? 0) + 1;
                 own.calls++;
                 if (c.name === "mcp__log-tracy__set_investigation_result") {
-                    const set = { given: c.input, refusal: "not answered" };
+                    const set = { given: c.input, refusal: notAnswered };
                     out.results.push(set);
                     resultCalls.set(c.id, set);
                 }
@@ -636,16 +656,12 @@ function score(options) {
             sum.runs++;
             sum.calls += calls;
             sum.cost += read.costUsd ?? 0;
-            const results = read.results ?? []; // a run kept before the results were read has none
-            const taken = results.filter((r) => r.refusal === null);
-            const refused = results.length - taken.length;
-            sum.withResult += taken.length > 0 ? 1 : 0;
-            sum.refusals += refused;
-            const result = results.length === 0 ? "" : `; result ${taken.at(-1)?.given.outcome ?? "none"}`
-                + `${taken.length > 1 ? `, set ${taken.length} times` : ""}${refused > 0 ? `, refused ${refused}` : ""}`;
+            const results = resultCounts(read.results ?? []); // a run kept before the results were read has none
+            sum.withResult += results.taken > 0 ? 1 : 0;
+            sum.refusals += results.refused;
             if (!read.report || read.stray?.length > 0) {
                 sum.failed++;
-                console.log(`  ${run}: not counted: ${read.report ? `opened ${read.stray.join(", ")}` : read.failure}`);
+                console.log(`  ${run}: not counted: ${read.report ? `opened ${read.stray.join(", ")}` : read.failure}${resultLine(results)}`);
                 continue;
             }
             const answer = JSON.parse(readFileSync(join(answers, log.replace(/\.(dlt|log)$/, ".json")), "utf8"));
@@ -661,7 +677,7 @@ function score(options) {
                 + `; false alarms ${s.alarms}`
                 + `${s.alarmsOnDecoys.length > 0 ? `, on decoys ${s.alarmsOnDecoys.length}${ids(s.alarmsOnDecoys)}` : ""}`
                 + `${s.broad > 0 ? `; broad ${s.broad}` : ""}; decoys harmless ${s.decoysHarmless.length}; has problems ${s.hasProblemsRight ? "right" : "WRONG"}`
-                + `; ${calls} calls, $${(read.costUsd ?? 0).toFixed(3)}${result}`);
+                + `; ${calls} calls, $${(read.costUsd ?? 0).toFixed(3)}${resultLine(results)}`);
         }
         const counted = sum.runs - sum.failed;
         console.log(`  in all: ${sum.runs} runs${sum.failed > 0 ? ` (${sum.failed} not counted)` : ""}; found `

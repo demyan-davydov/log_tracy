@@ -4,7 +4,7 @@
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
 //! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
 //! log. list_investigations gives the
-//! result of each investigation, by a name the whole of it, of one closed too; create_investigation says one is left of
+//! result of each investigation, by a name the whole of it, of one not open too, and the names of those not open that left one; create_investigation says one is left of
 //! the name, close_investigation that none is given or that it may be of the past (InvestigationResults, written by
 //! mcp/tools/result_tools). The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
 module mcp.tools.investigation_tools;
@@ -29,6 +29,9 @@ import std.json : JSONValue;
 
 //! The fields of an object list_investigations names, and the characters of each
 private enum size_t fieldsListed = 10, fieldChars = 40;
+
+// The investigations not open list_investigations names for the results they left
+private enum size_t leftNamed = 10;
 
 //! @returns the tools create_investigation, list_investigations, close_investigation and close_log over
 //!   `investigations` and their fields (Investigations.fields), the logs of the server `logs` telling which fields are
@@ -60,11 +63,12 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations,
         name: "list_investigations", title: "List the investigations",
         description: toolText!"list_investigations",
         inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
-            "description": "Only this investigation, with the whole of its result; one closed too, while its result is kept"}}}`),
+            "description": "Only this investigation, with the whole of its result; one not open too, while its result is kept"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
                 "created": {"type": "string"}, "lastRun": {"type": "string"}, "lastCallBy": {"type": "string"},
-                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"}, "closed": {"type": "boolean"},
+                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"},
+                "open": {"type": "boolean", "description": "given if false: closed, or no longer remembered by the server; its result is left"},
                 "result": ` ~ resultSchema ~ `,
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
                     "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
@@ -76,6 +80,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations,
                     "why": {"type": "string"}, "follows": {"type": "boolean"}},
                     "required": ["name", "kind", "bytes"]}}},
             "required": ["name", "goal", "fields"]}},
+            "resultsLeft": {"type": "array", "items": {"type": "string"},
+                "description": "names of investigations not open that left a result, the latest first; read one by name"},
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["investigations"]}`),
         annotations: ToolAnnotations(true, false, true),
@@ -150,6 +156,7 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     import mcp.log_texts : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
     import mcp.tools.arguments : Arguments;
+    import std.algorithm.comparison : min;
     import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;
     import std.array : array;
@@ -162,11 +169,23 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     const all = investigations.list.filter!(i => named.length == 0 || i.name == named).array;
     const findingIds = findings.ids;
     if (named.length && all.length == 0)
-        return closedResult(investigations, results, named, findingIds);
+        return resultOfNotOpen(investigations, results, named, findingIds);
+    const left = named.length ? null : resultsLeft(results, all);
+    const shownLeft = left[0 .. min($, leftNamed)];
+    const leftNote = left.length ? format!"\nResults left by investigations not open (name gives one): %s%s"(quotedNames(shownLeft),
+        left.length > leftNamed ? format!" and %s more"(left.length - leftNamed) : "") : "";
+    // The answer `data` with the names of those not open
+    JSONValue withLeft(JSONValue data)
+    {
+        if (shownLeft.length)
+            data["resultsLeft"] = shownLeft.dup;
+        return data;
+    }
+
     auto limit = JSONValue(cast(long) fields.maxBytes);
     if (all.length == 0)
         return notedResult("No investigations: create one with create_investigation (a name and its goal), then run programs in it",
-            "", "", JSONValue(["investigations": JSONValue(JSONValue[].init), "bytes": JSONValue(0L), "limit": limit]));
+            "", leftNote, withLeft(JSONValue(["investigations": JSONValue(JSONValue[].init), "bytes": JSONValue(0L), "limit": limit])));
     uint[uint] generations; // of the logs open
     const open = logs.list;
     foreach (ref info; open)
@@ -222,13 +241,25 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     }
     const total = fields.bytes;
     return notedResult(format!"%s investigation%s, their fields %s of %s"(all.length, all.length == 1 ? "" : "s",
-        bytesText(total), bytesText(fields.maxBytes)), rows, "", JSONValue(["investigations": JSONValue(items),
-        "bytes": JSONValue(cast(long) total), "limit": limit]));
+        bytesText(total), bytesText(fields.maxBytes)), rows, leftNote, withLeft(JSONValue(["investigations": JSONValue(items),
+        "bytes": JSONValue(cast(long) total), "limit": limit])));
 }
 
-// The answer of list_investigations of the investigation `name` alone, not open: the result it left; `findingIds`, of
-// the findings there are. Throws ToolError if it left none: why it is not there
-private ToolResult closedResult(Investigations investigations, InvestigationResults results, string name,
+// The names of the investigations that left one of `results` and are not among `open`, the one set last first
+private string[] resultsLeft(InvestigationResults results, in InvestigationInfo[] open)
+{
+    import std.algorithm.iteration : filter, map;
+    import std.algorithm.searching : canFind;
+    import std.array : array;
+    import std.range : retro;
+
+    return results.list.retro.map!(r => r.investigation).filter!(name => !open.canFind!(i => i.name == name)).array;
+}
+
+// The answer of list_investigations of the investigation `name` alone, not open (closed, or no longer remembered by the
+// server): the result it left; `findingIds`, of the findings there are. Throws ToolError if it left none: why it is not
+// there; and if another client made it since the list was taken
+private ToolResult resultOfNotOpen(Investigations investigations, InvestigationResults results, string name,
     in uint[] findingIds)
 {
     import mcp.session : notedResult, ToolError;
@@ -236,15 +267,13 @@ private ToolResult closedResult(Investigations investigations, InvestigationResu
 
     const result = results.find(name);
     if (result.isNull)
-    {
         cast(void) investigations.idOf(name); // throws why there is none
-        // There is one after all: another client made it since the list was taken
+    if (result.isNull || investigations.openId(name) != InvestigationId.init)
         throw new ToolError(format!"investigation %s was made this moment: ask again"(quoted(name)));
-    }
     JSONValue item = ["name": JSONValue(name), "goal": JSONValue(result.get.goal),
-        "closed": JSONValue(true), "fields": JSONValue(JSONValue[].init),
+        "open": JSONValue(false), "fields": JSONValue(JSONValue[].init),
         "result": resultData(result.get, findingIds)];
-    return notedResult(format!"Investigation %s is closed; its result is kept"(quoted(name)),
+    return notedResult(format!"Investigation %s is not open; its result is kept"(quoted(name)),
         "\n  result: " ~ resultText(result.get, findingIds), "", JSONValue(["investigations": JSONValue([item])]));
 }
 
@@ -771,6 +800,7 @@ unittest
     x.results.set(resultOf("boot"));
     const all = x.call("list_investigations", `{}`);
     assert(all.text.canFind("The watchdog") && !all.text.canFind("audiod hangs"), all.text);
+    assert("resultsLeft" !in all.structured.object, "its investigation is open");
     const items = all.structured["investigations"].array;
     assert(items[0]["result"]["outcome"].str == "found" && "result" !in items[1].object);
 
@@ -781,11 +811,32 @@ unittest
 
     x.investigations.close("boot");
     const closed = x.call("list_investigations", `{"name": "boot"}`);
-    assert(closed.text.canFind("is closed") && closed.text.canFind("audiod hangs")
-        && closed.structured["investigations"][0]["closed"].boolean, closed.text);
+    assert(closed.text.canFind("is not open") && closed.text.canFind("audiod hangs")
+        && !closed.structured["investigations"][0]["open"].boolean, "closed, or forgotten: " ~ closed.text);
     assert(closed.structured["investigations"][0]["goal"].str == "the goal of boot", "not the question of its result");
-    assert(!x.call("list_investigations", `{}`).text.canFind("The watchdog"), "the open ones only");
+    const left = x.call("list_investigations", `{}`);
+    assert(!left.text.canFind("The watchdog") && left.text.canFind(`"boot"`)
+        && left.structured["resultsLeft"].array.length == 1, "one not open by its name alone: " ~ left.text);
+    x.investigations.close("net");
+    const none = x.call("list_investigations", `{}`);
+    assert(none.text.canFind("No investigations") && none.text.canFind(`"boot"`)
+        && none.structured["resultsLeft"][0].str == "boot", none.text);
     assert(errorOf({ x.call("list_investigations", `{"name": "never"}`); }).canFind(`no investigation "never"`));
+}
+
+@("list_investigations: of the results left by investigations not open the latest are named, the others counted")
+unittest
+{
+    import std.format : format;
+
+    auto x = Fixture.make("list_left");
+    scope (exit)
+        x.f.close();
+    foreach (i; 0 .. leftNamed + 2)
+        x.results.set(resultOf(format!"n%s"(i)));
+    const none = x.call("list_investigations", `{}`);
+    assert(none.text.canFind(format!`"n%s"`(leftNamed + 1)) && none.text.canFind("and 2 more") && !none.text.canFind(`"n1"`), none.text);
+    assert(none.structured["resultsLeft"].array.length == leftNamed);
 }
 
 @("list_investigations: none says how to create one; each investigation with its goal, times and fields, the weight of all")

@@ -2,8 +2,8 @@
 // stdio as a client would, in both eras of the protocol: a session of 2025-06-18 (initialize, the list of tools, an investigation, a log opened by a program and waited for
 // till it loads, programs of run_script over it (a number, a record set, a time, a table, fields of an investigation
 // kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram,
-// windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed and
-// closed) and requests of revision 2026-07-28 without a session in the same process (server/discover, the list of tools,
+// windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed, its result
+// set, closed, the result read after) and requests of revision 2026-07-28 without a session in the same process (server/discover, the list of tools,
 // the investigation open seen without initialize, a long run_script become a task of MCP asked for by tasks/get, another
 // cancelled by tasks/cancel), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC messages, one a line,
 // and that it ends at the end of its input. Over stdio both eras go to the one session of the process: that the
