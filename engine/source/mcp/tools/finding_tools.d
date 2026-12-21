@@ -2,7 +2,8 @@
 //! docs/stories/mcp-stateless.md, stage 5): add_finding, list_findings and remove_finding. The investigation a finding
 //! names is checked as it is added. A finding is of a log of an investigation or of a tab of the user, and takes no
 //! hold of the log (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering). The
-//! records are read as models write them too: a JSON array of pairs, a text quoted once more (intervalText). The
+//! records are read as models write them too: a pair [from, to] as [from, to), a JSON array of pairs, a text quoted
+//! once more (intervalText). The
 //! errors of the store (its limits, a missing id) are passed on as they are.
 module mcp.tools.finding_tools;
 
@@ -31,7 +32,7 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             ~ `,
             "logId": {"type": "integer", "description": "Id of the log: of an investigation (log.id() of a program) or of a tab of the user (list_tabs)"},
             "records": {"type": ["string", "integer"],
-                "description": "Record numbers and intervals [from, to): 1300, or [1300, 1301) for the one record #1300; as run_script's answers write them"},
+                "description": "Record numbers and intervals [from, to), to excluded: 1300, or [1300, 1301] for the one record #1300; as the data of the answers writes them"},
             "comment": {"type": "string", "maxLength": 4000,
                 "description": "What the records show, in the language of your conversation with the user"}},
             "required": ["logId", "records", "comment"]}`),
@@ -564,7 +565,9 @@ unittest
 }
 
 // The text of records as utils/interval_set reads it, of what a model writes for it: the text quoted once more (a
-// string of a string, "\"[5, 9)\""), a JSON array of pairs ("[[5, 9], [12, 14]]", each [from, to))
+// string of a string, "\"[5, 9)\""), a JSON array of pairs ("[[5, 9], [12, 14]]"), and a pair [from, to] alone. A
+// pair is [from, to): the data of the answers writes an interval so (mcp/tools/record_range.rangesData), and a model
+// copies it; the measurement that showed it is in docs/stories/script-api.md
 private const(char)[] intervalText(const(char)[] text)
 {
     import std.algorithm.searching : startsWith;
@@ -575,8 +578,8 @@ private const(char)[] intervalText(const(char)[] text)
     if (rest.length >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[$ - 1] == rest[0])
         rest = rest[1 .. $ - 1].strip;
     if (rest.length >= 2 && rest[0] == '[' && rest[$ - 1] == ']' && rest[1 .. $].strip.startsWith("["))
-        rest = rest[1 .. $ - 1].strip.replace("]", ")");
-    return rest;
+        rest = rest[1 .. $ - 1].strip;
+    return rest.replace("]", ")");
 }
 
 @("add_finding: records in quotes of their own, as a model writes a string of a string, are read without them")
@@ -598,4 +601,14 @@ unittest
     assert(IntervalSet.parse(intervalText(" [ [3, 6], [8,10] ] ")).toString == "[3, 6), [8, 10)");
     assert(IntervalSet.parse(intervalText(`"[[0, 4]]"`)).toString == "[0, 4)");
     assert(IntervalSet.parse(intervalText("[5, 9), 12")).toString == "[5, 9), 12", "the text of a set as it is");
+}
+
+@("add_finding: a pair [from, to] of records, as the data of the answers writes it, is read as [from, to)")
+unittest
+{
+    import utils.interval_set : IntervalSet;
+
+    assert(IntervalSet.parse(intervalText("[625093, 625094]")).toString == "625093", "one record");
+    assert(IntervalSet.parse(intervalText("[1200, 1211]")).toString == "[1200, 1211)");
+    assert(IntervalSet.parse(intervalText(`"[3, 6], 9, [10, 12)"`)).toString == "[3, 6), [9, 12)");
 }

@@ -198,7 +198,8 @@ struct IntervalSet
     //! a `#` before a number, as a model may copy it from a text of records. They may overlap and
     //! come in any order.
     //! @throws IntervalTextException if the text is anything else (a range with a dash or both
-    //!   ends in, `[a, b]`, told in [from, to)), an interval is reversed or a number doesn't fit
+    //!   ends in, `[a, b]`, told in [from, to); a list in brackets, `[a, b, c]`), an interval is
+    //!   reversed or a number doesn't fit
     static IntervalSet parse(const(char)[] text)
     {
         import std.format : format;
@@ -256,8 +257,12 @@ struct IntervalSet
         {
             const inner = item[1 .. $ - 1];
             const comma = inner.indexOf(',');
-            if (comma < 0 || inner[comma + 1 .. $].canFind(','))
-                throw new IntervalTextException(format!"\"%s\" is not an interval [from, to), like [1200, 1211)"(item));
+            if (comma >= 0 && inner[comma + 1 .. $].canFind(','))
+                throw new IntervalTextException(format!"\"%s\" is a list, not an interval: write numbers without brackets and an interval as [from, to), like 1300, 1310, [1200, 1211)"(
+                    item));
+            if (comma < 0)
+                throw new IntervalTextException(format!"\"%s\" is not an interval [from, to): write one number without brackets, like 1300, an interval like [1200, 1211)"(
+                    item));
             const from = numberOf(inner[0 .. comma], item), to = numberOf(inner[comma + 1 .. $], item);
             if (item[$ - 1] == ']')
                 throw new IntervalTextException(format!"\"%s\" takes in its end: write [from, to), to excluded: %s"(item,
@@ -432,7 +437,7 @@ unittest
     import std.exception : collectException;
 
     foreach (text; ["abc", "1,,2", "[1, 2", "[1)", "[1, 2, 3)", "[5, 3)", "1.5", "99999999999999999999999", "1, ", "#",
-        "1200-1210", "[1200, 1210]", "[1, 2) 3"])
+        "1200-1210", "[1200, 1210]", "[1, 2) 3", "[1, 2, 3]"])
     {
         auto e = collectException!IntervalTextException(IntervalSet.parse(text));
         assert(e !is null, text);
@@ -445,6 +450,10 @@ unittest
     assert(refusal("[5, 3)").canFind("[3, 5)"), refusal("[5, 3)"));
     assert(refusal("5-3").canFind("[3, 6)"), "reversed with a dash, its hint in order: " ~ refusal("5-3"));
     assert(refusal("[5, 3]").canFind("[3, 6)"), "reversed with both ends in, its hint in order: " ~ refusal("[5, 3]"));
+    // A list in brackets is not an interval, nor one interval over its numbers; a lone number in brackets is a number
+    assert(refusal("[479840, 479841, 480674]").canFind("is a list")
+        && !refusal("[479840, 479841, 480674]").canFind("[479840, 480675)"), refusal("[479840, 479841, 480674]"));
+    assert(refusal("[1300]").canFind("like 1300"), refusal("[1300]"));
 }
 
 @("IntervalSet: numbers added in ascending order extend the last interval")
