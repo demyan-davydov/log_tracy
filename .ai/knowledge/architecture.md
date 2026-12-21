@@ -588,7 +588,12 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
   investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
   (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with `script_logs`,
-  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `tab_tools` with
+  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `script_reference`, the
+  reference of the API of programs apart from the description of run_script, which clients cut past 2048 bytes
+  (`describe_script_api`: the TypeScript declarations of the names asked, a file of `engine/source/mcp/texts/api/` a
+  name; `script_api_overview`: the description of run_script again; its list of names the one place they are named: a
+  method added to a class of `log_script` is written in the text of its object, held by the test «describe_script_api:
+  the text of each object names every method of its class…» of `run_script`); `tab_tools` with
   `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
@@ -816,8 +821,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
   server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). The texts the server gives the model
-  (its instructions, the description of each tool) are files of `engine/source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;
-  `filled` puts a number of the settings in place of a `{{name}}`): edit them as text, a rebuild takes them in. Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  (its instructions, the description of each tool, the texts of the API of programs in its folder api) are files of `engine/source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;
+  `filled` puts a value of the settings in place of a `{{name}}`): edit them as text, a rebuild takes them in. Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
   dispatches the events of the documents; one session over lines of JSON
   (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of

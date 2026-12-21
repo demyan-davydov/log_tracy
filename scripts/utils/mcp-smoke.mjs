@@ -134,6 +134,9 @@ async function main(options) {
         console.log(`initialize: ${init.serverInfo.name} ${init.serverInfo.version}, protocol ${init.protocolVersion}`);
         const tools = await client.ask("tools/list");
         console.log(`tools/list: ${tools.tools.map((t) => t.name).join(", ")}`);
+        const described = await client.call("describe_script_api", { names: ["RecordSet"] });
+        if (!described.text.includes("interface RecordSet")) throw new Error(`describe_script_api described no RecordSet: ${described.text}`);
+        console.log(`describe_script_api: ${described.text.length} characters of RecordSet`);
 
         const made = await client.call("create_investigation", { name: "smoke", goal: "a smoke test of the programs" });
         if (made.data.name !== "smoke") throw new Error(`create_investigation made no investigation: ${made.text}`);

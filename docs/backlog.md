@@ -2141,11 +2141,15 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   не доходит, страницы не помогают.
 - Одна запись (fieldfare): статистикой не поймать, остается `topMessages(…, {least: true})`.
 - Haiku на новом `changes()`: на assist12 зацикливался на `at(i)`; после assist13 не мерили.
-- Описание `run_script` — около 15 600 знаков после подстановок при обрезке клиентом около 16 378 (перестроено
-  2026-12-20 на ветке `top-messages-pages`; длину проверяет тест `run_script: its description whole within what
-  Claude Code shows`, а что описан каждый метод — `run_script: its description names every method…`): новое в него —
-  по возможности вместо старого.
-  Сжать описания других инструментов и инструкции сервера; попробовать Markdown вместо деклараций TypeScript.
+- Описание `run_script` — 2040 байт из 2048 (ветка `script-api`, 2026-12-21, `docs/stories/script-api.md`); длину
+  держит тест `run_script: its description whole within what clients show of a tool`: новая строка в нём — значит
+  что-то вычеркнуть. Остальной API — у `describe_script_api` (тексты `engine/source/mcp/texts/api/`), что описан
+  каждый метод — тест `describe_script_api: the text of each object names every method of its class…`.
+  Сжать описания других инструментов и инструкции сервера.
+- Отложено со `script-api`: ручка подходов (стратегии: «найди странное» против конкретного вопроса), развёрнутая
+  версия строк «Question → call»; вторая «страница» подсказок в описании `create_investigation`; поиск похожих имён
+  в `describe_script_api` при опечатке (если замер покажет нужду); `mcp-eval` считает вызовы `describe_script_api`
+  и `script_api_overview` — без этого не узнать, как часто модель зовёт обзор.
 
 - `slice`: с 2026-12-19 (слияние `mcp-assist`) в `master` это `slice(from, to)` как у массива JS (`sliceMethod` в
   `log_script/script_api.d`, причина там же), у наборов и у таблиц; `mcp-smoke.mjs` переведен. Решено

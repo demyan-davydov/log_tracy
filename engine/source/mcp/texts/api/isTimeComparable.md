@@ -1,0 +1,1 @@
+declare function isTimeComparable(a: Log | RecordSet | number, b: Log | RecordSet | number): boolean  // of one log yes; of two only if both are UTC (written so or given a zone): else ask the user the zone of each

@@ -111,7 +111,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
     auto runner = new ScriptRunner(logs, scans, zone, settings, investigations, home);
     Tool tool = {
         name: "run_script", title: "Run a program over logs",
-        description: description(settings.time, settings.limits.tableRows, tasks),
+        description: description(settings.time, tasks),
         inputSchema: parseJSON(`{"type": "object", "properties": {
             "investigation": ` ~ investigationNameSchema("The investigation the program runs in (create_investigation): its fields are the program's investigation")
                 ~ `,
@@ -162,13 +162,11 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
 }
 
 // What the model is told of the tool: its calls, with the time a program has, and how a call that runs long answers
-// a client that takes tasks of MCP (`tasks`)
-private string description(Duration time, size_t tableRows, TaskSettings tasks)
+// a client that takes tasks of MCP (`tasks`); the rest of the API by the tools of its reference (mcp/tools/script_reference)
+private string description(Duration time, TaskSettings tasks)
 {
-    import std.conv : to;
-
-    return filled(toolText!"run_script", ["time": timeText(time), "tableRows": tableRows.to!string,
-        "taskWithin": timeText(tasks.answerWithin), "taskKeep": timeText(tasks.keep)]);
+    return filled(toolText!"run_script", ["time": timeText(time), "taskWithin": timeText(tasks.answerWithin),
+        "taskKeep": timeText(tasks.keep)]);
 }
 
 // How a run ended, for what its answer says of its logs: an answer that is an error (of the program or of its
@@ -478,6 +476,7 @@ version (unittest)
 {
     import core.time : msecs;
     import mcp.tool_testing : errorOf, notesOf, ToolFixture, TurnHeld;
+    import mcp.tools.script_reference : apiReference, scriptApiNames;
     import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
     import std.datetime.timezone : TimeZone, UTC;
@@ -1303,8 +1302,9 @@ unittest
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     assert(tool.investigationArgument == "investigation", "its investigation named for the journal of the window");
+    const reference = apiReference(scriptApiNames, 1000);
     foreach (word; ["saved(", "`name`", "forget_value", "list_values", "investigations of the session", "in the session", "sessions and the app"])
-        assert(!tool.description.canFind(word), word);
+        assert(!tool.description.canFind(word) && !reference.canFind(word), word);
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
@@ -1648,7 +1648,7 @@ unittest
     assert(f.call(Fixture.program("investigation.one = 3; return 3;")).text.canFind("Saved"), "a field there written anew");
 }
 
-@("run_script: its description names every method and global function a program may call, taken from its classes")
+@("apiReference: the text of each object names every method of its class")
 unittest
 {
     import std.json : parseJSON;
@@ -1661,35 +1661,88 @@ unittest
     const listed = f.call(Fixture.program(`const l = openLogById(` ~ id ~ `), r = l.records();
         const own = (o) => Object.getOwnPropertyNames(Object.getPrototypeOf(o));
         return JSON.stringify({set: own(r), log: own(l), table: own(r.groupBy("payload")), spans: own(r.blocks(text(re("1")), text(re("2")))),
-            windows: own(timeWindow(0, 1)), column: own(col("payload")), predicate: own(text(re("a")))});`));
+            windows: own(timeWindow(0, 1)), column: own(col("payload")), predicate: own(text(re("a"))), regex: own(re("a")),
+            tab: own(tab(` ~ id ~ `))});`));
     assert(!listed.isError, listed.text);
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     // Not to be told: those of every object or array, the forms of JS (script_library), the refusals of a log of the
     // methods of a set (told with the set), aliases models write (neq, gte, lte)
     bool known(string name) => ["constructor", "toJSON", "toString", "valueOf", "length", "rows", "toArray", "neq", "gte",
         "lte", "map",
         "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"].canFind(name);
+    // A method added to a class is written in the text of its object (engine/source/mcp/texts/api/)
+    // A log refuses the methods of a set, told with the set ("not a set")
+    const objects = ["set": ["RecordSet"], "log": ["Log", "RecordSet"], "table": ["Table"], "spans": ["Spans"],
+        "windows": ["Windows"], "column": ["Column"], "predicate": ["Predicate"], "regex": ["Regex", "Predicate"],
+        "tab": ["Tab"]];
     foreach (kind, names; parseJSON(valueLine(listed)).object)
+    {
+        const text = apiReference(objects[kind], 1000);
         foreach (name; names.array)
             if (!known(name.str))
-                assert(tool.description.canFind(name.str ~ "(") || tool.description.canFind("." ~ name.str),
+                assert(text.canFind(name.str ~ "(") || text.canFind("." ~ name.str) || text.canFind(" " ~ name.str ~ ":"),
                     kind ~ "." ~ name.str);
-    foreach (global; ["openLog(", "openLogById(", "tab(", "col(", "changes(", "re(", "text(", "isTimeComparable(",
-            "timeWindow("])
-        assert(tool.description.canFind(global), global);
+    }
 }
 
-@("run_script: its description whole within what Claude Code shows of a tool (it cuts past 16,378 characters)")
+@("runScriptTool: its description declares each global function with the parameters of its text in describe_script_api, none narrower")
 unittest
 {
-    import std.range.primitives : walkLength;
+    import std.algorithm.searching : findSplitAfter;
+    import std.string : strip;
 
+    // The parameters of `declare function name(…)` in `text` as written ("o?: {per?: Col}"), split at the commas
+    // outside braces, brackets and angle brackets
+    static string[] parametersOf(string text, string name)
+    {
+        auto after = text.findSplitAfter("declare function " ~ name ~ "(");
+        assert(after, name ~ " not declared");
+        string[] parts;
+        string part;
+        size_t depth;
+        foreach (c; after[1])
+        {
+            if (depth == 0 && c == ')')
+                break;
+            if (c == '{' || c == '[' || c == '<')
+                ++depth;
+            else if (c == '}' || c == ']' || c == '>')
+                --depth;
+            if (depth == 0 && c == ',')
+            {
+                parts ~= part.strip;
+                part = null;
+            }
+            else
+                part ~= c;
+        }
+        return part.strip.length ? parts ~ part.strip : parts;
+    }
+
+    const short_ = description(10.minutes, TaskSettings.init);
+    // A parameter of the description is as its text in the reference writes it, or its name alone: never another type
+    foreach (global; ["openLog", "openLogById", "tab", "col", "changes", "re", "text", "isTimeComparable",
+            "timeWindow"])
+    {
+        const given = parametersOf(short_, global), whole = parametersOf(apiReference([global], 1000), global);
+        assert(given.length == whole.length, global);
+        foreach (i, parameter; given)
+            assert(parameter == whole[i] || (whole[i].startsWith(parameter) && whole[i][parameter.length] == ':'),
+                global ~ ": " ~ parameter ~ " against " ~ whole[i]);
+    }
+    assert(short_.canFind("declare const investigation: {[field: string]: any}")
+        && apiReference(["investigation"], 1000).canFind("declare const investigation: {[field: string]: any}"));
+}
+
+@("run_script: its description whole within what clients show of a tool (Claude Code cut past 2048 a while)")
+unittest
+{
     auto f = Fixture.make("description_length");
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    const characters = tool.description.walkLength;
-    assert(characters <= 16_378, characters.to!string); // docs/experiments/2026-12-18-mcp-assist.md
+    // Bytes, stricter than characters: Claude Code 2.1.84 and later cut a description past 2048 ("2KB"), Cursor past
+    // about 6500 (docs/stories/script-api.md). It is near the limit: a line added means a line struck out
+    assert(tool.description.length <= 2048, tool.description.length.to!string);
 }
 
 @("run_script: a table of groups answered with its sets, kept by name, read, gone with its log")
@@ -1708,18 +1761,6 @@ unittest
     f.logs.letGoForTest(id.to!uint);
     const gone = f.call(Fixture.program(`return investigation.groups;`));
     assert(gone.isError && gone.structured["error"]["kind"].str == "logClosed", gone.text);
-}
-
-@("runScriptTool: its description says the rows a table may have, as the limits are")
-unittest
-{
-    auto f = Fixture.make("description_rows");
-    scope (exit)
-        f.close();
-    ScriptSettings settings;
-    settings.limits.tableRows = 50;
-    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
-    assert(tool.description.canFind("50 records at most") && !tool.description.canFind("1000"), tool.description);
 }
 
 @("run_script: a record, a table and a fraction are answered, kept and read by a later program")
@@ -1878,7 +1919,7 @@ unittest
 {
     import std.json : JSONType;
 
-    const text = description(10.seconds, 1000, TaskSettings.init);
+    const text = description(10.seconds, TaskSettings.init);
     assert(!text.canFind("partial"), text);
     auto f = Fixture.make("schema_partial");
     scope (exit)
@@ -1900,8 +1941,9 @@ unittest
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
+    const reference = apiReference(scriptApiNames, 1000);
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
-        assert(!tool.description.canFind(going), going);
+        assert(!tool.description.canFind(going) && !reference.canFind(going), going);
 }
 
 @("run_script: records of one log near those of another by time, the windows answered and kept by name")
