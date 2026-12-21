@@ -8,6 +8,8 @@
 //! (InvestigationFields.commit, save), the answer saying which. A run ends (Investigations.end) out of the queue of the
 //! scans: the last run of an investigation closed meanwhile lets the investigation's logs go as it ends, which waits
 //! for the store's thread, which a busy window holds, and no other run is to wait so.
+//! Its tests also hold that the reference of the API (mcp/tools/script_reference) tells every global and every method
+//! a program has: they run programs, which its Fixture does.
 module mcp.tools.run_script;
 
 import core.time : Duration, minutes, seconds;

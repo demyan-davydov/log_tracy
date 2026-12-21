@@ -1,4 +1,4 @@
-Run a JavaScript program over logs, for one answer. Before the first program call describe_script_api for the objects you use (Log, RecordSet…); script_api_overview repeats this text.
+Run a JavaScript program over logs, for one answer. Before the first program call describe_script_api for the objects you use (Log, RecordSet…).
 
 A program is a function body ending with `return`: sets, records, times, tables, values, arrays or objects of these. One program a question. Synchronous, no network or files. Return a set, not its array (its count, first records, intervals for add_finding).
 Conventions: [from, to); a position below 0 counts from the end; null: none; options last, as an object, (10) its default; a column (Col) is its id or col(id), its value r.values.app; a time is ms since 1970 UTC, a duration ms. A wrong argument throws BadArgument (e.where, e.hint).

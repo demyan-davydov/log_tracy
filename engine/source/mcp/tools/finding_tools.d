@@ -570,16 +570,36 @@ unittest
 // copies it; the measurement that showed it is in docs/stories/script-api.md
 private const(char)[] intervalText(const(char)[] text)
 {
-    import std.algorithm.searching : startsWith;
-    import std.array : replace;
-    import std.string : strip;
+    import std.algorithm.searching : count, startsWith;
+    import std.string : indexOfAny, strip;
 
     auto rest = text.strip;
     if (rest.length >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[$ - 1] == rest[0])
         rest = rest[1 .. $ - 1].strip;
     if (rest.length >= 2 && rest[0] == '[' && rest[$ - 1] == ']' && rest[1 .. $].strip.startsWith("["))
         rest = rest[1 .. $ - 1].strip;
-    return rest.replace("]", ")");
+    // A pair [from, to] as [from, to); a number or a list in brackets stays, for its refusal to quote what was sent
+    char[] read;
+    for (size_t at = 0; at < rest.length; )
+    {
+        const end = rest[at] == '[' ? rest[at + 1 .. $].indexOfAny("[])") : -1;
+        if (end < 0)
+        {
+            read ~= rest[at++];
+            continue;
+        }
+        const close = at + 1 + end;
+        const item = rest[at .. close];
+        read ~= item;
+        if (rest[close] == '[') // a bracket inside: it opens the next item
+        {
+            at = close;
+            continue;
+        }
+        read ~= rest[close] == ']' && item.count(',') == 1 ? ')' : rest[close];
+        at = close + 1;
+    }
+    return read;
 }
 
 @("add_finding: records in quotes of their own, as a model writes a string of a string, are read without them")
@@ -611,4 +631,13 @@ unittest
     assert(IntervalSet.parse(intervalText("[625093, 625094]")).toString == "625093", "one record");
     assert(IntervalSet.parse(intervalText("[1200, 1211]")).toString == "[1200, 1211)");
     assert(IntervalSet.parse(intervalText(`"[3, 6], 9, [10, 12)"`)).toString == "[3, 6), [9, 12)");
+}
+
+@("add_finding: only a pair in brackets is read as [from, to): a number or a list in them reaches the refusal as sent")
+unittest
+{
+    assert(intervalText("[1300]") == "[1300]");
+    assert(intervalText("[1, 2, 3]") == "[1, 2, 3]");
+    assert(intervalText("[1, 2], [3], 4") == "[1, 2), [3], 4");
+    assert(intervalText("[1, 2, [5, 9]") == "[1, 2, [5, 9)", "a bracket inside opens the next item");
 }

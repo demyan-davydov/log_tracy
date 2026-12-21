@@ -1,7 +1,6 @@
 //! The reference of the API of programs (run_script) for the model, apart from the description of run_script, which
 //! clients cut past a length (docs/stories/script-api.md): describe_script_api gives the TypeScript declarations of the
-//! names asked, each name's text the file `engine/source/mcp/texts/api/<name>.md`; script_api_overview gives the
-//! description of run_script again. The list of names here is the one place they are named: the schema's enum and the
+//! names asked, each name's text the file `engine/source/mcp/texts/api/<name>.md`. The list of names here is the one place they are named: the schema's enum and the
 //! texts come from it. That the texts tell every method of the classes of log_script, and that the description of
 //! run_script declares every global of a program (taken from its context) as these texts do, is held by the tests of
 //! mcp/tools/run_script, which run programs ("apiReference: the text of each object names every method of its class",
@@ -24,7 +23,7 @@ private struct ApiName
 }
 
 // The entry of `name`, its text the file api/<name>.md
-private ApiName entry(string name)(string[] aliases = null, string[] spellings = null)
+private ApiName entry(string name)(string[] aliases = null, string[] spellings = null) // by name at a call
 {
     return ApiName(name, toolText!("api/" ~ name), aliases, spellings);
 }
@@ -35,8 +34,8 @@ private ApiName entry(string name)(string[] aliases = null, string[] spellings =
 private immutable ApiName[] apiNames = [
     entry!"openLog",
     entry!"openLogById",
-    entry!"tab"(["Intervals"], ["Tab"]),
-    entry!"col"(null, ["Col"]),
+    entry!"tab"(aliases: ["Intervals"], spellings: ["Tab"]),
+    entry!"col"(spellings: ["Col"]),
     entry!"text",
     entry!"re",
     entry!"changes",
@@ -54,10 +53,11 @@ private immutable ApiName[] apiNames = [
     entry!"Span",
     entry!"Windows",
     entry!"Seq",
-    entry!"Time"(["TimeLike"]),
+    entry!"Time"(aliases: ["TimeLike"]),
 ];
 
-//! @returns every name describe_script_api knows, aliases too, in the order of the list
+//! @returns every name describe_script_api knows, aliases too, in the order of the list; not the spellings, which
+//!   are only in the enum of its schema and found as the names they spell (without their case)
 string[] scriptApiNames() pure @safe
 {
     string[] names;
@@ -117,9 +117,9 @@ private size_t entryOf(string name) pure @safe
     return size_t.max;
 }
 
-//! @returns the tools describe_script_api and script_api_overview: the rows a table of a program may have is
-//!   `tableRows` (ScriptSettings.limits), the overview `overview`: the description of run_script as its tool gives it
-Tool[] scriptReferenceTools(size_t tableRows, string overview)
+//! @returns the tool describe_script_api: the rows a table of a program may have is `tableRows`
+//!   (ScriptSettings.limits)
+Tool describeScriptApiTool(size_t tableRows)
 {
     import mcp.session : CallContext, ToolAnnotations, ToolError, ToolResult;
     import mcp.tools.arguments : Arguments;
@@ -150,17 +150,7 @@ Tool[] scriptReferenceTools(size_t tableRows, string overview)
             return ToolResult(apiReference(asked, tableRows));
         },
     };
-    Tool overviewTool = {
-        name: "script_api_overview", title: "The overview of the API of programs",
-        description: toolText!"script_api_overview",
-        inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
-        annotations: ToolAnnotations(true, false, true),
-        run: (const JSONValue arguments, CallContext context) {
-            Arguments(arguments, []);
-            return ToolResult(overview);
-        },
-    };
-    return [describe, overviewTool];
+    return describe;
 }
 
 @("scriptApiNames: each name once, without its case, every one with a text")
@@ -222,9 +212,8 @@ unittest
     import std.exception : collectException;
     import std.json : JSONValue, parseJSON;
 
-    const tools = scriptReferenceTools(1000, "the description");
-    assert(tools.length == 2 && tools[0].name == "describe_script_api" && tools[1].name == "script_api_overview");
-    const describe = tools[0];
+    const describe = describeScriptApiTool(1000);
+    assert(describe.name == "describe_script_api");
     assert(describe.annotations.readOnly && describe.annotations.idempotent && describe.outputSchema.isNull);
     assert(describe.inputSchema["required"].array == [JSONValue("names")]);
     // The enum has the names as the description of run_script writes them too: a client may check it before the call
@@ -238,16 +227,4 @@ unittest
         auto e = collectException!ToolError(describe.run(parseJSON(call), CallContext.init));
         assert(e !is null && e.msg.canFind("names") && e.msg.canFind("RecordSet"), call);
     }
-}
-
-@("script_api_overview: the description of run_script again, taking no arguments")
-unittest
-{
-    import mcp.session : CallContext;
-    import std.json : parseJSON;
-
-    const overview = scriptReferenceTools(1000, "the description")[1];
-    assert(overview.annotations.readOnly && overview.annotations.idempotent && overview.outputSchema.isNull);
-    const result = overview.run(parseJSON(`{}`), CallContext.init);
-    assert(!result.isError && result.text == "the description" && result.structured.isNull);
 }

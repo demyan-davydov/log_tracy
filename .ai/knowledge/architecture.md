@@ -592,9 +592,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `script_reference`, the
   reference of the API of programs apart from the description of run_script, which clients cut past 2048 bytes
   (`describe_script_api`: the TypeScript declarations of the names asked, a file of `engine/source/mcp/texts/api/` a
-  name; `script_api_overview`: the description of run_script again; its list of names the one place they are named: a
-  method added to a class of `log_script` is written in the text of its object, held by the test «describe_script_api:
-  the text of each object names every method of its class…» of `run_script`); `tab_tools` with
+  name; its list of names the one place they are named: a method added to a class of `log_script` is written in the
+  text of its object, held by the test «apiReference: the text of each object names every method of its class» of
+  `run_script`); `tab_tools` with
   `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run

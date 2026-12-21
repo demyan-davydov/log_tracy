@@ -24,7 +24,7 @@ that fit. Log Tracy does it the other way round:
 - **Intermediate results stay in the app.** What a program found is kept in its investigation
   (`investigation.errors = ...`) and the next program starts from it, without sending the records
   back and forth.
-- **Few tools, short descriptions.** Eleven tools in all, so the list costs little in every request.
+- **Few tools, short descriptions.** Ten tools in all, so the list costs little in every request.
 - **Stable record numbers.** A record has the same number in every answer, the window and the
   findings, so the model refers to it instead of quoting it again.
 - **Long work in the background.** A program running longer than 10 seconds becomes an MCP task:
@@ -86,7 +86,6 @@ speed while the app is in the background.
 | `create_investigation` | A scope for one question, with its goal. |
 | `run_script` | Runs a program over the logs and returns its answer. |
 | `describe_script_api` | The functions and objects a program calls, by name, as TypeScript declarations. |
-| `script_api_overview` | The description of `run_script` again: conventions, global functions, which call for which question. |
 | `list_investigations`, `close_investigation` | The investigations of the server, and letting one go. |
 | `close_log` | Lets one log of an investigation go. |
 | `list_tabs` | The user's tabs: logs, filters, search, selected and anchored records. |

@@ -43,7 +43,7 @@ final class LogSession
         import mcp.tools.investigation_tools : investigationTools;
         import mcp.mcp_tasks : McpTasks;
         import mcp.tools.run_script : runScriptTool;
-        import mcp.tools.script_reference : scriptReferenceTools;
+        import mcp.tools.script_reference : describeScriptApiTool;
         import mcp.running_calls : RunningCalls;
         import mcp.tools.tab_tools : tabTools;
 
@@ -51,12 +51,10 @@ final class LogSession
         _work = work;
         _key = atomicOp!"+="(sessionsMade, 1);
         auto logs = work.logs, investigations = work.investigations;
-        auto runScript = runScriptTool(logs, server.scans, server.zone, server.script, investigations, server.home,
-            server.tasks);
         auto tools = tabTools(logs)
             ~ findingTools(logs, server.findings, investigations)
-            ~ runScript
-            ~ scriptReferenceTools(server.script.limits.tableRows, runScript.description)
+            ~ runScriptTool(logs, server.scans, server.zone, server.script, investigations, server.home, server.tasks)
+            ~ describeScriptApiTool(server.script.limits.tableRows)
             ~ investigationTools(logs, investigations);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
@@ -328,53 +326,8 @@ unittest
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
     assert(names == ["add_finding", "close_investigation", "close_log", "create_investigation", "describe_script_api",
-        "list_findings", "list_investigations", "list_tabs", "remove_finding", "run_script", "script_api_overview"],
+        "list_findings", "list_investigations", "list_tabs", "remove_finding", "run_script"],
         names.to!string);
-}
-
-@("LogSession: script_api_overview answers the description of run_script, as tools/list gives it")
-unittest
-{
-    import domain.document : Document;
-    import log_core.log_format : ChoiceOrigin, FormatChoice;
-    import mcp.store_thread : DirectStoreThread;
-    import std.algorithm.searching : find;
-    import std.datetime.timezone : UTC;
-    import std.json : parseJSON;
-
-    static final class Sink : MessageSink
-    {
-        string[] sent;
-
-        void send(string message, const JSONValue request, bool answers)
-        {
-            synchronized (this)
-                sent ~= message;
-        }
-    }
-
-    auto store = new DocumentStore;
-    auto scans = new AgentScans(1);
-    scope (exit)
-        scans.finish();
-    auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
-        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
-    server.findings = new Findings;
-    auto work = new SharedWork(server);
-    auto sink = new Sink;
-    auto session = new LogSession(server, work, sink, (void delegate() call) { call(); });
-    scope (exit)
-        work.end(&session.end);
-    session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
-    session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
-    session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "script_api_overview", "arguments": {}}}`);
-    string[] sent;
-    synchronized (sink)
-        sent = sink.sent.dup;
-    const tools = parseJSON(sent.find!(m => parseJSON(m)["id"].integer == 1)[0])["result"]["tools"].array;
-    const runScript = tools.find!(t => t["name"].str == "run_script")[0]["description"].str;
-    const answer = parseJSON(sent.find!(m => parseJSON(m)["id"].integer == 2)[0])["result"]["content"][0]["text"].str;
-    assert(answer == runScript, answer);
 }
 
 @("LogSession: the journal names the client of a call of the new era, without initialize")
