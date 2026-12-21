@@ -379,6 +379,7 @@
     "made for {format} logs: the rules on columns this log doesn't have aren't applied": "сделан для журналов {format}: правила на колонки, которых нет в этом журнале, не применяются",
     "no FIBEX files (*.xml) in {folder}": "в папке {folder} нет файлов FIBEX (*.xml)",
     "no column \"{column}\" in this log": "в этом журнале нет колонки «{column}»",
+    "no columns are found in the lines of the log": "в строках журнала не найдены колонки",
     "no descriptions of DLT messages or SOME/IP services in {path}": "в {path} нет описаний сообщений DLT и сервисов SOME/IP",
     "no descriptions of SOME/IP services in {path}": "в {path} нет описаний сервисов SOME/IP",
     "no investigation": "без расследования",

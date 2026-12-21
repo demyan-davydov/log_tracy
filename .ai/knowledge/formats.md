@@ -7,6 +7,15 @@
 - `formats/registry.detectFormat` asks every `FormatDetector` for a score on the first 64 KB
   and picks the best (in UTF-8: see Text Formats for UTF-16).
 - Plain text is the low-score fallback; data no detector accepts is refused.
+- Custom text (`formats/custom_text/format`) stands between: over plain text, under every format that knows
+  its lines. Its columns are not known beforehand: a template of the lines (`line_template`: its language and
+  the split of a line), guessed from the first lines (`template_guess`) by a `TemplateDetector`, is
+  `Detection.lineTemplate`, then `FormatChoice.lineTemplate`: the log opens with the same columns again.
+  `createBy` refuses a template the lines are not written by any more (the format is detected anew), and a
+  log with no columns when the format is picked by hand. Its columns belong to the format object;
+  `formatColumns` of its id gives the message only. The kind of its time is in the template
+  (`{time:ymd:absolute}`): a Time column has one kind. Plain text told by a line or two is a guess, not
+  remembered (`registry.isTooShortToTell`). A time of day alone is `TimeKind.LocalNoDate`.
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
@@ -16,10 +25,11 @@
   bytes): the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
   the head of a regular file once while its size and time of change stay.
 - A recent file remembers the format it was opened with (`FormatChoice`: `FormatInfo.id`, the
-  variant, the text encoding and the file of descriptions; the descriptions are taken apart
+  variant, the text encoding, the template of the lines (custom text) and the file of descriptions; the descriptions are taken apart
   from `createFormat` and detection, by the document, and dropped for a format of none) and opens in it again through `createFormat`, without
   detection; a file with no saved format, one this build can't create (unknown id, invalid
-  variant) or whose data is not in the saved encoding (a UTF-16 mark or look) is detected.
+  variant), whose data is not in the saved encoding (a UTF-16 mark or look)
+  or whose lines are not written by the saved template is detected.
   Never change a format's `id`: settings refer to it.
 - A format tells its own `FormatInfo` (`LogFormat.info`, `Document.formatInfo`): what keys
   the column layouts and the filter files of a document, also of one made from a `ByteSource`
@@ -29,7 +39,7 @@
   call it concurrently. A document may replace its format by another instance of the same
   records (`Document.loadDescriptions`); the instance itself never changes.
 - What a change of the format choice asks of a document is told by the choices, not the
-  format objects (`log_core/log_format.formatChangeOf`): the id, variant and encoding decide
+  format objects (`log_core/log_format.formatChangeOf`): the id, variant, encoding and template of lines decide
   the records (`FormatChange.records`: the file read anew), the descriptions only the
   decoding (`FormatChange.decoding`: `Document.loadDescriptions`). No format knows another; a format that
   takes descriptions must keep its records, parts and transfers the same whatever they are.

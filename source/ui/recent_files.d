@@ -330,16 +330,18 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
             item.object["fields"] = streamFields(address);
         const there = sourceExists(file.path);
         item.object["exists"] = JSONValue(there);
+        string detected;
         if (there && detectedOf !is null) // what "Detect automatically" would open it as, marked in its menu
         {
-            const detected = detectedOf(file.path);
+            detected = detectedOf(file.path);
             if (detected.length)
                 item.object["detected"] = JSONValue(detected);
         }
         item.object["opened"] = JSONValue(opened.canFind!(p => filenameCmp(p, file.path) == 0));
         if (file.lastUsed > 0)
             item.object["lastUsed"] = JSONValue(file.lastUsed);
-        const info = file.format.isSet ? formatInfo(file.format.id) : FormatInfo.init;
+        // None remembered for a log too short to tell: the badge of what it opens as
+        const info = formatInfo(file.format.isSet ? file.format.id : detected);
         if (info.id.length)
             item.object["format"] = JSONValue(["id": info.id, "shortName": info.shortName, "name": info.name]);
         items ~= item;
@@ -348,7 +350,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
 }
 
 /// The recent list as the settings keep it: [{"path", "format", "variant",
-/// "encoding", "descriptions", "lastUsed", "filterSets", "searches", "anchors"}], the keys without a
+/// "encoding", "template", "descriptions", "lastUsed", "filterSets", "searches", "anchors"}], the keys without a
 /// value left out
 JSONValue recentFilesToJson(const RecentFile[] list)
 {
@@ -363,6 +365,8 @@ JSONValue recentFilesToJson(const RecentFile[] list)
             if (f.format.encoding != TextEncoding.utf8)
                 fv.object["encoding"] = JSONValue(encodingName(f.format.encoding));
         }
+        if (f.format.lineTemplate.length)
+            fv.object["template"] = JSONValue(f.format.lineTemplate);
         // Also with no format told yet: those chosen by the user
         if (f.format.descriptions.length)
             fv.object["descriptions"] = JSONValue(f.format.descriptions);
@@ -409,7 +413,7 @@ RecentFile[] recentFilesFromJson(const JSONValue json)
 }
 
 /// The format saved in a recent file entry: {"format": id, "variant",
-/// "encoding", "descriptions"}; unset if there is none or this build can't read it
+/// "encoding", "template", "descriptions"}; unset if there is none or this build can't read it
 private FormatChoice formatOf(const JSONValue entry)
 {
     const id = "format" in entry;
@@ -435,6 +439,9 @@ private FormatChoice formatOf(const JSONValue entry)
     const descriptions = "descriptions" in entry;
     if (descriptions !is null && descriptions.type == JSONType.string)
         choice.descriptions = descriptions.str;
+    const lineTemplate = "template" in entry;
+    if (lineTemplate !is null && lineTemplate.type == JSONType.string)
+        choice.lineTemplate = lineTemplate.str;
     return choice;
 }
 
@@ -641,6 +648,17 @@ unittest
     assert(j[1]["path"].str == missing && !j[1]["exists"].boolean);
 }
 
+@("recentFilesJson: the badge of a file of no format remembered is of the one it opens as")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_recent_short_test.log");
+    std.file.write(path, "one line\n");
+    scope (exit) remove(path);
+    const list = [RecentFile(path)];
+    assert(parseJSON(recentFilesJson(list, null, (string p) => "text"))[0]["format"]["id"].str == "text");
+    assert("format" !in parseJSON(recentFilesJson(list))[0], "not told what it is");
+}
+
 @("recentFilesJson: the name of a file and the folder it is in; of a stream its host and port, and the address under them")
 unittest
 {
@@ -709,6 +727,15 @@ unittest
     auto list = recentFilesFromJson(j);
     assert(savedFormat(list, testPath("/a.dlt")) == described);
     assert(savedFormat(list, testPath("/b.dlt")) == FormatChoice("dlt"));
+}
+
+@("recentFilesToJson: the template of the lines is saved, none left out")
+unittest
+{
+    const custom = FormatChoice("custom-text", 0, TextEncoding.utf8, null, "{time:ymd} [{level}] {rest}");
+    auto j = recentFilesToJson([RecentFile(testPath("/a.log"), custom), RecentFile(testPath("/b.log"), FormatChoice("text"))]);
+    assert(j[0]["template"].str == custom.lineTemplate && "template" !in j[1]);
+    assert(savedFormat(recentFilesFromJson(j), testPath("/a.log")) == custom);
 }
 
 @("recentFilesToJson: the descriptions of a log with no format told yet are saved too")

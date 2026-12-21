@@ -1,6 +1,6 @@
 //! The clock of a log as the record sets read it (docs/stories/record-sets.md, the explicit
-//! clocks of logs): how its time is read (TimeKind: UTC, local without a zone, without a year, since
-//! boot) and the offset that puts it on the common axis of the logs of an evaluation; whether
+//! clocks of logs): how its time is read (TimeKind: UTC, local without a zone, without a year
+//! or a date, since boot) and the offset that puts it on the common axis of the logs of an evaluation; whether
 //! the offset was checked. The axis is the first Time column of a log for now. The clocks are
 //! given by the evaluation (OpenedLog.clock), the binding keeps them per log.
 module log_algebra.clock;
@@ -39,7 +39,7 @@ struct LogClock
     }
 
     //! @returns true if a zone may be given to the log by this clock (read as its time column):
-    //!   its time has a date with a year, written in UTC or local; not one without a year (the
+    //!   its time has a date with a year, written in UTC or local; not one without a year or a date (the
     //!   axis is not common whatever the zone), since boot (another axis) or of no time
     bool takesZone() const pure nothrow @nogc
     {

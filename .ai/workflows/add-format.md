@@ -37,6 +37,8 @@ Background: `.ai/knowledge/formats.md`.
    A format decoded by a file of descriptions (a FIBEX) is composed by name in
    `withDescriptions` of `formats/registry`, next to `takesDescriptions`: a debug build asserts
    on one left out.
+   A format whose columns each log tells has a `TemplateDetector` (`createBy`; `formats/custom_text`): the
+   contract test of step 8 can't miss its sample, add it by hand.
 8. A variant with a Time column gets a sample in `timedSamples` of `formats/registry` (lines
    with a time, without one, of another kind): the contract test of `TimedFormat` fails
    without it.

@@ -6,9 +6,9 @@ module formats.custom_text.template_guess;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isLetter, isSoftSign, signsAt, trimmed, wordLength;
 import formats.custom_text.line_template : LineFields, LineTemplate, numberEnd, readLevel;
-import formats.custom_text.line_time : readTime, TimeStyle;
+import formats.custom_text.line_time : isOfOrder, readTime, TimeStyle, usualKind;
 import log_core.log_level : LogLevel;
-import log_core.log_message : TimeKind;
+import log_core.log_message : TimeKind, timeKindName;
 
 import std.algorithm : canFind, count, filter, map, maxElement, min, sort;
 import std.array : array;
@@ -53,6 +53,12 @@ TemplateGuess guessTemplate(const(char)[] head)
 }
 
 private enum size_t minLines = 3;
+
+//! @returns true if `head` has too few lines to tell columns: more of them may
+bool isTooShort(const(char)[] head)
+{
+    return linesOf(head).length < minLines;
+}
 
 // How many of `n` lines are nearly all: 9 of 10
 private size_t nearly(size_t n) pure nothrow @nogc @safe
@@ -170,9 +176,9 @@ private void tellDateOrder(ref Records found)
         {
             if (i > 0 && (isDigit(line[i - 1]) || isLetter(line[i - 1])))
                 continue;
-            const dmy = isTimeAt(line[i .. $], TimeStyle.dmy), mdy = isTimeAt(line[i .. $], TimeStyle.mdy);
-            if (!dmy && !mdy)
+            if (!isTimeAt(line[i .. $], TimeStyle.dmy))
                 continue;
+            const dmy = isOfOrder(line[i .. $], TimeStyle.dmy), mdy = isOfOrder(line[i .. $], TimeStyle.mdy);
             asDmy += dmy && !mdy;
             asMdy += mdy && !dmy;
             sign = line[i + (isDigit(line[i + 1]) ? 2 : 1)];
@@ -362,18 +368,33 @@ private struct Walk
 
     private Found tryTime()
     {
-        if (!_timeAhead || !_rests.take(s => timeEnd(s)))
+        if (!_timeAhead || !_rests.mostHave(s => timeEnd(s) > 0))
             return Found.no;
-        _draft.add(timeRule);
+        _draft.add(timeRule(_rests.lines));
+        _rests.take(s => timeEnd(s));
         _timeAhead = false;
         return Found.sure;
     }
 
-    private string timeRule() const
+    // The rule of the time `lines` begin with, its kind the one most of them have
+    private string timeRule(const(const(char)[])[] lines) const
     {
         import std.conv : to;
 
-        return "{time:" ~ _style.to!string ~ "}";
+        size_t[TimeKind.max + 1] kinds;
+        foreach (s; lines)
+        {
+            long ns;
+            TimeKind kind;
+            const(char)[] left = s;
+            if (readTime(left, _style, ns, kind))
+                ++kinds[kind];
+        }
+        auto most = usualKind(_style);
+        foreach (kind, n; kinds)
+            if (n > kinds[most])
+                most = cast(TimeKind) kind;
+        return "{time:" ~ _style.to!string ~ (most == usualKind(_style) ? "" : ":" ~ timeKindName(most)) ~ "}";
     }
 
     private Found tryLevel()
@@ -470,7 +491,7 @@ private struct Walk
         if (_timeAhead && whole(s => timeEnd(s)))
         {
             _timeAhead = false;
-            return timeRule;
+            return timeRule(inside);
         }
         if (_timeAhead && inside.count!(s => timeEnd(s) > 0) >= _rests.need)
             return "";
@@ -903,6 +924,13 @@ unittest
     check("{text}; {text}; {number} {rest}", ["0041; C; 0061", "0042; C; 0062", "0043; F; 0063", "0044; C; 0064"]);
     check("{word} [{level}] {rest}", ["net [I] on", "disk [E] off", "net [D] on"]);
     check("{time:clock} {level} {rest}", ["10:00:00 I on", "10:00:01 E off", "10:00:02 I on"]);
+}
+
+@("guessTemplate: the kind of the time most lines have")
+unittest
+{
+    check("{time:ymd:absolute} {rest}", ["2026-10-24T07:56:46Z a", "2026-10-24T07:56:47+02:00 on", "2026-10-24T07:56:48 (c)"]);
+    check("[{time:month:local}] {rest}", ["[Oct 24 07:56:46 2026] a", "[Oct 24 07:56:47 2026] on", "[Oct 24 07:56:48 2026] (c)"]);
 }
 
 @("guessTemplate: a mark of UTF-8, no more columns than a record has fields")

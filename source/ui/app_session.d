@@ -473,6 +473,7 @@ final class AppSession
     void closeAll()
     {
         _documentUis = null;
+        _tableColumns.reset();
         foreach (docId; _tabs.ids.dup)
         {
             _tabs.remove(docId);
@@ -2181,11 +2182,14 @@ final class AppSession
     /// whose source is lost or whose load failed ignores it: its indexes stay till it is let go
     private void letTabGo(DocumentId docId)
     {
+        import std.algorithm : canFind;
+
         _documentUis.remove(docId);
         _loadStarted.remove(docId);
         releaseTabHold(docId);
         if (_documents.isOpen(docId))
             _documents.doc(docId).filterAnew(null, null);
+        _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
     }
 
@@ -4686,7 +4690,8 @@ unittest
     import std.path : buildPath;
 
     const path = buildPath(tempDir(), "log_tracy_session_test.log");
-    write(path, "first line\nsecond line\n");
+    enum text = "first line\nsecond line\nthird line\n";
+    write(path, text);
     scope (exit) remove(path);
 
     import domain.log_document : LogDocument;
@@ -4700,10 +4705,10 @@ unittest
     assert(id.isValid);
 
     waitForStatus(session, "onMainViewChanged", "ready");
-    assert(session.doc(id).mainView.itemsCount == 2);
+    assert(session.doc(id).mainView.itemsCount == 3);
     assert(session.settings.recentFiles[0].format.id.length, "the format detected is remembered");
     const info = parseJSON(session.documentInfoJson(id));
-    assert(info["records"].integer == 2 && info["bytes"].integer == "first line\nsecond line\n".length);
+    assert(info["records"].integer == 3 && info["bytes"].integer == text.length);
 }
 
 @("AppSession: what the chips found is shown in the rows the search found, in both views")

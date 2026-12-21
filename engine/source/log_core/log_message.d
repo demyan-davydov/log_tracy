@@ -23,6 +23,7 @@ enum TimeKind : ubyte
     Local, // wall-clock time of the source without a zone, stored as if it were UTC; shown as is
     LocalNoYear, // Local without a year (logcat, syslog): stored in the year 2000
     SinceBoot, // nanoseconds since the device started (dmesg)
+    LocalNoDate, // Local without a date, a time of day alone: stored on the first day of the year 2000
 }
 
 //! @returns the name of a kind of time as a tool or a program writes it: lower case ("localnoyear")

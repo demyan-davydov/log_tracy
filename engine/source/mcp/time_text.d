@@ -15,7 +15,8 @@ import utils.time_steps : floorDiv;
 
 //! @returns a time of a record as text: an absolute one (nanoseconds since the epoch, UTC)
 //!   in `zone` with its UTC offset, `2025-11-03T10:19:51.123+01:00`; a local one as the log
-//!   wrote it, without an offset (without a year for LocalNoYear: `11-03 10:19:51.123`); a
+//!   wrote it, without an offset (without a year for LocalNoYear: `11-03 10:19:51.123`, the time of day alone for
+//!   LocalNoDate: `10:19:51.123`); a
 //!   time since boot in milliseconds with "ms" (microseconds its digits). Milliseconds unless the time has finer
 //!   digits: microseconds.
 string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
@@ -33,9 +34,11 @@ string timeText(long nanoseconds, TimeKind kind, immutable TimeZone zone)
     if (kind == TimeKind.Absolute)
         return isoTimeText(nanoseconds, zone);
     // A local time is stored as if it were UTC: it is written as it is, whatever the zone
-    if (kind != TimeKind.LocalNoYear)
+    if (kind != TimeKind.LocalNoYear && kind != TimeKind.LocalNoDate)
         return isoTimeText(nanoseconds, UTC(), false);
     const at = SysTime(unixTimeToStdTime(0) + floorDiv(nanoseconds, 100), UTC());
+    if (kind == TimeKind.LocalNoDate)
+        return format!"%02d:%02d:%02d.%s"(at.hour, at.minute, at.second, fractionText(nanoseconds));
     return format!"%02d-%02d %02d:%02d:%02d.%s"(at.month, at.day, at.hour, at.minute, at.second,
         fractionText(nanoseconds));
 }
@@ -103,6 +106,7 @@ unittest
     assert(timeText(moment + 5_000_000, TimeKind.Local, plusOne) == "2025-11-03T09:19:51.005");
     const noYear = 973_243_191L * 1_000_000_000; // 2000-11-03T09:19:51 as stored
     assert(timeText(noYear, TimeKind.LocalNoYear, plusOne) == "11-03 09:19:51.000");
+    assert(timeText(noYear, TimeKind.LocalNoDate, plusOne) == "09:19:51.000");
     assert(timeText(1_234_567_890_000, TimeKind.SinceBoot, plusOne) == "1234567.890 ms");
     assert(timeText(5_000_000, TimeKind.SinceBoot, plusOne) == "5.000 ms");
     assert(timeText(-500_000_000, TimeKind.SinceBoot, plusOne) == "-500.000 ms", "before the start: its sign");

@@ -50,7 +50,7 @@ struct TimeColumn
         import log_core.log_format : ColumnKind;
 
         return info.kind == ColumnKind.Time && (info.timeKind == TimeKind.Absolute || info.timeKind == TimeKind.Local
-            || info.timeKind == TimeKind.LocalNoYear);
+            || info.timeKind == TimeKind.LocalNoYear || info.timeKind == TimeKind.LocalNoDate);
     }
 
     //! @returns true and its time in `time` if the record `msg` has one in the column (an unset
@@ -119,6 +119,8 @@ unittest
     assert(found(testColumns, "time").moment);
     assert(found(testColumns, "local").moment);
     assert(!found(testColumns, "ts").moment);
+    const clock = [ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.LocalNoDate)];
+    assert(found(clock, "").moment, "a time of day");
     const boot = [ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.SinceBoot)];
     assert(!found(boot, "").moment);
 }

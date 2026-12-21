@@ -305,6 +305,7 @@ struct Detection
 {
     float score = 0; // 0 - not this format, 1 - certainly this format
     int variant; // format-specific, passed to FormatDetector.create()
+    string lineTemplate; // of a TemplateDetector: how the lines are written, passed to createBy()
 }
 
 //! What the user and the settings know a format by
@@ -329,8 +330,8 @@ enum ChoiceOrigin : ubyte
 }
 
 //! The format a file was opened with, to open it the same way again:
-//! the detector (FormatInfo.id), the variant it created and the encoding of
-//! the text it read
+//! the detector (FormatInfo.id), the variant it created, the encoding of
+//! the text it read and the template of its lines
 struct FormatChoice
 {
     string id; // empty: none, the format is to be detected
@@ -339,6 +340,8 @@ struct FormatChoice
     // The file (or folder) of the descriptions the records are decoded by, empty for none:
     // a FIBEX for DLT or a packet capture (formats/registry: withDescriptions)
     string descriptions;
+    // How the lines are written, of a format whose columns the log tells (TemplateDetector); empty for the others
+    string lineTemplate;
 
     bool isSet() const pure nothrow @nogc @safe
     {
@@ -356,14 +359,15 @@ enum FormatChange : ubyte
 
 //! @brief What changing the format choice of a document `from` to `to` asks of it. The records
 //! a format splits the data into, joins the parts of and catalogs the files of are told by its
-//! id, variant and encoding; its descriptions change the decoding only, not the records nor
+//! id, variant, encoding and template of lines; its descriptions change the decoding only, not the records nor
 //! their time (TimedFormat): a format that takes them must keep them so (formats/registry,
 //! withDescriptions). The descriptions are compared by their path: `none` doesn't tell their
 //! content is the same (a FIBEX written again at its path), so loading descriptions again
 //! replaces the format all the same
 FormatChange formatChangeOf(const FormatChoice from, const FormatChoice to) pure nothrow @nogc @safe
 {
-    if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding)
+    if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding
+        || from.lineTemplate != to.lineTemplate)
         return FormatChange.records;
     return from.descriptions == to.descriptions ? FormatChange.none : FormatChange.decoding;
 }
@@ -380,15 +384,30 @@ interface FormatDetector
 
     //! @brief Creates the format for a detected variant. `head` (empty for a log that has no bytes
     //! yet) may change how records are decoded (FormatInfo.readsHead), never how the data is split
-    //! into records: a format created with no head splits the data as one created with it
+    //! into records: a format created with no head splits the data as one created with it. Of a
+    //! TemplateDetector: the format with no template, a record a line; createBy makes the one to read by
     LogFormat create(int variant, const(ubyte)[] head) const;
 
     //! Every variant create() takes: the columns of a format are those of
-    //! all its variants (the layout of the columns is kept per format)
+    //! all its variants (the layout of the columns is kept per format), but of a TemplateDetector,
+    //! whose columns each log tells
     const(int)[] variants() const pure nothrow;
 }
 
-@("formatChangeOf: the descriptions change the decoding only, the id, variant or encoding the records")
+//! A detector of a format whose columns are not known beforehand: the log tells them, as a template of its
+//! lines, kept in the choice so that the log is opened with the same columns again. Asked of a detector by a cast
+interface TemplateDetector : FormatDetector
+{
+    //! @brief Creates the format by the template of a detection or of a choice; create() makes the one with none
+    //! @param lineTemplate - Detection.lineTemplate; empty: none is known
+    //! @param head - the lines the template is checked by; empty: not checked (a log that has no bytes yet, a
+    //!   template just told by them)
+    //! @throws FormatException (unreadable) if `lineTemplate` is no template, or the whole lines of `head` are not
+    //!   written so, or it is empty and `head` is not
+    LogFormat createBy(string lineTemplate, const(ubyte)[] head) const;
+}
+
+@("formatChangeOf: the descriptions change the decoding only, the id, variant, encoding or template the records")
 unittest
 {
     const dlt = FormatChoice("dlt");
@@ -408,5 +427,8 @@ unittest
         "another variant");
     assert(formatChangeOf(FormatChoice("text"), FormatChoice("text", 0, TextEncoding.utf16le))
         == FormatChange.records, "another encoding: other bytes per line");
+    FormatChoice byTemplate = FormatChoice("custom-text"), byAnother = byTemplate;
+    byTemplate.lineTemplate = "{level} {rest}";
+    assert(formatChangeOf(byTemplate, byAnother) == FormatChange.records, "another template: other columns and records");
     assert(formatChangeOf(FormatChoice.init, dlt) == FormatChange.records, "a format chosen for none");
 }

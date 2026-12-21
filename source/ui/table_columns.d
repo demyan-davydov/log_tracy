@@ -33,6 +33,17 @@ final class TableColumns
         return arranged;
     }
 
+    //! Lets go of the columns no document has any more: each log of a format whose columns the log tells has its own
+    //! @param used - whether a document open has the columns (that very array)
+    void keepOnly(scope bool delegate(const(ColumnInfo)[]) used)
+    {
+        Entry[] kept;
+        foreach (entry; _entries)
+            if (used(entry.columns))
+                kept ~= entry;
+        _entries = kept;
+    }
+
     //! The layouts have changed: every format is arranged again
     void reset()
     {
@@ -90,6 +101,18 @@ unittest
     const second = table.of(other, "fmt", layouts);
     assert(first.length == 3 && second.length == 2);
     assert(table.of(columns, "fmt", layouts) is first);
+}
+
+@("TableColumns.keepOnly: the columns no document has are let go, the others stay as arranged")
+unittest
+{
+    const first = sampleColumns(), second = sampleColumns();
+    ColumnState[][string] layouts;
+    auto table = new TableColumns();
+    const arranged = table.of(first, "fmt", layouts);
+    table.of(second, "fmt", layouts);
+    table.keepOnly(columns => columns is first);
+    assert(table._entries.length == 1 && table.of(first, "fmt", layouts) is arranged);
 }
 
 @("TableColumns: arranged again once the layouts change")

@@ -100,8 +100,11 @@ void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone
     try
     {
         const moment = SysTime(unixTimeToStdTime(seconds), kind == TimeKind.Absolute ? zone : UTC());
-        putDate(buffer, moment.year, cast(int) moment.month, moment.day, kind != TimeKind.LocalNoYear, order);
-        buffer.put(' ');
+        if (kind != TimeKind.LocalNoDate)
+        {
+            putDate(buffer, moment.year, cast(int) moment.month, moment.day, kind != TimeKind.LocalNoYear, order);
+            buffer.put(' ');
+        }
         putPadded(buffer, moment.hour, 2);
         buffer.put(':');
         putPadded(buffer, moment.minute, 2);
@@ -520,6 +523,7 @@ unittest
     enum long ns = 1_795_017_016_873_000_000L; // 2026-11-18 15:50:16.873000 UTC
     assert(formatTime(ns, TimeKind.Absolute, UTC(), DateOrder.dmy, false) == "18/11/2026 15:50:16");
     assert(formatTime(ns, TimeKind.LocalNoYear, UTC(), DateOrder.ymd, false) == "11/18 15:50:16");
+    assert(formatTime(ns, TimeKind.LocalNoDate, UTC(), DateOrder.ymd, false) == "15:50:16", "a time of day alone");
     assert(formatTime(12_945_678_000, TimeKind.SinceBoot, UTC(), DateOrder.ymd, false) == "12", "not rounded");
     assert(formatTime(0, TimeKind.Absolute, UTC(), DateOrder.ymd, false) == "-");
 }

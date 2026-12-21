@@ -655,7 +655,7 @@ unittest
     foreach (kind; [TimeKind.Absolute, TimeKind.Local])
         assert(timeParts.head(written(kind)) == "2026/11/18" && timeParts.body(written(kind)) == "15:50:16.873000");
     assert(timeParts.head(written(TimeKind.LocalNoYear)) == "11/18" && timeParts.body(written(TimeKind.LocalNoYear)) == "15:50:16.873000");
-    foreach (kind; [TimeKind.SinceBoot, TimeKind.None])
+    foreach (kind; [TimeKind.SinceBoot, TimeKind.LocalNoDate, TimeKind.None])
         assert(timeParts.head(written(kind)).length == 0 && timeParts.body(written(kind)) == written(kind), "no date");
 }
 

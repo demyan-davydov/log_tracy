@@ -4,7 +4,7 @@ interface Log {  // not a set
   id(): number
   count(): number
   columns(): {id: string, title: string, kind: string, time?: string, values?: string[]}[]
-  timeKind(): "absolute" | "local" | "localnoyear" | "sinceboot" | "none"
+  timeKind(): "absolute" | "local" | "localnoyear" | "localnodate" | "sinceboot" | "none"
   growing(): boolean  // more may come: a stream, a file written on
   firstRecordNumber(): number  // of a stream: those before are gone
 }
@@ -16,6 +16,6 @@ interface Log {  // loading, zones, files
   setTimeZone(minutes: number | null): void  // the zone its times are written in, minutes east of UTC (120: UTC+2; null: as the log says), for the investigation. Ask the user, don't guess
   timeZone(): number | null  // minutes east of UTC; 0: written in UTC; null: a local time with none given
   attachments(): {id, name, size, state: "complete" | "incomplete" | "sending" | "failed", record, lastRecord, kind, logFormat}[]  // the files sent inside a DLT log
-  openAttachment(id: number, format?: string): Log  // that file as a log (one of the 8); not an archive or a file still sending
+  openAttachment(id: number, format?: string): Log  // that file as a log (one of the 8 logs a program opens); not an archive or a file still sending
 }
 After a wait logs are read as they are by then: a set counts what came since; values you got stay. A stream may drop earlier records while the program waits, or stop a program when it needs the room: the answer says so; run it again, narrower.

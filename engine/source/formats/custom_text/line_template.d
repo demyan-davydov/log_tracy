@@ -3,7 +3,8 @@
 //! No choice and no repetition: a line is read in one pass, nothing is tried again.
 //!
 //! Columns, a name after the colon is the title of a text column:
-//! - `{time:<TimeStyle>}`, `{level}`: at most one of each;
+//! - `{time:<TimeStyle>}`, `{level}`: at most one of each. The time has one kind in the whole log, the usual
+//!   one of its style (line_time.usualKind) unless named, as timeKindName does: `{time:ymd:absolute}` has a zone;
 //! - `{word}`, `{text}`, `{number}`: the text columns, LineFields.maxFields at most;
 //! - `{rest}`: the rest of the line as it is, the last rule of every template.
 //! Between them, not shown:
@@ -26,9 +27,9 @@
 module formats.custom_text.line_template;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, trimmed, wordLength;
-import formats.custom_text.line_time : readTime, TimeStyle;
+import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, usualKind;
 import log_core.log_level : LogLevel;
-import log_core.log_message : LogMessage, TimeKind;
+import log_core.log_message : LogMessage, TimeKind, timeKindName;
 
 enum RuleKind : ubyte
 {
@@ -49,6 +50,7 @@ struct Rule
     RuleKind kind;
     TimeStyle style; // time
     string text; // literal: itself; sep: its signs; word, text, number: the title given, "" for none
+    TimeKind timeKind; // time: the one most lines have; a line may have another (LineFields.timeKind)
 }
 
 //! What a line holds by a template: slices of the line
@@ -59,20 +61,44 @@ struct LineFields
     const(char)[][maxFields] fields; // the text columns, in order
     size_t count;
     long timeNs;
-    TimeKind timeKind; // None: the template has no time
-    LogLevel level; // None: the template has no level
-    const(char)[] rest;
+    TimeKind timeKind; // None: the template has no time, or the line breaks it before
+    LogLevel level; // None: as timeKind
+    bool started; // the line starts a record (LineTemplate.startsRecord): always, if the template can't tell
+    const(char)[] rest; // of a line not written so: from the first rule it breaks
 }
 
 //! The rules of a template; immutable once parsed
 struct LineTemplate
 {
     immutable(Rule)[] rules;
+    private size_t _startLength; // the rules that tell the start of a record
 
     //! @throws Exception if `text` is no template: a rule of the language above is broken
     static LineTemplate parse(string text)
     {
-        return LineTemplate(parseRules(text).idup);
+        auto rules = parseRules(text).idup;
+        size_t start;
+        foreach (kind; [RuleKind.level, RuleKind.time]) // the time where there is one
+            foreach (i, ref rule; rules)
+                if (rule.kind == kind)
+                    start = i + 1;
+        return LineTemplate(rules, start);
+    }
+
+    //! @returns true if a line tells whether it starts a record (startsRecord): the template has a time or a level
+    bool tellsStart() const pure nothrow @nogc @safe
+    {
+        return _startLength != 0;
+    }
+
+    //! @brief Splits the start of a line only, up to its time (up to its level without one): cheap, asked
+    //! of every line of a log. Every line does if the template can't tell (tellsStart)
+    //! @param into - what is read up to there: the time with it, if the template has one
+    //! @returns false if the line doesn't start a record: a continuation of the one before
+    bool startsRecord(const(char)[] line, ref LineFields into) const pure nothrow @nogc
+    in (isSet)
+    {
+        return read(line, rules[0 .. _startLength], into);
     }
 
     //! @returns false for LineTemplate.init, which splits nothing
@@ -89,28 +115,43 @@ struct LineTemplate
         return false;
     }
 
-    //! @returns the titles of the text columns in the order of LineFields.fields: the name given, else C1, C2, ...
+    //! @returns the titles of the text columns in the order of LineFields.fields: the name given, else "C" and the
+    //!   place of the column in the table, the time and the level counted: "C2" after a time
     string[] titles() const pure @safe
     {
         import std.conv : to;
 
         string[] all;
-        size_t unnamed;
+        size_t place;
         foreach (ref rule; rules)
-            if (isTextColumn(rule.kind))
-                all ~= rule.text.length ? rule.text : "C" ~ (++unnamed).to!string;
+        {
+            const isText = isTextColumn(rule.kind);
+            place += isText || rule.kind == RuleKind.time || rule.kind == RuleKind.level;
+            if (isText)
+                all ~= rule.text.length ? rule.text : "C" ~ place.to!string;
+        }
         return all;
     }
 
     //! @brief Splits a line (without its line break)
-    //! @returns false if it is not written so; `into` holds a part then
+    //! @returns false if it is not written so; `into` holds what was read before then
     bool split(const(char)[] line, ref LineFields into) const pure nothrow @nogc
     in (isSet)
     {
+        return read(line, rules, into);
+    }
+
+    // Reads the first rules, `asked`; what ends a column may be in a rule after them
+    private bool read(const(char)[] line, immutable(Rule)[] asked, ref LineFields into) const pure nothrow @nogc
+    {
         into = LineFields.init;
         auto s = line;
-        foreach (i, ref rule; rules)
+        scope (exit)
+            into.rest = s;
+        into.started = _startLength == 0;
+        foreach (i, ref rule; asked)
         {
+            into.started |= i == _startLength; // the rules before it are read
             final switch (rule.kind)
             {
             case RuleKind.blank:
@@ -128,8 +169,14 @@ struct LineTemplate
                 s = s[n .. $];
                 break;
             case RuleKind.time:
-                if (!readTime(s, rule.style, into.timeNs, into.timeKind))
+                auto afterTime = s;
+                long ns;
+                TimeKind kind;
+                if (!readTime(afterTime, rule.style, ns, kind))
                     return false;
+                into.timeNs = ns;
+                into.timeKind = kind;
+                s = afterTime;
                 break;
             case RuleKind.level:
                 if (!readLevel(s, into.level))
@@ -146,10 +193,10 @@ struct LineTemplate
                 s = s[n .. $];
                 break;
             case RuleKind.rest:
-                into.rest = s;
-                break;
+                break; // what is left
             }
         }
+        into.started = true;
         return true;
     }
 }
@@ -284,7 +331,7 @@ private size_t wordEnd(const(char)[] s, immutable(Rule)[] next) pure nothrow @no
     if (end.text[0] == '\t')
         return n;
     for (size_t i = n; i-- > 0;)
-        if (beginsWith(s[i .. n], end.text))
+        if (s[i] == end.text[0] && beginsWith(s[i .. n], end.text))
             return i;
     return none;
 }
@@ -306,7 +353,7 @@ private size_t textEnd(const(char)[] s, immutable(Rule)[] next) pure nothrow @no
             if (found is null)
                 return none;
             i = found - s.ptr;
-            if (beginsWith(s[i .. $], end.text) && (anywhere || i == 0 || isBlank(s[i - 1])))
+            if ((anywhere || i == 0 || isBlank(s[i - 1])) && beginsWith(s[i .. $], end.text))
                 return i;
         }
         return none;
@@ -391,7 +438,7 @@ private Rule[] parseRules(string text)
 
 private Rule parseField(string text)
 {
-    import std.algorithm.searching : canFind;
+    import std.algorithm.searching : canFind, countUntil;
     import std.conv : to;
     import std.exception : enforce;
     import std.string : indexOf;
@@ -402,8 +449,19 @@ private Rule parseField(string text)
     switch (name)
     {
     case "time":
-        enforce([__traits(allMembers, TimeStyle)].canFind(given), "no way to write a time: " ~ text);
-        return Rule(RuleKind.time, given.to!TimeStyle);
+        const second = given.indexOf(':');
+        const styleName = second < 0 ? given : given[0 .. second];
+        enforce([__traits(allMembers, TimeStyle)].canFind(styleName), "no way to write a time: " ~ text);
+        const style = styleName.to!TimeStyle;
+        auto kind = usualKind(style);
+        if (second >= 0)
+        {
+            const kinds = [TimeKind.Absolute, TimeKind.Local, TimeKind.LocalNoYear, TimeKind.LocalNoDate];
+            const at = kinds.countUntil!(k => timeKindName(k) == given[second + 1 .. $]);
+            enforce(at >= 0 && canHaveKind(style, kinds[at]), "a time is never so: " ~ text);
+            kind = kinds[at];
+        }
+        return Rule(RuleKind.time, style, null, kind);
     case "sep":
         enforce(given.length, "a {sep:} without signs");
         return Rule(RuleKind.sep, TimeStyle.init, given);
@@ -442,8 +500,44 @@ unittest
     assert(t.split("2025-03-29 05:20:56,735 - Main-Process(6125) - acme.svc - INFO :: Loading - it", f));
     assert(f.fields[0 .. f.count] == ["Main-Process", "6125", "acme.svc"]);
     assert(f.level == LogLevel.Info && f.timeKind == TimeKind.Local && f.rest == "Loading - it");
-    assert(t.titles == ["C1", "PID", "C2"]);
+    assert(t.titles == ["C2", "PID", "C4"], "numbered by their places in the table");
     assert(!t.split("  continued", f) && !t.split("", f));
+}
+
+@("LineTemplate.split: a line that breaks a rule keeps what was read, the rest from that rule on")
+unittest
+{
+    const t = LineTemplate.parse("{time:clock} {level} {word}: {rest}");
+    LineFields f;
+    assert(!t.split("07:56:46 INFO go on", f));
+    assert(f.timeKind == TimeKind.LocalNoDate && f.level == LogLevel.Info && f.count == 0 && f.rest == "go on");
+    assert(!t.split("07:56:99 INFO a: b", f) && f.timeKind == TimeKind.None && f.rest == "07:56:99 INFO a: b");
+}
+
+@("LineTemplate.startsRecord: by the time, by the level without one, by neither no line tells it")
+unittest
+{
+    LineFields f;
+    const timed = LineTemplate.parse("{level} {word} {time:ymd} {word}: {rest}");
+    assert(timed.tellsStart && timed.startsRecord("INFO net 2026-10-24 07:56:46 whatever", f));
+    assert(f.timeKind == TimeKind.Local);
+    assert(!timed.startsRecord("INFO net goes on", f) && !timed.startsRecord("\tat a.b(c)", f) && !timed.startsRecord("", f));
+    const leveled = LineTemplate.parse("[{level}] {word}: {rest}");
+    assert(leveled.startsRecord("[INFO] x", f) && !leveled.startsRecord("more", f));
+    assert(!LineTemplate.parse("{text}; {text}; {rest}").tellsStart);
+}
+
+@("LineTemplate.parse: the kind of the time, the usual one of its style unless named")
+unittest
+{
+    import std.exception : assertThrown;
+
+    static TimeKind of(string time) => LineTemplate.parse("{time:" ~ time ~ "} {rest}").rules[0].timeKind;
+    assert(of("ymd") == TimeKind.Local && of("ymd:absolute") == TimeKind.Absolute);
+    assert(of("month") == TimeKind.LocalNoYear && of("month:local") == TimeKind.Local);
+    assert(of("clock") == TimeKind.LocalNoDate && of("epoch") == TimeKind.Absolute);
+    foreach (none; ["ymd:", "ymd:x", "ymd:none", "clock:absolute", "ymd:localnoyear"])
+        assertThrown(of(none), none);
 }
 
 @("LineTemplate.split: brackets, spaces inside them")

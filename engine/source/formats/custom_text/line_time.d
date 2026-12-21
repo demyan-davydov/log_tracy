@@ -21,13 +21,45 @@ enum TimeStyle : ubyte
     epoch, //!< since 1970: seconds (a fraction too), ms, us or ns, by the count of digits
 }
 
+//! @returns the kind of time `style` is read as unless the lines say another (a zone, a year): the one of a
+//!   template that names none
+TimeKind usualKind(TimeStyle style) pure nothrow @nogc @safe
+{
+    final switch (style)
+    {
+    case TimeStyle.ymd, TimeStyle.dmy, TimeStyle.mdy, TimeStyle.dayMonth:
+        return TimeKind.Local;
+    case TimeStyle.month, TimeStyle.md:
+        return TimeKind.LocalNoYear;
+    case TimeStyle.clf, TimeStyle.epoch:
+        return TimeKind.Absolute;
+    case TimeStyle.clock:
+        return TimeKind.LocalNoDate;
+    }
+}
+
+//! @returns true if a time of `style` may be read as `kind`
+bool canHaveKind(TimeStyle style, TimeKind kind) pure nothrow @nogc @safe
+{
+    if (style == TimeStyle.month)
+        return kind == TimeKind.LocalNoYear || kind == TimeKind.Local;
+    return kind == usualKind(style) || (usualKind(style) == TimeKind.Local && kind == TimeKind.Absolute);
+}
+
 private enum long second = 1_000_000_000L;
 private enum long day = 24 * 3600 * second;
 
+//! @returns true if `s` begins with a date of three numbers that is one in the order of `style` (dmy, mdy):
+//!   readTime takes a date of the other order too, if it can be no other
+bool isOfOrder(const(char)[] s, TimeStyle style) pure nothrow @nogc @safe
+{
+    uint year, month, dayOf;
+    return readDate(s, style, year, month, dayOf) && isValidDate(year, month, dayOf);
+}
+
 //! @brief Reads a time written as `style` from the front of `s`, past it: a word of its own, there is none
 //! in "12:30:45abc"
-//! @param ns, kind - as LogMessage.timeNs and timeKind; a time of day alone (clock) is on the first
-//!   day of `noYear`, LocalNoYear, until there is a kind of its own
+//! @param ns, kind - as LogMessage.timeNs and timeKind; a zone makes it Absolute
 //! @returns false if there is none; `s` is moved partly then
 bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind kind) pure nothrow @nogc @safe
 {
@@ -46,8 +78,16 @@ bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind ki
             year /= 10_000;
         }
         if ((!compact && !readDate(s, style, year, month, dayOf)) || !readDateEnd(s)
-            || !(compact && readCompactClock(s, clock) || readClock(s, clock))
-            || !isValidDate(year, month, dayOf))
+            || !(compact && readCompactClock(s, clock) || readClock(s, clock)))
+            return false;
+        // No such month: the date is in the other order, which the first lines of the log may not have told
+        if (style != TimeStyle.ymd && month > 12)
+        {
+            const other = month;
+            month = dayOf;
+            dayOf = other;
+        }
+        if (!isValidDate(year, month, dayOf))
             return false;
         ns = toEpochNs(year, month, dayOf, clock);
         kind = TimeKind.Local;
@@ -83,7 +123,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind ki
         if (!readClock(s, clock))
             return false;
         ns = toEpochNs(noYear, 1, 1, clock);
-        kind = TimeKind.LocalNoYear;
+        kind = TimeKind.LocalNoDate;
         return ended(s);
     case TimeStyle.epoch:
         kind = TimeKind.Absolute;
@@ -333,12 +373,14 @@ unittest
         check("10/24/2026 07:56:46 PM", mdy, at + day / 2, TimeKind.Local);
         check("Sat Oct 24 07:56:46 2026 x", month, at, TimeKind.Local, " x");
         check("Oct 24 07:56:46 host", month, toEpochNs(noYear, 10, 24, at % day), TimeKind.LocalNoYear, " host");
+        check("24/10/2026 07:56:46", mdy, at, TimeKind.Local); // no month 24: this date is in the other order
+        check("10.24.2026 07:56:46", dmy, at, TimeKind.Local);
         check("10/24/26 07:56:46]", mdy, at, TimeKind.Local, "]");
         check("24 Oct 2026 07:56:46 +0300 x", dayMonth, at - 3 * 3600 * second, TimeKind.Absolute, " x");
         check("24-Oct-2026 07:56:46", dayMonth, at, TimeKind.Local);
         check("10-24 07:56:46.5 x", md, toEpochNs(noYear, 10, 24, at % day) + 500 * ms, TimeKind.LocalNoYear, " x");
         check("24/Oct/2026:07:56:46 +0000]", clf, at, TimeKind.Absolute, "]");
-        check("07:56:46.250", clock, toEpochNs(noYear, 1, 1, at % day) + 250 * ms, TimeKind.LocalNoYear);
+        check("07:56:46.250", clock, toEpochNs(noYear, 1, 1, at % day) + 250 * ms, TimeKind.LocalNoDate);
         check("1645826414 - x", epoch, 1_645_826_414 * second, TimeKind.Absolute, " - x");
         check("1645826414250", epoch, 1_645_826_414 * second + 250 * ms, TimeKind.Absolute);
         check("1645826414.25", epoch, 1_645_826_414 * second + 250 * ms, TimeKind.Absolute);
@@ -357,8 +399,10 @@ unittest
 
     with (TimeStyle)
     {
+        assert(isOfOrder("10/24/2026 x", mdy) && !isOfOrder("24/10/2026 x", mdy) && isOfOrder("24/10/2026", dmy));
+        assert(isOfOrder("05/06/2026", mdy) && isOfOrder("05/06/2026", dmy) && !isOfOrder("x", dmy));
         assert(!reads("2026-13-24 07:56:46", ymd) && !reads("2026-10-24", ymd) && !reads("", ymd));
-        assert(!reads("24/10/2026 07:56:46", mdy), "no month 24");
+        assert(!reads("32/13/2026 07:56:46", mdy) && !reads("32/13/2026 07:56:46", dmy));
         assert(!reads("24:56:46", clock) && !reads("12:30:45abc", clock) && !reads("12:30", clock));
         assert(!reads("1234567", epoch) && !reads("9999999999", epoch));
     }

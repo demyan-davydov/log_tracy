@@ -23,7 +23,7 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, detectFormat, isTooShortToTell, takesDescriptions, withDescriptions;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.held_wait : HeldWait;
@@ -141,7 +141,7 @@ class LogDocument : Document
     private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
     private string _path; // the "path" the document was opened by
-    private bool _guess; // the format was told by no byte (formatTentative)
+    private bool _guess; // the format was told by no byte, or by too few lines (formatTentative)
     private bool _detected; // the format was detected, not chosen (formatDetected)
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
@@ -219,9 +219,9 @@ class LogDocument : Document
         _detected = detected || origin == ChoiceOrigin.detected; // what detected it before: detected
         if (detectLater)
         {
-            _firstBytes = FirstBytes(name, detected ? null : choice.id);
-            _guess = detected;
+            _firstBytes = FirstBytes(name, detected ? FormatChoice.init : choice);
         }
+        _guess = detected && (detectLater || isTooShortToTell(choice, live));
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
@@ -625,8 +625,8 @@ class LogDocument : Document
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
-            // The guess was right: told by the bytes now, to be remembered
-            _guess = false;
+            // The guess was right: told by the bytes now, to be remembered if they are enough
+            _guess = isTooShortToTell(choice, bytes);
             _events.publish(FormatReplaced(false));
             return;
         }
@@ -2862,9 +2862,55 @@ unittest
     doc.events.subscribe((const FormatReplaced e) { ++replaced; });
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => replaced > 0);
     assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
+}
+
+@("LogDocument: a stream of lines with columns is to be opened anew by their template")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    auto client = server.accept();
+    string lines;
+    foreach (i; 0 .. 20)
+        lines ~= "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n";
+    send(client, lines);
+    dispatchUntil(doc, () => told.isSet);
+    assert(told.id == "custom-text" && told.lineTemplate.length, told.id);
+}
+
+@("LogDocument: the format of a file of a line or two is a guess: more lines may have columns")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_too_short.log");
+    scope (exit)
+        remove(path);
+    foreach (text, tentative; ["2026-01-01 10:00:00 INFO a\n": true, "a note\nof a few\nlines\n": false])
+    {
+        write(path, text);
+        auto doc = new LogDocument(path);
+        scope (exit)
+            doc.destroy();
+        assert(doc.formatChoice.id == "text" && doc.formatTentative == tentative, text);
+        auto chosen = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked);
+        scope (exit)
+            chosen.destroy();
+        assert(!chosen.formatTentative, "picked by hand: remembered");
+    }
 }
 
 @("LogDocument: the format of a stream with no byte yet is a guess, not one to remember")
@@ -2882,7 +2928,7 @@ unittest
     assert(doc.formatTentative, "told by nothing yet");
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => doc.messageCount == 20);
     assert(!doc.formatTentative, "its first bytes told");
 }
@@ -2903,7 +2949,7 @@ unittest
         doc.destroy();
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => doc.messageCount == 20);
     assert(doc.messageCount == 20, "the records of the stream: " ~ doc.messageCount.to!string);
 }

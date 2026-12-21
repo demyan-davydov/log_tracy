@@ -10,6 +10,7 @@ import log_core.text_encoding : guessUtf16, TextEncoding, utf16ByBom, utf8Head;
 import log_core.text.text_format : TextFormat;
 import formats.dlt.format : DltDetector;
 import formats.access_log : AccessLogDetector;
+import formats.custom_text.format : CustomTextDetector;
 import formats.can.candump : CandumpDetector;
 import formats.dmesg : DmesgDetector;
 import formats.logcat : LogcatDetector;
@@ -91,25 +92,26 @@ LogFormat detectFormat(string path, const(ubyte)[] data)
 }
 
 //! @brief The format that reads `data` as a log by its structure: as detectFormat, but
-//! null when no format fits or only the plain text fallback does (it takes any text, any
-//! bytes without zeros: an archive too)
+//! null when no format fits or only a reading of any text does: the plain text fallback (any
+//! bytes without zeros: an archive too), columns guessed (a table of any data has them)
 //! @param path - name of the source, a hint for the detectors (its extension)
 LogFormat detectStructuredFormat(string path, const(ubyte)[] data)
 {
+    import formats.custom_text.format : customTextFormatInfo;
     import formats.plain_text : plainTextFormatInfo;
 
     try
     {
         FormatChoice choice;
         auto format = detectFormat(path, data, choice);
-        return choice.id == plainTextFormatInfo.id ? null : format;
+        return choice.id == plainTextFormatInfo.id || choice.id == customTextFormatInfo.id ? null : format;
     }
     catch (Exception)
         return null;
 }
 
 //! @brief Picks the format that fits the data best.
-//! @param choice - set to the detector, variant and encoding picked, to open
+//! @param choice - set to the detector, variant, encoding and template of lines picked, to open
 //! the data the same way later with createFormat()
 //! @throws Exception if no format fits
 LogFormat detectFormat(string path, const(ubyte)[] data, out FormatChoice choice)
@@ -139,14 +141,25 @@ LogFormat detectFormat(string path, const(ubyte)[] data, out FormatChoice choice
 
     if (best.isNone)
         throw new FormatException(FormatException.Kind.unrecognized, trText("not a log of a format Log Tracy can read"));
-    choice = FormatChoice(all[best.index].info.id, best.detection.variant, encoding);
-    return withEncoding(all[best.index].create(best.detection.variant, text), encoding, FormatException.Kind.unrecognized);
+    choice = FormatChoice(all[best.index].info.id, best.detection.variant, encoding, null, best.detection.lineTemplate);
+    // A template was just told by these lines: not checked by them again, it can't be refused
+    return withEncoding(createdBy(all[best.index], choice, choice.lineTemplate.length ? null : text), encoding,
+        FormatException.Kind.unrecognized);
+}
+
+//! @returns the format of `detector` as `choice` says, by its template or its variant; the encoding is left to
+//!   withEncoding
+private LogFormat createdBy(const FormatDetector detector, in FormatChoice choice, const(ubyte)[] head)
+{
+    if (auto byTemplate = cast(const TemplateDetector) detector)
+        return byTemplate.createBy(choice.lineTemplate, head);
+    return detector.create(choice.variant, head);
 }
 
 //! @brief Creates the format chosen before (by detection or by the user),
 //! without detecting it again
 //! @throws Exception if no format has the id of `choice`, or the data is
-//! not in its encoding: the format is to be detected again
+//! not in its encoding or not written by its template: the format is to be detected again
 LogFormat createFormat(FormatChoice choice, const(ubyte)[] data)
 {
     const raw = data[0 .. min(data.length, detectionHeadSize)];
@@ -157,8 +170,19 @@ LogFormat createFormat(FormatChoice choice, const(ubyte)[] data)
     const head = utf8Head(raw, choice.encoding);
     foreach (detector; detectors())
         if (detector.info.id == choice.id)
-            return withEncoding(detector.create(choice.variant, head), choice.encoding);
+            return withEncoding(createdBy(detector, choice, head), choice.encoding);
     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format \"{format}\"", "format", choice.id));
+}
+
+//! @returns true if `choice`, detected by `data`, is no more than what a log of so few lines tells: plain text
+//!   whose next lines may have columns. Not to be remembered
+bool isTooShortToTell(in FormatChoice choice, const(ubyte)[] data)
+{
+    import formats.custom_text.template_guess : isTooShort;
+    import formats.plain_text : plainTextFormatInfo;
+
+    const head = utf8Head(data[0 .. min(data.length, detectionHeadSize)], choice.encoding);
+    return choice.id == plainTextFormatInfo.id && isTooShort(cast(const(char)[]) head);
 }
 
 //! @returns the id of the format detection picks for `data` (the first bytes of the file at
@@ -176,7 +200,8 @@ string detectedFormatId(string path, const(ubyte)[] data)
 }
 
 //! @brief The choice that opens `data` as the format with `id`, picked by hand: the variant that
-//! format reads in the data (the best of its own reading, its first variant when it finds none)
+//! format reads in the data (the best of its own reading, its first variant when it finds none), the
+//! template it finds in the lines (none: createFormat throws)
 //! and the encoding the data is in, if the format reads it
 //! @throws FormatException (unreadable) if no format has the id
 FormatChoice choiceFor(string id, string path, const(ubyte)[] data)
@@ -200,14 +225,15 @@ FormatChoice choiceFor(string id, string path, const(ubyte)[] data, out bool rea
             // Only a text format reads UTF-16 (withEncoding): another reads the bytes
             const text = utf8Head(head, encoding);
             bool readsText;
-            const variant = variantIn(detector, path, text, readsText);
-            if (cast(TextFormat) detector.create(variant, text) !is null)
+            const found = detectionIn(detector, path, text, readsText);
+            if (cast(TextFormat) detector.create(found.variant, text) !is null)
             {
                 reads = readsText;
-                return FormatChoice(id, variant, encoding);
+                return FormatChoice(id, found.variant, encoding, null, found.lineTemplate);
             }
         }
-        return FormatChoice(id, variantIn(detector, path, head, reads));
+        const found = detectionIn(detector, path, head, reads);
+        return FormatChoice(id, found.variant, TextEncoding.utf8, null, found.lineTemplate);
     }
     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format \"{format}\"", "format", id));
 }
@@ -219,14 +245,14 @@ private TextEncoding encodingOf(const(ubyte)[] head)
     return marked != TextEncoding.utf8 ? marked : guessUtf16(head);
 }
 
-private int variantIn(const(FormatDetector) detector, string path, const(ubyte)[] head, out bool reads)
+private Detection detectionIn(const(FormatDetector) detector, string path, const(ubyte)[] head, out bool reads)
 {
     const detection = detector.detect(path, head);
     reads = detection.score > 0;
     if (reads)
-        return detection.variant;
+        return detection;
     const all = detector.variants();
-    return all.length ? all[0] : 0;
+    return Detection(0, all.length ? all[0] : 0);
 }
 
 private struct Best
@@ -245,6 +271,9 @@ private Best bestDetector(const(FormatDetector)[] all, string path, const(ubyte)
     Best best;
     foreach (i, detector; all)
     {
+        // Not guessed for lines a format knows: the guess is most of the time of a detection
+        if (best.detection.score >= CustomTextDetector.guessedScore && cast(const CustomTextDetector) detector)
+            continue;
         const detection = detector.detect(path, head);
         if (detection.score > best.detection.score)
             best = Best(i, detection);
@@ -287,7 +316,8 @@ FormatInfo[] formatInfos()
 }
 
 //! @brief The columns of the format with the id: those of all its variants,
-//! each once, in the order of the format, Payload last.
+//! each once, in the order of the format, Payload last; of a format whose columns each log
+//! tells (TemplateDetector) Payload only.
 //! @returns null if no format has the id
 const(ColumnInfo)[] formatColumns(string id)
 {
@@ -327,6 +357,7 @@ private const(FormatDetector)[] detectors()
     all ~= new CandumpDetector();
     all ~= new AscDetector();
     all ~= new PcapDetector();
+    all ~= new CustomTextDetector();
     all ~= new PlainTextDetector();
     return all;
 }
@@ -450,6 +481,40 @@ unittest
     auto logcat = cast(const(ubyte)[]) ("2026-11-03 14:22:01.123  1  2 I T: a\n"
             ~ "2026-11-03 14:22:01.124  1  2 X T: b\n2026-11-03 14:22:01.125  1  2 D T: c\n");
     assert(cast(LogcatFormat) detectFormat("x.log", logcat) !is null);
+}
+
+@("detectFormat, createFormat, choiceFor: a log whose columns its lines tell, by the same template again")
+unittest
+{
+    import formats.custom_text.format : CustomTextFormat, customTextFormatInfo;
+    import log_core.text_encoding : utf16Bytes;
+    import std.exception : assertThrown;
+
+    const text = "2026-10-24 07:56:46 [main] INFO up\n2026-10-24 07:56:47 [io] WARN slow\n2026-10-24 07:56:48 [io] INFO on\n";
+    foreach (data; [cast(const(ubyte)[]) text, utf16Bytes(text, TextEncoding.utf16le)])
+    {
+        FormatChoice choice;
+        auto format = detectFormat("a.log", data, choice);
+        assert(choice.id == customTextFormatInfo.id && choice.lineTemplate == "{time:ymd} [{word}] {level} {rest}");
+        assert(choiceFor(customTextFormatInfo.id, "a.log", data) == choice, "picked by hand");
+        assert(createFormat(choice, data).columns == format.columns);
+        assert(detectStructuredFormat("a.log", data) is null, "any table of a text has columns");
+    }
+    // Few lines tell nothing yet; an empty one is told by its name
+    FormatChoice few;
+    detectFormat("a.log", cast(const(ubyte)[]) "2026-10-24 07:56:46 [main] INFO up\n", few);
+    assert(isTooShortToTell(few, cast(const(ubyte)[]) "2026-10-24 07:56:46 [main] INFO up\n"));
+    assert(!isTooShortToTell(few, cast(const(ubyte)[]) "a note\nof a few\nlines\n"));
+    // Lines of spaces between the others
+    FormatChoice table;
+    detectFormat("a.log", cast(const(ubyte)[]) "a; b; c\n \n \n \nd; e; f\n \n \n \ng; h; i\n \n", table);
+    assert(table.id == customTextFormatInfo.id);
+
+    // Picked by hand for lines that have none, or kept for a file that is another log since
+    const notes = cast(const(ubyte)[]) "a note\nof a few\nlines\n";
+    assertThrown!FormatException(createFormat(choiceFor(customTextFormatInfo.id, "a.txt", notes), notes));
+    assertThrown!FormatException(createFormat(FormatChoice(customTextFormatInfo.id, 0, TextEncoding.utf8, null,
+            "{time:ymd} {rest}"), notes));
 }
 
 @("detectFormat: a web server access log")
@@ -934,6 +999,7 @@ version (unittest)
         string id; // of the detector
         int variant;
         const(ubyte)[] data;
+        string lineTemplate; // of a TemplateDetector
     }
 
     private TimedSample[] timedSamples()
@@ -941,6 +1007,7 @@ version (unittest)
         import formats.access_log : AccessLogFormat, accessLogFormatInfo;
         import formats.can.candump : candumpFormatInfo;
         import formats.can.vector_asc : ascFormatInfo;
+        import formats.custom_text.format : customTextFormatInfo;
         import formats.dlt.format : DltDetector, dltFormatInfo;
         import formats.dlt.testing_utils : buildDltMessage, BuildV2, sampleV2Message, storageV2;
         import formats.dmesg : DmesgFormat, dmesgFormatInfo;
@@ -992,6 +1059,9 @@ version (unittest)
                 ~ "   0.000000 Start of measurement\n   0.001234 1  123  Rx   d 1 00\n"));
         all ~= TimedSample(ascFormatInfo.id, 0, text("base hex  timestamps absolute\n   0.001234 1  123  Rx   d 1 00\n"));
 
+        all ~= TimedSample(customTextFormatInfo.id, 0, text("no record yet\n2026-11-03 14:22:01.5 INFO net: a\n"
+                ~ "goes on\n2026-11-03 14:22:02 it breaks the template\n2026-11-03 14:22:03Z WARN net: a zone\n"),
+            "{time:ymd} {level} {word}: {rest}");
         const storage = storageV2("STOR", 1_700_000_000, 5_000);
         BuildV2 utc, zero;
         utc.seconds = 1_800_000_000;
@@ -1094,7 +1164,8 @@ unittest
     {
         const what = text(sample.id, " ", sample.variant);
         auto detector = detectors().filter!(d => d.info.id == sample.id).front;
-        auto format = detector.create(sample.variant, sample.data);
+        auto format = createdBy(detector, FormatChoice(sample.id, sample.variant, TextEncoding.utf8, null, sample.lineTemplate),
+            sample.data);
         assertTimesAsDecoded(format, sample.data, what);
         if (cast(TextFormat) format is null)
             continue;

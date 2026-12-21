@@ -6,7 +6,7 @@
 //!     scripts/utils/template_check.d -of=build/tools/template_check   (+ the import paths of dub: dub describe)
 //! build/tools/template_check [--rows 3] [--none] <log>...
 //!
-//! --none: also the files with no columns, and those of a format of their own; without it plain text with columns only.
+//! --none: also the files with no columns, and those of a format of their own; without it only the logs no other format knows, those with columns.
 module template_check;
 
 import std.algorithm : map, min;
@@ -37,7 +37,7 @@ void main(string[] args)
         const format = detectedFormatId(path, head);
         const text = cast(const(char)[]) head;
         const guess = guessTemplate(text);
-        if (!none && (format != "text" || !guess.text.length))
+        if (!none && ((format != "text" && format != "custom-text") || !guess.text.length))
             continue;
         writefln("%s\n  now: %s\n  template: %s%s\n  lines %s, records %s, split %s", path, format,
             guess.text.length ? guess.text : "-", guess.dateOrderUnknown ? "   (day or month first: not told)" : "",
