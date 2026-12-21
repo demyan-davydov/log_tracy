@@ -1084,7 +1084,7 @@ frameset > splitter:active {
 }
 
 .mcp-result-named {
-    white-space: pre-wrap; /* the spaces around the links */
+    white-space: pre-wrap; /* the spaces around the links: its markup is one line */
 }
 
 /* A bulleted list, its bullets in the room at its left */

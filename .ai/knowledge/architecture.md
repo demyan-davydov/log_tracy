@@ -587,7 +587,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   channel and owns its calls and their tasks alone, never the work: a legacy client has a session of its own, while
   every request of 2026-07-28 of a transport goes to one session shared by those clients (over HTTP
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
-  investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
+  investigations, their logs and fields, their results, the findings and the journal are the server's, shared by every client, below), and its tools
   (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with `script_logs`,
   `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `script_reference`, the
   reference of the API of programs apart from the description of run_script, which clients cut past 2048 bytes
@@ -820,10 +820,11 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `McpServerSettings.investigationIdle` too (`Investigations.closeIdle`, by `lastActivity`; one whose program runs is
   never idle); a name closed is remembered with why and when (`closedNames`: `mcp/closed_names.ClosedNames` under the lock of
   `Investigations`, the last `maxClosedNames`) for the
-  answer to a call that names it. The user closes an investigation from the window (`McpServer.closeInvestigation`,
+  answer to a call that names it; `set_investigation_result` alone is taken of a closed name too, closed by the user as
+  well, and is noted as its last call (`Investigations.noteResultCall`). The user closes an investigation from the window (`McpServer.closeInvestigation`,
   on a thread of its own: its logs let go wait for the store's thread; `ClosedBy.user`): its programs stop
   (`InvestigationRun.stopped`, asked by the stop of run_script) and their calls answer `userClosedText`, a later call
-  naming it is told the same words, `create_investigation` of the name makes it with a note to check the user wants
+  naming it (but `set_investigation_result`) is told the same words, `create_investigation` of the name makes it with a note to check the user wants
   it (`closedByUser`); there is no channel from the server into the model's conversation, so the server stops and
   tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
   never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then

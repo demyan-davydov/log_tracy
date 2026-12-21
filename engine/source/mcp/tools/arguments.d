@@ -27,6 +27,13 @@ struct Arguments
                     : format!`unknown argument "%s"; this tool takes no arguments`(name));
     }
 
+    //! @returns the arguments `json`, an object, a name the tool doesn't take no error: for a tool that tells of those
+    //!   itself
+    static Arguments ofAnyNames(const JSONValue json)
+    {
+        return Arguments(json, json.object.keys);
+    }
+
     //! @returns true if the argument was given (and isn't null)
     bool has(string name) const
     {

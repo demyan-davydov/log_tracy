@@ -608,16 +608,16 @@ const mcpPage = new McpPage({
 
 // A jump to records of a finding of the MCP server not done yet: { docId,
 // record, last (the records record..last selected), finding (its id),
-// place (its notices are by McpPage.findingElement(finding, place)) }. It waits for its panel to
+// place (its notices are by McpPage.noticeElement(finding, place)) }. It waits for its panel to
 // be shown and for the record to be loaded (and filtered); another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
 // Goes to the records `range` ({ first, last }) of the finding `id` of the MCP server, selected: the tab of its log is shown (its file opened in the finding's format if no
-// tab has it), the bottom panel stays on the MCP Server page. `place`: where it was pressed (McpPage.findingElement)
+// tab has it), the bottom panel stays on the MCP Server page. `place`: where it was pressed (McpPage.noticeElement)
 function goToFinding(id, range, place) {
     const result = backend.goToMcpFinding(id);
-    const owner = () => mcpPage.findingElement(id, place) ?? mcpPage.root;
+    const owner = () => mcpPage.noticeElement(id, place) ?? mcpPage.root;
     if (result.refused) {
         mcpPage.update(); // the finding greyed, why said under it
         return showNotice(owner(), jumpNotice(result.refused, range.first));
@@ -645,7 +645,7 @@ function tryPendingJump() {
     if (step === "go" || step === "hidden") pane.goToMessage(record, last); // the keys go to its table
     if (step === "trimmed") mcpPage.update(); // its links to the records removed go
     if (step === "hidden" || step === "missing" || step === "trimmed")
-        showNotice(mcpPage.findingElement(finding, place) ?? mcpPage.root, jumpNotice(step, record));
+        showNotice(mcpPage.noticeElement(finding, place) ?? mcpPage.root, jumpNotice(step, record));
 }
 
 // Where the keys go when a press on a tab shows a panel: to it once the press

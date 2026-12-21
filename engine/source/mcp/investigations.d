@@ -3,7 +3,8 @@
 //! name and a goal, and every program of run_script runs in one; it knows who called it last (Caller): a legacy session
 //! that ends closes those it called last (closeLastCalledBy). One without a call too long is closed (closeIdle, asked by
 //! the idle look of the server: lastActivity). A name closed is remembered with why and when (mcp/closed_names) till an
-//! investigation is made under it again: a call naming it is told so. Its
+//! investigation is made under it again: a call naming it is told so, but for one that sets its result, which is
+//! taken after the close too (noteResultCall). That a result may be of the past is told by onWork. Its
 //! fields are kept in InvestigationFields by its id, its zones of logs in a LogZones of its own, the rankings of the
 //! messages its programs counted for the pages of topMessages in a MessageRankings of its own. A run holds its
 //! investigation from begin to end; an investigation closed while a run of it goes on keeps its name taken until the
@@ -379,20 +380,15 @@ final class Investigations
         called(investigation, caller);
     }
 
-    //! What noteResultCall says of the investigation
-    static struct ResultCall
-    {
-        string goal;
-        InvestigationId open; //!< of the investigation open; none: closed or no longer remembered
-    }
-
-    //! @brief Notes the call of `caller` that sets the result of the investigation `name`, open or closed and
-    //!   remembered (closedNames), as its last one; of one open it is activity as any call (check)
+    //! @brief Notes the call of `caller` to set the result of the investigation `name`, open or closed and remembered
+    //!   (closedNames), as its last one, before the result is checked: one refused then too; of one open it is activity
+    //!   as any call (check)
     //! @param keptGoal - the goal its earlier result keeps, for an investigation no longer remembered (the server
     //!   restarted, or many closed since); null: it has no result
+    //! @returns the goal of the investigation
     //! @throws ToolError if it is not known and `keptGoal` is null: the names of the investigations and how to
     //!   create one
-    ResultCall noteResultCall(string name, Caller caller, string keptGoal = null)
+    string noteResultCall(string name, Caller caller, string keptGoal = null)
     {
         _lock.lock();
         scope (exit)
@@ -400,35 +396,16 @@ final class Investigations
         if (auto investigation = open(name))
         {
             called(investigation, caller);
-            return ResultCall(investigation.info.goal, investigation.info.id);
+            return investigation.info.goal;
         }
         if (const closed = _closed.find(name))
         {
             _closed.noteCall(name, caller, now);
-            return ResultCall(closed.goal);
+            return closed.goal;
         }
         if (keptGoal !is null)
-            return ResultCall(keptGoal);
+            return keptGoal;
         throw missing(name);
-    }
-
-    //! @brief Tells onWork if the investigation open under `name` is not `was` (noteResultCall): made while the result
-    //!   was being set, so the result is of the one before it, and its creation may have been told before the result
-    //!   was there
-    void tellIfMadeSince(string name, InvestigationId was)
-    {
-        string goal;
-        {
-            _lock.lock();
-            scope (exit)
-                _lock.unlock();
-            auto investigation = open(name);
-            if (investigation is null || investigation.info.id == was)
-                return;
-            goal = investigation.info.goal;
-        }
-        if (onWork !is null)
-            onWork(name, goal);
     }
 
     // The call of `caller` that names `investigation`: the last one of it, idle from now. Under the lock
@@ -833,36 +810,16 @@ unittest
     f.investigations.create("boot", "why", Caller.init);
     const caller = Caller(ClientInfo("codex", "1"), 1);
     *f.time += 5.seconds;
-    assert(f.investigations.noteResultCall("boot", caller).goal == "why");
+    assert(f.investigations.noteResultCall("boot", caller) == "why");
     assert(f.investigations.list[0].lastCaller == caller && f.investigations.list[0].lastCallAt == *f.time);
     f.investigations.close("boot");
     assert(f.investigations.closedNames[0].lastCaller == caller && f.investigations.closedNames[0].lastCallAt == *f.time);
     const after = Caller(ClientInfo("claude-code", "2"), 2);
     *f.time += 5.seconds;
-    assert(f.investigations.noteResultCall("boot", after) == Investigations.ResultCall("why"));
+    assert(f.investigations.noteResultCall("boot", after) == "why");
     assert(f.investigations.closedNames[0].lastCaller == after && f.investigations.closedNames[0].lastCallAt == *f.time,
         "a call after the close is the last one too");
     assert(errorOf({ f.investigations.noteResultCall("net", caller); }).canFind(`no investigation "net"`));
-}
-
-@("Investigations.tellIfMadeSince: an investigation made since is told as work, the same one or none is not")
-unittest
-{
-    auto f = Fixture.make();
-    f.investigations.create("boot", "why", Caller.init);
-    const was = f.investigations.noteResultCall("boot", Caller.init).open;
-    string[] told;
-    f.investigations.onWork = (string name, string goal) nothrow { told ~= name ~ ": " ~ goal; };
-    f.investigations.tellIfMadeSince("boot", was);
-    f.investigations.close("boot");
-    const closed = f.investigations.noteResultCall("boot", Caller.init).open;
-    f.investigations.tellIfMadeSince("boot", closed);
-    assert(told.length == 0);
-    f.investigations.create("boot", "another", Caller.init);
-    told = null;
-    f.investigations.tellIfMadeSince("boot", was);
-    f.investigations.tellIfMadeSince("boot", closed);
-    assert(told == ["boot: another", "boot: another"]);
 }
 
 @("Investigations.openId: the id of the investigation open under a name; none once closed or never made; the closed name keeps it")

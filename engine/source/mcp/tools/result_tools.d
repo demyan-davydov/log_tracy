@@ -84,16 +84,15 @@ private ToolResult setResult(Investigations investigations, Findings findings, I
     import std.format : format;
 
     // An argument it doesn't take is a fault with the rest of them (readContent), but of a call that names no investigation
-    const name = Arguments(arguments, "investigation" in arguments.object ? arguments.object.keys : resultArguments)
-        .text("investigation");
+    const name = ("investigation" in arguments.object ? Arguments.ofAnyNames(arguments)
+        : Arguments(arguments, resultArguments)).text("investigation");
     const earlier = results.find(name);
     // Noted as its last call, a refused one too; that there is none and was none is told before the faults of the rest
-    const called = investigations.noteResultCall(name, caller, earlier.isNull ? null : earlier.get.goal);
+    const goal = investigations.noteResultCall(name, caller, earlier.isNull ? null : earlier.get.goal);
     auto content = readContent(arguments, findings.ids);
     if (content.question.length == 0)
-        content.question = called.goal;
-    const before = results.set(InvestigationResult(name, called.goal, content, caller.client, Clock.currTime));
-    investigations.tellIfMadeSince(name, called.open);
+        content.question = goal;
+    const before = results.set(InvestigationResult(name, goal, content, caller.client, Clock.currTime));
     auto text = format!"Result of investigation %s set: %s"(quoted(name), cast(string) content.outcome);
     if (!before.isNull)
         text ~= format!", in the place of the one of %s"(wallTimeText(before.get.when));
@@ -105,7 +104,8 @@ private immutable resultArguments = ["investigation", "question", "outcome", "an
     "checked", "unchecked"];
 
 // Reads what the model wrote of a result; the faults are gathered (attempt), for the model to mend them in one call.
-// What is read with a fault is the .init of its type, good for nothing (of a word its first one: found, proven): the
+// The texts and words of an object are read of its Arguments (open), its lists of its JSON: listOf takes them as models
+// write them. What is read with a fault is the .init of its type, good for nothing (of a word its first one: found, proven): the
 // caller throws if there are faults
 private struct ContentReader
 {
@@ -135,7 +135,7 @@ private struct ContentReader
             return Arguments(JSONValue((JSONValue[string]).init), null);
         }
         attempt(where, { cast(void) Arguments(json, known); });
-        return Arguments(json, json.object.keys);
+        return Arguments.ofAnyNames(json); // told already
     }
 
     string text(string where, ref const Arguments args, string name)
@@ -676,25 +676,6 @@ unittest
     }
     assert(errorOf({ x.set(`{"investigation": "boot", "outcome": "found", "answer": "a", "checked": ["c"],
         "conclusions": "{\"statement\": \"s\"} and more"}`); }).canFind("conclusions[0]: must be an object"));
-}
-
-@("set_investigation_result: of an investigation made anew while it was being set, the result is said to be of before")
-unittest
-{
-    auto x = Fixture.make();
-    x.investigations.close("boot");
-    // Made between the look at the closed one and the end of the call, its creation told before the result was there
-    x.results.onChanged = () nothrow {
-        x.results.onChanged = null;
-        try
-            x.investigations.create("boot", "why audiod is late", Caller.init);
-        catch (Exception e)
-            assert(false, e.msg);
-        x.investigations.onWork = &x.results.markWentOn;
-    };
-    x.set(least);
-    const kept = x.results.find("boot").get;
-    assert(kept.wentOn && kept.goal == "why audiod is late" && kept.content.question == "why the ECU restarts");
 }
 
 @("set_investigation_result: a list given as an empty text is none; of what was checked there must be some")

@@ -149,7 +149,7 @@ final class InvestigationResults
     }
 
     //! @brief The investigation `name`, its goal `goal` (another one if it was made again), goes on: its result, if it
-    //!   has one, is said to be of before (wentOn) and keeps the goal
+    //!   has one, is said to be of before (wentOn), its goal now `goal`
     void markWentOn(string name, string goal) nothrow
     {
         {
@@ -214,7 +214,7 @@ unittest
     assert(list.length == 2 && list[0].investigation == "net" && list[1].investigation == "boot");
 }
 
-@("InvestigationResults.markWentOn: marks the result there is and keeps the goal, told once; a result set again is not of the past")
+@("InvestigationResults.markWentOn: marks the result there is and gives it the goal, told once; a result set again is not of the past")
 unittest
 {
     auto results = new InvestigationResults;

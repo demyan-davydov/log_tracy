@@ -82,7 +82,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   closed stays selected (`selectedAfter`: at the start the first open one, else the findings); on the right the item
   selected: of an investigation its head on a plate (goal, times and what its calls came to, `investigationCost`, its hint on that part alone, "Logs:" with the names of their files, the backend's `sourceDisplayName`),
   its result (`resultView`, `backend.mcpResults`, asked once their revision changed, `mcpState` "results"; the findings it names are looked for among
-  all of them and are links, `.mcp-result-finding`, which scroll the page to the finding, `McpPage.showFinding`, each followed by the ranges of its records; a notice of a range is by the place pressed: its `place` goes with the jump, `McpPage.findingElement`),
+  all of them and are links, `.mcp-result-finding`, which scroll the page to the finding, `McpPage.showFinding`, each followed by the ranges of its records; a notice of a range is by the place pressed: its `place` goes with the jump, `McpPage.noticeElement`),
   findings and calls; all the findings, each with whose it is (`findingOwner`); the calls outside. A finding shows
   its number first (`findingNumber`, "5.": the id of the server, which the user names to the AI). Of the item
   selected four parts are `selectable` each on its own (the head, `.mcp-result`, `.mcp-findings`, `.mcp-calls`), not the whole

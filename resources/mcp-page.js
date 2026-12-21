@@ -61,7 +61,7 @@ function placeOf(block) {
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
-    //   goToFinding(id, range, place) - goes to the records `range` ({ first, last }) of the finding `id`, selected; its notices are by findingElement(id, place)
+    //   goToFinding(id, range, place) - goes to the records `range` ({ first, last }) of the finding `id`, selected; its notices are by noticeElement(id, place)
     constructor(host) {
         this.host = host;
         this.data = { state: null, settings: null, logs: [], investigations: noInvestigations, journal: 0, results: 0 };
@@ -175,16 +175,21 @@ export class McpPage {
 
     // What a notice of the finding `id` is by: where a result names it at `place` (resultView; null: the jump was from
     // the finding itself), else the finding; null if neither is shown
-    findingElement(id, place) {
+    noticeElement(id, place) {
         const named = place === null ? null : this.root.$(`.mcp-result-named[finding="${id}"][place="${place}"]`);
-        return named ?? this.root.$(`.mcp-finding[finding="${id}"]`);
+        return named ?? this.findingElement(id);
+    }
+
+    // The finding `id` itself, in the list of findings shown; null if it is not there
+    findingElement(id) {
+        return this.root.$(`.mcp-finding[finding="${id}"]`);
     }
 
     // Scrolls to the finding `id` a result names and marks it for a moment. One of another investigation is shown among
     // all the findings
     showFinding(id) {
-        if (!this.findingElement(id, null)) this.select("findings");
-        const finding = this.findingElement(id, null), detail = this.root.$(".mcp-detail");
+        if (!this.findingElement(id)) this.select("findings");
+        const finding = this.findingElement(id), detail = this.root.$(".mcp-detail");
         if (!finding) return; // removed since the press
         const above = 6; // dip, of the page left over it
         const top = finding.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop - above;
@@ -196,9 +201,9 @@ export class McpPage {
 
     // Marks the finding `id` alone, null: none. Rendered too (renderFindings): the page made anew meanwhile keeps it
     markPointed(id) {
-        if (this.pointed !== null) this.findingElement(this.pointed, null)?.classList.remove("pointed");
+        if (this.pointed !== null) this.findingElement(this.pointed)?.classList.remove("pointed");
         this.pointed = id;
-        if (id !== null) this.findingElement(id, null)?.classList.add("pointed");
+        if (id !== null) this.findingElement(id)?.classList.add("pointed");
     }
 
     // True while the server runs (the dot of the MCP Server tab)
@@ -417,13 +422,16 @@ export class McpPage {
     // between them, and the bulleted lists, each under a grey bar with its title. Selectable text; pressed are the findings named (shown on the page:
     // showFinding) and their ranges of records, as those of the findings
     renderResult(result) {
-        // Text between the links, not spans: Sciter drops the space at the end of a span
-        const named = f => <div class={f.reason ? "mcp-result-named unavailable" : "mcp-result-named"} finding={String(f.id)} place={f.place}>
-            {f.against ? tr("against:") + " " : ""}
-            <span class={f.finding ? "mcp-result-finding" : "mcp-result-removed"}>{tr("finding {id}", { id: f.id })}</span>
-            {f.finding ? ["  ", ...this.renderRecords(f.finding)] : []}
-            {f.reason ? " · " + f.reason : ""}
-        </div>;
+        // Text between the links, not spans: Sciter drops the space at the end of a span. The element in one line: its
+        // spaces are kept (pre-wrap), those of the markup too
+        const named = f => {
+            const parts = [<span class={f.finding ? "mcp-result-finding" : "mcp-result-removed"}>{tr("finding {id}", { id: f.id })}</span>];
+            if (f.against) parts.unshift(tr("against:") + " ");
+            if (f.finding) parts.push("  ", ...this.renderRecords(f.finding));
+            if (f.reason) parts.push(" · " + f.reason);
+            const classes = f.reason ? "mcp-result-named unavailable" : "mcp-result-named";
+            return <div class={classes} finding={String(f.id)} place={f.place}>{parts}</div>;
+        };
         return [<div key="result label" class="mcp-label">{tr("Result")}</div>,
             <div key="result" class="mcp-result">
                 <div class="mcp-result-head">
@@ -527,7 +535,7 @@ export class McpPage {
     }
 
     // Goes to the records `range` ({ first, last }) of the finding of `element`, selected, or says why it can't. `place`:
-    // of the finding named by a result the range was pressed at (findingElement); null: in the finding itself
+    // of the finding named by a result the range was pressed at (noticeElement); null: in the finding itself
     goTo(element, range, place) {
         const id = parseInt(element.getAttribute("finding"));
         const finding = this.detail.findings.find(f => f.id === id);

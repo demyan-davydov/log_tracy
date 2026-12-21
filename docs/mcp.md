@@ -24,7 +24,7 @@ that fit. Log Tracy does it the other way round:
 - **Intermediate results stay in the app.** What a program found is kept in its investigation
   (`investigation.errors = ...`) and the next program starts from it, without sending the records
   back and forth.
-- **Few tools, short descriptions.** Ten tools in all, so the list costs little in every request.
+- **Few tools, short descriptions.** Eleven tools in all, so the list costs little in every request.
 - **Stable record numbers.** A record has the same number in every answer, the window and the
   findings, so the model refers to it instead of quoting it again.
 - **Long work in the background.** A program running longer than 10 seconds becomes an MCP task:

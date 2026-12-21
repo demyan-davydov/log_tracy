@@ -26,7 +26,7 @@ struct ClosedName
     SysTime when;
     Duration idle; //!< the limit it went past, for ClosedBy.idle
     InvestigationId id; //!< of the investigation closed
-    Caller lastCaller; //!< of the last call that named it: before the close, or one that set its result after
+    Caller lastCaller; //!< of the last call that named it: before the close, or one to set its result after, a refused one too
     SysTime lastCallAt; //!< when that call came
 }
 
