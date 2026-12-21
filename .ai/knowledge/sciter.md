@@ -294,7 +294,8 @@ was removed with the move to 6.0.5.7.
   ("name", "string", "number", "comment", "operator", brackets), `tokenValue` its text, `tokenRange`
   its range to mark (`platform.js markTokens`). Keywords are names: the script tells them. The marks
   cost, not the tokenizing: 200 blocks of 3 KB, 14 ms to tokenize, 1.4 s with their marks (6.0.5.8,
-  2026-12-12): color only what is shown (`McpPage.markShownCode`).
+  2026-12-12): color only what is shown (`McpPage.markShownCode`). Marks of a range of one text node: `platform.js
+  markRanges` (`new Range`, `setStart/setEnd`, `applyMark`); they don't change the DOM and are not taken off by a later mark of the same name.
 - `element.patch(JSX)` with `key` on the items of a list keeps what didn't change, its marks and handlers too
   (`McpPage.renderKept`); patching the same tree of 200 blocks of 3 KB takes ~4 ms. The layout after it is what
   costs: an item added at the end ~13 ms, one taken off the top ~130 ms (everything under it is laid out anew; the

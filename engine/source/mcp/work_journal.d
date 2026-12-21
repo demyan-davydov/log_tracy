@@ -7,7 +7,7 @@
 module mcp.work_journal;
 
 import core.time : Duration;
-import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, InvestigationStep;
+import mcp.call_journal : CallArguments, CallEntry, CallJournal, CallState, ErrorPlace, InvestigationStep;
 import std.datetime.systime : SysTime;
 
 //! A client that called the server, as the page names it
@@ -58,13 +58,13 @@ final class WorkJournal
         update({ _journal.started(key, tool, client, arguments, step, now); _clients[client] = now; });
     }
 
-    //! @brief The call `key` ended now as `state` (`error`: why it failed)
-    void ended(string key, CallState state, string error)
+    //! @brief The call `key` ended now as `state` (`error`: why it failed, `place`: where its script failed, if it tells)
+    void ended(string key, CallState state, string error, ErrorPlace place = ErrorPlace.init)
     {
         import std.datetime.systime : Clock;
 
         const now = Clock.currTime;
-        update({ _journal.ended(key, state, error, now); });
+        update({ _journal.ended(key, state, error, now, place); });
     }
 
     //! @brief The call `key` became a task of MCP
@@ -149,6 +149,17 @@ unittest
     const seen = journal.clients(before);
     assert(seen.length == 2 && seen[0].client == "claude-code 2.1" && seen[1].client == "codex 0.9", "the latest first");
     assert(journal.clients(Clock.currTime + 1.hours).length == 0, "none since then");
+}
+
+@("WorkJournal: the place of the error of a failed call is kept")
+unittest
+{
+    import core.time : minutes;
+
+    auto journal = new WorkJournal(10.minutes);
+    journal.started("1", "run_script", "codex 0.9", CallArguments("boot"), InvestigationStep.none);
+    journal.ended("1", CallState.failed, "Error at line 4, column 9: x", ErrorPlace(4, 9));
+    assert(journal.entries[0].errorPlace == ErrorPlace(4, 9));
 }
 
 @("WorkJournal: a revision of its own for each change, never one of another journal: the page asks for it only when it changed")

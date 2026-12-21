@@ -13,6 +13,7 @@ import std.json : JSONValue;
 import log_script.script_error : ScriptError;
 import log_script.script_result : ScriptResult;
 import log_script.script_stop : ScriptStop;
+import mcp.call_journal : ErrorPlace;
 import mcp.logs : LogInfo;
 import mcp.tools.script_logs : LoadingRead, ScriptLogs;
 import mcp.tools.script_answer_kinds : leafAnswer;
@@ -196,6 +197,35 @@ void noteRest(ref ToolResult result, string field)
         const what = kind == "table" ? "table" : kind == "spans" ? "spans" : "set";
         addNote(result, format!"The rest of the %s: investigation.%s.slice(%s, %s)"(what, field, shown, 2 * shown));
     }
+}
+
+//! @returns the place of the error `result` (of tools/call) tells: the line and column that errorAnswer wrote into its
+//!   structuredContent.error, the column in characters; none for a result without one (a timeout, an error of the
+//!   call, an answer of a value) and for a null one. The reader of what errorAnswer writes: the journal keeps it
+//!   (CallEntry.errorPlace) for the page to mark the code
+ErrorPlace errorPlaceOf(const JSONValue result)
+{
+    import std.json : JSONType;
+
+    ErrorPlace place;
+    if (result.type != JSONType.object)
+        return place;
+    const structured = "structuredContent" in result.object;
+    if (structured is null || structured.type != JSONType.object)
+        return place;
+    const error = "error" in structured.object;
+    if (error is null || error.type != JSONType.object)
+        return place;
+    int number(string name)
+    {
+        const found = name in error.object;
+        return found !is null && found.type == JSONType.integer && found.integer > 0 && found.integer <= int.max
+            ? cast(int) found.integer : 0;
+    }
+    place.line = number("line");
+    if (place.line > 0)
+        place.column = number("column");
+    return place;
 }
 
 //! @returns the answer of `error` of the program `script`: an error of the call. Its column, of QuickJS in bytes, is
@@ -1035,4 +1065,32 @@ unittest
         "more": JSONValue(1L)]));
     noteRest(answer, "sessions");
     assert(answer.text.canFind(`The rest of the spans: investigation.sessions.slice(1, 2)`), answer.text);
+}
+
+@("errorPlaceOf: the line and column of the error of a script in its result; none for any other result")
+unittest
+{
+    import std.json : parseJSON;
+
+    const both = errorPlaceOf(parseJSON(`{"isError": true, "structuredContent": {"kind": "error", "error": {"kind": "script", "line": 2, "column": 18}}}`));
+    assert(both.line == 2 && both.column == 18);
+    const lineOnly = errorPlaceOf(parseJSON(`{"structuredContent": {"error": {"line": 7}}}`));
+    assert(lineOnly.line == 7 && lineOnly.column == 0);
+    assert(errorPlaceOf(parseJSON(`{"structuredContent": {"error": {"kind": "timeout"}}}`)) == ErrorPlace.init, "a timeout has none");
+    assert(errorPlaceOf(parseJSON(`{"content": [], "structuredContent": {"count": 3}}`)) == ErrorPlace.init, "no error");
+    assert(errorPlaceOf(parseJSON(`{"structuredContent": {"error": {"line": "x", "column": -4}}}`)) == ErrorPlace.init, "not a number, or negative");
+    assert(errorPlaceOf(JSONValue(null)) == ErrorPlace.init && errorPlaceOf(JSONValue.init) == ErrorPlace.init, "no result: the server failed");
+}
+
+@("errorPlaceOf: reads what errorAnswer writes, the column in characters (not the bytes of QuickJS)")
+unittest
+{
+    // "ошибка" is 6 characters and 12 bytes: the column 40 of QuickJS is the character 34
+    const script = "const msg = \"ошибка\"; return msg.where(1);";
+    JSONValue result = ["structuredContent": errorAnswer(ScriptError(ScriptErrorKind.script, "TypeError: not a function", null,
+        null, 1, 40), script).structured];
+    assert(errorPlaceOf(result) == ErrorPlace(1, 34), "the place as written");
+    JSONValue timeout = ["structuredContent": errorAnswer(ScriptError(ScriptErrorKind.timeout, "the program ran out of its time",
+        null, "ask less"), "for (;;);").structured];
+    assert(errorPlaceOf(timeout) == ErrorPlace.init);
 }

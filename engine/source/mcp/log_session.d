@@ -123,12 +123,13 @@ final class LogSession
         void callEnded(string key, CallState state, string error, const JSONValue result)
         {
             import mcp.call_size : resultCharacters;
+            import mcp.tools.script_answer : errorPlaceOf;
             import std.datetime.systime : Clock;
 
             // Before the journal: its change tells the window to read both. A call cancelled was not answered: the model
             // read none of it. One of no investigation was not told
             _costs.ended(key, state == CallState.cancelled ? 0 : resultCharacters(result), Clock.currTime);
-            _journal.ended(key, state, error);
+            _journal.ended(key, state, error, errorPlaceOf(result)); // the journal keeps it of a failed call only
         }
 
         void callBecameTask(string key)
@@ -456,6 +457,18 @@ unittest
         && journal[3].investigationStep == InvestigationStep.closes, "what each did to its investigation");
 
     assert(journal[3].state == CallState.done);
+
+    // A script that fails: the place its error tells is the one the journal keeps for the page to mark
+    session.receive(`{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "create_investigation",`
+        ~ ` "arguments": {"name": "r", "goal": "a failure"}}}`);
+    session.receive(`{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"investigation": "r", "script": "const a = 1;\nreturn nope + a;"}}}`);
+    const failed = work.journal.entries[$ - 1];
+    const told = parseJSON(sink.sent[$ - 1])["result"]["structuredContent"]["error"];
+    assert(failed.state == CallState.failed && failed.errorPlace.line == 2 && failed.errorPlace.column > 0
+        && failed.errorPlace.line == told["line"].integer && failed.errorPlace.column == told["column"].integer,
+        "the place of its error: " ~ sink.sent[$ - 1]);
+    assert(work.journal.entries[0].errorPlace.line == 0, "a call that did not fail has none");
     work.end(&session.end);
 }
 

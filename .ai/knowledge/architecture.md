@@ -751,7 +751,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   of a server; the last 800 to 1000 calls of every client: past 1000 the oldest go at once, down to 800, so the window
   lays out its top anew once in 200 calls; a call that became a task waits for its client till `keptUntil`, then
   is fetched, or dropped before it; each change gives the journal a revision of the process, `WorkJournal.revision`:
-  the page asks for the journal, megabytes with its code, only when that changed; the arguments as a short line by
+  the page asks for the journal, megabytes with its code, only when that changed; where the script of a failed run_script failed
+  is `CallEntry.errorPlace`, read by `LogSession.callEnded` from the answer with `mcp/tools/script_answer.errorPlaceOf` (the reader of what `errorAnswer`
+  writes: one place, tested together), the journal keeps it of a failed call only; the arguments as a short line by
   `argumentsText`; the investigation of run_script a call is of apart, `callArguments`, by the argument its
   `Tool.investigationArgument` names, the code it ran apart, up to `maxCode` (16 KB, cut past it), by `Tool.codeArgument` (the script of run_script,
   shown under its row), and what a call answered without an error did to it, `Tool.investigationStep`:

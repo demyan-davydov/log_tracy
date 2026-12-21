@@ -147,3 +147,21 @@ export function markTokens(element, syntax, markOf) {
         if (mark) tokens.tokenRange.applyMark(mark);
     }
 }
+
+// Marks ranges of the text of `element` (one text node, as a block of code is) for `::mark(name)` of CSS: `ranges` is
+// [{ mark, from, to }], offsets in UTF-16 units of the text. The text node is not changed. Nothing if the element has
+// no text node, or a range is not in it (a mark is a hint: a failure is not an error of the page)
+export function markRanges(element, ranges) {
+    const node = element.firstChild;
+    if (!node) return;
+    for (const { mark, from, to } of ranges) {
+        try {
+            const range = new Range();
+            range.setStart(node, from);
+            range.setEnd(node, to);
+            range.applyMark(mark);
+        } catch (e) {
+            console.log("markRanges:", e);
+        }
+    }
+}

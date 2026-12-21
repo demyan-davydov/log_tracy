@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
     findingsOf, logsOf, investigationLine, investigationCost, tokensText, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
-    findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "../../resources/mcp-page-model.js";
+    findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
 
@@ -420,4 +420,39 @@ test("a press on a link and its release: a click on the same link moved no more 
     assert.equal(linkClicked(press, { link: other, x: 10, y: 20 }), false, "released on another link");
     assert.equal(linkClicked(press, { link: null, x: 10, y: 20 }), false, "released off the link");
     assert.equal(linkClicked(null, { link, x: 10, y: 20 }), false, "pressed off any link");
+});
+
+test("errorPlaceText and errorPlace: the place the engine tells for a failed call, as the text the code block carries; none otherwise", () => {
+    assert.equal(errorPlaceText({ state: "failed", errorLine: 2, errorColumn: 18 }), "2:18");
+    assert.equal(errorPlaceText({ state: "failed", errorLine: 7, errorColumn: 0 }), "7:0");
+    assert.equal(errorPlaceText({ state: "failed", errorLine: 0, errorColumn: 0 }), "", "a timeout has none");
+    assert.equal(errorPlaceText({ state: "failed" }), "", "a journal of an older shape");
+    assert.equal(errorPlaceText({ state: "done", errorLine: 2, errorColumn: 3 }), "");
+    assert.deepEqual(errorPlace("2:18"), { line: 2, column: 18 });
+    assert.deepEqual(errorPlace("7:0"), { line: 7, column: 0 });
+    assert.equal(errorPlace(""), null);
+    assert.equal(errorPlace("0:3"), null);
+    assert.equal(errorPlace("x"), null);
+    assert.equal(errorPlace(undefined), null);
+});
+
+test("errorSpans: the line of the error and its character as offsets in the code; null where the place is not in it", () => {
+    const code = "const a = 1;\nreturn a.where(1);\n";
+    // line 2 starts at 13, column 10 is the `w` of `where`
+    assert.deepEqual(errorSpans(code, { line: 2, column: 10 }), { line: [13, 31], char: [22, 23] });
+    // no column: the line only
+    assert.deepEqual(errorSpans(code, { line: 1, column: 0 }), { line: [0, 12], char: null });
+    // a column past the end of its line (the end of the line itself is a place of an error): the line only
+    assert.deepEqual(errorSpans(code, { line: 1, column: 13 }), { line: [0, 12], char: null });
+    assert.equal(errorSpans(code, { line: 9, column: 1 }), null);
+    assert.equal(errorSpans("", { line: 1, column: 1 }), null);
+    assert.equal(errorSpans(code, null), null);
+});
+
+test("errorSpans: \\r\\n ends a line, \\v and \\f don't; the column counts characters, the offsets are UTF-16 units", () => {
+    assert.deepEqual(errorSpans("a\r\nbc", { line: 2, column: 2 }), { line: [3, 5], char: [4, 5] });
+    assert.deepEqual(errorSpans("a\v\fb\nc", { line: 1, column: 4 }), { line: [0, 4], char: [3, 4] });
+    // "😀" is one character and two units: the column 3 is `x`, the offset 3
+    assert.deepEqual(errorSpans("😀;x", { line: 1, column: 3 }), { line: [0, 4], char: [3, 4] });
+    assert.deepEqual(errorSpans("😀;x", { line: 1, column: 1 }), { line: [0, 4], char: [0, 2] });
 });

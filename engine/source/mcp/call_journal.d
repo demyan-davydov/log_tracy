@@ -2,7 +2,7 @@
 //! calls of tools, each with the client that called, a short text of its arguments, the investigation it is of (apart
 //! from the text: the window shows the calls of an investigation, docs/stories/scripts.md), when it started, how
 //! long it took and how it ended (the error of a failed one up to maxError), the code it ran (of run_script: up to
-//! maxCode, cut past it), and of a call that
+//! maxCode, cut past it), where its script failed (ErrorPlace) if a failed call tells, and of a call that
 //! became a task of MCP whether its result waits for the client, till when, or was fetched; the oldest go a batch at
 //! a time once it is full (CallJournal.capacity). What the user reads to see how the model came to what it found.
 //! Plain data, not thread-safe: WorkJournal keeps it under its leaf lock.
@@ -40,6 +40,14 @@ enum CallTask : ubyte
     dropped, /// the result was let go before the client fetched it: evicted (McpTasks), or its session ended
 }
 
+//! Where in its program a script failed (CallEntry.errorPlace), as the answer of run_script tells it
+//! (script_answer.errorPlaceOf)
+struct ErrorPlace
+{
+    int line; /// from 1; 0: none
+    int column; /// in characters of the line, from 1; 0: none, or the error tells only the line
+}
+
 //! A call of a tool
 struct CallEntry
 {
@@ -55,6 +63,7 @@ struct CallEntry
                   /// unless failed
     InvestigationStep investigationStep; /// what it did to its investigation: once its tool ran without an error, answered (done) or not
                        /// (cancelled, no error); none before and otherwise
+    ErrorPlace errorPlace; /// where its script failed, if its error tells: only for a failed call
     string code; /// the code it ran (Tool.codeArgument), its lines kept: up to maxCode (16 KB), cut past it with
                  /// "…" on a line of its own; empty: none
     CallTask task;
@@ -100,9 +109,9 @@ struct CallJournal
     }
 
     //! @brief The call `key` ended at `time` as `state` (`error`: why its tool failed, also of one cancelled:
-    //! McpSession tells it); nothing if no such call runs. The result of its task, if it became one and was not
+    //! McpSession tells it; `place`: where its script failed, kept for a failed call only); nothing if no such call runs. The result of its task, if it became one and was not
     //! cancelled, waits for the client from then
-    void ended(string key, CallState state, string error, SysTime time)
+    void ended(string key, CallState state, string error, SysTime time, ErrorPlace place = ErrorPlace.init)
     {
         const id = key in _running;
         if (id is null)
@@ -112,6 +121,7 @@ struct CallJournal
             e.state = state;
             e.took = time - e.started;
             e.error = state == CallState.failed ? (error.length > maxError ? cutText(error, maxError) : error) : null;
+            e.errorPlace = state == CallState.failed ? place : ErrorPlace.init;
             // A cancelled call was not answered, but its tool ran (McpSession runs it to its end)
             const ran = state == CallState.done || (state == CallState.cancelled && !error.length);
             if (ran)
@@ -347,6 +357,22 @@ unittest
     journal.ended("1", CallState.failed, "x" ~ "ж".replicate(maxError), t);
     const error = journal.entries[0].error;
     assert(error.length < maxError + 10 && error.startsWith("xжж") && error.endsWith("ж\n…"), error[$ - 10 .. $]);
+}
+
+@("CallJournal: the place of the error of a failed call; none for a call that did not fail")
+unittest
+{
+    import std.datetime.systime : Clock;
+
+    CallJournal journal;
+    const t = Clock.currTime;
+    journal.started("1", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.started("2", "run_script", null, CallArguments("a"), InvestigationStep.none, t);
+    journal.ended("1", CallState.failed, "Error at line 3, column 5: x", t, ErrorPlace(3, 5));
+    journal.ended("2", CallState.cancelled, "stopped", t, ErrorPlace(3, 5));
+    const e = journal.entries;
+    assert(e[0].errorPlace == ErrorPlace(3, 5));
+    assert(e[1].errorPlace == ErrorPlace.init, "only a failed call has one");
 }
 
 @("CallJournal: a call started, ended as done, failed or cancelled; how long it took")

@@ -1249,6 +1249,9 @@ frameset > splitter:active {
 .mcp-call-code::mark(string) { color: var(--code-string); }
 .mcp-call-code::mark(number) { color: var(--code-number); }
 .mcp-call-code::mark(comment) { color: var(--code-comment); }
+/* Where the script of a failed call failed (mcp-page.js markError): its line on a ground, the character in the error color */
+.mcp-call-code::mark(error-line) { background: var(--danger-tint); }
+.mcp-call-code::mark(error-char) { color: var(--log-error); background: var(--danger-tint); }
 
 /* A link within a line of text (File Info): the text around it in the font, the size, the line
    and the baseline, only in the accent color and underlined on hover. A span that acts as a button

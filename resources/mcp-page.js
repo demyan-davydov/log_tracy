@@ -23,12 +23,12 @@
 import * as backend from "backend.js";
 import { tokenMark } from "code-marks.js";
 import { tr, trc, trn } from "i18n/i18n.js";
-import { isMac, markTokens } from "platform.js";
+import { isMac, markTokens, markRanges } from "platform.js";
 import { showNotice } from "notice.js";
 import { wheelAtLimit } from "geometry.js";
 import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, callsOf, findingsOf, logsOf,
     investigationLine, investigationCost, findingOwner, findingNumber, findingReason, recordLinks, recordsLeft, callText, journalGroups, focusSelector,
-    linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor } from "mcp-page-model.js";
+    linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "mcp-page-model.js";
 
 // The link of a range of a finding a press or release `evt` is on (null: none) and where, as linkClicked takes them
 function recordAt(evt) {
@@ -49,6 +49,12 @@ const stateWords = {
     failed: () => trc("call", "Failed"),
     cancelled: () => trc("call", "Cancelled"),
 };
+
+// The place of the error of the call whose code block is `block` (the attribute of renderCall), as errorPlaceText: ""
+// if the call has none
+function placeOf(block) {
+    return block.getAttribute("error-place") ?? "";
+}
 
 export class McpPage {
     // @param host - what the page asks of the window:
@@ -71,6 +77,9 @@ export class McpPage {
         // The blocks of code colored (markShownCode), colored once: a patch keeps a block by its key, and the code
         // under a key never changes (a call's, given as it starts)
         this.colored = new WeakSet();
+        // The place of the error each block of code has marked (markError): "" for one with none, no entry for one not
+        // looked at yet. A call may fail after its code was colored, so this is apart from `colored`
+        this.errorMarked = new WeakMap();
         this.watched = new WeakSet(); // the elements of the item selected listened to for scroll and size
         this.wheeled = new WeakSet(); // the list and the item selected listened to for the wheel (eatWheelAtLimit)
         this.slots = new WeakSet(); // the places its element has been in (placeIn): one removed takes its handlers (renew)
@@ -243,16 +252,40 @@ export class McpPage {
         this.markShownCode(detail);
     }
 
-    // Colors the code of the calls shown in `detail` and a screen around them (codeToColor), not yet colored. Only
-    // those: all the code of a full journal takes a second and more; the rest is colored as it is scrolled to. None
-    // while the page is hidden: it is colored once shown
+    // Colors the code of the calls shown in `detail` and a screen around them (codeToColor), not yet colored or whose
+    // place of the error is not yet marked (a call fails after its code was colored: markError). Only those: all the code of a full journal takes a
+    // second and more; the rest is colored as it is scrolled to. None while the page is hidden: it is colored once shown
     markShownCode(detail) {
-        const codes = detail.$$(".mcp-call-code").filter(code => !this.colored.has(code));
+        const codes = detail.$$(".mcp-call-code").filter(code => !this.colored.has(code) || this.errorMarked.get(code) !== placeOf(code));
         const boxes = codes.map(code => code.getBoundingClientRect());
         for (const i of codeToColor(detail.getBoundingClientRect(), boxes)) {
-            this.colored.add(codes[i]);
-            markTokens(codes[i], "text/javascript", tokenMark);
+            if (!this.colored.has(codes[i])) {
+                this.colored.add(codes[i]);
+                markTokens(codes[i], "text/javascript", tokenMark);
+            }
+            this.markError(codes[i]);
         }
+    }
+
+    // Marks in `code` the line and the character where its call failed (its attribute error-place): the line with a
+    // ground (`::mark(error-line)`), the character in the error color (`::mark(error-char)`). After the colors of the
+    // syntax, which it covers. Once for a place: the error of a call is set once (running, then failed), so the marks
+    // of an earlier place are not taken off. Nothing if the place is not in the code (cut past 16 KB)
+    markError(code) {
+        const text = placeOf(code);
+        this.errorMarked.set(code, text);
+        const place = errorPlace(text);
+        if (!place) return; // before the text of the code is read: most blocks have none
+        // The offsets are those of the text node markRanges marks: a block of code is one text node (the syntax colors
+        // of markTokens are marks, they don't split it), and its innerText is that node's data, \r\n kept (pre-wrap)
+        const spans = errorSpans(code.innerText, place);
+        if (!spans) return;
+        const [from, to] = spans.line;
+        const char = spans.char;
+        markRanges(code, char
+            ? [{ mark: "error-line", from, to: char[0] }, { mark: "error-char", from: char[0], to: char[1] },
+                { mark: "error-line", from: char[1], to }]
+            : [{ mark: "error-line", from, to }]);
     }
 
     // The rows of the journal of `detail` (the item selected), each { key, top, bottom } in the coordinates of its
@@ -408,7 +441,7 @@ export class McpPage {
         return [<div key={"plate " + key} class="mcp-call-plate">
             {line}
             {text.error ? <div key={"error " + key} anchor={"error " + key} class={error}>{text.error}</div> : []}
-            {call.code ? <div key={"code " + key} anchor={"code " + key} class={code}>{call.code}</div> : []}
+            {call.code ? <div key={"code " + key} anchor={"code " + key} class={code} error-place={errorPlaceText(call)}>{call.code}</div> : []}
         </div>];
     }
 

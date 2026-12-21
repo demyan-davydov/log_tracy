@@ -98,7 +98,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   anew, and keeps the scroll on the call read
   while the oldest go above it (`scrollAnchor`, `anchoredTop`). Under a call of run_script the code it ran, up to
   16 KB, colored by `code-marks.js` (`tokenMark` over Sciter's `Tokenizer`, `platform.js markTokens`) only within a
-  screen of the view (`codeToColor`), each block once. The calls of an investigation have no name of their own (it is in the head
+  screen of the view (`codeToColor`), each block once. Where a failed script failed is marked in its code: the engine tells the
+  place (`CallEntry.errorPlace`, from the structured error of the answer), the page carries it as the attribute `error-place` of the block, and
+  `McpPage.markError` marks the line and the character (`platform.js markRanges`, `::mark(error-line/error-char)`). The calls of an investigation have no name of their own (it is in the head
   of the item); the call that closed it in the color of a thing done, those after it
   (refused) grey, the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says

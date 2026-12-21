@@ -4,7 +4,7 @@
 // (itemLine, the results waiting found in one pass of the journal: waitingTasks), whether it may be closed, which item stays selected, what the item selected shows (its calls, findings, logs), the text of a call (a task of
 // MCP too) and the blocks of the calls of an investigation (journalGroups); when the page renders (PageRenders, not
 // while hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor) and which code it colors
-// (codeToColor).
+// (codeToColor), where the script of a failed call failed (errorPlaceText, errorPlace, errorSpans).
 // The state, settings, logs and investigations are those of backend.mcpState(); the findings of
 // backend.mcpFindings(), the journal of backend.mcpJournal().
 import { tr, trn } from "./i18n/i18n.js";
@@ -477,4 +477,43 @@ export function codeToColor(view, boxes) {
     if (view.height <= 0) return [];
     const top = view.top - view.height, bottom = view.bottom + view.height;
     return boxes.flatMap((box, i) => box.bottom < top || box.top > bottom ? [] : [i]);
+}
+
+// Where the script of the failed `call` failed, as the text `line:column` ("3:5", "7:0": the line only) that the block of its
+// code carries as an attribute (mcp-page.js renderCall); "" for a call that didn't fail, or whose error tells no place
+// (a timeout, an error of the call). The place is the engine's (CallEntry.errorPlace), not read from the error text.
+// `call`: an item of backend.mcpJournal(), its errorLine and errorColumn (mcp_window.journalJson; 0: none)
+export function errorPlaceText(call) {
+    return call.state === "failed" && call.errorLine > 0 ? `${call.errorLine}:${call.errorColumn > 0 ? call.errorColumn : 0}` : "";
+}
+
+// The place `text` (of errorPlaceText) says: { line, column } (column 0: none), null for "" or a text that is no place
+export function errorPlace(text) {
+    const found = /^(\d+):(\d+)$/.exec(text ?? "");
+    return found && parseInt(found[1]) > 0 ? { line: parseInt(found[1]), column: parseInt(found[2]) } : null;
+}
+
+// What to mark in `code` (the text as the page shows it) for `place` ({ line, column } of errorPlace, null for none):
+// { line: [from, to), char: [from, to) or null } as offsets in UTF-16 units. Lines end by \n or \r\n, as the engine's
+// (\v and \f don't); the column counts characters. char is null with no column, or a column past the end of the line.
+// null if the place is not in the code (cut, or another text), or there is no place
+export function errorSpans(code, place) {
+    if (!place || !code || place.line < 1) return null;
+    let from = 0;
+    for (let n = 1; n < place.line; n++) {
+        const end = code.indexOf("\n", from);
+        if (end < 0) return null;
+        from = end + 1;
+    }
+    let to = code.indexOf("\n", from);
+    if (to < 0) to = code.length;
+    if (to > from && code[to - 1] === "\r") to--;
+    if (to === from && from >= code.length) return null; // the empty rest after the last \n
+    let at = from, mark = null;
+    for (let column = 1; at < to; column++) {
+        const size = code.codePointAt(at) > 0xFFFF ? 2 : 1;
+        if (column === place.column) { mark = [at, at + size]; break; }
+        at += size;
+    }
+    return { line: [from, to], char: mark };
 }

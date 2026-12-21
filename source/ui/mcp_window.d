@@ -313,6 +313,7 @@ final class WindowMcpHost : McpControl
                 "investigation": JSONValue(c.investigation),
                 "investigationStep": JSONValue(c.investigationStep.to!string), "arguments": JSONValue(c.arguments),
                 "code": JSONValue(c.code), "state": JSONValue(c.state.to!string), "error": JSONValue(c.error),
+                "errorLine": JSONValue(c.errorPlace.line), "errorColumn": JSONValue(c.errorPlace.column),
                 "task": JSONValue(c.task.to!string)];
             j.object["started"] = msecsOf(c.started);
             j.object["took"] = JSONValue(c.took.total!"msecs");
