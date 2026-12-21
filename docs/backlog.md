@@ -2143,7 +2143,9 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   каждый метод — тест `apiReference: the text of each object names every method of its class`.
 - Отложено со `script-api`: ручка подходов (стратегии: «найди странное» против конкретного вопроса), развёрнутая
   версия строк «Question → call»; вторая «страница» подсказок в описании `create_investigation`; поиск похожих имён
-  в `describe_script_api` при опечатке (если замер покажет нужду); `mcp-eval` считает вызовы `describe_script_api`
+  в `describe_script_api` при опечатке (если замер покажет нужду); выдача отдельного метода по имени (`gapRuns`,
+  `RecordSet.gapRuns`) вместо всего объекта — решено 2026-12-21 ждать замера: окупится, только если целые объекты
+  (`RecordSet` около 5,7 КБ) заметно дороги; `mcp-eval` считает вызовы `describe_script_api`
   и `script_api_overview` — без этого не узнать, как часто модель зовёт обзор.
 
 - `slice`: с 2026-12-19 (слияние `mcp-assist`) в `master` это `slice(from, to)` как у массива JS (`sliceMethod` в
