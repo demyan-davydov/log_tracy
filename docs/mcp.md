@@ -90,6 +90,7 @@ speed while the app is in the background.
 | `close_log` | Lets one log of an investigation go. |
 | `list_tabs` | The user's tabs: logs, filters, search, selected and anchored records. |
 | `add_finding`, `list_findings`, `remove_finding` | Findings the user sees in the window. |
+| `set_investigation_result` | What an investigation came to: the answer, the conclusions with how sure each is, what was checked. |
 
 Programs read DLT, logcat, syslog, text, pcap and every other format of the window, logs in
 archives, and logs among the files sent inside a DLT log.

@@ -8,6 +8,7 @@ import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
 import mcp.tool_texts : toolText;
 import mcp.findings : Findings;
+import mcp.investigation_results : InvestigationResults;
 import mcp.logs : OpenDocument;
 import mcp.mcp_tasks : TaskSettings;
 import mcp.tools.run_script : ScriptSettings;
@@ -17,7 +18,8 @@ import std.datetime.timezone : TimeZone;
 
 //! What the owner gives a server over the logs, the same for every start of it: what it serves over (the store, its
 //! thread, how a log opens, the scans), how it answers (the home folder, the time zone, the settings of the programs
-//! and of the tasks of MCP) and the findings, which outlive a restart of the server in the window. What one start of
+//! and of the tasks of MCP), the findings and the results of the investigations, which outlive a restart of the server
+//! in the window. What one start of
 //! the server shares among its sessions is SharedWork
 struct LogServer
 {
@@ -32,6 +34,7 @@ struct LogServer
     ScriptSettings script; // what the programs of run_script run under
     TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
     Findings findings; // of every session of every start: the owner's, the window's over a restart of its server
+    InvestigationResults results; // of the investigations of every start: the owner's, as the findings; never null once served
     // The folder of the folders of the processes where the files sent in logs opened as logs are written
     // (mcp/attachment_files); null: no session opens them
     string attachmentsRoot;
@@ -60,6 +63,7 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
         home, LocalTime());
     server.attachmentsRoot = root;
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     return server;
 }
 
@@ -90,7 +94,7 @@ unittest
     assert(!server.info.instructions.canFind("session"), "the investigations, not a session, keep the work: a client "
         ~ "of revision 2026-07-28 has none");
     foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
-            "log.openAttachment", "describe_script_api"])
+            "log.openAttachment", "describe_script_api", "set_investigation_result"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
     assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
         "the files sent in a log are read by programs");
@@ -98,6 +102,7 @@ unittest
     assert(server.info.instructions.length <= 2048, server.info.instructions.length.to!string);
     assert(server.attachmentsRoot.length, "its sessions open attachments");
     assert(server.findings !is null, "findings of its own: the window gives those it keeps");
+    assert(server.results !is null, "results too");
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
             "call it again"])
         assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);

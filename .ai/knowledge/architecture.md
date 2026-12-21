@@ -595,7 +595,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   name; its list of names the one place they are named: a method added to a class of `log_script` is written in the
   text of its object, held by the test «apiReference: the text of each object names every method of its class» of
   `run_script`); `tab_tools` with
-  `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
+  `tab_words`; `investigation_tools`; `finding_tools`; `result_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
@@ -622,6 +622,13 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   gave; its id is the number the user sees, "5.", and names to the model (`Findings.get`); in memory only, the ids
   start again with Log Tracy; its tools, `mcp/tools/finding_tools`: `add_finding` reads the records and checks the
   investigation as it adds one, `list_findings` with `id` gives that one),
+  `mcp/investigation_results`
+  (what an investigation came to, as the model says it: `InvestigationResults` of the server, `LogServer.results`, one a
+  name, a later one in its place, kept as the findings are and so past the close of the investigation; `wentOn`, a
+  program started or an investigation made again under the name since, is marked in the result by
+  `Investigations.onWork` (`markWentOn`), as the investigation may be gone; its tool, `mcp/tools/result_tools`, checks the form alone,
+  every fault in one refusal, and writes what `list_investigations`, `create_investigation` and `close_investigation`
+  say of a result; `docs/stories/investigation-result.md`),
   `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
   `LogServer`; it is admitted as a run of the agent scans from the start of the program to its answer, its

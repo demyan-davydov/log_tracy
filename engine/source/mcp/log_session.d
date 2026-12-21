@@ -19,6 +19,7 @@ version (unittest)
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
     import mcp.findings : Findings;
+    import mcp.investigation_results : InvestigationResults;
     import mcp.session : ServerInfo;
 }
 import std.json : JSONValue;
@@ -42,20 +43,22 @@ final class LogSession
         import mcp.tools.finding_tools : findingTools;
         import mcp.tools.investigation_tools : investigationTools;
         import mcp.mcp_tasks : McpTasks;
+        import mcp.tools.result_tools : setResultTool;
         import mcp.tools.run_script : runScriptTool;
         import mcp.tools.script_reference : describeScriptApiTool;
         import mcp.running_calls : RunningCalls;
         import mcp.tools.tab_tools : tabTools;
 
-        assert(server.findings !is null, "the findings of the server");
+        assert(server.findings !is null && server.results !is null, "the findings and the results of the server");
         _work = work;
         _key = atomicOp!"+="(sessionsMade, 1);
         auto logs = work.logs, investigations = work.investigations;
         auto tools = tabTools(logs)
-            ~ findingTools(logs, server.findings, investigations)
+            ~ findingTools(logs, investigations, server.findings, server.results)
             ~ runScriptTool(logs, server.scans, server.zone, server.script, investigations, server.home, server.tasks)
             ~ describeScriptApiTool(server.script.limits.tableRows)
-            ~ investigationTools(logs, investigations);
+            ~ investigationTools(logs, investigations, server.findings, server.results)
+            ~ setResultTool(investigations, server.findings, server.results);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
             new JournalCalls(work.journal, work.costs, tools)), _key);
@@ -215,6 +218,7 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin), scans, "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     auto work = new SharedWork(server);
     auto sink = new Sink, otherSink = new Sink;
     auto session = new LogSession(server, work, sink), other = new LogSession(server, work, otherSink);
@@ -314,6 +318,7 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     auto work = new SharedWork(server);
     auto sink = new Sink;
     auto session = new LogSession(server, work, sink);
@@ -326,7 +331,8 @@ unittest
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
     assert(names == ["add_finding", "close_investigation", "close_log", "create_investigation", "describe_script_api",
-        "list_findings", "list_investigations", "list_tabs", "remove_finding", "run_script"],
+        "list_findings", "list_investigations", "list_tabs", "remove_finding", "run_script",
+        "set_investigation_result"],
         names.to!string);
 }
 
@@ -352,6 +358,7 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     auto work = new SharedWork(server);
     auto session = new LogSession(server, work, new Sink, (void delegate() call) { call(); });
     scope (exit)
@@ -410,6 +417,7 @@ unittest
         (string p, FormatChoice c, ChoiceOrigin o) { opened = new LogDocument(p, c, o); return cast(Document) opened; }, scans,
         "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     int heldChanged;
     auto work = new SharedWork(server, () nothrow { ++heldChanged; });
     auto sink = new Sink;
@@ -519,6 +527,7 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, new DirectStoreThread,
         (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o), scans, "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     auto work = new SharedWork(server);
     scope (exit)
         work.end({});
@@ -556,10 +565,15 @@ unittest
     call(0, "add_finding", `{"logId": ` ~ log.to!string ~ `, "records": "1", "comment": "two", "investigation": "boot"}`);
     const found = call(1, "list_findings", `{}`);
     assert(found["structuredContent"]["findings"].array.length == 1, "the finding of one session is the other's too");
+    call(0, "set_investigation_result", `{"investigation": "boot", "outcome": "found", "answer": "a", "checked": ["c"]}`);
+    assert(!server.results.find("boot").get.wentOn);
+    call(0, "run_script", `{"investigation": "boot", "script": "return 1;"}`);
+    assert(server.results.find("boot").get.wentOn, "a program started since");
 
     sessions[0].end();
     assert(named() == ["net", "disk"], "the one it called last closed: " ~ named().to!string);
     assert(work.heldLogs.length == 0 && store.length == 0, "its log let go with it");
+    assert(!server.results.find("boot").isNull, "its result outlives it");
     const missing = call(1, "run_script", `{"investigation": "boot", "script": "return 1;"}`);
     assert(missing["isError"].boolean, "closed for the other session too");
     assert(log > 0);
@@ -615,6 +629,7 @@ unittest
     auto server = LogServer(ServerInfo("log-tracy", "1"), store, queue,
         (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o), scans, "/home/u", UTC());
     server.findings = new Findings;
+    server.results = new InvestigationResults;
     auto work = new SharedWork(server);
     auto sink = new Sink, otherSink = new Sink;
     auto session = new LogSession(server, work, sink), other = new LogSession(server, work, otherSink);

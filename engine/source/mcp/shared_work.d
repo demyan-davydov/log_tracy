@@ -5,8 +5,8 @@
 //! mcp/headless) beside LogServer and given to each session (mcp/log_session); it ends with the server, once, in the
 //! order of docs/stories/mcp.md («Потоки: правила»): end. What the user sees of the logs held is kept here under a leaf
 //! lock (heldLogs), for the window to read: the locks of the logs may be held while a call waits for the window's
-//! thread. The findings are not here: the owner of the server keeps them (LogServer.findings), the window over a
-//! restart of its server.
+//! thread. The findings and the results of the investigations are not here: the owner of the server keeps them
+//! (LogServer.findings, LogServer.results), the window over a restart of its server.
 module mcp.shared_work;
 
 import mcp.investigations : Investigations;
@@ -55,6 +55,8 @@ final class SharedWork
         // Investigations closes the investigations and lets their logs go by InvestigationLogs.release, one of them
         // (close_log) by InvestigationLogs.releaseOne
         _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
+        assert(server.results !is null, "the results of the server, given before its work is made");
+        _investigations.onWork = &server.results.markWentOn; // its result may be of the past from now
         _costs = new InvestigationCosts(&_investigations.openId);
         _logs.onTaken = &_investigations.taken; // a log taken again cancels a close_log waiting for a run
         _logs.onChanged = &held; // under the lock of the logs: only a leaf here

@@ -238,7 +238,13 @@ async function main(options) {
         const deleted = await script({ script: `delete investigation.errors; return Object.keys(investigation).includes("errors");` });
         if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete investigation.errors kept it: ${deleted.text}`);
         await statelessChecks(client, "smoke"); // before close_investigation: it needs smoke open
+        const result = await client.call("set_investigation_result", { investigation: "smoke", outcome: "nothing_found",
+            answer: "the programs answer", checked: ["counts, sets, fields"],
+            conclusions: [{ statement: "the server works", confidence: "likely" }] });
+        if (result.data.outcome !== "nothing_found") throw new Error(`set_investigation_result set no result: ${result.text}`);
         const closed = await client.call("close_investigation", { name: "smoke" });
+        const resultKept = await client.call("list_investigations", { name: "smoke" });
+        if (resultKept.data.investigations[0]?.result?.conclusions?.length !== 1) throw new Error(`the result didn't outlive its investigation: ${resultKept.text}`);
         if (closed.data.closed !== true) throw new Error(`close_investigation kept the investigation: ${closed.text}`);
         if (!closed.data.logs?.includes(id)) throw new Error(`close_investigation let the log of the investigation stay: ${closed.text}`);
         let refused = null;

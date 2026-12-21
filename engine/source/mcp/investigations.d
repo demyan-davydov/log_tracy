@@ -13,8 +13,8 @@
 //! else by the end of the last one. So does one log an investigation lets go apart from the others (closeLog,
 //! close_log: the delegate releaseLog). Letting logs go may wait for the store's thread (a busy window): Investigations
 //! does it outside its lock, on the thread of close or end, and end is called where a wait may be (mcp/tools/run_script: out
-//! of the queue of the scans). Thread-safe, its lock a leaf: InvestigationFields, releaseLogs and releaseLog are called
-//! outside it.
+//! of the queue of the scans). Thread-safe, its lock a leaf: InvestigationFields, releaseLogs, releaseLog and onWork are
+//! called outside it.
 module mcp.investigations;
 
 public import mcp.closed_names : ClosedBy, ClosedName, maxClosedNames;
@@ -71,7 +71,7 @@ struct InvestigationInfo
     string goal;
     SysTime created;
     SysTime lastRun; //!< when its last program started (list_investigations: "last run"); SysTime.init: none yet
-    Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log
+    Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log, set_investigation_result
     SysTime lastCallAt; //!< when that call came
     //! when it was last made, named by a call (create, check, close_log) or a program of it ended: idle since
     //! (closeIdle), unless a program of it runs. Not lastRun, the start of its last program the model is told
@@ -211,6 +211,10 @@ final class Investigations
     private ClosedNames _closed; // the names closed, till one is made under them again
     private uint _last; // the last id given
 
+    //! Told the name of an investigation as a program of it starts and as one is made under the name (its result, if it
+    //! has one, is of before: InvestigationResults.markWentOn), outside the lock; null: none. Set before the first call
+    void delegate(string name) nothrow onWork;
+
     //! @param fields - of the investigations: let go as an investigation is closed
     //! @param releaseLogs - lets the logs of an investigation go once it is closed and no run of it goes on: called
     //!   outside the lock, on the thread of close or end; null: the investigations hold no logs
@@ -274,9 +278,7 @@ final class Investigations
             auto found = openById(investigation);
             if (found is null)
                 return LogClosing.investigationNotOpen;
-            found.info.lastCaller = caller;
-            found.info.lastCallAt = now;
-            found.info.lastActivity = MonoTime.currTime;
+            called(found, caller);
             if (found.running > 0)
             {
                 if (!found.closing.canFind(log))
@@ -319,6 +321,15 @@ final class Investigations
     //! @returns the investigation made of `name` and `goal`, by `caller`
     //! @throws ToolError for a name not allowed or taken, a goal empty or too long
     InvestigationInfo create(string name, string goal, Caller caller)
+    {
+        auto made = createLocked(name, goal, caller);
+        if (onWork !is null)
+            onWork(name);
+        return made;
+    }
+
+    // create, but for telling onWork
+    private InvestigationInfo createLocked(string name, string goal, Caller caller)
     {
         import mcp.session : ToolError;
         import std.format : format;
@@ -364,6 +375,34 @@ final class Investigations
         auto investigation = open(name);
         if (investigation is null)
             throw missing(name);
+        called(investigation, caller);
+    }
+
+    //! @brief The goal of the investigation `name`, open or closed and remembered (closedNames), for its result; of one
+    //! open the call is noted as check notes it
+    //! @param before - the goal its earlier result keeps, for an investigation no longer remembered (the server
+    //!   restarted, or many closed since); null: it has none
+    //! @throws ToolError if it is not known and `before` is null: the names of the investigations and how to create one
+    string goalForResult(string name, Caller caller, string before = null)
+    {
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        if (auto investigation = open(name))
+        {
+            called(investigation, caller);
+            return investigation.info.goal;
+        }
+        if (const closed = _closed.find(name))
+            return closed.goal;
+        if (before !is null)
+            return before;
+        throw missing(name);
+    }
+
+    // The call of `caller` that names `investigation`: the last one of it, idle from now. Under the lock
+    private void called(Investigation investigation, Caller caller)
+    {
         investigation.info.lastCaller = caller;
         investigation.info.lastCallAt = now;
         investigation.info.lastActivity = MonoTime.currTime;
@@ -372,6 +411,15 @@ final class Investigations
     //! @returns the investigation `name`, held by a run until end; the time of its call noted
     //! @throws ToolError if there is no such investigation: the names of the investigations and how to create one
     InvestigationRun begin(string name)
+    {
+        auto run = beginLocked(name);
+        if (onWork !is null)
+            onWork(name);
+        return run;
+    }
+
+    // begin, but for telling onWork
+    private InvestigationRun beginLocked(string name)
     {
         _lock.lock();
         scope (exit)
@@ -725,6 +773,36 @@ unittest
     assert(boot.id != net.id && boot.lastRun == SysTime.init);
     const listed = f.investigations.list;
     assert(listed.length == 2 && listed[0].name == "boot" && listed[1].name == "net" && f.investigations.names == ["boot", "net"]);
+}
+
+@("Investigations.onWork: told as an investigation is made and as a program of it starts")
+unittest
+{
+    auto f = Fixture.make();
+    string[] told;
+    f.investigations.onWork = (string name) nothrow { told ~= name; };
+    f.investigations.create("boot", "a goal", Caller.init);
+    assert(told == ["boot"]);
+    f.investigations.check("boot", Caller.init);
+    assert(told.length == 1, "a call is no program");
+    f.investigations.end(f.investigations.begin("boot"));
+    assert(told == ["boot", "boot"]);
+}
+
+@("Investigations.goalForResult: of one open, its call noted; of one closed; of none an error")
+unittest
+{
+    import mcp.session : ClientInfo;
+
+    auto f = Fixture.make();
+    f.investigations.create("boot", "why", Caller.init);
+    const caller = Caller(ClientInfo("codex", "1"), 1);
+    *f.time += 5.seconds;
+    assert(f.investigations.goalForResult("boot", caller) == "why");
+    assert(f.investigations.list[0].lastCaller == caller && f.investigations.list[0].lastCallAt == *f.time);
+    f.investigations.close("boot");
+    assert(f.investigations.goalForResult("boot", caller) == "why");
+    assert(errorOf({ f.investigations.goalForResult("net", caller); }).canFind(`no investigation "net"`));
 }
 
 @("Investigations.openId: the id of the investigation open under a name; none once closed or never made; the closed name keeps it")

@@ -19,6 +19,7 @@ import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
 import mcp.findings : Finding, Findings;
+import mcp.investigation_results : InvestigationResults;
 import mcp.investigations : Investigations;
 import mcp.logs : HeldLog;
 import mcp.investigation_costs : InvestigationCosts;
@@ -148,6 +149,7 @@ final class WindowMcpHost : McpControl
     private TrText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
     private Findings _findings; // of every server it starts: they outlive a restart
+    private InvestigationResults _results; // of the investigations of every server it starts, as the findings
     private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
     private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
 
@@ -170,6 +172,8 @@ final class WindowMcpHost : McpControl
         _state = new WindowAppState;
         _findings = new Findings;
         _findings.onChanged = (const(Finding)[] findings) nothrow { markChanged(); };
+        _results = new InvestigationResults;
+        _results.onChanged = &markChanged;
     }
 
     void apply(in McpSettings settings)
@@ -193,7 +197,7 @@ final class WindowMcpHost : McpControl
         _failure = TrText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                &markChanged, _state, _findings);
+                &markChanged, _state, _findings, _results);
         else
             writeTurnedOff();
         markChanged();
@@ -474,9 +478,11 @@ final class WindowMcp
     //! @brief As above; `failure` says why if it can't be started
     //! @param changed - told that the logs held or the journal changed, from any thread
     //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
+    //! @param results - of its investigations, kept as the findings
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref TrText failure,
-        void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
+        void delegate() nothrow changed = null, AppState state = null, Findings findings = null,
+        InvestigationResults results = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
@@ -496,6 +502,8 @@ final class WindowMcp
             logServer.appState = state;
             if (findings !is null)
                 logServer.findings = findings;
+            if (results !is null)
+                logServer.results = results;
             work = new SharedWork(logServer, changed);
             server = new McpServer(logServer, work, serverSettings, log);
         }
@@ -1355,8 +1363,12 @@ unittest
     const second = t.host.findings()[1];
     assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
 
+    post(port, id, `{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "set_investigation_result",`
+        ~ ` "arguments": {"investigation": "q", "outcome": "found", "answer": "three lines", "checked": ["all"]}}}`);
+
     t.host.apply(serving("another")); // a new token: restarted
     assert(t.host.findings().length == 2, "the findings outlive the server");
+    assert(t.host._results.find("q").get.content.answer == "three lines", "so do the results");
     assert(parseJSON(t.host.journalJson()).array.length == 0, "the journal starts again");
     assert(t.host.journalRevision != revision && t.host.journalRevision != 0, "a revision of the new journal");
     assert(parseJSON(t.host.heldLogsJson()).array.length == 0, "its logs went with it");

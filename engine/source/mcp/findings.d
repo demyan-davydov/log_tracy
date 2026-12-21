@@ -110,6 +110,18 @@ final class Findings
         return _findings.dup;
     }
 
+    //! @returns the ids of the findings, ascending
+    uint[] ids()
+    {
+        import std.algorithm.iteration : map;
+        import std.array : array;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _findings.map!(f => f.id).array;
+    }
+
     //! @brief Removes the finding `id`
     //! @throws ToolError if there is none, naming those there are
     void remove(uint id)
@@ -180,6 +192,7 @@ unittest
     const c = findings.add(FindingLog(4, 2), one, "third", null, ClientInfo.init, SysTime.init);
     assert(c.id == 3, "an id is never reused");
     const list = findings.list;
+    assert(findings.ids == [2, 3]);
     assert(list.length == 2 && list[0].id == 2 && list[1].id == 3 && list[1].log.generation == 2);
     assert(errorOf({ findings.remove(1); }) == "no finding 1: removed, or Log Tracy was restarted since (the numbers "
         ~ "start again); the findings: 2, 3");

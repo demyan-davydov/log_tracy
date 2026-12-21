@@ -3,14 +3,20 @@
 //! with their goals, logs and fields (what each field is, its weight, whether it is stale: its log let go or read
 //! anew), close_investigation lets an investigation, its fields and its logs go (Investigations.close; those of a run
 //! still going once it ends), close_log one log of an investigation (Investigations.closeLog), naming its fields of the
-//! log. The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
+//! log. list_investigations gives the
+//! result of each investigation, by a name the whole of it, of one closed too; create_investigation says one is left of
+//! the name, close_investigation that none is given or that it may be of the past (InvestigationResults, written by
+//! mcp/tools/result_tools). The investigations are Investigations', their fields InvestigationFields', their logs InvestigationLogs'.
 module mcp.tools.investigation_tools;
 
 import domain.document_id : DocumentId;
 import log_script.script_result : ScriptResult;
+import mcp.findings : Findings;
+import mcp.investigation_results : InvestigationResult, InvestigationResults;
 import mcp.log_info : LogInfo;
 import mcp.tool_texts : toolText;
 import mcp.logs : InvestigationLogs;
+import mcp.tools.result_tools : resultData, resultLine, resultLineData, resultSchema, resultText;
 import mcp.tools.script_answer : cutText;
 import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
@@ -26,8 +32,9 @@ private enum size_t fieldsListed = 10, fieldChars = 40;
 
 //! @returns the tools create_investigation, list_investigations, close_investigation and close_log over
 //!   `investigations` and their fields (Investigations.fields), the logs of the server `logs` telling which fields are
-//!   no longer of a log there
-Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
+//!   no longer of a log there; `results` are what the investigations came to, naming the findings of `findings`
+Tool[] investigationTools(InvestigationLogs logs, Investigations investigations, Findings findings,
+    InvestigationResults results)
 {
     import mcp.call_journal : InvestigationStep;
     import mcp.session : ToolAnnotations;
@@ -46,17 +53,19 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["name", "goal"]}`),
         investigationArgument: "name", investigationStep: InvestigationStep.opens,
         annotations: ToolAnnotations(false, false, false),
-        run: (const JSONValue arguments, CallContext context) => createInvestigation(investigations, arguments,
+        run: (const JSONValue arguments, CallContext context) => createInvestigation(investigations, results, arguments,
             context.caller),
     };
     Tool list = {
         name: "list_investigations", title: "List the investigations",
         description: toolText!"list_investigations",
-        inputSchema: parseJSON(`{"type": "object", "properties": {}}`),
+        inputSchema: parseJSON(`{"type": "object", "properties": {"name": {"type": "string",
+            "description": "Only this investigation, with the whole of its result; one closed too, while its result is kept"}}}`),
         outputSchema: parseJSON(`{"type": "object", "properties": {"investigations": {"type": "array", "items": {
             "type": "object", "properties": {"name": {"type": "string"}, "goal": {"type": "string"},
                 "created": {"type": "string"}, "lastRun": {"type": "string"}, "lastCallBy": {"type": "string"},
-                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"},
+                "lastCallAt": {"type": "string"}, "bytes": {"type": "integer"}, "closed": {"type": "boolean"},
+                "result": ` ~ resultSchema ~ `,
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
                     "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
@@ -70,7 +79,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             "bytes": {"type": "integer"}, "limit": {"type": "integer"},
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["investigations"]}`),
         annotations: ToolAnnotations(true, false, true),
-        run: (const JSONValue arguments, CallContext context) => listInvestigations(logs, investigations),
+        run: (const JSONValue arguments, CallContext context) => listInvestigations(logs, investigations, findings,
+            results, arguments),
     };
     Tool close = {
         name: "close_investigation", title: "Close an investigation",
@@ -83,7 +93,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
             "notes": {"type": "array", "items": {"type": "string"}}}, "required": ["closed"]}`),
         investigationArgument: "name", investigationStep: InvestigationStep.closes,
         annotations: ToolAnnotations(false, true, true),
-        run: (const JSONValue arguments, CallContext context) => closeInvestigation(investigations, arguments),
+        run: (const JSONValue arguments, CallContext context) => closeInvestigation(investigations, results,
+            arguments),
     };
     Tool closeOne = {
         name: "close_log", title: "Close a log of an investigation",
@@ -108,7 +119,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations)
 }
 
 // The answer of create_investigation
-private ToolResult createInvestigation(Investigations investigations, const JSONValue arguments, Caller caller)
+private ToolResult createInvestigation(Investigations investigations, InvestigationResults results, const JSONValue arguments,
+    Caller caller)
 {
     import mcp.tools.arguments : Arguments;
     import mcp.session : notedResult;
@@ -118,27 +130,39 @@ private ToolResult createInvestigation(Investigations investigations, const JSON
     // Asked before: the creation forgets the name closed. A creation between the two by another client is told as
     // this one
     const userClosed = investigations.closedByUser(args.text("name"));
+    const before = results.find(args.text("name")); // read before the creation marks it as of the past
     const made = investigations.create(args.text("name"), args.text("goal"), caller);
     const name = quoted(made.name);
     JSONValue data = ["name": JSONValue(made.name), "goal": JSONValue(made.goal),
         "created": JSONValue(wallTimeText(made.created))];
     const note = userClosed ? format!"\nThe user closed investigation %s in Log Tracy before: check that the user wants it again"(name) : "";
+    const resultNote = before.isNull ? "" : format!"\nAn earlier investigation %s left a result, which stays till you set another: %s"(name,
+        resultLine(before.get));
     return notedResult(format!"Investigation %s created: %s"(name, made.goal), "",
         format!"\nRun programs in it: run_script with investigation %s; what a program keeps for the next is a field of it, investigation.<name>"(
-            name) ~ note, data);
+            name) ~ note ~ resultNote, data);
 }
 
 // The answer of list_investigations
-private ToolResult listInvestigations(InvestigationLogs logs, Investigations investigations)
+private ToolResult listInvestigations(InvestigationLogs logs, Investigations investigations, Findings findings,
+    InvestigationResults results, const JSONValue arguments)
 {
     import mcp.log_texts : bytesText, logLine, logLineData;
     import mcp.session : notedResult;
+    import mcp.tools.arguments : Arguments;
+    import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;
+    import std.array : array;
     import std.datetime.systime : SysTime;
     import std.format : format;
 
     auto fields = investigations.fields;
-    const all = investigations.list;
+    auto args = Arguments(arguments, ["name"]);
+    const named = args.text("name", null); // empty: all of them
+    const all = investigations.list.filter!(i => named.length == 0 || i.name == named).array;
+    const findingIds = findings.ids;
+    if (named.length && all.length == 0)
+        return closedResult(investigations, results, named, findingIds);
     auto limit = JSONValue(cast(long) fields.maxBytes);
     if (all.length == 0)
         return notedResult("No investigations: create one with create_investigation (a name and its goal), then run programs in it",
@@ -166,6 +190,12 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
         if (by.length)
             item["lastCallBy"] = by;
         rows ~= ")";
+        const result = results.find(investigation.name);
+        if (!result.isNull)
+        {
+            item["result"] = named.length ? resultData(result.get, findingIds) : resultLineData(result.get);
+            rows ~= "\n  result: " ~ (named.length ? resultText(result.get, findingIds) : resultLine(result.get));
+        }
         JSONValue[] held;
         foreach (ref info; open)
             if (info.owners.canFind(investigation.id))
@@ -196,8 +226,42 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
         "bytes": JSONValue(cast(long) total), "limit": limit]));
 }
 
+// The answer of list_investigations of the investigation `name` alone, not open: the result it left; `findingIds`, of
+// the findings there are. Throws ToolError if it left none: why it is not there
+private ToolResult closedResult(Investigations investigations, InvestigationResults results, string name,
+    in uint[] findingIds)
+{
+    import mcp.session : notedResult, ToolError;
+    import std.format : format;
+
+    const result = results.find(name);
+    if (result.isNull)
+    {
+        cast(void) investigations.idOf(name); // throws why there is none
+        // There is one after all: another client made it since the list was taken
+        throw new ToolError(format!"investigation %s was made this moment: ask again"(quoted(name)));
+    }
+    JSONValue item = ["name": JSONValue(name), "goal": JSONValue(result.get.goal),
+        "closed": JSONValue(true), "fields": JSONValue(JSONValue[].init),
+        "result": resultData(result.get, findingIds)];
+    return notedResult(format!"Investigation %s is closed; its result is kept"(quoted(name)),
+        "\n  result: " ~ resultText(result.get, findingIds), "", JSONValue(["investigations": JSONValue([item])]));
+}
+
+// What close_investigation says of the result of the investigation `name` it closed, a line after a "\n": none, or one
+// that may be of the past (wentOn); empty if there is nothing to say. Said, not asked for: a close is never refused for it
+private string resultReminder(InvestigationResults results, string name)
+{
+    const result = results.find(name);
+    if (result.isNull)
+        return "\nIt has no result for the user: say what it came to with set_investigation_result, taken after the close too";
+    return result.get.wentOn ? "\nIts result may be of the past, set before its last programs or before it was made again: if it changed, set it again with set_investigation_result, taken after the close too"
+        : "";
+}
+
 // The answer of close_investigation: its logs let go now if no run of it goes on, else by the last run as it ends
-private ToolResult closeInvestigation(Investigations investigations, const JSONValue arguments)
+private ToolResult closeInvestigation(Investigations investigations, InvestigationResults results,
+    const JSONValue arguments)
 {
     import mcp.investigation_id : InvestigationId;
     import mcp.tools.arguments : Arguments;
@@ -234,7 +298,7 @@ private ToolResult closeInvestigation(Investigations investigations, const JSONV
         if (gone.length)
             text ~= format!"; log%s let go: %-(%s, %)"(gone.length == 1 ? "" : "s", gone.map!(i => i.id.toInt));
     }
-    return notedResult(text, "", "", data);
+    return notedResult(text, "", resultReminder(results, name), data);
 }
 
 // The answer of close_log once Investigations.closeLog did `closing` for the investigation `investigation` and its log
@@ -547,6 +611,8 @@ version (unittest)
         ToolFixture f;
         InvestigationFields fields;
         Investigations investigations;
+        InvestigationResults results;
+        Findings findings;
         Tool[] tools;
 
         static Fixture make(string name)
@@ -555,7 +621,10 @@ version (unittest)
             x.f = ToolFixture.make(name);
             x.fields = new InvestigationFields;
             x.investigations = new Investigations(x.fields, &x.f.logs.release, &x.f.logs.releaseOne);
-            x.tools = investigationTools(x.f.logs, x.investigations);
+            x.results = new InvestigationResults;
+            x.findings = new Findings;
+            x.investigations.onWork = &x.results.markWentOn;
+            x.tools = investigationTools(x.f.logs, x.investigations, x.findings, x.results);
             return x;
         }
 
@@ -643,6 +712,80 @@ unittest
     x.investigations.close("boot");
     assert(!x.call("create_investigation", `{"name": "boot", "goal": "g"}`).text.canFind("The user closed"),
         "closed by the model: no note");
+}
+
+version (unittest) private InvestigationResult resultOf(string name)
+{
+    import mcp.investigation_results : Conclusion, Confidence, Outcome, ResultContent;
+
+    return InvestigationResult(name, "the goal of " ~ name, ResultContent("why it restarts", Outcome.found, "The watchdog",
+        [Conclusion("audiod hangs", Confidence.proven, [4])], null, ["the restarts: 3"]));
+}
+
+@("close_investigation: closed all the same, the answer reminds of a result not given, or of before its last programs")
+unittest
+{
+    auto x = Fixture.make("close_result");
+    scope (exit)
+        x.f.close();
+    x.investigation("boot");
+    const none = x.call("close_investigation", `{"name": "boot"}`);
+    assert(none.structured["closed"].boolean && none.text.canFind("no result")
+        && none.text.canFind("set_investigation_result"), none.text);
+
+    x.investigation("boot");
+    x.results.set(resultOf("boot"));
+    assert(!x.call("close_investigation", `{"name": "boot"}`).text.canFind("result"), "given: nothing to say");
+
+    x.investigation("boot");
+    x.results.set(resultOf("boot"));
+    x.investigations.end(x.investigations.begin("boot"));
+    const old = x.call("close_investigation", `{"name": "boot"}`);
+    assert(old.text.canFind("before its last programs") && old.text.canFind("set_investigation_result"), old.text);
+    assert(!x.call("close_investigation", `{"name": "never"}`).text.canFind("result"), "nothing closed");
+}
+
+@("create_investigation: under a name with a result, the answer says it stays till another is set")
+unittest
+{
+    auto x = Fixture.make("create_result");
+    scope (exit)
+        x.f.close();
+    x.results.set(resultOf("boot"));
+    const made = x.call("create_investigation", `{"name": "boot", "goal": "g"}`);
+    assert(made.text.canFind("The watchdog") && x.results.find("boot").get.wentOn, made.text);
+    assert(!made.text.canFind("went on"), "nothing went on yet: " ~ made.text);
+    const closed = x.call("close_investigation", `{"name": "boot"}`);
+    assert(closed.text.canFind("made again"), "no program ran: " ~ closed.text);
+    assert(!x.call("create_investigation", `{"name": "net", "goal": "g"}`).text.canFind("result"));
+}
+
+@("list_investigations: a result by its line; by a name the whole of it, of an investigation closed too")
+unittest
+{
+    auto x = Fixture.make("list_results");
+    scope (exit)
+        x.f.close();
+    x.investigation("boot");
+    x.investigation("net");
+    x.results.set(resultOf("boot"));
+    const all = x.call("list_investigations", `{}`);
+    assert(all.text.canFind("The watchdog") && !all.text.canFind("audiod hangs"), all.text);
+    const items = all.structured["investigations"].array;
+    assert(items[0]["result"]["outcome"].str == "found" && "result" !in items[1].object);
+
+    const one = x.call("list_investigations", `{"name": "boot"}`);
+    assert(one.text.canFind("audiod hangs") && one.text.canFind("4 (removed)") && !one.text.canFind(`"net"`), one.text);
+    assert(one.structured["investigations"].array.length == 1
+        && one.structured["investigations"][0]["result"]["conclusions"].array.length == 1);
+
+    x.investigations.close("boot");
+    const closed = x.call("list_investigations", `{"name": "boot"}`);
+    assert(closed.text.canFind("is closed") && closed.text.canFind("audiod hangs")
+        && closed.structured["investigations"][0]["closed"].boolean, closed.text);
+    assert(closed.structured["investigations"][0]["goal"].str == "the goal of boot", "not the question of its result");
+    assert(!x.call("list_investigations", `{}`).text.canFind("The watchdog"), "the open ones only");
+    assert(errorOf({ x.call("list_investigations", `{"name": "never"}`); }).canFind(`no investigation "never"`));
 }
 
 @("list_investigations: none says how to create one; each investigation with its goal, times and fields, the weight of all")
@@ -970,7 +1113,7 @@ unittest
         }
         return x.f.logs.releaseOne(investigation, id, name);
     });
-    x.tools = investigationTools(x.f.logs, x.investigations);
+    x.tools = investigationTools(x.f.logs, x.investigations, x.findings, x.results);
     const log = x.f.open("one.log", cast(const(ubyte)[]) "one\ntwo\n");
     x.f.logs.take(log, x.investigation("boot"));
     x.f.logs.release(ToolFixture.owner, "the fixture");
