@@ -480,9 +480,10 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
-  interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
-  the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
-  [a, b), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  interval is written half-open, inside it stays closed; the dash, a lone `[a, b]` and a list in brackets
+  are refused with the form to write; `add_finding` reads what models write: a pair `[a, b]` and a JSON
+  array of pairs `[[a, b], ...]` as [a, b), as the data of the answers writes them and models copy them
+  (`docs/stories/script-api.md`), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:

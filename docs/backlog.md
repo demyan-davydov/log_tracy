@@ -2147,6 +2147,11 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   `RecordSet.gapRuns`) вместо всего объекта — решено 2026-12-21 ждать замера: окупится, только если целые объекты
   (`RecordSet` около 5,7 КБ) заметно дороги; `mcp-eval` считает вызовы `describe_script_api`
   и `script_api_overview` — без этого не узнать, как часто модель зовёт обзор.
+- Отложено с `range-prefix` (2026-12-21): обязательное слово `range` перед отрезком (`range[65, 69)`), чтобы модель
+  не вспоминала массивы JSON, если чтение пары `[a, b]` как `[a, b)` в `add_finding` не уберёт путаницу. Чтобы слово
+  дошло до модели в Claude Code, его надо писать в данных ответов строками вместо пар (`ranges` у `run_script`,
+  `records` у `add_finding` и `list_findings`, `selected` у `list_tabs`) — схема вывода для всех клиентов
+  (`docs/stories/script-api.md`).
 
 - `slice`: с 2026-12-19 (слияние `mcp-assist`) в `master` это `slice(from, to)` как у массива JS (`sliceMethod` в
   `log_script/script_api.d`, причина там же), у наборов и у таблиц; `mcp-smoke.mjs` переведен. Решено
