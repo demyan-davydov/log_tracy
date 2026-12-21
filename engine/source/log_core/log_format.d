@@ -1,6 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
 //! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
-//! TransferringFormat, TimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! TransferringFormat, TimedFormat, ScanTimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -248,6 +248,20 @@ interface TimedFormat
     //!   as decode gives it: Records.timeOf leaves it out. Asked of every record of a log whose summary
     //!   is asked for, in parallel: keep it cheap
     bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc;
+}
+
+//! A TimedFormat that reads the time of a line to tell whether a record starts there, and gives it with the records
+//! found: a time read again would nearly double the load. A format whose times have no date (LocalNoDate) must be
+//! one: the index counts their days as the log loads (domain/index/clock_days). Every text format is
+interface ScanTimedFormat : TimedFormat
+{
+    //! No time, in the times scanTimes writes
+    enum long noTime = long.min;
+
+    //! @brief scanRecords, with the time of each record
+    //! @param times - as long as `offsets`: what timeOf gives of each record found, noTime where it gives none
+    ScanResult scanTimes(const(ubyte)[] data, size_t from, size_t[] offsets, long[] times, bool final_) const nothrow @nogc
+    in (times.length == offsets.length);
 }
 
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)

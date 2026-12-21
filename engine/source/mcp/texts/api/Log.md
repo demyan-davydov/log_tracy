@@ -4,7 +4,7 @@ interface Log {  // not a set
   id(): number
   count(): number
   columns(): {id: string, title: string, kind: string, time?: string, values?: string[]}[]
-  timeKind(): "absolute" | "local" | "localnoyear" | "localnodate" | "sinceboot" | "none"
+  timeKind(): "absolute" | "local" | "localnoyear" | "localnodate" | "sinceboot" | "none"  // "localnodate": a time of day; days counted from the first record, dated 2000-01-01, not written in its text
   growing(): boolean  // more may come: a stream, a file written on
   firstRecordNumber(): number  // of a stream: those before are gone
 }

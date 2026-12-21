@@ -15,7 +15,8 @@
   log with no columns when the format is picked by hand. Its columns belong to the format object;
   `formatColumns` of its id gives the message only. The kind of its time is in the template
   (`{time:ymd:absolute}`): a Time column has one kind. Plain text told by a line or two is a guess, not
-  remembered (`registry.isTooShortToTell`). A time of day alone is `TimeKind.LocalNoDate`.
+  remembered (`registry.isTooShortToTell`). A time of day alone is `TimeKind.LocalNoDate`:
+  the format tells it as written, the store adds its day (`domain/index/clock_days`).
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
@@ -257,10 +258,11 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't
   forget it. A format reads the time there by the same parsing of the line as `decodeText`
   (the line parsed whole: a line that doesn't parse has no time, as `decode` gives it); a
-  format of no time says so (`PlainTextFormat`). UTF-16 goes through `inEncoding` likewise.
+  format of no time says so (`PlainTextFormat`). It is a `ScanTimedFormat` too (the scan gives the times of the records, for a
+  log whose times have no date): a format whose `isRecordStart` reads the time overrides `readRecordStart`, to read it once. UTF-16 goes through `inEncoding` likewise.
 - Text formats parse UTF-8 only. UTF-16 is read by `inEncoding` (`log_core/text/text_format`):
   a `LogFormat` over the text format that finds lines and records in UTF-16 (a line ends at
-  the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`decodeText` their
+  the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`readRecordStart`/`decodeText`/`timeOfText` their
   text converted to UTF-8 on the stack (`transcodeUtf16`, by `utils/utf`: a lone surrogate U+FFFD).
   A record's UTF-8 becomes the UTF-16 of `LogMessage` by `utils/utf` too: a byte that starts no
   character is one U+FFFD (not '?'), the byte after it read on its own. A UTF-16 record is cut at 2/3 of `maxRecordLength`

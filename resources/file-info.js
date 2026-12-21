@@ -64,12 +64,13 @@ export function durationText(ms) {
 
 // The time range of a log, `range` of backend.timeRange ({from, to, ms}), as the Summary shows it: the
 // earliest and the latest time and the duration between them, the one time alone when they are the
-// same; null if it isn't known. A time keeps its date and its time of day on one line: a no-break space
-// between them, the line wraps only at the separators
+// same and nothing is between them (a log without dates may come to the same time of another day); null if it isn't
+// known. A time keeps its date and its time of day on one line: a no-break space between them, the line wraps only at
+// the separators
 export function timeRangeText(range) {
     if (!range) return null;
     const whole = (time) => time.replaceAll(" ", "\u00a0");
-    if (range.from === range.to) return whole(range.from);
+    if (range.from === range.to && !range.ms) return whole(range.from);
     return `${whole(range.from)} — ${whole(range.to)} · ${durationText(range.ms)}`;
 }
 

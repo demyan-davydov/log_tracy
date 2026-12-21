@@ -139,11 +139,12 @@ final class RingMemory : ByteSource, RingSource
 }
 
 //! @brief Finds the records of the bytes `store` has not scanned yet and appends them
-void scanRest(RecordStore store)
+//! @param final_ - false: as of a file, whose last record may still grow and waits
+void scanRest(RecordStore store, bool final_ = true)
 {
     for (;;)
     {
-        const bunch = store.findRecords(store.data, true);
+        const bunch = store.findRecords(store.data, final_);
         if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
             break; // no more: a bunch of none may have skipped bytes that are no record
         assert(store.append(bunch));

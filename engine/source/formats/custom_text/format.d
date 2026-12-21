@@ -46,6 +46,16 @@ final class CustomTextFormat : TextFormat
         return _template.startsRecord(line, fields);
     }
 
+    protected override bool readRecordStart(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        LineFields fields;
+        if (!_template.startsRecord(line, fields))
+            return false;
+        ns = fields.timeNs;
+        kind = fields.timeKind;
+        return true;
+    }
+
     protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
     {
         LineFields fields;
@@ -225,6 +235,41 @@ unittest
     assert(!columns[0].lineStart.length && !columns[2].lineStart.length && !columns[$ - 1].lineStart.length,
         "the time, the level and the message are the same in every log");
     assert(columns[3].lineStart != columns[1].lineStart);
+}
+
+@("CustomTextFormat: the times found with the records are those of timeOf, in any encoding, a bunch at a time")
+unittest
+{
+    import log_core.text_encoding : TextEncoding;
+    import std.utf : toUTF16;
+
+    enum log = "a banner\n22:00:01 a\n  more\n\n23:59:59 b\n00:00:02 c\nno time\n00:00:03 d";
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le])
+    {
+        const format = cast(const ScanTimedFormat) inEncoding(formatBy("{time:clock} {rest}"), encoding);
+        const data = encoding == TextEncoding.utf8 ? cast(const(ubyte)[]) log : cast(const(ubyte)[]) log.toUTF16;
+        size_t[2] offsets;
+        long[2] times;
+        size_t pos, records, timed;
+        while (pos < data.length)
+        {
+            const found = format.scanTimes(data, pos, offsets[], times[], true);
+            size_t[2] plain;
+            assert((cast(const LogFormat) format).scanRecords(data, pos, plain[], true) == found);
+            assert(plain[0 .. found.count] == offsets[0 .. found.count]);
+            foreach (i, offset; offsets[0 .. found.count])
+            {
+                long ns;
+                TimeKind kind;
+                const has = format.timeOf(data, offset, ns, kind);
+                assert(times[i] == (has ? ns : ScanTimedFormat.noTime));
+                timed += has;
+            }
+            records += found.count;
+            pos = found.next;
+        }
+        assert(records == 5 && timed == 4, "the banner has none");
+    }
 }
 
 @("CustomTextFormat: the lines with no time go on with the record before, a line that breaks the template keeps what it has")

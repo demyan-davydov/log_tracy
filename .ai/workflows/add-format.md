@@ -54,7 +54,8 @@ a window of the file: `from` near the start is the start of the file, nothing is
 decode one into a `LogMessage` without allocating. See `formats/dlt/` and `formats/can/`.
 With a Time column it is a `TimedFormat` too: `timeOf` reads the time of a record the scan
 found by its headers, the same rule as `decode` (one function for both, as
-`formats/dlt/parser.recordTime`), and a sample in `timedSamples` of `formats/registry`.
+`formats/dlt/parser.recordTime`), and a sample in `timedSamples` of `formats/registry`. With times of a day and no date
+(`TimeKind.LocalNoDate`) it must be a `ScanTimedFormat`, or its days are not counted: the contract test fails.
 
 ## Messages Cut into Parts
 

@@ -551,6 +551,9 @@ unittest
         "since the boot with its fraction, as a cell: bare numbers read as numbers");
     const moments = timeRangeTexts(TimeRange(from + 100_000_000, from + 1_300_000_000, TimeKind.Absolute), UTC(), DateOrder.ymd);
     assert(moments.ms == 2000, "16.973 to 18.173: 2 s as written, not 1.2");
+    enum long hour = 3600 * second;
+    const night = timeRangeTexts(TimeRange(22 * hour, 27 * hour, TimeKind.LocalNoDate), UTC(), DateOrder.ymd);
+    assert(night == TimeRangeTexts("22:00:00", "03:00:00", 5 * 3_600_000), "past midnight, no date");
 }
 
 @("formatDuration: seconds and the fraction of the unit, - for zero")

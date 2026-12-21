@@ -168,7 +168,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
   one definition of a growing log. Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
-  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`).
+  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
   document and its generation, no lease) and `LogReading` (with the length of the log then, its first record left
@@ -1426,7 +1426,12 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
     first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
     readers' the leases') and built by its holder on request (below: the time summary stage);
-    the load reads no time. The store gives the blocks to build (`timesBehind`,
+    the load reads no time, but of a log whose times have no date (`TimeKind.LocalNoDate`): the store counts the days of its
+    records as they are appended (`clock_days.ClockDays`, one writer, in order), by the times the scan itself gives
+    (`ScanTimedFormat.scanTimes`), and `Records` adds the day to every time
+    it reads, `timeOf` and `decode` alike (24:01 after midnight, written 00:01). The day after the last step back may be
+    another in `Records` taken later, so no block of the summary goes past it (`ClockDays.decided`). Switched off in one place:
+    `FormatFacets.clocked` not set. The store gives the blocks to build (`timesBehind`,
     `timesCovered`) and takes them built (`appendTimeBlock`, under the holder's lock). A summary
     that can't grow is of no use from then on. A reader reads the blocks built below the length
     of its `Records`, counted with them under the lock (`Records.timeBlocks`, a `TimeBlocks`:
@@ -1441,7 +1446,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     read of the catalog for a packet only, under the lock taken once more (`LogIndex.packetsOfPacketAt`,
     `Transfers.packetsOfTransferAt`, a binary search of the packets in turn by offset: a packet keeps the index of its
     transfer, 16 bytes still; between the two locks the catalog only grows: the UI thread fetches and trims). What a `Records` reads of the format (`FormatFacets`: the
-    format, parted, transferring, marked, timed) is taken with it. The catalog keeps numbers only (the record
+    format, parted, transferring, marked, timed, clocked) is taken with it. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
     reads the opening record and the first packet of each (on the UI thread, without a hold: the
     trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any

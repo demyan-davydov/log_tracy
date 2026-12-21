@@ -1116,6 +1116,8 @@ version (unittest)
         all ~= TimedSample(customTextFormatInfo.id, 0, text("no record yet\n2026-11-03 14:22:01.5 INFO net: a\n"
                 ~ "goes on\n2026-11-03 14:22:02 it breaks the template\n2026-11-03 14:22:03Z WARN net: a zone\n"),
             "{time:ymd} {level} {word}: {rest}");
+        all ~= TimedSample(customTextFormatInfo.id, 0, text("no record yet\n23:59:59.5 a\ngoes on\n00:00:02 b\n"),
+            "{time:clock} {rest}");
         const storage = storageV2("STOR", 1_700_000_000, 5_000);
         BuildV2 utc, zero;
         utc.seconds = 1_800_000_000;
@@ -1164,6 +1166,22 @@ version (unittest)
             timedRecords += has;
         }
         assert(timedRecords > 0, what ~ ": a sample with a time");
+
+        const scanTimed = cast(const ScanTimedFormat) format;
+        foreach (column; format.columns)
+            assert(column.timeKind != TimeKind.LocalNoDate || scanTimed !is null, what ~ ": the days of its times are counted");
+        if (scanTimed is null)
+            return;
+        size_t[64] again;
+        long[64] times;
+        assert(scanTimed.scanTimes(data, 0, again[], times[], true) == r && again[0 .. r.count] == offsets[0 .. r.count]);
+        foreach (i, offset; offsets[0 .. r.count])
+        {
+            long ns;
+            TimeKind kind;
+            const has = timed.timeOf(data, offset, ns, kind);
+            assert(times[i] == (has ? ns : ScanTimedFormat.noTime), what ~ ": the times found with the records are those of timeOf");
+        }
     }
 }
 
