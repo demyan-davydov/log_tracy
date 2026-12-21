@@ -50,6 +50,7 @@ struct Condition
     string text; // Equals, Contains, Regex: the value as typed, on any column
     long min, max; // Range on numbers and levels
     bool ignoreCase;
+    string lineStart; // ColumnInfo.lineStart of the column it was made on; "": the id alone tells the column
 }
 
 //! A rule: all its conditions must match
@@ -183,6 +184,46 @@ struct ColumnCondition
     }
 }
 
+//! @returns true if the log has the column `condition` was made on: one of its id, and after the
+//!   same start of a line where each log tells its columns (ColumnInfo.lineStart; a condition with none goes by
+//!   the id). If not, the condition can't be applied to
+//!   the log, which is no mistake in it
+bool hasColumnOf(const(ColumnInfo)[] columns, ref const(Condition) condition)
+{
+    import log_core.column_lookup : columnIndex;
+
+    const index = columnIndex(columns, condition.columnId);
+    return index >= 0 && fitsLineStart(condition, columns[index]);
+}
+
+//! @returns true if the column of the log with the id of `condition` is another one: after another start of a line
+bool isOnAnotherColumn(const(ColumnInfo)[] columns, ref const(Condition) condition)
+{
+    import log_core.column_lookup : columnIndex;
+
+    return columnIndex(columns, condition.columnId) >= 0 && !hasColumnOf(columns, condition);
+}
+
+private bool fitsLineStart(ref const(Condition) condition, ref const(ColumnInfo) column)
+{
+    return condition.lineStart.length == 0 || condition.lineStart == column.lineStart;
+}
+
+//! @brief Binds the conditions of `rule` with no start of a line, wherever they come from (the editor, a file written
+//! by hand), to the columns of this log: from now on they are not applied to another column of the same id. Those
+//! that have one, or are on a column the log doesn't have, stay as they are
+void bindToLog(const(ColumnInfo)[] columns, ref FilterRule rule)
+{
+    import log_core.column_lookup : columnIndex;
+
+    foreach (ref condition; rule.conditions)
+    {
+        const index = columnIndex(columns, condition.columnId);
+        if (index >= 0 && condition.lineStart.length == 0)
+            condition.lineStart = columns[index].lineStart;
+    }
+}
+
 //! @returns `condition` resolved against `columns`; a regular expression in the engine's
 //!   own syntax (utils/text_regex.TextRegex), as the rules of the window write it
 //! @throws TrTextException if the condition can't be applied to the columns: a text for the
@@ -203,6 +244,9 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
     if (index < 0)
         throw new TrTextException(trText("no column \"{column}\" in this log", "column", condition.columnId));
     const column = &columns[index];
+    if (!fitsLineStart(condition, *column))
+        throw new TrTextException(trText("made for lines that begin with {start}, {column} is another column here",
+            "start", condition.lineStart, "column", column.title));
 
     ColumnCondition compiled;
     compiled.kind = column.kind;
@@ -1237,4 +1281,25 @@ unittest
     make(msg, Record("b1y"));
     assert(!onTag.matches(msg));
     assertThrown(regexSetCondition(testColumns, "pid", set));
+}
+
+@("compileCondition: a condition on a column told by another log isn't taken for the one of the same id")
+unittest
+{
+    ColumnInfo column = ColumnInfo("c2", "C2", ColumnKind.Text, 0);
+    column.lineStart = "{time}[{}";
+    Condition condition = Condition("c2", Check.Equals, "main");
+    FilterRule rule;
+    string errorWith(string lineStart)
+    {
+        condition.lineStart = lineStart;
+        rule.conditions = [condition];
+        return english(ruleError([column], rule));
+    }
+
+    assert(errorWith("{time}[{}") == "");
+    assert(errorWith("") == "", "made for no lines in particular: by the id");
+    assert(errorWith("{time}{}") == "made for lines that begin with {time}{}, C2 is another column here");
+    column.lineStart = "";
+    assert(errorWith("{time}[{}").length, "a format of its own c2");
 }

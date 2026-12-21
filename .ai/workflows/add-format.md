@@ -38,7 +38,8 @@ Background: `.ai/knowledge/formats.md`.
    `withDescriptions` of `formats/registry`, next to `takesDescriptions`: a debug build asserts
    on one left out.
    A format whose columns each log tells has a `TemplateDetector` (`createBy`; `formats/custom_text`): the
-   contract test of step 8 can't miss its sample, add it by hand.
+   contract test of step 8 can't miss its sample, add it by hand. Its columns fill `ColumnInfo.lineStart`:
+   without it a filter rule of one log is applied to another column of the same id in the next.
 8. A variant with a Time column gets a sample in `timedSamples` of `formats/registry` (lines
    with a time, without one, of another kind): the contract test of `TimedFormat` fails
    without it.

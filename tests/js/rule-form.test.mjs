@@ -184,3 +184,12 @@ test("the color controls of a rule: a color switched off in an older file is no 
     assert.deepEqual(colorControls({ color: "#ff0000" }), { on: true, picked: "#ff0000", kept: "" });
     assert.deepEqual(colorControls({ color: "#ff0000", colorEnabled: false }), { on: false, picked: "#ff0000", kept: "#ff0000" });
 });
+
+test("a condition the log says is on another column is kept, not shown on the row of the same id", () => {
+    const own = [{ id: "c2", title: "C2", kind: "Text" }];
+    const other = { column: "c2", check: "equals", value: "main", lineStart: "{time}{}" };
+    const here = { column: "c2", check: "equals", value: "io", lineStart: "{time}[{}" };
+    const { rows, kept } = rowsFromRule({ conditions: [other, here] }, own, [true, false]);
+    assert.equal(rows.c2.value, "io");
+    assert.deepEqual(kept, [other]);
+});

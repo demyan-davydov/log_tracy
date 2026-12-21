@@ -206,7 +206,7 @@ private immutable(FilterSet)[] frozen(const(FilterSet)[] sets) pure
 }
 
 // The filter of a tab over a log of `columns`: as the window's, the rules that work taken; a filtering rule switched
-// on that the log can't take (a column it hasn't, of the tab's own log or another) is refused, not left out: the filter would
+// on that the log can't take (a column it hasn't, or another one of the same id in a text log of other lines; of the tab's own log or another) is refused, not left out: the filter would
 // be wider than the user wrote it
 private Node rulesNode(const(FilterSet)[] sets, string origin, const(ColumnInfo)[] columns, string where)
 {
@@ -222,8 +222,8 @@ private Node rulesNode(const(FilterSet)[] sets, string origin, const(ColumnInfo)
                     const error = ruleError(columns, rule);
                     if (!error.empty)
                         throw badArgument(where, `rule "` ~ rule.name ~ `" of ` ~ origin ~ ` can't filter this log: `
-                            ~ english(error), "filter a log of the tab's format; on the tab's own log the rule was "
-                            ~ "written for another format: the user may switch it off in the tab; or write the condition "
+                            ~ english(error), "filter a log with the columns of the tab's; on the tab's own log the rule was "
+                            ~ "written for another log: the user may switch it off in the tab; or write the condition "
                             ~ "with col()");
                 }
     const filter = RuleFilter.compile(columns, sets);

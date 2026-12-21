@@ -517,7 +517,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     that is there and not open (an open one has its tab), and not for a file the system refused
     (no right, no disk: the format is not the matter), the item is disabled then. Picking opens
     the file anew in its tab (a file not open: in a new one), the filters stay (a rule of a
-    column the new format lacks is not applied), the anchors go (they number the messages of the
+    column the new format lacks, or of the same id in a text log whose lines are written
+    otherwise, is not applied), the anchors go (they number the messages of the
     old records), the choice is remembered for the file (rule 36). A format that can't read the
     file leaves the log as it was, with a notice (rule 19) or, from the list, a note under the
     file.

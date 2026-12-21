@@ -94,7 +94,7 @@ private immutable(ColumnInfo)[] columnsOf(immutable LineTemplate lineTemplate) p
     import std.conv : to;
 
     immutable(ColumnInfo)[] all;
-    const titles = lineTemplate.titles;
+    const titles = lineTemplate.titles, lineStarts = lineTemplate.lineStarts;
     int field;
     foreach (ref rule; lineTemplate.rules)
     {
@@ -104,7 +104,7 @@ private immutable(ColumnInfo)[] columnsOf(immutable LineTemplate lineTemplate) p
             all ~= ColumnInfo("level", "Level", ColumnKind.Level);
         else if (isTextColumn(rule.kind))
         {
-            all ~= ColumnInfo("c" ~ (all.length + 1).to!string, titles[field], ColumnKind.Text, field);
+            all ~= ColumnInfo("c" ~ (all.length + 1).to!string, titles[field], ColumnKind.Text, field, lineStart: lineStarts[field]);
             ++field;
         }
     }
@@ -199,6 +199,31 @@ unittest
     assert(columns[0].timeKind == TimeKind.Local && columns[3].field == 1);
     assert(formatBy("{time:clock} {rest}").columns[0].timeKind == TimeKind.LocalNoDate);
     assert(formatBy("").columns.map!(c => c.id).equal(["payload"]));
+}
+
+@("CustomTextFormat: the start of a line up to a text column is the same however its values are read")
+unittest
+{
+    string startOfC2(string text)
+    {
+        return formatBy(text).columns[1].lineStart;
+    }
+
+    const start = startOfC2("{time:ymd} [{word:Thread}] {level} {rest}");
+    assert(start.length && startOfC2("{time:mdy} [{text}] {word}: {rest}") == start, "the same place, read otherwise");
+    string startOfLast(string text)
+    {
+        return formatBy(text).columns[$ - 2].lineStart;
+    }
+
+    assert(startOfLast("{time:ymd} [{level} ] {word}: {rest}") == startOfLast("{time:ymd} [{level}] {word} {rest}"), "levels padded");
+    assert(startOfLast("{level}{sep:-:}{word} {rest}") == startOfLast("{level}{sep:-:|}{word} {rest}"), "more signs seen");
+    assert(startOfC2("{time:ymd} {word:Thread} {level} {rest}") != start, "no bracket");
+    assert(startOfC2("[{level}] {word} {time:ymd} {rest}") != start);
+    const columns = formatBy(testTemplate).columns;
+    assert(!columns[0].lineStart.length && !columns[2].lineStart.length && !columns[$ - 1].lineStart.length,
+        "the time, the level and the message are the same in every log");
+    assert(columns[3].lineStart != columns[1].lineStart);
 }
 
 @("CustomTextFormat: the lines with no time go on with the record before, a line that breaks the template keeps what it has")

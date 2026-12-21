@@ -281,6 +281,11 @@
             element.style.display = text ? "block" : "none";
         }
 
+        // What the log says of a rule (checkRule); nothing when the dialog is opened on its own
+        function checked(rule) {
+            return params.check ? JSON.parse(params.check(rule) || "{}") : {};
+        }
+
         // Asks the log (params.check, see editRule() in script.js) what is wrong
         // with the rule as it is now and shows it at once: the row of a wrong
         // condition is marked, its message is under it. A rule switched on
@@ -289,7 +294,7 @@
         function validate() {
             if (!params.check) return;
             const rule = read();
-            const result = JSON.parse(params.check(rule) || "{}");
+            const result = checked(rule);
             const errors = errorsOfRows(readRows(), columns, kept, result.conditions || [], result.missing || []);
             for (const condition of $$(".condition")) {
                 const message = errors.rows[condition.getAttribute("column")] || "";
@@ -334,7 +339,7 @@
             if (radio) radio.state.checked = true;
             $("#color").value = color.picked;
             showColor();
-            const shown = rowsFromRule(rule, columns);
+            const shown = rowsFromRule(rule, columns, checked(rule).missing);
             kept = shown.kept;
             writeRows(shown.rows);
             showKept();
@@ -451,7 +456,7 @@
 
         <div id="kept-section">
             <div class="section-title" data-tr="Other conditions, kept as they are"></div>
-            <div class="hint" data-tr="On columns this log doesn't have (they aren't applied), or a second one on a column."></div>
+            <div class="hint" data-tr="On columns of other logs (the rule isn't applied while it has one: remove it here), or a second one on a column."></div>
             <div id="kept"></div>
         </div>
     </main>

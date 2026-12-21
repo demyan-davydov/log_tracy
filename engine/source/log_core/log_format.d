@@ -74,6 +74,10 @@ struct ColumnInfo
     string hint; // the full name of a short title ("Session ID" of "sId"), not translated; "": the title says it all
     bool shownByDefault = true; // shown in a table until the user's layout of the format says otherwise
     string[2][] aliases; // Enum: other names of its labels a filter takes too, [name, label] (["CONTROL", "CTRL"])
+    //! Of a column each log tells (TemplateDetector): what a line begins with up to it, with it.
+    //! The id alone doesn't tell it: "c2" of another log is another column. "": the id does. Stable: compared
+    //! as it is with the one the filters of the settings and the files keep
+    string lineStart;
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe

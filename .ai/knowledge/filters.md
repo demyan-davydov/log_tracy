@@ -81,7 +81,10 @@
   (`log_core/rule_filter`):
   - a `FilterRule` (include / exclude / marker) is a set of `Condition`s on **column ids** of
     the format; a condition on a column the log doesn't have makes the rule "not applied"
-    (`ruleError`), it is kept, never dropped silently;
+    (`ruleError`), it is kept, never dropped silently. Where each log tells its columns (custom
+    text) the id is not enough: a `Condition` keeps the `lineStart` of its column (`ColumnInfo.lineStart`,
+    what a line begins with up to it), and one of another start is as of a missing column (`hasColumnOf`).
+    `bindToLog` gives it to the rules that come into a document without one;
   - the checks a condition on a column of each kind may make are those `compileCondition` accepts;
     the rule editor of the window has its own list in `resources/rule-form.js`;
   - one condition compiled alone is a `ColumnCondition` (`compileCondition`, its regular

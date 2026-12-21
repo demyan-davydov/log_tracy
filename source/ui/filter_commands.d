@@ -83,7 +83,7 @@ final class DocumentFilters
 
     //! @brief Appends a copy of the rules of a file and filters the view with
     //! them: a .dlf (DLT logs only) or a filter file of Log Tracy (any log;
-    //! one made for another format is taken, with a note)
+    //! one made for another format, or for a text log with other lines, is taken with a note)
     TrText loadFile(string path)
     {
         import std.algorithm.searching : canFind;
@@ -114,6 +114,8 @@ final class DocumentFilters
                 if (file.logFormat.length && file.logFormat != _formatId)
                     notes ~= trText("made for {format} logs: the rules on columns this log doesn't have aren't applied",
                         "format", file.logFormat);
+                else if (set.rules.canFind!((ref r) => r.conditions.canFind!((ref c) => isOnAnotherColumn(_columns, c))))
+                    notes ~= trText("some rules are made for a log with other lines: they aren't applied, edit them to choose columns of this log");
             }
         }
         catch (Exception e)
@@ -348,7 +350,7 @@ final class DocumentFilters
 
     //! @brief Checks a rule for the editor, as addRule takes it
     //! @returns {error, conditions: [what is wrong with each condition, "" if
-    //! nothing], missing: [whether its column is one the log doesn't have]};
+    //! nothing], missing: [whether its column is one the log doesn't have: hasColumnOf]};
     //! error says why the rule can't be read at all, "" if it can. A
     //! condition on a missing column isn't a mistake: the rule isn't applied
     //! to this log, as when it is loaded.
@@ -365,7 +367,7 @@ final class DocumentFilters
                 "conditions": JSONValue.emptyArray, "missing": JSONValue.emptyArray]);
         bool[] missing;
         foreach (ref c; rule.conditions)
-            missing ~= !hasColumn(c.columnId);
+            missing ~= !hasColumnOf(_columns, c);
         return JSONValue([
             "error": JSONValue(""),
             "conditions": JSONValue(conditionErrors(columns, rule).map!(error => say(text, error)).array),
@@ -454,7 +456,9 @@ final class DocumentFilters
     //! switched on must have no mistake in a condition on a column of the log;
     //! one switched off is taken with its errors, as a loaded one is, so it
     //! can be renamed or switched off before it is fixed. A condition on a
-    //! column the log doesn't have only keeps the rule from being applied.
+    //! column the log doesn't have (hasColumnOf) only keeps the rule from being applied.
+    //! The conditions of the rows of the editor come with no start of a line: they are bound to the columns
+    //! of the log here (bindToLog).
     //! `change` puts the rule in the set and returns where it is.
     private TrText edit(size_t set, string json, scope size_t delegate(FilterSet*, FilterRule) change)
     {
@@ -469,8 +473,9 @@ final class DocumentFilters
         // column the log doesn't have only keeps the rule from being applied
         if (rule.enabled)
             foreach (i, error; conditionErrors(_columns, rule))
-                if (!error.empty && hasColumn(rule.conditions[i].columnId))
+                if (!error.empty && hasColumnOf(_columns, rule.conditions[i]))
                     return error;
+        bindToLog(_columns, rule);
 
         auto target = &_sets[set];
         const before = filtersView(*target);
@@ -479,14 +484,6 @@ final class DocumentFilters
         if (before || filtersView(*target))
             apply();
         return TrText.init;
-    }
-
-    //! @returns true if the log has the column
-    private bool hasColumn(string id) const
-    {
-        import std.algorithm.searching : canFind;
-
-        return _columns.canFind!(c => c.id == id);
     }
 
     //! @returns why the rule can't be applied to this log (see ruleError), empty if it can
@@ -546,12 +543,15 @@ final class DocumentFilters
         return (anyState || set.enabled) && set.rules.any!(r => filters(r));
     }
 
-    //! Gives the rules of a set that comes in their ids
+    //! Gives the rules of a set that comes in their ids and binds them to its columns
     //! and finds why the ones that can't be applied can't (findProblems)
     private void identify(ref FilterSet set)
     {
         foreach (ref rule; set.rules)
+        {
             rule.id = _ruleIds.popId();
+            bindToLog(_columns, rule);
+        }
         findProblems(set);
     }
 
@@ -1220,4 +1220,108 @@ unittest
     assert(opened.applied !is null);
     assert(opened.filters.restoreApplied().empty);
     assert(!opened.filters.sets[0].enabled && opened.applied is null, "the boxes and the view as the log opened");
+}
+
+version (unittest)
+{
+    private LogFormat customText(string lineTemplate)
+    {
+        import formats.registry : createFormat;
+        import log_core.log_format : FormatChoice;
+
+        FormatChoice choice = FormatChoice("custom-text");
+        choice.lineTemplate = lineTemplate;
+        return createFormat(choice, null);
+    }
+
+    private enum threads = "{time:ymd} [{word}] {level} {rest}";
+    private enum modules = "{time:ymd} {word}: {level} {rest}";
+    private enum threadRule = `{"name": "Main", "conditions": [{"column": "c2", "check": "equals", "value": "main"}]}`;
+    private enum levelRule = `{"name": "Bad", "conditions": [{"column": "level", "check": "range", "min": "fatal", "max": "error"}]}`;
+}
+
+@("DocumentFilters: a rule on a column of one text log isn't applied to the column of the same id of another")
+unittest
+{
+    auto made = new Fixture(customText(threads));
+    made.filters.newSet();
+    assert(made.filters.addRule(0, threadRule).empty && made.applied !is null);
+    const saved = made.filters.saved;
+
+    auto same = new Fixture(customText("{time:mdy} [{text}] {rest}"));
+    same.filters.restore(saved);
+    assert(same.applied !is null, "the same place of a line, though the rest is another");
+
+    auto other = new Fixture(customText(modules));
+    other.filters.restore(saved);
+    assert(other.applied is null && !other.filters.toJson()["active"].boolean);
+    assert(other.filters.toJson()["sets"][0]["rules"][0]["error"].str.length, "says why");
+    assert(other.filters.saved == saved, "kept as it is");
+}
+
+@("DocumentFilters: a rule on the level or the message is applied to any text log")
+unittest
+{
+    auto made = new Fixture(customText(threads));
+    made.filters.newSet();
+    assert(made.filters.addRule(0, levelRule).empty);
+    auto other = new Fixture(customText(modules));
+    other.filters.restore(made.filters.saved);
+    assert(other.applied !is null);
+}
+
+@("DocumentFilters: a rule of another text log is edited with its condition kept, or made on a column of this one")
+unittest
+{
+    import std.array : replace;
+
+    auto made = new Fixture(customText(threads));
+    made.filters.newSet();
+    made.filters.addRule(0, threadRule);
+    auto other = new Fixture(customText(modules));
+    other.filters.restore(made.filters.saved);
+
+    const kept = other.filters.ruleJson(0, 0).toString;
+    const checked = other.filters.checkRule(kept);
+    assert(checked["missing"][0].boolean && checked["conditions"][0].str.length);
+    assert(other.filters.updateRule(0, 0, kept.replace("Main", "Renamed")).empty, "not a mistake");
+    assert(other.applied is null && other.filters.sets[0].rules[0].name == "Renamed");
+
+    assert(other.filters.updateRule(0, 0, threadRule).empty);
+    assert(other.applied !is null, "chosen on the column of this log");
+}
+
+@("DocumentFilters: a filter file made on another text log is loaded with a note")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : remove, tempDir;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "filters_other_lines.logfilter");
+    scope (exit)
+        remove(path);
+    auto made = new Fixture(customText(threads));
+    made.filters.newSet();
+    made.filters.addRule(0, threadRule);
+    assert(made.filters.exportSet(0, path).empty);
+
+    auto same = new Fixture(customText(threads));
+    assert(same.filters.loadFile(path).empty && same.applied !is null);
+    auto other = new Fixture(customText(modules));
+    assert(english(other.filters.loadFile(path)).canFind("other lines") && other.applied is null);
+}
+
+@("DocumentFilters: a filter file with a column the log just doesn't have gives no note about its lines")
+unittest
+{
+    import std.file : remove;
+
+    const path = makeLogfilter("filters_no_column.logfilter", `{"type": "log-tracy-filter", "version": 1, "logFormat": "dlt",
+        "name": "Header", "rules": [{"name": "H", "conditions": [{"column": "header", "check": "contains", "value": "X"}]}]}`);
+    scope (exit)
+        remove(path);
+    auto fx = new Fixture();
+    assert(fx.filters.loadFile(path).empty);
+    assert(!fx.filters.problemOf(fx.filters.sets[0].rules[0]).empty, "the rule says it");
 }

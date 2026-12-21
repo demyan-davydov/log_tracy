@@ -133,6 +133,45 @@ struct LineTemplate
         return all;
     }
 
+    //! @returns what a line begins with up to each text column, with it, in the order of LineFields.fields: a key
+    //!   to compare (ColumnInfo.lineStart), no template to parse. Filters keep it: the notation is not to be
+    //!   changed. Left out is what the guess may tell otherwise of another log of the same program: spaces, the
+    //!   signs of a separator, the style of the time, how a value is read, its name
+    string[] lineStarts() const pure @safe
+    {
+        string[] all;
+        string line;
+        foreach (ref rule; rules)
+        {
+            final switch (rule.kind)
+            {
+            case RuleKind.blank:
+                break;
+            case RuleKind.literal:
+                line ~= rule.text;
+                break;
+            case RuleKind.sep:
+                line ~= "{sep}";
+                break;
+            case RuleKind.time:
+                line ~= "{time}";
+                break;
+            case RuleKind.level:
+                line ~= "{level}";
+                break;
+            case RuleKind.word:
+            case RuleKind.text:
+            case RuleKind.number:
+                line ~= "{}";
+                all ~= line;
+                break;
+            case RuleKind.rest:
+                break;
+            }
+        }
+        return all;
+    }
+
     //! @brief Splits a line (without its line break)
     //! @returns false if it is not written so; `into` holds what was read before then
     bool split(const(char)[] line, ref LineFields into) const pure nothrow @nogc
