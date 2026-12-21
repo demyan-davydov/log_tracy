@@ -73,6 +73,7 @@ unittest
     import log_core.log_format : ChoiceOrigin, FormatChoice;
     import mcp.store_thread : DirectStoreThread;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
     import std.datetime.timezone : LocalTime;
     import std.process : environment;
 
@@ -89,10 +90,12 @@ unittest
     assert(!server.info.instructions.canFind("session"), "the investigations, not a session, keep the work: a client "
         ~ "of revision 2026-07-28 has none");
     foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
-            "log.openAttachment"])
+            "log.openAttachment", "describe_script_api"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
     assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
         "the files sent in a log are read by programs");
+    // Bytes, stricter than characters: a client cut them past 2048 a while, as descriptions (docs/stories/script-api.md)
+    assert(server.info.instructions.length <= 2048, server.info.instructions.length.to!string);
     assert(server.attachmentsRoot.length, "its sessions open attachments");
     assert(server.findings !is null, "findings of its own: the window gives those it keeps");
     foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",

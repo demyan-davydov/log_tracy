@@ -2098,10 +2098,6 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
 Журнал — `docs/experiments/2026-12-18-mcp-assist.md`. Делать в следующей ветке, ветка `mcp-eval` — только набор,
 скрипты проверки и замер текущего состояния.
 
-- После инспекции имён API `run_script`: ревью описаний всех остальных инструментов MCP (`engine/source/mcp/texts/`:
-  add_finding, list_findings, remove_finding, create/close/list investigations, close_log, list_tabs, инструкции
-  сервера) на ясность, единообразие с `run_script` и длину (решено 2026-12-20).
-
 - Опись форм диапазонов в D (2026-12-20, после инспекции имён API): правило «`from`/`to` — `to` не включён, `first`/`last`
   — оба включены» пока держат API программы, ответы, `Span` и `TimeInterval`. В движке остаются свои формы: `TimeRun
   {begin, end}`, `MomentExtent`/`TimeExtent {from, end}`, `time_summary {first, end}`, `node_plan {lo, hi}`,
@@ -2141,11 +2137,24 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   не доходит, страницы не помогают.
 - Одна запись (fieldfare): статистикой не поймать, остается `topMessages(…, {least: true})`.
 - Haiku на новом `changes()`: на assist12 зацикливался на `at(i)`; после assist13 не мерили.
-- Описание `run_script` — около 15 600 знаков после подстановок при обрезке клиентом около 16 378 (перестроено
-  2026-12-20 на ветке `top-messages-pages`; длину проверяет тест `run_script: its description whole within what
-  Claude Code shows`, а что описан каждый метод — `run_script: its description names every method…`): новое в него —
-  по возможности вместо старого.
-  Сжать описания других инструментов и инструкции сервера; попробовать Markdown вместо деклараций TypeScript.
+- Описание `run_script` — 2040 байт из 2048 (ветка `script-api`, 2026-12-21, `docs/stories/script-api.md`); длину
+  держит тест `run_script: its description whole within what clients show of a tool`: новая строка в нём — значит
+  что-то вычеркнуть. Остальной API — у `describe_script_api` (тексты `engine/source/mcp/texts/api/`), что описан
+  каждый метод — тест `apiReference: the text of each object names every method of its class`.
+- Отложено со `script-api`: ручка подходов (стратегии: «найди странное» против конкретного вопроса), развёрнутая
+  версия строк «Question → call»; вторая «страница» подсказок в описании `create_investigation`; поиск похожих имён
+  в `describe_script_api` при опечатке (если замер покажет нужду); выдача отдельного метода по имени (`gapRuns`,
+  `RecordSet.gapRuns`) вместо всего объекта — решено 2026-12-21 ждать замера: окупится, только если целые объекты
+  (`RecordSet` около 5,7 КБ) заметно дороги; `mcp-eval` считает вызовы `describe_script_api` (пока их считали по
+  `stream.jsonl` вручную, `docs/experiments/2026-12-21-script-api.md`).
+- Отложено с `range-prefix` (2026-12-21): обязательное слово `range` перед отрезком (`range[65, 69)`), чтобы модель
+  не вспоминала массивы JSON, если чтение пары `[a, b]` как `[a, b)` в `add_finding` не уберёт путаницу. Чтобы слово
+  дошло до модели в Claude Code, его надо писать в данных ответов строками вместо пар (`ranges` у `run_script`,
+  `records` у `add_finding` и `list_findings`, `selected` у `list_tabs`) — схема вывода для всех клиентов
+  (`docs/stories/script-api.md`).
+- Риск с `range-prefix`: список из двух номеров `[a, b]` в `records` у `add_finding`, если модель имеет в виду две
+  записи, молча станет отрезком `[a, b)`. В замерах так не было ни разу; проверять при разборе прогонов: записи
+  находки против её комментария.
 
 - `slice`: с 2026-12-19 (слияние `mcp-assist`) в `master` это `slice(from, to)` как у массива JS (`sliceMethod` в
   `log_script/script_api.d`, причина там же), у наборов и у таблиц; `mcp-smoke.mjs` переведен. Решено

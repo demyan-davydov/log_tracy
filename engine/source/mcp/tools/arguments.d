@@ -83,6 +83,26 @@ struct Arguments
         return resolvePath(text(name), home);
     }
 
+    //! @returns the argument `name`, an array of strings (it may be empty)
+    //! @throws ToolError if it is missing, not an array, or an item of it is not a string
+    string[] strings(string name) const
+    {
+        import std.json : JSONType;
+
+        const value = required(name);
+        string[] result;
+        if (value.type == JSONType.array)
+            foreach (ref item; value.array)
+            {
+                if (item.type != JSONType.string)
+                    break;
+                result ~= item.str;
+            }
+        if (value.type != JSONType.array || result.length != value.array.length)
+            throw new ToolError(`argument "` ~ name ~ `" must be an array of strings`);
+        return result;
+    }
+
     //! @returns the boolean argument `name`, `default_` if it wasn't given
     //! @throws ToolError if it is not a boolean
     bool flag(string name, bool default_) const
@@ -207,6 +227,26 @@ unittest
     assert(args.flag("reverse", false) && !args.flag("other", false));
     assert(args.capped("limit", 50, 1, 10) == 10 && args.capped("limit", 50, 1, 500) == 20);
     assert(args.capped("other", 50, 1, 500) == 50);
+}
+
+@("Arguments: an array of strings by name, an empty one too")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto args = Arguments(parseJSON(`{"names": ["Log", "RecordSet"], "none": []}`), ["names", "none"]);
+    assert(args.strings("names") == ["Log", "RecordSet"] && args.strings("none").length == 0);
+}
+
+@("Arguments: an array of strings missing, not an array or with an item not a string says what to send")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto args = Arguments(parseJSON(`{"one": "Log", "mixed": ["Log", 3]}`), ["one", "mixed", "names"]);
+    assert(errorOf(() { args.strings("names"); }) == `missing argument "names"`);
+    assert(errorOf(() { args.strings("one"); }) == `argument "one" must be an array of strings`);
+    assert(errorOf(() { args.strings("mixed"); }) == `argument "mixed" must be an array of strings`);
 }
 
 @("Arguments: each mistake says what to send")

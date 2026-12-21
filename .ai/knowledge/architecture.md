@@ -480,9 +480,10 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   of `around` are [from, to), and so are slices by record numbers (`records(from, to)`): one rule in the
   whole API. Lists of records, in and out (`add_finding`, `list_findings`, the intervals of a record set
   answered, "Selected:" of `list_tabs`), are `[1200, 1211), 1300` (`utils/interval_set`: an
-  interval is written half-open, inside it stays closed; the dash and a lone `[a, b]` are refused with
-  the form to write; `add_finding` also reads a JSON array of pairs `[[a, b], ...]`, as models write it, as
-  [a, b), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
+  interval is written half-open, inside it stays closed; the dash, a lone `[a, b]` and a list in brackets
+  are refused with the form to write; `add_finding` reads what models write: a pair `[a, b]` and a JSON
+  array of pairs `[[a, b], ...]` as [a, b), as the data of the answers writes them and models copy them
+  (`docs/stories/script-api.md`), and a text quoted once more: `mcp/tools/finding_tools.intervalText`). Names say it: `from`/`to` a half-open slice, `first`/`last`/`length` and
   `min`/`max` take their bounds in; only the bounds of a check of values (the filter's `range`,
   `col().range`) take both. The distance of `precededBy` and the like takes in its bound. A plain
   number or null made of a value hands its caveats to the run (`ScriptTally`). `script_logs`:
@@ -588,7 +589,12 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `mcp/http_stateless`; over stdio the one session of the process, both eras), which owns their calls and tasks; the
   investigations, their logs and fields, the findings and the journal are the server's, shared by every client, below), and its tools
   (`mcp/tools/` holds the modules of the tools and of what only tools use: `run_script` with `script_logs`,
-  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `tab_tools` with
+  `log_waits`, `script_answer`, `script_answer_kinds`, `script_answer_structure`, `record_text`; `script_reference`, the
+  reference of the API of programs apart from the description of run_script, which clients cut past 2048 bytes
+  (`describe_script_api`: the TypeScript declarations of the names asked, a file of `engine/source/mcp/texts/api/` a
+  name; its list of names the one place they are named: a method added to a class of `log_script` is written in the
+  text of its object, held by the test «apiReference: the text of each object names every method of its class» of
+  `run_script`); `tab_tools` with
   `tab_words`; `investigation_tools`; `finding_tools`; `record_range` and `arguments` of several tools; the transport, the session, the server, the stores the window or the
   server use too (findings, investigations, logs) and what they share with the tools stay in `mcp/`;
   the logs are opened and read by the programs of `run_script` alone, held for the investigation of the run
@@ -816,8 +822,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the
   server of this machine: home folder, zone, the instructions for the model, `serverInstructions`). The texts the server gives the model
-  (its instructions, the description of each tool) are files of `engine/source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;
-  `filled` puts a number of the settings in place of a `{{name}}`): edit them as text, a rebuild takes them in. Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
+  (its instructions, the description of each tool, the texts of the API of programs in its folder api) are files of `engine/source/mcp/texts/` (`mcp/tool_texts`: `toolText`, built in;
+  `filled` puts a value of the settings in place of a `{{name}}`): edit them as text, a rebuild takes them in. Without a window (`mcp/headless.serveHeadless`) the caller's thread is the store's:
   its loop waits for a work (`QueueStoreThread.pump(wait)`, woken by `run` and `wake`) and
   dispatches the events of the documents; one session over lines of JSON
   (`mcp/line_connection`: over a pair of `File`s, a write that fails ends it) until the end of

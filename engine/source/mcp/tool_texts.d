@@ -1,5 +1,6 @@
-//! The texts the server gives the model (its instructions, what each tool does): files of `engine/source/mcp/texts/`
-//! built into the program, to be read and edited as text; a `{{name}}` in one is filled with a value of the settings
+//! The texts the server gives the model (its instructions, what each tool does, the declarations of the API of programs
+//! describe_script_api answers, in api/): files of `engine/source/mcp/texts/` built into the program, to be read and
+//! edited as text; a `{{name}}` in one is filled with a value of the settings
 module mcp.tool_texts;
 
 //! The text of `engine/source/mcp/texts/<name>.md` (a string import path of engine/dub.sdl), without the line end the
@@ -62,5 +63,5 @@ unittest
 
     assert(toolText!"remove_finding".length && toolText!"remove_finding"[$ - 1] != '\n');
     assert(toolText!"instructions".startsWith("Log Tracy reads log files"));
-    assert(toolText!"run_script".canFind("{{tableRows}}"));
+    assert(toolText!"api/RecordSet".canFind("{{tableRows}}"));
 }

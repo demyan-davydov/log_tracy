@@ -1,0 +1,1 @@
+TypeScript declarations of the functions and objects a run_script program calls: arguments, results, limits. Ask for the names you will use before the first program, and again when an error names one you don't know. An object comes whole (RecordSet: aggregates, time, relations by time, spans); an unknown name gets the list of names.

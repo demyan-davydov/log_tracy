@@ -43,6 +43,7 @@ final class LogSession
         import mcp.tools.investigation_tools : investigationTools;
         import mcp.mcp_tasks : McpTasks;
         import mcp.tools.run_script : runScriptTool;
+        import mcp.tools.script_reference : describeScriptApiTool;
         import mcp.running_calls : RunningCalls;
         import mcp.tools.tab_tools : tabTools;
 
@@ -53,6 +54,7 @@ final class LogSession
         auto tools = tabTools(logs)
             ~ findingTools(logs, server.findings, investigations)
             ~ runScriptTool(logs, server.scans, server.zone, server.script, investigations, server.home, server.tasks)
+            ~ describeScriptApiTool(server.script.limits.tableRows)
             ~ investigationTools(logs, investigations);
         // The tasks of MCP the calls become are the session's: a session ends them with it
         _session = new McpSession(server.info, tools, sink, new RunningCalls(new McpTasks(server.tasks), startCall,
@@ -323,8 +325,9 @@ unittest
     synchronized (sink)
         listed = sink.sent[$ - 1];
     auto names = parseJSON(listed)["result"]["tools"].array.map!(t => t["name"].str).array.sort.array;
-    assert(names == ["add_finding", "close_investigation", "close_log", "create_investigation", "list_findings",
-        "list_investigations", "list_tabs", "remove_finding", "run_script"], names.to!string);
+    assert(names == ["add_finding", "close_investigation", "close_log", "create_investigation", "describe_script_api",
+        "list_findings", "list_investigations", "list_tabs", "remove_finding", "run_script"],
+        names.to!string);
 }
 
 @("LogSession: the journal names the client of a call of the new era, without initialize")
