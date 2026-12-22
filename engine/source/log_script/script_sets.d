@@ -401,13 +401,13 @@ unittest
 unittest
 {
     enum disk = `const d = openLogById(1).records().where(col("tag").eq("Disk"));`; // 2 and 3
-    assert(numberOf(run(disk ~ `let n = 0; for (const r of d) n += r.record; return n;`)) == 5, "for...of");
+    assert(numberOf(run(disk ~ `let n = 0; for (const r of d) n += r.number; return n;`)) == 5, "for...of");
     assert(numberOf(run(disk ~ `return [...d].length + d.length + d.toArray().length;`)) == 6, "spread, length, toArray");
-    assert(numberOf(run(disk ~ `return d.map(r => r.record).join() === "2,3" ? 1 : 0;`)) == 1);
-    assert(numberOf(run(disk ~ `return d.filter(r => r.record > 2).length;`)) == 1);
-    assert(numberOf(run(disk ~ `return d.find(r => r.record > 2).record;`)) == 3);
-    assert(numberOf(run(disk ~ `return d.some(r => r.record === 3) && d.every(r => r.record > 1) ? 1 : 0;`)) == 1);
-    assert(numberOf(run(disk ~ `return d.reduce((n, r) => n + r.record, 0);`)) == 5);
+    assert(numberOf(run(disk ~ `return d.map(r => r.number).join() === "2,3" ? 1 : 0;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.filter(r => r.number > 2).length;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.find(r => r.number > 2).number;`)) == 3);
+    assert(numberOf(run(disk ~ `return d.some(r => r.number === 3) && d.every(r => r.number > 1) ? 1 : 0;`)) == 1);
+    assert(numberOf(run(disk ~ `return d.reduce((n, r) => n + r.number, 0);`)) == 5);
 }
 
 @("a set as an array: one past the rows of a table is refused, the hint to narrow or slice it")
@@ -679,8 +679,8 @@ unittest
     assert(recordsOf(run(all ~ `return ids.firstWhere(col("tag").eq("Disk"), 5).union(ids.firstWhere(text(re("."))));`)) == [0, 2]);
     assert(recordsOf(run(all ~ `return all.after(0).slice(0, 2).where(col("tag").eq("Net"));`)) == [1]);
     assert(recordsOf(run(all ~ `return all.lastWhere(col("tag").eq("Net"), 2).before(1);`)) == [0]);
-    assert(numberOf(run(all ~ `return ids.count() * 10 + ids.at(1).toJSON().record;`)) == 22);
-    assert(numberOf(run(all ~ `const x = ids.where(text(re("."))); return x.at(0).toJSON().record + x.at(1).toJSON().record`
+    assert(numberOf(run(all ~ `return ids.count() * 10 + ids.at(1).toJSON().number;`)) == 22);
+    assert(numberOf(run(all ~ `const x = ids.where(text(re("."))); return x.at(0).toJSON().number + x.at(1).toJSON().number`
         ~ ` + x.count();`)) == 4, "asked for a part, then more");
 }
 

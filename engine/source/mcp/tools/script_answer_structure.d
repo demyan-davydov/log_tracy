@@ -35,8 +35,9 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
     bool leaf(const ScriptResult node, out string text, out JSONValue data)
     {
         import log_algebra.table : NoValue;
-        import log_algebra.value : Number, Real, Scalar;
+        import log_algebra.value : Moment, Number, Real, Scalar;
         import std.sumtype : match;
+        import utils.iso_time : isoUtcText;
 
         final switch (node.kind)
         {
@@ -57,7 +58,9 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             logItem(node.log, logs, text, data);
             break;
         case ScriptResult.Kind.value:
-            // Numbers and null are written as they are; the others as they are answered alone
+            // Numbers and null are written as they are; a time as its text, as in a table and as a program reads it
+            // (t.slice(11, 23)): an object {utc, ms} here had models write t.utc, which a time has not
+            // (docs/experiments/2026-12-22-record-number.md). The others as they are answered alone
             const plain = node.value.value.match!((const Scalar s) => s.match!((const Number n) {
                     data = JSONValue(n.value);
                     text = n.value.to!string;
@@ -65,6 +68,10 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
                 }, (const Real r) {
                     data = JSONValue(r.value);
                     text = realText(r.value);
+                    return true;
+                }, (const Moment m) {
+                    text = isoUtcText(m.ns);
+                    data = JSONValue(text);
                     return true;
                 }, (const NoValue _) {
                     data = JSONValue(null);

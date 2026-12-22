@@ -17,6 +17,13 @@ import utils.utf : utf8Of;
 //! has them (row.values.app; col.app until 2026-12-20: a column of the same id as a field of the row clashed)
 enum columnFieldPrefix = "values.";
 
+//! The name of the field of the number of the record in its log, of a row that is of one record (select, extract):
+//! a top-level field of this name is of such a row only (log_script/script_library tells it so). A program has it as
+//! record.number too, by this constant; the JSON of the answers (mcp/tools) writes the same name itself. It was `record`
+//! until 2026-12-22: models took it for a record and wrote r.record.number, undefined without an error
+//! (docs/experiments/2026-12-22-record-number.md)
+enum recordNumberField = "number";
+
 //! @returns the id of the column of the field `name`, or null for a field of the row itself (count, first)
 string columnOfField(string name) pure nothrow @nogc
 {

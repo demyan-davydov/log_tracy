@@ -17,6 +17,7 @@ module log_script.script_api;
 import core.time : Duration;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.cells : recordNumberField;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
@@ -46,13 +47,13 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
-import log_script.script_changes : changesFunction;
+import log_script.script_changes : changesMethod, oldChangesFunction;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, tableTotalProperty, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
     withinMethod;
-import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
+import log_script.script_logs : appColumnMethod, columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
     logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import log_script.script_attachments : AttachmentHost, attachmentsMethod, openAttachmentMethod;
@@ -192,6 +193,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!indexOfMethod("indexOf").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!timeExtentUtcMethod("timeExtentUtc").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
+        .method!changesMethod("changes")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
@@ -202,7 +204,8 @@ package void install(ref Context context, ref ScriptRun run) @system
     log.method!logRecordsMethod("records").method!recordsAtMethod("recordsAt").method!idMethod("id")
         .method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
-        .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
+        .method!columnsMethod("columns").method!appColumnMethod("appColumn")
+        .method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
         .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
         .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
         .method!waitRecordsMethod("waitRecords").method!attachmentsMethod("attachments")
@@ -213,7 +216,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
         .method!timeToJsonMethod("toJSON").method!timeToJsonMethod("toString").build();
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON")
-        .property!recordNumberProperty("record").property!recordValuesProperty("values").build();
+        .property!recordNumberProperty(recordNumberField).property!recordValuesProperty("values").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
         .method!windowsAtMethod("at").method!windowsSliceMethod("slice").method!(refusedToJsonMethod!JsWindows)("toJSON")
         .build();
@@ -252,7 +255,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!openLogByIdFunction("openLogById");
     context.setGlobalFunction!tabFunction("tab");
     context.setGlobalFunction!colFunction("col");
-    context.setGlobalFunction!changesFunction("changes");
+    context.setGlobalFunction!oldChangesFunction("changes");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
@@ -1208,7 +1211,7 @@ unittest
     assert(errorOf(run(`return openLogById(1).records().groupBy("tag").first;`)).message.canFind("array of rows"));
     assert(numberOf(run(`const s = openLogById(1).records(), r = s.at(0), t = s.groupBy("tag");
         const fine = s.then === undefined && r.then === undefined && t.then === undefined && s.length === 4
-            && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.record === 0 && t.at(0).count === 2;
+            && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.number === 0 && t.at(0).count === 2;
         return fine ? 1 : 0;`)) == 1, "what they have, what any object has, and then of an awaited value");
 }
 
@@ -1323,11 +1326,11 @@ unittest
     assert(errorOf(run(`return re("a", "\uDC00");`)).kind == ScriptErrorKind.badArgument);
 }
 
-@("changes: a library function of every program, over a set and its parts")
+@("changes: a method of a set and of its parts")
 unittest
 {
-    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).count;`)) == 4);
-    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).count;`)) == 0);
+    assert(numberOf(run(`return openLogById(1).records().changes({per: "tag"}).count;`)) == 4);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("none")).changes().count;`)) == 0);
 }
 
 @("where: a function of JS is refused as such, the hint showing the predicate that takes its place")
@@ -1578,7 +1581,7 @@ unittest
             `openLogById(1).records().topMessages(3, [])`, `openLogById(1).records().histogram(1000, [])`, `openLogById(1).records().groupBy("tag").sortBy("count", [])`,
             `openLogById(1).records().precededBy(openLogById(1).records(), 1000, [])`, `col("tag").eq("Net", [])`,
             `openLogById(1).records().topMessages(3, openLogById(1).records())`, `col("tag").eq("Net", col("tag"))`,
-            `changes(openLogById(1).records(), openLogById(1).records().at(0))`])
+            `openLogById(1).records().changes(openLogById(1).records().at(0))`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "

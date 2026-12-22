@@ -312,7 +312,7 @@ unittest
             && eq(r.topMessages(3, {per: [col("tag")]}), r.topMessages(3, {per: ["tag"]}))
             && eq(r.select([col("tag")]), r.select(["tag"]))
             && eq(r.extract(re("id=(\\d+)"), 1, {column: col("payload")}), r.extract(re("id=(\\d+)"), 1, {column: "payload"}))
-            && changes(r, {per: col("tag")}).count === changes(r, {per: "tag"}).count ? 1 : 0;`;
+            && r.changes({per: col("tag")}).count === r.changes({per: "tag"}).count ? 1 : 0;`;
     assert(numberOf(run(same)) == 1);
 }
 
@@ -494,7 +494,7 @@ unittest
 unittest
 {
     // a guard: addEnds gave them before; the description names them since 2026-12-20 (docs/stories/top-messages-pages.md)
-    enum ends = `const ok = (row) => row.first === row.records.at(0).record && row.last === row.records.at(-1).record;
+    enum ends = `const ok = (row) => row.first === row.records.at(0).number && row.last === row.records.at(-1).number;
         const r = openLogById(1).records();
         return ok(r.topMessages(1).at(0)) && ok(r.groupBy("tag").at(0)) && ok(r.groupBy(re("(\\w+)"), 1).at(0)) ? 1 : 0;`;
     assert(numberOf(run(ends)) == 1);
@@ -517,7 +517,7 @@ unittest
 unittest
 {
     const t = tableOf(run(`return openLogById(1).records().extract(re("id=(\\d+)"), 1);`));
-    assert(fieldsOf(t) == ["record", "value"] && t.rowCount == 2 && rowOf(t, 0) == ["0", "42"] && rowOf(t, 1) == ["2", "7"]);
+    assert(fieldsOf(t) == ["number", "value"] && t.rowCount == 2 && rowOf(t, 0) == ["0", "42"] && rowOf(t, 1) == ["2", "7"]);
     const named = tableOf(run(`return openLogById(1).records().extract(re("id=(?<n>\\d+)"), "n");`));
     assert(named.rowCount == 2 && rowOf(named, 1) == ["2", "7"]);
     const column = tableOf(run(`return openLogById(1).records().extract(re("^(.)"), 1, {column: "tag"});`));
@@ -624,7 +624,7 @@ unittest
     assert(numberOf(run(`const t = openLogById(1).records().groupBy(re("id=(\\d+)"), 1); return t.at(2).value === null ? 1 : 0;`)) == 1,
         "null of no value");
     assert(numberOf(run(`const r = openLogById(1).records().select(["time"]).at(1);
-        return r.record === 1 && +r.values.time === +openLogById(1).records().slice(1, 2).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
+        return r.number === 1 && +r.values.time === +openLogById(1).records().slice(1, 2).firstTimeUtc() ? 1 : 0;`)) == 1, "a time");
     assert(fractionOf(run(`return openLogById(3).records().histogram(1000).at(0).time;`)) == 1500, "a time since boot: milliseconds");
     assert(numberOf(run(tags ~ `let n = 0; for (let i = 0; i < t.count(); ++i) n += t.at(i).records.count();
         return n;`)) == 4, "the groups walked through");

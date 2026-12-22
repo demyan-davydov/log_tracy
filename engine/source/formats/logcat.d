@@ -39,7 +39,7 @@ final class LogcatFormat : TextFormat
         ColumnInfo("pid", "PID", ColumnKind.Integer, LogcatField.Pid, hint: "Process ID"),
         ColumnInfo("tid", "TID", ColumnKind.Integer, LogcatField.Tid, hint: "Thread ID"),
         ColumnInfo("level", "Level", ColumnKind.Level, -1),
-        ColumnInfo("tag", "Tag", ColumnKind.Text, LogcatField.Tag),
+        ColumnInfo("tag", "Tag", ColumnKind.Text, LogcatField.Tag, isApp: true),
         ColumnInfo("payload", "Message", ColumnKind.Payload),
     ];
 
@@ -47,7 +47,7 @@ final class LogcatFormat : TextFormat
     private static immutable ColumnInfo[] _briefColumns = [
         ColumnInfo("pid", "PID", ColumnKind.Integer, LogcatField.Pid, hint: "Process ID"),
         ColumnInfo("level", "Level", ColumnKind.Level, -1),
-        ColumnInfo("tag", "Tag", ColumnKind.Text, LogcatField.Tag),
+        ColumnInfo("tag", "Tag", ColumnKind.Text, LogcatField.Tag, isApp: true),
         ColumnInfo("payload", "Message", ColumnKind.Payload),
     ];
 
@@ -376,6 +376,8 @@ unittest
     assert(msg.number(LogcatField.Pid) == 4321);
     assert(msg.payloadText == "low memory (x): y"w);
     assert(msg.timeKind == TimeKind.None);
+    foreach (variant; [LogcatFormat.Variant.Brief, LogcatFormat.Variant.Threadtime])
+        assert(appColumnId(new LogcatFormat(variant).columns) == "tag");
 }
 
 @("LogcatDetector: recognises the variants, not other text")

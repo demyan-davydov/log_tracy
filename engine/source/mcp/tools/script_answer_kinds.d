@@ -220,7 +220,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
         return errorAnswer(lostWhileWaiting(id), null);
     const records = log.lease.records;
     JSONValue data = ["kind": JSONValue("record"), "logId": JSONValue(cast(long) id.toInt),
-        "record": JSONValue(cast(long) record.record)];
+        "number": JSONValue(cast(long) record.record)];
     const head = format!"Record #%s of log %s"(record.record, id.toInt);
     if (record.record < records.first)
         return notedResult(head ~ ": gone with the head of the stream", "", "", data);

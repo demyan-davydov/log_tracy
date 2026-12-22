@@ -151,7 +151,7 @@ string cutText(const(wchar)[] value, size_t maxChars)
 }
 
 //! @brief Writes the record `record` < records.length as a line of `line` and as data
-//! (`{record, parts, values}`), decoded into `msg`
+//! (`{number, parts, values}`), decoded into `msg`
 //! @param edit - may change the values written of the record decoded (`line.replace`)
 //! @returns the line, with what it is joined of
 string recordText(ref RecordLine line, ref const Records records, size_t record, ref LogMessage!wchar msg,
@@ -161,7 +161,7 @@ string recordText(ref RecordLine line, ref const Records records, size_t record,
     import std.format : format;
 
     line.start(record);
-    item = ["record": cast(long) record];
+    item = ["number": cast(long) record];
     JSONValue values = string[string].init;
     string text;
     if (records.decode(record, msg))

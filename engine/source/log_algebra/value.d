@@ -380,7 +380,7 @@ version (unittest)
     // A table of values: a record, a time, a text
     private Table testTable()
     {
-        auto builder = TableBuilder([Field("record", CellType.integer), Field("values.time", CellType.time),
+        auto builder = TableBuilder([Field("number", CellType.integer), Field("values.time", CellType.time),
             Field("values.payload", CellType.text)]);
         builder.addRow([Cell(1L), Cell(5L), Cell("connected")]);
         builder.addRow([Cell(2L), Cell(NoValue()), Cell("retry")]);

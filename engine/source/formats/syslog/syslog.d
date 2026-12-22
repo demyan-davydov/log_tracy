@@ -149,7 +149,7 @@ final class SyslogFormat : TextFormat
 // ─── Columns ────────────────────────────────────────────────────────────────
 
 private enum ColumnInfo hostColumn = ColumnInfo("host", "Host", ColumnKind.Text, SyslogField.Host);
-private enum ColumnInfo appColumn = ColumnInfo("app", "App", ColumnKind.Text, SyslogField.App);
+private enum ColumnInfo appColumn = ColumnInfo("app", "App", ColumnKind.Text, SyslogField.App, isApp: true);
 private enum ColumnInfo pidColumn = ColumnInfo("pid", "PID", ColumnKind.Integer, SyslogField.Pid, hint: "Process ID");
 private enum ColumnInfo levelColumn = ColumnInfo("level", "Level", ColumnKind.Level, -1);
 private enum ColumnInfo payloadColumn = ColumnInfo("payload", "Message", ColumnKind.Payload);
@@ -569,6 +569,8 @@ unittest
     assert(ids(SyslogFormat.Kind.Bsd, true) == ["time", "host", "app", "pid", "level", "payload"]);
     assert(ids(SyslogFormat.Kind.Rfc5424, false)
             == ["time", "host", "app", "pid", "msgid", "level", "data", "payload"], "always a priority");
+    foreach (kind; [SyslogFormat.Kind.Bsd, SyslogFormat.Kind.Iso, SyslogFormat.Kind.Rfc5424])
+        assert(appColumnId(new SyslogFormat(kind, true).columns) == "app");
     assert(new SyslogFormat(SyslogFormat.Kind.Bsd, false).columns[0].timeKind == TimeKind.LocalNoYear);
     assert(new SyslogFormat(SyslogFormat.Kind.Iso, false).columns[0].timeKind == TimeKind.Absolute);
     assert(new SyslogFormat(SyslogFormat.Kind.Rfc5424, false).columns[0].timeKind == TimeKind.Absolute);

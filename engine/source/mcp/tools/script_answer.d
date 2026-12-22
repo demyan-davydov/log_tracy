@@ -508,7 +508,7 @@ unittest
     assert(data["kind"].str == "records" && data["logId"].integer == id && data["count"].integer == 3
         && data["first"].integer == 1 && data["last"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["records"].array.length == 2);
-    assert(data["records"][0]["record"].integer == 1 && data["records"][0]["values"]["tag"].str == "Net");
+    assert(data["records"][0]["number"].integer == 1 && data["records"][0]["values"]["tag"].str == "Net");
     assert(data["firstTime"].str.canFind("14:22:01.121"));
 }
 
@@ -853,7 +853,7 @@ unittest
     assert(!answer.isError && answer.text.startsWith("Record #2 of log " ~ id.to!string) && answer.text.canFind("\n#2 | ")
         && answer.text.canFind("Disk"), answer.text);
     const data = answer.structured;
-    assert(data["kind"].str == "record" && data["logId"].integer == id && data["record"].integer == 2
+    assert(data["kind"].str == "record" && data["logId"].integer == id && data["number"].integer == 2
         && data["row"]["values"]["tag"].str == "Disk");
     f.logs.letGoForTest(id);
     const closed = valueAnswer(EngineValue(Datum(Scalar(RecordRef(log, 2)))), logs, clocksOf(logs), shape, stopNever);
@@ -867,7 +867,7 @@ version (unittest)
     // A table of `rows` rows of a record, a time, a duration, a text; a page of `total` rows (Table.total)
     private EngineValue tableOf(size_t rows, size_t total = 0)
     {
-        auto builder = TableBuilder([Field("record", CellType.integer), Field("values.time", CellType.time),
+        auto builder = TableBuilder([Field("number", CellType.integer), Field("values.time", CellType.time),
             Field("values.ts", CellType.duration), Field("values.payload", CellType.text)]);
         foreach (i; 0 .. rows)
             builder.addRow([Cell(long(i)), Cell(1_762_161_591_123_000_000L + long(i) * 1_000_000),
@@ -885,7 +885,7 @@ unittest
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(tableOf(3), logs, clocksOf(logs), shape(2), stopNever);
     assert(!answer.isError);
-    assert(answer.text.startsWith("Table of 3 rows: record | values.time | values.ts | values.payload"), answer.text);
+    assert(answer.text.startsWith("Table of 3 rows: number | values.time | values.ts | values.payload"), answer.text);
     assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 1.5 ms | line 0")
         && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 1.5 ms | ")
         && !answer.text.canFind("line 2"), answer.text);
@@ -893,7 +893,7 @@ unittest
     const data = answer.structured;
     assert(data["kind"].str == "table" && data["count"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
-    assert(data["rows"][0]["values"]["time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["record"].integer == 0
+    assert(data["rows"][0]["values"]["time"].str == "2025-11-03T09:19:51.123+00:00" && data["rows"][0]["number"].integer == 0
         && data["rows"][0]["values"]["ts"].floating == 1.5 && data["rows"][1]["values"]["payload"].isNull);
     const empty = valueAnswer(tableOf(0), logs, clocksOf(logs), shape, stopNever);
     assert(empty.text.startsWith("Table of 0 rows") && empty.structured["shown"].integer == 0, empty.text);
@@ -908,7 +908,7 @@ unittest
         f.close();
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     const answer = valueAnswer(tableOf(2, 1234), logs, clocksOf(logs), shape, stopNever);
-    assert(answer.text.startsWith("Table of 2 rows of 1,234 in all: record | values.time"), answer.text);
+    assert(answer.text.startsWith("Table of 2 rows of 1,234 in all: number | values.time"), answer.text);
     assert(answer.structured["count"].integer == 2 && answer.structured["total"].integer == 1234);
 }
 

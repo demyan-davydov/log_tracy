@@ -19,6 +19,8 @@ interface RecordSet extends Seq<Record> {
   log(): Log
 }
 interface RecordSet {  // aggregates
+  changes(o?: {per?: Col | Col[] | null, top?: number}): {per: string[], count: number, started, stopped, changed, silent, paused, restarted: object[]}  // what started, stopped, changed, went silent
+    // apart for each app: per is log.appColumn() by default (row.values.app), other columns, or null: the whole set as one app; top (10) rows a kind; count: of the set. started: messages its app began (appFirst: it wrote long before); stopped: ended (appLast: it writes on long after), check these first, at any level; changed: spread otherwise than the rest of its app, levels together (at: the record where most, before: its records by at, expected: as its app would give, echoes: others it thinned); rows: template, count, first, last, alike (its app's alike), similar (a word apart); apps: silent before the end {count, silentForMs, last}, paused {count, pausedForMs, usualGapMs, resumedAt: Record}, restarted {pid, wasPid, lastOfOld, firstOfNew: Record}. Each past chance (1 %) for its steady rate: leads, not verdicts
   topMessages(n: number, o?: {per?: Col | Col[], least?: boolean, from?: number}): Table<{template, count, records: RecordSet, first, last, filled, varying}>
     // the n most frequent messages, numbers, hex and base64 as # ("retry # of #"); least: the rarest (often the one); per: "app" or ["ecu", "app"]: apart for each value (row.values), n rows in all; from: first rank; a page may come short: go on while from < t.total
     // filled: the template with its values: one as it is, up to 8 {0|5}, more #; varying: "#2: >8 values, 3..42000"
@@ -26,8 +28,8 @@ interface RecordSet {  // aggregates
   groupBy(key: Col | Col[]): Table<{values, count, records: RecordSet, first, last}>  // a row a value of the columns ("app", ["ecu", "app"]); no key: a last row
   groupBy(re: Regex, group: number | string, o?: {column?: Col}): Table<{value, count, records: RecordSet, first, last}>  // a row a value of the group: groupBy(re("user=(\\w+)"), 1)
   distinct(key: Col | Col[] | Regex, group?: number | string, o?: {column?: Col}): Table  // as groupBy, rows without records
-  select(columns?: Col[]): Table<{record, values}>  // a row a record and the values of these columns (all if none); {{tableRows}} records at most: slice() more
-  extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{record, value}>  // a row a record the group is found in; {{tableRows}} at most
+  select(columns?: Col[]): Table<{number: number, values}>  // a row a record: its number in the log and the values of these columns (all if none); {{tableRows}} records at most: slice() more
+  extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{number: number, value}>  // a row a record the group is found in; {{tableRows}} at most
 }
 interface RecordSet {  // time
   firstTimeUtc(): Time | null  // of the first record with a time; null for a log with a time since boot alone

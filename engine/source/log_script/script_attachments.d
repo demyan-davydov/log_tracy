@@ -22,8 +22,8 @@ struct AttachedFile
     size_t received; //!< packets come, in turn or not
     size_t inTurn; //!< packets come from the first one
     string state; //!< sending, complete, incomplete, failed
-    size_t record; //!< the record that opened it
-    size_t lastRecord; //!< the last record it took
+    size_t firstRecordNumber; //!< the record that opened it
+    size_t lastRecordNumber; //!< the last record it took
     bool hasSerial;
     uint serial;
     long error, osError; //!< of the writer: given when state is failed
@@ -103,8 +103,8 @@ private Value fileValue(ref Context context, in AttachedFile file)
     item["received"] = context.make(cast(double) file.received);
     item["inTurn"] = context.make(cast(double) file.inTurn);
     item["state"] = context.make(file.state);
-    item["record"] = context.make(cast(double) file.record);
-    item["lastRecord"] = context.make(cast(double) file.lastRecord);
+    item["firstRecordNumber"] = context.make(cast(double) file.firstRecordNumber);
+    item["lastRecordNumber"] = context.make(cast(double) file.lastRecordNumber);
     if (file.hasSerial)
         item["serial"] = context.make(cast(double) file.serial);
     if (file.state == "failed")
@@ -137,9 +137,9 @@ version (unittest)
             if (log != DocumentId(1))
                 return null;
             AttachedFile whole = {id: 0, name: "logs/a.tar.lz4", date: "today", sizeKnown: true, size: 7, packets: 3,
-                received: 3, inTurn: 3, state: "complete", record: 1, lastRecord: 6, hasSerial: true, serial: 7,
+                received: 3, inTurn: 3, state: "complete", firstRecordNumber: 1, lastRecordNumber: 6, hasSerial: true, serial: 7,
                 kind: "LZ4 archive"};
-            AttachedFile headless = {id: 1, received: 1, state: "failed", record: 7, lastRecord: 7, error: -400,
+            AttachedFile headless = {id: 1, received: 1, state: "failed", firstRecordNumber: 7, lastRecordNumber: 7, error: -400,
                 osError: 5, logFormat: "dlt"};
             return [whole, headless];
         }
@@ -176,8 +176,8 @@ unittest
     const listed = runFiles(`return JSON.stringify(openLogById(1).attachments());`, files);
     assert(listed.ok, listed.error.message);
     assert(listed.result.text == `[{"id":0,"name":"logs/a.tar.lz4","date":"today","size":7,"packets":3,"received":3,`
-        ~ `"inTurn":3,"state":"complete","record":1,"lastRecord":6,"serial":7,"kind":"LZ4 archive"},`
-        ~ `{"id":1,"received":1,"inTurn":0,"state":"failed","record":7,"lastRecord":7,"error":-400,"osError":5,`
+        ~ `"inTurn":3,"state":"complete","firstRecordNumber":1,"lastRecordNumber":6,"serial":7,"kind":"LZ4 archive"},`
+        ~ `{"id":1,"received":1,"inTurn":0,"state":"failed","firstRecordNumber":7,"lastRecordNumber":7,"error":-400,"osError":5,`
         ~ `"logFormat":"dlt"}]`, listed.result.text);
     assert(!files.stopSeen, "the host is told whether the run stops");
 

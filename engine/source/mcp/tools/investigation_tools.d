@@ -75,7 +75,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations,
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
                     "name": {"type": "string"}, "kind": {"type": "string"}, "logId": {"type": "integer"},
                     "count": {"type": "integer"}, "value": {"type": "number"},
-                    "parts": {"type": "array", "items": {"type": "string"}}, "record": {"type": "integer"},
+                    "parts": {"type": "array", "items": {"type": "string"}}, "number": {"type": "integer"},
                     "utc": {"type": "string"}, "bytes": {"type": "integer"}, "stale": {"type": "boolean"},
                     "why": {"type": "string"}, "follows": {"type": "boolean"}},
                     "required": ["name", "kind", "bytes"]}}},
@@ -496,7 +496,7 @@ FieldDescription describeField(in InvestigationField field, const uint[uint] gen
         }, (const RecordRef r) {
             item["kind"] = "record";
             item["logId"] = cast(long) r.log.log.toInt;
-            item["record"] = cast(long) r.record;
+            item["number"] = cast(long) r.record;
             what = format!"record #%s of log %s"(r.record, r.log.log.toInt);
         }, (_) {
             item["kind"] = "null";
@@ -1070,7 +1070,7 @@ unittest
         x.f.close();
     const log = x.f.openText(20).to!uint;
     const ref_ = LogRef(DocumentId(log), x.f.logs.info(log).generation);
-    auto builder = TableBuilder([Field("record", CellType.integer), Field("values.payload", CellType.text)]);
+    auto builder = TableBuilder([Field("number", CellType.integer), Field("values.payload", CellType.text)]);
     builder.addRow([Cell(1L), Cell("connected")]);
     x.put("t", "start", ScriptResult.of(EngineValue(Datum(Scalar(Moment(1_762_161_591_123_000_000))))));
     x.put("t", "ratio", ScriptResult.of(EngineValue(Datum(Scalar(Real(0.25))))));
@@ -1083,7 +1083,7 @@ unittest
         && listed.text.canFind("none: null"), listed.text);
     const fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["kind"].str == "time" && fields[1]["value"].floating == 0.25 && fields[2]["kind"].str == "record"
-        && fields[2]["record"].integer == 4 && fields[4]["kind"].str == "null");
+        && fields[2]["number"].integer == 4 && fields[4]["kind"].str == "null");
     x.f.logs.letGoForTest(log);
     const later = x.call("list_investigations", `{}`).structured["investigations"][0]["fields"].array;
     assert(later[2]["stale"].boolean && "stale" !in later[3].object, "a table of values is of no log");

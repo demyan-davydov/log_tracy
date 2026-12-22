@@ -12,14 +12,16 @@ module log_script.script_library;
 //! (t.rows = x changes nothing, a TypeError of a program in strict mode; of a frozen table built each time); a set its records (toArray of the engine, a
 //! small set only: no more than a table has rows, their values read at once and kept by each record), its length is
 //! its count. A record keeps its values once read (r.values of the engine) and gives its row as an answer writes it
-//! (r.row: record, values). A time has the methods of a string over its text (ISO, as an answer writes it:
+//! (r.row: number, values). A row of one record (of select, extract; r.row) asked for its `record`, the name of its
+//! number until 2026-12-22, is a TypeError naming `number`; a copy of it ({...row}, one kept in a field) has no such
+//! guard. A time has the methods of a string over its text (ISO, as an answer writes it:
 //! t.slice(11, 19), t.includes("T")) and its length; its arithmetic stays (valueOf). A set, a record and a table are
 //! strict too: a property they lack is a TypeError saying what they have (a Proxy under their prototypes; then left
 //! undefined for await), not an undefined that fails lines later; it names the nearest names the value has
 //! (intersect: intersection), the value that has the name (recordsAt: of a log), the column of a record of that id
 //! (record.tag: record.values.tag): of 45 errors of a series 9 were a name of another value or none
 //! (docs/stories/top-messages-pages.md).
-enum string familiarForms = familiarFormsCode.replace(`"__ARRAY_METHODS__"`, `"` ~ arrayMethods.join(`", "`) ~ `"`);
+enum string familiarForms = familiarFormsCode.replace("__RECORD_NUMBER__", recordNumberField).replace(`"__ARRAY_METHODS__"`, `"` ~ arrayMethods.join(`", "`) ~ `"`);
 
 //! The methods of an array a table and a record set have, over their rows or records (familiarForms): of a set,
 //! methods a log refuses as of its records (script_logs.setOnlyMethods)
@@ -28,6 +30,7 @@ package immutable string[] arrayMethods = ["map", "filter", "find", "findIndex",
 
 private:
 
+import log_algebra.cells : recordNumberField;
 import std.array : join, replace;
 
 enum string familiarFormsCode = q{
@@ -43,7 +46,19 @@ enum string familiarFormsCode = q{
     Object.defineProperty(table, "rows", {get() { return keep(this, "rows", this.toArray()); }});
     const readValues = Object.getOwnPropertyDescriptor(record, "values").get;
     Object.defineProperty(record, "values", {get() { return keep(this, "values", readValues.call(this)); }});
-    Object.defineProperty(record, "row", {get() { return {record: this.record, values: this.values}; }});
+    // the getter of the prototype: `record` is no field of the row, nor of its JSON
+    const numberField = "__RECORD_NUMBER__";
+    const recordRow = Object.create(Object.prototype, {record: {get() {
+        throw new TypeError("row.record: a row has no record, its number in the log is row.__RECORD_NUMBER__");
+    }}});
+    Object.defineProperty(record, "row", {get() {
+        return Object.setPrototypeOf({[numberField]: this[numberField], values: this.values}, recordRow);
+    }});
+    const engineAt = table.at;
+    table.at = function (...args) {
+        const row = engineAt.apply(this, args);
+        return row !== null && Object.hasOwn(row, numberField) ? Object.setPrototypeOf(row, recordRow) : row;
+    };
     const engineToArray = set.toArray;
     set.toArray = function () {
         const [records, values] = engineToArray.call(this);
@@ -106,7 +121,7 @@ enum string familiarFormsCode = q{
     }));
     strict(set, "set", "a set is an array of records itself: for...of, set.at(0), set.slice(0, 10), set.length");
     strict(record, "record", "the value of a column is record.values.<id> (record.values.payload), its number "
-        + "record.record", (r, name) => name in r.values ? `the column ${name} is record.values.${name}` : "");
+        + "record.__RECORD_NUMBER__", (r, name) => name in r.values ? `the column ${name} is record.values.${name}` : "");
     strict(table, "table", "a table is an array of rows itself: for...of, table.at(0), table.rows; the fields of a "
         + "row: row.count, row.first, row.values.app");
 })
