@@ -30,7 +30,7 @@
 
 ## Проверка на новых именах (2026-12-22)
 
-Сборка `plain` на `3e2ca441` (`build/plain-record-number`), Sonnet 5.5, effort medium, стенд с отчётом, вход под Max.
+Сборка `plain` на `a4bbfc8b` (`build/plain-record-number`), Sonnet 5.5, effort medium, стенд с отчётом, вход под Max.
 Три лога по 3 прогона: серии `build/mcp-eval/record-number-{dunlin,goldcrest,brambling}-{1,2}`, $2,96. Для сравнения
 взяты записанные 9 прогонов тех же логов на том же стенде под Max: `result-branch-*-b`, `result-note-*`,
 `result-d478-max-*`, $3,29. Это три разные сборки, а не одна контрольная. Критерий записан до запуска: по именам лучше,
@@ -59,7 +59,7 @@
 ## Контроль на `dunlin` (2026-12-22)
 
 По 5 прогонов на сторону, тот же стенд; критерий до запуска: хуже, если найдено на 2 из 10 меньше. Старая сторона —
-`e3696e80`, до переименования (`build/plain-e3696e80`). Текущая — `3e2ca441` и незакоммиченная тогда правка описания
+`e3696e80`, до переименования (`build/plain-e3696e80`). Текущая — `a4bbfc8b` и незакоммиченная тогда правка описания
 `run_script`: у `openLog` вместо «log.waitLoaded() before reading all» стало «log.waitLoaded(), then log.records():
 RecordSet» (`build/plain-openlog`). Отличий два: влияние каждого видно только по его ошибкам. Серии
 `build/mcp-eval/record-control-{old,current}-{a,b,c}`, $2,60.
@@ -152,7 +152,7 @@ describe_script_api before your first program and use only the calls it declares
 
 `set.changes({per, top})` вместо `changes(set, {per, top})`; старый вызов — отказ, который называет новый. Описание — в
 справке `RecordSet`, в `run_script` объявления нет, тема стоит первой в строке `RecordSet`. Сборка
-`build/plain-changes-method` (поверх `7179274e`), 5 прогонов `dunlin`, серии `build/mcp-eval/changes-method-{a,b,c}`,
+`build/plain-changes-method` (поверх `8d4d0011`), 5 прогонов `dunlin`, серии `build/mcp-eval/changes-method-{a,b,c}`,
 $1,72. Критерий до запуска тот же, что у прошлой серии.
 
 | | функция в списке | метод |
@@ -201,7 +201,7 @@ $1,72. Критерий до запуска тот же, что у прошло�
 
 Формат помечает колонку приложения (`ColumnInfo.isApp`: `app` DLT и syslog, `tag` logcat), `log.appColumn()` ее называет, и
 `changes()` без `per` делит по ней; `per: null` — весь набор как одно приложение; ответ говорит, по чему поделен (`per`).
-Совет о `per` из справки убран. Сборка `build/plain-app-column` (поверх `a59ec5bc`), 5 прогонов `dunlin`, серии
+Совет о `per` из справки убран. Сборка `build/plain-app-column` (поверх `d5b86a01`), 5 прогонов `dunlin`, серии
 `build/mcp-eval/app-column-{a,b,c}`, $0,91. Критерий до запуска: тайлы видны хотя бы в 4 прогонах из 5, найдено не меньше 4
 из 10, ошибок программ не больше 5 %.
 
