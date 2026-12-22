@@ -915,6 +915,15 @@ version (unittest)
     import log_core.log_format : ChoiceOrigin;
     import mcp.store_thread : DirectStoreThread, QueueStoreThread;
 
+    //! Appends `text` to the file at `path` a document holds open: std.file.append shares it with
+    //! nobody on Windows
+    private void appendTo(string path, string text)
+    {
+        import std.stdio : File;
+
+        File(path, "ab").rawWrite(text);
+    }
+
     // A text log of `lines` lines in a folder of its own, removed by the caller
     private string writeTextLog(string name, size_t lines)
     {
@@ -1366,7 +1375,7 @@ unittest
     import core.time : msecs, seconds;
     import domain.log_document : LogDocument;
     import std.array : replicate;
-    import std.file : append, rmdirRecurse, write;
+    import std.file : rmdirRecurse, write;
     import std.path : dirName;
 
     enum line = "2026-01-01 10:00:00 INFO [net] a line\n";
@@ -1380,7 +1389,7 @@ unittest
     auto logs = testLogs(store);
     auto shown = new LogDocument(path); // a tab
     const tab = store.add(shown, path);
-    append(path, line.replicate(40));
+    appendTo(path, line.replicate(40));
     const deadline = MonoTime.currTime + 5.seconds;
     while (!shown.formatOutdone && MonoTime.currTime < deadline)
     {
@@ -1400,7 +1409,7 @@ unittest
     import core.thread : Thread;
     import core.time : msecs, seconds;
     import std.array : replicate;
-    import std.file : append, rmdirRecurse, write;
+    import std.file : rmdirRecurse, write;
     import std.path : dirName;
 
     enum line = "2026-01-01 10:00:00 INFO [net] a line\n";
@@ -1423,9 +1432,9 @@ unittest
         }
     }
 
-    append(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
+    appendTo(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
     waitFor(() => store.doc(first.id).messageCount == 1);
-    append(path, line.replicate(40));
+    appendTo(path, line.replicate(40));
     waitFor(() => store.doc(first.id).formatOutdone);
     assert(store.doc(first.id).formatOutdone && !store.doc(first.id).formatChoice.lineTemplate.length);
 

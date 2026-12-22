@@ -3217,20 +3217,25 @@ unittest
         assert(news.better[0].lineTemplate != doc.formatChoice.lineTemplate);
     }
 
+    // Closed before the file is written again: Windows lets nobody write a file a document holds
+    FormatChoice remembered;
     write(path, columnsLine.replicate(3));
-    auto same = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.picked);
-    scope (exit)
-        same.destroy();
-    waitIdle(same);
-    auto settled = new FormatNews(same);
-    appendTo(path, columnsLine.replicate(40));
-    pollAfter(same, 300.msecs);
-    same.dispatchEvents();
-    assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
+    {
+        auto same = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.picked);
+        scope (exit)
+            same.destroy();
+        waitIdle(same);
+        auto settled = new FormatNews(same);
+        appendTo(path, columnsLine.replicate(40));
+        pollAfter(same, 300.msecs);
+        same.dispatchEvents();
+        assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
+        remembered = same.formatChoice;
+    }
 
     // Its columns remembered (with an anchor, or told by enough lines): not told anew
     write(path, first.replicate(3));
-    auto known = openWithTestClock(path, same.formatChoice);
+    auto known = openWithTestClock(path, remembered);
     scope (exit)
         known.destroy();
     assert(!known.columnsTentative && !known.formatDetected);
