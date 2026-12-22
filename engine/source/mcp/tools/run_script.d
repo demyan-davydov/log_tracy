@@ -2135,7 +2135,7 @@ unittest
         return Array.from({length: 100}, () => all);`));
     assert(!answer.isError, answer.text);
     const parts = answer.structured["parts"].array;
-    assert(parts[0]["shown"].integer > 0 && parts[1]["shown"].integer == 0, "past the budget: no rows: " ~ answer.text);
+    assert(parts[0]["shown"].integer > 0 && parts[$ - 1]["shown"].integer == 0, "past the budget: no rows: " ~ answer.text);
     assert(answer.structured["truncated"].boolean && parts.length < 20
         && answer.text.canFind("more not shown") && answer.structured["parts"].toString.length < 2100, answer.text);
 }

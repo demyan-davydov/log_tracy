@@ -549,6 +549,8 @@ unittest
 @("valueAnswer: an empty set; rows past the budget go to more")
 unittest
 {
+    import mcp.call_size : characters, jsonCharacters;
+    import std.algorithm.comparison : max;
     import std.string : splitLines;
 
     auto f = ToolFixture.make("script_answer_empty");
@@ -561,11 +563,13 @@ unittest
     const none = valueAnswer(setOf(logs, id, []), logs, clocksOf(logs), shape, stopNever);
     assert(none.text == "No records of log " ~ id.to!string, none.text);
     assert(none.structured["count"].integer == 0 && "records" !in none.structured.object);
-    // The budget counts the lines of the rows and their ends: exactly two fit, one character less holds one
+    // The budget counts each row by its line or its JSON, the longer, and its end: exactly two fit, one character less
+    // holds one
     const whole = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape, stopNever);
     const rows = whole.text.splitLines[1 .. $];
     assert(whole.structured["shown"].integer == 4 && rows.length == 4, whole.text);
-    const two = rows[0].length + rows[1].length + 2;
+    size_t sizeOf(size_t i) => max(characters(rows[i]), jsonCharacters(whole.structured["records"][i])) + 1;
+    const two = sizeOf(0) + sizeOf(1);
     foreach (budget, shown; [two: 2, two - 1: 1])
     {
         const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(20, budget), stopNever);
