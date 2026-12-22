@@ -224,7 +224,7 @@ export class DocumentPane {
         this.docId = docId;
         this.host = host;
         this.visible = false;
-        this.jumps = []; // the history of Go to Message, the newest first: kept while the tab is open
+        this.jumps = []; // the history of Go to Message, the newest first: kept till the log is opened anew
         this.lastFocus = null; // focused in the panel last (focusin): it gets the keys again when shown
         this.textsStale = false; // the language changed while hidden: rendered again on show
         this.bottomPage = "search"; // the page of the bottom panel shown (data-page)
@@ -275,12 +275,11 @@ export class DocumentPane {
     // backend.reopenAs): the panel stays, with its page and its layout, and works with that one from
     // now on; the window moves it to the id in its panels (host.moved). Its log tables are made
     // anew: D binds each by its element to its document; the one that had the keys gives them to its
-    // new table. The history of Go to Message goes: its numbers are of the records before. reopened() follows
+    // new table. reopened() follows
     retarget(docId) {
         const from = this.docId;
         this.docId = docId;
         this.follower.cancel();
-        this.jumps = [];
         const focused = document.$(":focus");
         const keys = this.tables.find(table => isInside(focused, table.logTable.element)) ?? null;
         for (const table of this.tables) table.retarget(docId);
@@ -633,7 +632,7 @@ export class DocumentPane {
         list.innerHTML = "";
         list.append(<li disabled>{tr("Reopen as")}</li>);
         list.append(<hr />);
-        for (const item of openAsListItems(backend.formats(), format.current, format.detected)) list.append(item);
+        for (const item of openAsListItems(backend.formats(), format.current, format.detected, format.unfit)) list.append(item);
     }
 
     // Opens the file of the log anew in this tab in the format `formatId` ("": detected again);
@@ -788,6 +787,7 @@ export class DocumentPane {
         // The pick: the list is shut first and the log opened anew on the next turn, not under the
         // click that is still being handled inside the list
         on("click", ".file-info li[command=open-as-format]", (evt, item) => {
+            if (item.hasAttribute("disabled")) return;
             const format = item.getAttribute("format") ?? "";
             const list = item.closest("menu");
             if (list?.state.popup) list.state.popup = false;
@@ -829,11 +829,13 @@ export class DocumentPane {
     }
 
     // The file was opened anew in this tab (Retry, a file truncated by a rotation, a log of
-    // another format told by its first bytes, Reopen as): a new document, with the same id or
+    // another format told by its first bytes or by more lines, Reopen as): a new document, with the same id or
     // another one the panel moved to (retarget). Its first rows
     // start at the top, its filters are restored (no message of a command before), it has no
-    // search yet unless `sameLog` (the same bytes read another way): the query runs again
+    // search yet unless `sameLog` (the same bytes read another way): the query runs again. The history
+    // of Go to Message goes: its numbers are of the records before
     reopened(sameLog = false) {
+        this.jumps = [];
         for (const table of this.tables) table.reset();
         if (sameLog) this.searchBar.rerun();
         else this.searchBar.reset();

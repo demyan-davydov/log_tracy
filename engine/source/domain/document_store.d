@@ -10,6 +10,7 @@ import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.index.record_store : RecordsLease;
 import domain.anchors;
+import formats.registry : DetectedFormat;
 
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ChoiceOrigin, FormatChoice, LogFormat;
@@ -30,7 +31,7 @@ struct DocumentEvent(E)
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
-    SourceLost, ReopenWanted, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
+    SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
     StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded);
 
 private class NullDocumentView : DocumentView
@@ -97,18 +98,33 @@ private class NullDocument : Document
         return false;
     }
 
+    override bool formatOutdone() const
+    {
+        return false;
+    }
+
+    override bool columnsTentative() const
+    {
+        return false;
+    }
+
     override bool formatTentative() const
     {
         return false;
     }
 
-    override string detectedStreamFormat()
+    override DetectedFormat detectedStreamFormat()
     {
-        return "";
+        return DetectedFormat.init;
     }
 
     override void giveUp()
     {
+    }
+
+    override bool isSameLog(Document other)
+    {
+        return false;
     }
 
     override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)

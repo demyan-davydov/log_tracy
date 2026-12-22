@@ -1,12 +1,12 @@
 //! What format detection picks for the file at a path, asked by the File Info page and the menus
-//! of "Open as" (to mark that format): read from the first bytes of the file once, remembered while
+//! of "Open as" (to mark that format, and disable those that can't open the file): read from the first bytes of the file once, remembered while
 //! the file stays as it is (its size and time of change), so the pages that ask again and again
 //! (a progress of the load, every render of the start screen) read nothing. Only a regular file is
 //! read: a pipe or a device would wait. A file of an archive is told by its archive's size and time,
 //! by its head unpacked if that is cheap (utils.archive.archive.cheapMemberHead: not of a tar.gz).
 module ui.detected_formats;
 
-import formats.registry : detectedFormatId, detectionHeadSize;
+import formats.registry : DetectedFormat, detectedFormatOf, detectionHeadSize;
 import log_core.stream_address : isStreamAddress;
 import utils.archive.archive : withoutGz;
 import utils.archive.archive_path : diskFileOf;
@@ -19,7 +19,7 @@ final class DetectedFormats
     {
         ulong size;
         long modified; // stdTime
-        string id;
+        DetectedFormat told;
     }
 
     private Known[string] _known;
@@ -31,14 +31,14 @@ final class DetectedFormats
         _readHead = readHead !is null ? readHead : (string path) => readHeadOf(path);
     }
 
-    /// Returns: the id of the format detection picks for the file, "" if it can't be read, is no
-    /// regular file or no format fits
-    string of(string path)
+    /// Returns: what the first bytes of the file tell; DetectedFormat.init if it can't be read or is no
+    /// regular file
+    DetectedFormat of(string path)
     {
         import std.file : DirEntry;
 
         if (isStreamAddress(path))
-            return ""; // no file to read: opening it is what tells its format
+            return DetectedFormat.init; // no file to read: opening it is what tells its format
 
         try
         {
@@ -46,18 +46,18 @@ final class DetectedFormats
             // Of a file of an archive, those of the archive
             auto entry = DirEntry(diskFileOf(path));
             if (!entry.isFile)
-                return "";
+                return DetectedFormat.init;
             const size = entry.size;
             const modified = entry.timeLastModified.stdTime;
             if (auto have = path in _known)
                 if (have.size == size && have.modified == modified)
-                    return have.id;
-            const id = detectedFormatId(withoutGz(path), _readHead(path)); // a gz: by the name of its log
-            _known[path] = Known(size, modified, id);
-            return id;
+                    return have.told;
+            const told = detectedFormatOf(withoutGz(path), _readHead(path)); // a gz: by the name of its log
+            _known[path] = Known(size, modified, told);
+            return told;
         }
         catch (Exception)
-            return "";
+            return DetectedFormat.init;
     }
 }
 
@@ -102,10 +102,10 @@ unittest
     int reads;
     auto detected = new DetectedFormats((string p) { ++reads; return cast(const(ubyte)[]) logcatLine; });
 
-    assert(detected.of(path) == "logcat" && detected.of(path) == "logcat");
+    assert(detected.of(path).id == "logcat" && detected.of(path).id == "logcat");
     assert(reads == 1, "asked twice, read once");
     append(path, logcatLine);
-    assert(detected.of(path) == "logcat");
+    assert(detected.of(path).id == "logcat");
     assert(reads == 2, "the file grew: read again");
 }
 
@@ -117,14 +117,14 @@ unittest
 
     int reads;
     auto detected = new DetectedFormats((string p) { ++reads; return cast(const(ubyte)[]) [0x01, 0x00, 0x02]; });
-    assert(detected.of(tempDir()) == "" && detected.of(buildPath(tempDir(), "detected_none.log")) == "");
+    assert(detected.of(tempDir()).id == "" && detected.of(buildPath(tempDir(), "detected_none.log")).id == "");
     assert(reads == 0, "a folder and a missing file are not read");
 
     const path = buildPath(tempDir(), "detected_formats_binary.bin");
     write(path, [0x01, 0x00, 0x02]);
     scope (exit)
         remove(path);
-    assert(detected.of(path) == "", "no format reads it");
+    assert(detected.of(path).id == "", "no format reads it");
 }
 
 @("DetectedFormats: the real head of a file is what is detected")
@@ -137,7 +137,7 @@ unittest
     write(path, logcatLine);
     scope (exit)
         remove(path);
-    assert(new DetectedFormats().of(path) == "logcat");
+    assert(new DetectedFormats().of(path).id == "logcat");
 }
 
 // A guard: it passed before the branch for the address too (DirEntry threw and was swallowed)
@@ -146,8 +146,8 @@ unittest
 {
     size_t reads;
     auto formats = new DetectedFormats(delegate const(ubyte)[](string path) { ++reads; return null; });
-    assert(formats.of("tcp://127.0.0.1:3490") == "");
-    assert(formats.of("serial:///dev/ttyUSB0?baud=9600") == "");
+    assert(formats.of("tcp://127.0.0.1:3490").id == "");
+    assert(formats.of("serial:///dev/ttyUSB0?baud=9600").id == "");
     assert(reads == 0);
 }
 
@@ -169,8 +169,8 @@ unittest
     write(gz, gzipped(line));
     write(tgz, gzipped(tarMember("a.log", line) ~ tarEnd()));
     auto formats = new DetectedFormats;
-    assert(formats.of(archiveMemberPath(zip, "dir/a.log")) == "logcat");
-    assert(formats.of(gz) == "logcat");
-    assert(formats.of(archiveMemberPath(tgz, "a.log")) == "", "it would be unpacked up to the file");
-    assert(formats.of(archiveMemberPath(zip, "none.log")) == "");
+    assert(formats.of(archiveMemberPath(zip, "dir/a.log")).id == "logcat");
+    assert(formats.of(gz).id == "logcat");
+    assert(formats.of(archiveMemberPath(tgz, "a.log")).id == "", "it would be unpacked up to the file");
+    assert(formats.of(archiveMemberPath(zip, "none.log")).id == "");
 }

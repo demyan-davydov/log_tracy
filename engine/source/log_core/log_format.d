@@ -1,6 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
 //! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
-//! TransferringFormat, TimedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! TransferringFormat, TimedFormat, ScanTimedFormat, DatedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -58,6 +58,13 @@ unittest
     assert(columnKindName(ColumnKind.Time) == "time" && columnKindName(ColumnKind.Duration) == "duration");
 }
 
+//! @returns how ColumnInfo.lineStart writes the column `id` that is no text one (the time, the level): the one place of
+//!   it for who writes the start of a line and for the key of a layout (layoutKey). Kept by the settings: not to be changed
+string lineStartOf(string id) pure nothrow @safe
+{
+    return "{" ~ id ~ "}";
+}
+
 //! A column of the log table, as declared by a format. How it looks (its
 //! width) is up to the style of the table, by the id of the format and the
 //! column (resources/table.css).
@@ -74,6 +81,10 @@ struct ColumnInfo
     string hint; // the full name of a short title ("Session ID" of "sId"), not translated; "": the title says it all
     bool shownByDefault = true; // shown in a table until the user's layout of the format says otherwise
     string[2][] aliases; // Enum: other names of its labels a filter takes too, [name, label] (["CONTROL", "CTRL"])
+    //! Of a column each log tells (TemplateDetector): what a line begins with up to it, with it.
+    //! The id alone doesn't tell it: "c2" of another log is another column. "": the id does. Stable: compared
+    //! as it is with the one kept by the filters of the settings and the files, and by the column layouts (layoutKey)
+    string lineStart;
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe
@@ -246,6 +257,40 @@ interface TimedFormat
     bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc;
 }
 
+//! A TimedFormat that reads the time of a line to tell whether a record starts there, and gives it with the records
+//! found: a time read again would nearly double the load. A format whose times have no date (LocalNoDate) must be
+//! one: the index counts their days as the log loads (domain/index/counted_periods); one whose times have no year is a
+//! DatedFormat or gives them so. Every text format is
+interface ScanTimedFormat : TimedFormat
+{
+    //! No time, in the times scanTimes writes
+    enum long noTime = long.min;
+
+    //! @brief scanRecords, with the time of each record
+    //! @param times - as long as `offsets`: what timeOf gives of each record found; noTime where it gives none, or one of
+    //!   another kind than that of the first Time column
+    ScanResult scanTimes(const(ubyte)[] data, size_t from, size_t[] offsets, long[] times, bool final_) const nothrow @nogc
+    in (times.length == offsets.length);
+}
+
+//! A TimedFormat that shows the date of a record without reading its time. The year of a log whose dates have none
+//! (LocalNoYear) may turn only where the date changes, so the index reads the times of those records only: each time read
+//! would make the load many times slower
+interface DatedFormat : TimedFormat
+{
+    //! A key: the record has no time of the kind of the first Time column (its date has a year, it has no time)
+    enum ulong noDate = ulong.max;
+
+    //! @returns false if dateKeysOf tells nothing of any record: the times are read as ScanTimedFormat gives them
+    bool givesDateKeys() const pure nothrow @nogc;
+
+    //! @brief Tells the dates of the records at `offsets` of the data (as scanRecords found them) as keys: two records with a
+    //! time and one key are of one date, and their times of the kind of the first Time column. 0: not told, the time is to
+    //! be read; noDate. The key of a record with no time means nothing else. Cheap: asked of every record as the log loads
+    void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
+    in (keys.length == offsets.length);
+}
+
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)
 enum TransferKind : ubyte
 {
@@ -305,6 +350,7 @@ struct Detection
 {
     float score = 0; // 0 - not this format, 1 - certainly this format
     int variant; // format-specific, passed to FormatDetector.create()
+    string lineTemplate; // of a TemplateDetector: how the lines are written, passed to createBy()
 }
 
 //! What the user and the settings know a format by
@@ -317,6 +363,11 @@ struct FormatInfo
     // capture): a format created with no head decodes less, so a document opened empty is opened
     // anew once its first bytes confirm the choice (domain/log_document)
     bool readsHead;
+    // Reads any text, so that it fits a log says little of the log, the less the fewer lines there are (registry.linesToTell)
+    bool readsAnyText;
+    // Each log tells its columns (TemplateDetector): no two logs need have the same ones, so nothing about them is
+    // known by the id alone (column_layout.layoutKey, registry.formatColumns)
+    bool columnsByLog;
 }
 
 //! Where the format choice a log is opened with comes from
@@ -329,8 +380,8 @@ enum ChoiceOrigin : ubyte
 }
 
 //! The format a file was opened with, to open it the same way again:
-//! the detector (FormatInfo.id), the variant it created and the encoding of
-//! the text it read
+//! the detector (FormatInfo.id), the variant it created, the encoding of
+//! the text it read and the template of its lines
 struct FormatChoice
 {
     string id; // empty: none, the format is to be detected
@@ -339,6 +390,8 @@ struct FormatChoice
     // The file (or folder) of the descriptions the records are decoded by, empty for none:
     // a FIBEX for DLT or a packet capture (formats/registry: withDescriptions)
     string descriptions;
+    // How the lines are written, of a format whose columns the log tells (TemplateDetector); empty for the others
+    string lineTemplate;
 
     bool isSet() const pure nothrow @nogc @safe
     {
@@ -356,14 +409,15 @@ enum FormatChange : ubyte
 
 //! @brief What changing the format choice of a document `from` to `to` asks of it. The records
 //! a format splits the data into, joins the parts of and catalogs the files of are told by its
-//! id, variant and encoding; its descriptions change the decoding only, not the records nor
+//! id, variant, encoding and template of lines; its descriptions change the decoding only, not the records nor
 //! their time (TimedFormat): a format that takes them must keep them so (formats/registry,
 //! withDescriptions). The descriptions are compared by their path: `none` doesn't tell their
 //! content is the same (a FIBEX written again at its path), so loading descriptions again
 //! replaces the format all the same
 FormatChange formatChangeOf(const FormatChoice from, const FormatChoice to) pure nothrow @nogc @safe
 {
-    if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding)
+    if (!from.isSet || from.id != to.id || from.variant != to.variant || from.encoding != to.encoding
+        || from.lineTemplate != to.lineTemplate)
         return FormatChange.records;
     return from.descriptions == to.descriptions ? FormatChange.none : FormatChange.decoding;
 }
@@ -380,15 +434,43 @@ interface FormatDetector
 
     //! @brief Creates the format for a detected variant. `head` (empty for a log that has no bytes
     //! yet) may change how records are decoded (FormatInfo.readsHead), never how the data is split
-    //! into records: a format created with no head splits the data as one created with it
+    //! into records: a format created with no head splits the data as one created with it. Of a
+    //! TemplateDetector: the format with no template, a record a line; createBy makes the one to read by
     LogFormat create(int variant, const(ubyte)[] head) const;
 
     //! Every variant create() takes: the columns of a format are those of
-    //! all its variants (the layout of the columns is kept per format)
+    //! all its variants (the layout of the columns is kept per format), but of a TemplateDetector,
+    //! whose columns each log tells
     const(int)[] variants() const pure nothrow;
 }
 
-@("formatChangeOf: the descriptions change the decoding only, the id, variant or encoding the records")
+//! Whether a log has the lines to detect its format again by
+enum LinesToTell
+{
+    tooFew, //!< not yet: too few to find columns by, or columns found already, which only `enough` lines tell better
+    early, //!< more may tell another one, but the log shows no columns and has lines to look for them: worth a try if no more come
+    enough, //!< more tell nothing new: lines enough, all the bytes detection looks at, or a format with signs of its own
+}
+
+//! A detector of a format whose columns are not known beforehand: the log tells them, as a template of its
+//! lines, kept in the choice so that the log is opened with the same columns again. Asked of a detector by a cast
+interface TemplateDetector : FormatDetector
+{
+    //! @brief Creates the format by the template of a detection or of a choice; create() makes the one with none
+    //! @param lineTemplate - Detection.lineTemplate; empty: none is known
+    //! @param head - the lines the template is checked by; empty: not checked (a log that has no bytes yet, a
+    //!   template just told by them)
+    //! @throws FormatException (unreadable) if `lineTemplate` is no template, or the whole lines of `head` are not
+    //!   written so, or it is empty and `head` is not
+    LogFormat createBy(string lineTemplate, const(ubyte)[] head) const;
+
+    //! @param columnsFound - the log is shown by a template already
+    //! @param head - all the lines there are, in UTF-8
+    //! @returns whether they are enough to tell a template by, or to try
+    LinesToTell linesToTell(bool columnsFound, const(ubyte)[] head) const;
+}
+
+@("formatChangeOf: the descriptions change the decoding only, the id, variant, encoding or template the records")
 unittest
 {
     const dlt = FormatChoice("dlt");
@@ -408,5 +490,8 @@ unittest
         "another variant");
     assert(formatChangeOf(FormatChoice("text"), FormatChoice("text", 0, TextEncoding.utf16le))
         == FormatChange.records, "another encoding: other bytes per line");
+    FormatChoice byTemplate = FormatChoice("custom-text"), byAnother = byTemplate;
+    byTemplate.lineTemplate = "{level} {rest}";
+    assert(formatChangeOf(byTemplate, byAnother) == FormatChange.records, "another template: other columns and records");
     assert(formatChangeOf(FormatChoice.init, dlt) == FormatChange.records, "a format chosen for none");
 }

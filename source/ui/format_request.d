@@ -33,20 +33,28 @@ struct FormatRequest
     }
 
     /// Whether a document that reads the log in `has` reads it as asked (`detected`: its format
-    /// was detected, not chosen; `saved` as for chosen): the records and their decoding too, the
+    /// was detected, not chosen; `outdone`: its lines told better columns than it has,
+    /// Document.formatOutdone; `saved` as for chosen): the records and their decoding too, the
     /// descriptions of a choice are asked for as well. Detection, or nothing remembered, asks for a
     /// format detected, not one chosen before; one picked by hand is asked by its id alone (the variant and the
-    /// encoding are the file's)
-    bool readBy(FormatChoice has, bool detected, FormatChoice saved) const pure nothrow @nogc @safe
+    /// encoding are the file's). One outdone is read as asked only by who asks for its very columns; a format
+    /// remembered with none (Document.columnsTentative) is read by any others
+    bool readBy(FormatChoice has, bool detected, bool outdone, FormatChoice saved) const pure nothrow @nogc @safe
     {
         final switch (kind)
         {
-            case Kind.detect: return detected;
-            case Kind.picked: return has.id == id;
+            case Kind.detect: return detected && !outdone;
+            case Kind.picked: return has.id == id && !outdone;
             case Kind.remembered:
                 // Nothing remembered, or a guess with its descriptions: detected (decoded by them)
                 if (!saved.isSet)
-                    return detected && (!saved.descriptions.length || has.descriptions == saved.descriptions);
+                    return detected && !outdone && (!saved.descriptions.length || has.descriptions == saved.descriptions);
+                if (!saved.lineTemplate.length)
+                {
+                    if (outdone)
+                        return false;
+                    has.lineTemplate = null;
+                }
                 return formatChangeOf(saved, has) == FormatChange.none;
             case Kind.exact: return formatChangeOf(choice, has) == FormatChange.none;
         }
@@ -60,21 +68,31 @@ unittest
     FormatChoice fibex = dlt;
     fibex.descriptions = "/fibex/a.xml";
 
-    assert(FormatRequest.pick("").readBy(dlt, true, fibex), "detected: any detected");
-    assert(!FormatRequest.pick("").readBy(dlt, false, FormatChoice.init), "one chosen before is not detected again");
-    assert(FormatRequest.pick("dlt").readBy(FormatChoice("dlt", 2), false, fibex), "picked: its id");
-    assert(!FormatRequest.pick("logcat").readBy(dlt, true, FormatChoice.init));
+    assert(FormatRequest.pick("").readBy(dlt, true, false, fibex), "detected: any detected");
+    assert(!FormatRequest.pick("").readBy(dlt, false, false, FormatChoice.init), "one chosen before is not detected again");
+    assert(FormatRequest.pick("dlt").readBy(FormatChoice("dlt", 2), false, false, fibex), "picked: its id");
+    assert(!FormatRequest.pick("logcat").readBy(dlt, true, false, FormatChoice.init));
 
-    assert(FormatRequest.remembered.readBy(dlt, true, FormatChoice.init), "nothing remembered: as detected");
-    assert(!FormatRequest.remembered.readBy(dlt, false, FormatChoice.init), "nothing remembered: not one chosen");
+    assert(FormatRequest.remembered.readBy(dlt, true, false, FormatChoice.init), "nothing remembered: as detected");
+    assert(!FormatRequest.remembered.readBy(dlt, false, false, FormatChoice.init), "nothing remembered: not one chosen");
     FormatChoice fibexOnly; // a guess remembered with its FIBEX: detected, decoded by it
     fibexOnly.descriptions = "/fibex/a.xml";
-    assert(!FormatRequest.remembered.readBy(dlt, true, fibexOnly), "without the FIBEX remembered");
-    assert(FormatRequest.remembered.readBy(fibex, true, fibexOnly));
-    assert(FormatRequest.remembered.readBy(fibex, false, fibex));
-    assert(!FormatRequest.remembered.readBy(dlt, true, fibex), "remembered with a FIBEX: decoded without it");
-    assert(!FormatRequest.remembered.readBy(FormatChoice("dlt", 2), false, dlt), "other records");
+    assert(!FormatRequest.remembered.readBy(dlt, true, false, fibexOnly), "without the FIBEX remembered");
+    assert(FormatRequest.remembered.readBy(fibex, true, false, fibexOnly));
+    assert(FormatRequest.remembered.readBy(fibex, false, false, fibex));
+    assert(!FormatRequest.remembered.readBy(dlt, true, false, fibex), "remembered with a FIBEX: decoded without it");
+    assert(!FormatRequest.remembered.readBy(FormatChoice("dlt", 2), false, false, dlt), "other records");
 
-    assert(FormatRequest.exact(fibex).readBy(fibex, false, FormatChoice.init));
-    assert(!FormatRequest.exact(fibex).readBy(dlt, false, fibex), "the FIBEX of the finding");
+    FormatChoice columns = FormatChoice("custom-text"), few = columns;
+    columns.lineTemplate = "{level} {rest}";
+    assert(FormatRequest.remembered.readBy(columns, false, false, few), "remembered with no columns yet: any");
+    assert(!FormatRequest.remembered.readBy(few, false, false, columns));
+    foreach (request; [FormatRequest.pick("custom-text"), FormatRequest.pick(""), FormatRequest.remembered])
+        assert(!request.readBy(columns, true, true, FormatChoice.init), "its lines tell better columns");
+    assert(!FormatRequest.remembered.readBy(few, false, true, few));
+    assert(FormatRequest.remembered.readBy(columns, false, true, columns) && FormatRequest.exact(columns).readBy(columns, false, true, few),
+        "its very columns asked");
+
+    assert(FormatRequest.exact(fibex).readBy(fibex, false, false, FormatChoice.init));
+    assert(!FormatRequest.exact(fibex).readBy(dlt, false, false, fibex), "the FIBEX of the finding");
 }

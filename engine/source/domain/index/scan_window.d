@@ -296,6 +296,18 @@ version (unittest)
             all ~= Corpus("pcapng", pcapng, detectFormat("x.pcapng", pcapng));
         }
 
+        // Records told by a template of the lines, those of a stack trace after them
+        string traced;
+        foreach (i; 0 .. 400)
+        {
+            traced ~= "2026-10-24 07:56:46." ~ ["001", "120", "500"][i % 3] ~ " [io] INFO net: up\n";
+            foreach (_; 0 .. i % 5)
+                traced ~= "\tat a.stack.frame(File)\n";
+        }
+        auto custom = detectFormat("x.log", cast(const(ubyte)[]) traced);
+        assert(custom.info.id == "custom-text");
+        all ~= Corpus("custom text", cast(const(ubyte)[]) traced, custom);
+
         // Zeros of a file lost to its end, and bytes of nothing, between the messages
         auto base = generated(GenFormat.dlt, 400, 3);
         Mt19937 rng;

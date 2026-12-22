@@ -277,7 +277,7 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
 }
 
 // How a log reads its time: absolute, local,
-// localnoyear, sinceboot, none (a log of no time)
+// localnoyear, localnodate, sinceboot, none (a log of no time)
 package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args)
 {
     import log_core.log_message : timeKindName;
@@ -383,6 +383,8 @@ private string whyNoZone(in LogClock clock)
     {
     case TimeKind.LocalNoYear:
         return "has no year: whatever the zone, it is not on the time of other logs";
+    case TimeKind.LocalNoDate:
+        return "has no date: whatever the zone, it is not on the time of other logs";
     case TimeKind.SinceBoot:
         return "is since boot: another axis, not a zone";
     case TimeKind.None:
@@ -667,6 +669,20 @@ unittest
 {
     foreach (log, expected; ["1": "localnoyear", "2": "absolute", "3": "sinceboot", "4": "local"])
         assert(numberOf(run(`return openLogById(` ~ log ~ `).timeKind() === "` ~ expected ~ `" ? 1 : 0;`)) == 1, log);
+}
+
+@("timeKind, setTimeZone: a log of times of day alone takes no zone")
+unittest
+{
+    import domain.index.test_store : storeOf, TestSource;
+    import formats.registry : detectFormat;
+
+    const text = "10:00:00 INFO a\n10:00:01 WARN is\n10:00:02 INFO b\n";
+    auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(text), detectFormat("a.log", cast(const(ubyte)[]) text))]);
+    auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
+    assert(numberOf(runScript(`return openLogById(1).timeKind() === "localnodate" ? 1 : 0;`, host)) == 1);
+    const error = errorOf(runScript(`openLogById(1).setTimeZone(60); return 1;`, host));
+    assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("has no date"), error.message);
 }
 
 @("log: the log of a set")

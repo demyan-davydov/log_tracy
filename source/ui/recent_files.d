@@ -4,7 +4,7 @@
 //! operations on the list and how the settings keep it in JSON.
 module ui.recent_files;
 
-import formats.registry : formatInfo;
+import formats.registry : DetectedFormat, formatInfo;
 import log_core.filter_file : ruleFromJson, rulesToJson;
 import log_core.log_format : FormatChoice, FormatInfo;
 import log_core.rule_filter : FilterRule;
@@ -308,11 +308,11 @@ private JSONValue streamFields(in StreamAddress address)
 }
 
 /// The recent list for the placeholder, the newest first: [{"path", "name", "dir", "stream", "fields" (of a stream), "exists",
-/// "opened" (one of `openPaths`), "format": {"id", "shortName", "name"} if known, "detected": the
-/// id of the format detection picks for the file if it is there and one fits,
+/// "opened" (one of `openPaths`), "format": {"id", "shortName", "name"} of the one remembered, if any,
+/// "detected": the id of the format detection picks for the file if it is there and one fits, "unfit": the ids of those that can't open it,
 /// "lastUsed" (ms since the Unix epoch) if known}]
 string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
-    scope string delegate(string path) detectedOf = null)
+    scope DetectedFormat delegate(string path) detectedOf = null)
 {
     const opened = openPaths.map!recentFilePath.array;
     JSONValue[] items;
@@ -333,13 +333,15 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
         if (there && detectedOf !is null) // what "Detect automatically" would open it as, marked in its menu
         {
             const detected = detectedOf(file.path);
-            if (detected.length)
-                item.object["detected"] = JSONValue(detected);
+            if (detected.id.length)
+                item.object["detected"] = JSONValue(detected.id);
+            if (detected.unfit.length)
+                item.object["unfit"] = JSONValue(detected.unfit);
         }
         item.object["opened"] = JSONValue(opened.canFind!(p => filenameCmp(p, file.path) == 0));
         if (file.lastUsed > 0)
             item.object["lastUsed"] = JSONValue(file.lastUsed);
-        const info = file.format.isSet ? formatInfo(file.format.id) : FormatInfo.init;
+        const info = formatInfo(file.format.id); // the one remembered only: a guess is "detected"
         if (info.id.length)
             item.object["format"] = JSONValue(["id": info.id, "shortName": info.shortName, "name": info.name]);
         items ~= item;
@@ -348,7 +350,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
 }
 
 /// The recent list as the settings keep it: [{"path", "format", "variant",
-/// "encoding", "descriptions", "lastUsed", "filterSets", "searches", "anchors"}], the keys without a
+/// "encoding", "template", "descriptions", "lastUsed", "filterSets", "searches", "anchors"}], the keys without a
 /// value left out
 JSONValue recentFilesToJson(const RecentFile[] list)
 {
@@ -363,6 +365,8 @@ JSONValue recentFilesToJson(const RecentFile[] list)
             if (f.format.encoding != TextEncoding.utf8)
                 fv.object["encoding"] = JSONValue(encodingName(f.format.encoding));
         }
+        if (f.format.lineTemplate.length)
+            fv.object["template"] = JSONValue(f.format.lineTemplate);
         // Also with no format told yet: those chosen by the user
         if (f.format.descriptions.length)
             fv.object["descriptions"] = JSONValue(f.format.descriptions);
@@ -409,7 +413,7 @@ RecentFile[] recentFilesFromJson(const JSONValue json)
 }
 
 /// The format saved in a recent file entry: {"format": id, "variant",
-/// "encoding", "descriptions"}; unset if there is none or this build can't read it
+/// "encoding", "template", "descriptions"}; unset if there is none or this build can't read it
 private FormatChoice formatOf(const JSONValue entry)
 {
     const id = "format" in entry;
@@ -435,6 +439,9 @@ private FormatChoice formatOf(const JSONValue entry)
     const descriptions = "descriptions" in entry;
     if (descriptions !is null && descriptions.type == JSONType.string)
         choice.descriptions = descriptions.str;
+    const lineTemplate = "template" in entry;
+    if (lineTemplate !is null && lineTemplate.type == JSONType.string)
+        choice.lineTemplate = lineTemplate.str;
     return choice;
 }
 
@@ -641,6 +648,17 @@ unittest
     assert(j[1]["path"].str == missing && !j[1]["exists"].boolean);
 }
 
+@("recentFilesJson: a file of no format remembered has none, only what detection picks")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_recent_short_test.log");
+    std.file.write(path, "one line\n");
+    scope (exit) remove(path);
+    const list = [RecentFile(path)];
+    const file = parseJSON(recentFilesJson(list, null, (string p) => DetectedFormat("text")))[0];
+    assert("format" !in file && file["detected"].str == "text");
+}
+
 @("recentFilesJson: the name of a file and the folder it is in; of a stream its host and port, and the address under them")
 unittest
 {
@@ -709,6 +727,15 @@ unittest
     auto list = recentFilesFromJson(j);
     assert(savedFormat(list, testPath("/a.dlt")) == described);
     assert(savedFormat(list, testPath("/b.dlt")) == FormatChoice("dlt"));
+}
+
+@("recentFilesToJson: the template of the lines is saved, none left out")
+unittest
+{
+    const custom = FormatChoice("custom-text", 0, TextEncoding.utf8, null, "{time:ymd} [{level}] {rest}");
+    auto j = recentFilesToJson([RecentFile(testPath("/a.log"), custom), RecentFile(testPath("/b.log"), FormatChoice("text"))]);
+    assert(j[0]["template"].str == custom.lineTemplate && "template" !in j[1]);
+    assert(savedFormat(recentFilesFromJson(j), testPath("/a.log")) == custom);
 }
 
 @("recentFilesToJson: the descriptions of a log with no format told yet are saved too")
@@ -795,8 +822,10 @@ unittest
     scope (exit)
         remove(path);
     auto j = parseJSON(recentFilesJson([RecentFile(path, FormatChoice("text")), RecentFile(testPath("/gone.log"))], null,
-            (string p) => "logcat"));
+            (string p) => DetectedFormat("logcat", ["custom-text"])));
     assert(j[0]["detected"].str == "logcat", "though it is saved as text");
+    assert(j[0]["unfit"].array.length == 1 && j[0]["unfit"][0].str == "custom-text");
+    assert("unfit" !in j[1]);
     assert("detected" !in j[1], "a file that isn't there is not asked");
     assert("detected" !in parseJSON(recentFilesJson([RecentFile(path)]))[0], "nobody to ask");
 }

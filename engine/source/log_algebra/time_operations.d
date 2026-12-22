@@ -265,8 +265,9 @@ private Caveated!ComputedRecords neighbours(Neighbourhood kind, LogSources logs,
 //! record of `a`, the record of `b` nearest in time, in their own times (no offset of a
 //! clock applied); the differences (b less a). Of use when the event is rarer than the offset
 //! (else the nearest record is another event's); a median near whole hours is a difference of
-//! zones. The table has the caveats of `a` and `b` (records of theirs gone too), and none of its
-//! own: it relates the logs by their own times, not by their clocks, and is what aligns them
+//! zones. The table has the caveats of `a` and `b` (records of theirs gone too), and not that of
+//! clocks not aligned: it relates the logs by their own times, not by their clocks, and is what aligns them. Of logs whose
+//! days or years are counted it has that caveat (Caveats.comparing): the offset may be of the count alone
 //! @returns a table of one row: pairs (integer), median, q1, q3, min, max (durations; none
 //!   without pairs)
 //! @throws CoreException: badArgument for a log without a time column; logClosed; cancelled
@@ -306,7 +307,8 @@ Caveated!Table clockOffsets(LogSources logs, const Caveated!ComputedRecords a, c
         builder.addRow([Cell(cast(long) d.length), Cell(medianOf(d)), Cell(medianOf(d[0 .. d.length == 1 ? 1 : half])),
             Cell(medianOf(d[d.length == 1 ? 0 : d.length - half .. $])), Cell(d[0]), Cell(d[$ - 1])]);
     }
-    return Caveated!Table(builder.build(), caveatsBy(a, as.reading).join(caveatsBy(b, bs.reading)));
+    return Caveated!Table(builder.build(), caveatsBy(a, as.reading).join(caveatsBy(b, bs.reading))
+        .join(Caveats.comparing(as.reading, bs.reading)));
 }
 
 // The median of the sorted `d`, not empty: of an even count, the mean of the middle two
@@ -764,6 +766,12 @@ unittest
     assert(clockOffsets(t.evaluation, a, all(t.evaluation, two)).caveats.empty, "it is what aligns them");
     a.caveats = Caveats([DocumentId(3)], true);
     assert(clockOffsets(t.evaluation, a, all(t.evaluation, two)).caveats == a.caveats);
+
+    auto counted = TestEvaluation([one: canStore([10, 20]), two: canStore([3610, 3620])]);
+    counted.logs.clocks[two] = LogClock(TimeKind.LocalNoDate);
+    assert(clockOffsets(counted.evaluation, all(counted.evaluation, one), all(counted.evaluation, two)).caveats
+        == Caveats(datesCounted: true),
+        "the days of a log are counted");
 }
 
 @("range, around, within: the caveats of their operands go on")

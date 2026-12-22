@@ -1,6 +1,6 @@
 //! The settings of the application, kept in settings.json next to the
 //! executable (in the user's folder for an installed copy): the window, the theme, the font size of the tables, the
-//! layouts of the columns by format and the recent files (ui.recent_files);
+//! layouts of the columns (column_layout.layoutKey) and the recent files (ui.recent_files);
 //! read, merged with the state of the script, written.
 module ui.app_settings;
 
@@ -12,7 +12,7 @@ import std.conv;
 import std.array;
 import std.algorithm;
 
-import log_core.log_format : FormatChoice;
+import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import log_core.column_layout : ColumnState;
 import log_core.search_filter : SearchChip;
 public import ui.recent_files; // the recent list is a part of the settings
@@ -43,8 +43,8 @@ struct FileState
     string path;
 }
 
-/// The layouts of the columns chosen by the user, by FormatInfo.id: one
-/// for all the logs of a format. A format without one shows its columns as
+/// The layouts of the columns chosen by the user, by column_layout.layoutKey: one
+/// for all the logs of a format, or for those with the same columns where each log tells them. A format without one shows its columns as
 /// they are.
 alias ColumnLayouts = ColumnState[][string];
 
@@ -57,16 +57,19 @@ ColumnLayouts copyOf(const ColumnLayouts layouts)
     return copy;
 }
 
-/// The layouts as settings.json and the Settings dialog have them:
-/// {format id: [{"id", "visible"}]}
+/// The layouts as settings.json has them:
+/// {layoutKey: [{"id", "visible"}]}
 JSONValue columnLayoutsToJson(const ColumnLayouts layouts)
 {
     JSONValue j = parseJSON("{}");
     foreach (id, layout; layouts)
-        j.object[id] = JSONValue(layout.map!(c => JSONValue([
-            "id": JSONValue(c.id), "visible": JSONValue(c.visible)
-        ])).array);
+        j.object[id] = layoutToJson(layout);
     return j;
+}
+
+private JSONValue layoutToJson(const(ColumnState)[] layout)
+{
+    return JSONValue(layout.map!(c => JSONValue(["id": JSONValue(c.id), "visible": JSONValue(c.visible)])).array);
 }
 
 /// Reads layouts written by columnLayoutsToJson(); an entry that isn't a
@@ -76,7 +79,7 @@ ColumnLayouts columnLayoutsFromJson(const JSONValue json)
     ColumnLayouts layouts;
     if (json.type != JSONType.object)
         return layouts;
-    foreach (formatId, layout; json.object)
+    foreach (key, layout; json.object)
     {
         if (layout.type != JSONType.array)
             continue;
@@ -91,74 +94,97 @@ ColumnLayouts columnLayoutsFromJson(const JSONValue json)
             const visible = "visible" in column; // shown without the key
             columns ~= ColumnState(id.str, visible is null || visible.type != JSONType.false_);
         }
-        layouts[formatId] = columns;
+        layouts[key] = columns;
     }
     return layouts;
 }
 
-/// Returns `layouts` with those of the Settings dialog (`json`, as
-/// columnLayoutsToJson() writes them) in place of theirs. A layout that
-/// shows the columns as they are without one is dropped: a column the format
+/// The format of the active document and the columns it has
+struct CurrentFormat
+{
+    FormatInfo info;
+    const(ColumnInfo)[] columns;
+    string[string] samples; /// a value of the column under its header, by ColumnInfo.id (ui.column_samples)
+}
+
+/// The columns of the format `info` to arrange in the Settings: those of all its variants; where each log tells
+/// its columns, those of the active document, only Payload if it is of another format
+private const(ColumnInfo)[] columnsToArrange(const FormatInfo info, const CurrentFormat current)
+{
+    import formats.registry : formatColumns;
+
+    return info.columnsByLog && info.id == current.info.id ? current.columns : formatColumns(info.id);
+}
+
+/// Returns `layouts` with those of the Settings dialog in place of theirs. `json`: {layoutKey: {"columns", "defaults"}},
+/// both [{"id", "visible"}], the defaults as columnSettingsJson gave them: the log they are of may have other
+/// columns by now. A layout that shows the columns as they are without one is dropped: a column the format
 /// gets later is then shown at its place.
 ColumnLayouts withColumnLayouts(const ColumnLayouts layouts, const(char)[] json)
 {
-    import formats.registry : formatColumns;
-    import log_core.column_layout : defaultLayout, isDefaultLayout;
+    import log_core.column_layout : isDefaultLayout;
 
     ColumnLayouts result = copyOf(layouts);
-    ColumnLayouts changed;
     try
-        changed = columnLayoutsFromJson(parseJSON(json));
-    catch (JSONException)
-        return result;
-    foreach (formatId, layout; changed)
-    {
-        if (isDefaultLayout(layout, defaultLayout(formatColumns(formatId))))
-            result.remove(formatId);
-        else
-            result[formatId] = layout;
-    }
+        foreach (key, edited; parseJSON(json).object)
+        {
+            const read = columnLayoutsFromJson(edited); // "columns" and "defaults" are written as layouts are
+            const columns = "columns" in read, defaults = "defaults" in read;
+            if (columns is null || defaults is null)
+                continue;
+            if (isDefaultLayout(*columns, *defaults))
+                result.remove(key);
+            else
+                result[key] = (*columns).dup;
+        }
+    catch (JSONException) {} // what is read is taken
     return result;
 }
 
 /// What the Columns section of the Settings dialog shows: {"current": the
-/// format to show first, "formats": [{"id", "name", "payload": the title of
-/// the last column, "defaults": [ids in the order of the format], "columns":
-/// [{"id", "title", "visible"}] as `layouts` arrange them}]}. Only the formats
-/// that have columns to arrange (more than Payload) are listed.
-string columnSettingsJson(const ColumnLayouts layouts, string currentFormat)
+/// format to show first, "formats": [{"layoutKey", "name", "payload": the title of
+/// the last column, "defaults": [{"id", "visible"}] in the order of the format, "columns":
+/// [{"id", "title", "visible", "sample" (CurrentFormat.samples, if it has one)}] as `layouts` arrange them}]}. Only the formats
+/// that have columns to arrange (more than Payload) are listed: one whose columns
+/// each log tells, only while the active document (`current`) is of it.
+string columnSettingsJson(const ColumnLayouts layouts, const CurrentFormat current)
 {
-    import formats.registry : formatColumns, formatInfos;
-    import log_core.column_layout : defaultLayout, fullLayout;
+    import formats.registry : formatInfos;
+    import log_core.column_layout : defaultLayout, fullLayout, layoutKey;
     import log_core.log_format : ColumnKind;
 
     JSONValue[] formats;
     foreach (info; formatInfos())
     {
-        const columns = formatColumns(info.id);
+        const columns = columnsToArrange(info, current);
         const defaults = defaultLayout(columns);
         if (defaults.length == 0)
             continue;
-        const layout = info.id in layouts;
+        const key = layoutKey(info, columns);
+        const layout = key in layouts;
         JSONValue[] shown;
         foreach (state; fullLayout(defaults, layout is null ? null : *layout))
         {
             const at = columns.countUntil!(c => c.id == state.id);
             if (at < 0)
                 continue; // the format has it no more
-            shown ~= JSONValue([
+            auto column = JSONValue([
                 "id": JSONValue(state.id), "title": JSONValue(columns[at].title),
                 "visible": JSONValue(state.visible)
             ]);
+            if (info.columnsByLog)
+                if (auto sample = state.id in current.samples)
+                    column["sample"] = JSONValue(*sample);
+            shown ~= column;
         }
         auto payload = columns.filter!(c => c.kind == ColumnKind.Payload);
         formats ~= JSONValue([
-            "id": JSONValue(info.id), "name": JSONValue(info.name),
+            "layoutKey": JSONValue(key), "name": JSONValue(info.name),
             "payload": JSONValue(payload.empty ? "" : payload.front.title),
-            "defaults": JSONValue(defaults.map!(d => d.id).array), "columns": JSONValue(shown),
+            "defaults": layoutToJson(defaults), "columns": JSONValue(shown),
         ]);
     }
-    return JSONValue(["current": JSONValue(currentFormat), "formats": JSONValue(formats)]).toString();
+    return JSONValue(["current": JSONValue(layoutKey(current.info, current.columns)), "formats": JSONValue(formats)]).toString();
 }
 
 // The values of `AppSettings.dateOrder`
@@ -297,7 +323,7 @@ struct AppSettings
     bool singleLineRows; /// every row of the log tables one line high, the payload cut
     bool monospacePayload; /// the payload of the log tables in the monospace font of the levels
     string dateOrder = "system"; /// of the dates of the log tables: "system" or a name of `utils.date_order.DateOrder`
-    ColumnLayouts columnLayouts; /// the columns of the log tables, by format
+    ColumnLayouts columnLayouts; /// the columns of the log tables, by layoutKey
     string language; /// of the interface: a BCP 47 tag ("ru", "x-pseudo"); "": the language of the system
     string searchPanelHeight; /// of the search (bottom) panel of the documents, as on exit ("250dip"); "": the script's own
     /// the bottom panel is collapsed to its tabs; `searchPanelHeight` is then the height it expands to
@@ -976,15 +1002,15 @@ unittest
     layouts["dlt"] = [ColumnState("level")];
     layouts["logcat"] = [ColumnState("tag", false)];
 
-    auto changed = withColumnLayouts(layouts, `{"dlt": [{"id": "app", "visible": false}]}`);
+    auto changed = withColumnLayouts(layouts, `{"dlt": {"columns": [{"id": "app", "visible": false}], "defaults": [{"id": "app", "visible": true}]}}`);
     assert(changed == ["dlt": [ColumnState("app", false)], "logcat": [ColumnState("tag", false)]]);
     assert(layouts["dlt"] == [ColumnState("level")], "a copy");
 
-    auto defaults = defaultLayout(formatColumns(dltFormatInfo.id))
-        .map!(d => JSONValue(["id": JSONValue(d.id), "visible": JSONValue(d.visible)])).array;
-    changed = withColumnLayouts(layouts, `{"dlt": ` ~ JSONValue(defaults).toString() ~ `}`);
+    auto defaults = layoutToJson(defaultLayout(formatColumns(dltFormatInfo.id)));
+    changed = withColumnLayouts(layouts, JSONValue(["dlt": JSONValue(["columns": defaults, "defaults": defaults])]).toString);
     assert("dlt" !in changed, "the default layout is no layout");
-    assert(withColumnLayouts(layouts, "not json") == layouts);
+    foreach (broken; ["not json", "[]", `{"dlt": 1}`, `{"dlt": {"columns": []}}`])
+        assert(withColumnLayouts(layouts, broken) == layouts, broken);
 }
 
 @("columnSettingsJson: the formats with columns to arrange, as their layouts arrange them")
@@ -995,20 +1021,20 @@ unittest
 
     ColumnLayouts layouts;
     layouts[logcatFormatInfo.id] = [ColumnState("tag", false), ColumnState("time"), ColumnState("gone")];
-    auto j = parseJSON(columnSettingsJson(layouts, logcatFormatInfo.id));
+    auto j = parseJSON(columnSettingsJson(layouts, CurrentFormat(logcatFormatInfo)));
     assert(j["current"].str == logcatFormatInfo.id);
 
     const(JSONValue)* logcat;
     foreach (ref f; j["formats"].array)
     {
-        assert(f["id"].str != plainTextFormatInfo.id, "nothing to arrange in plain text");
-        if (f["id"].str == logcatFormatInfo.id)
+        assert(f["layoutKey"].str != plainTextFormatInfo.id, "nothing to arrange in plain text");
+        if (f["layoutKey"].str == logcatFormatInfo.id)
             logcat = &f;
     }
     assert(logcat !is null);
     assert((*logcat)["name"].str == logcatFormatInfo.name);
     assert((*logcat)["payload"].str == "Message");
-    assert((*logcat)["defaults"].array.map!(v => v.str).array == ["time", "pid", "tid", "level", "tag"]);
+    assert((*logcat)["defaults"].array.map!(v => v["id"].str).array == ["time", "pid", "tid", "level", "tag"]);
     const columns = (*logcat)["columns"].array;
     assert(columns.map!(c => c["id"].str).array == ["tag", "time", "pid", "tid", "level"],
         "a column the format doesn't have any more isn't listed");
@@ -1016,15 +1042,69 @@ unittest
     assert(columns[1]["visible"].boolean);
 }
 
+@("columnSettingsJson, withColumnLayouts: custom text by the columns of the active document, a layout for each kind of lines")
+unittest
+{
+    import formats.custom_text.format : customTextFormatInfo;
+    import formats.registry : createFormat;
+    import log_core.log_format : FormatChoice;
+
+    static CurrentFormat currentOf(string lineTemplate)
+    {
+        auto choice = FormatChoice(customTextFormatInfo.id);
+        choice.lineTemplate = lineTemplate;
+        return CurrentFormat(customTextFormatInfo, createFormat(choice, null).columns, ["c2": "main"]);
+    }
+
+    static JSONValue shownOf(const ColumnLayouts layouts, const CurrentFormat current)
+    {
+        const j = parseJSON(columnSettingsJson(layouts, current));
+        foreach (ref f; j["formats"].array)
+            if (f["name"].str == customTextFormatInfo.name)
+            {
+                assert(f["layoutKey"] == j["current"], "marked as that of the current file");
+                return f;
+            }
+        return JSONValue(null);
+    }
+
+    const threads = currentOf("{time:ymd} [{word}] {level} {rest}"), modules = currentOf("{time:ymd} {word}: {level} {rest}");
+    assert(shownOf(null, CurrentFormat(FormatInfo("dlt"))).isNull, "no log to tell its columns");
+    assert(shownOf(null, currentOf("{rest}")).isNull, "nothing to arrange");
+    const shown = shownOf(null, threads);
+    assert(shown["columns"].array.map!(c => c["title"].str).equal(["Time", "C2", "Level"]) && shown["payload"].str == "Message");
+
+    assert(shown["columns"][1]["sample"].str == "main" && "sample" !in shown["columns"][0]);
+
+    // As the dialog gives them back: the columns shown, that of `hidden` hidden
+    static string edited(JSONValue format, string hidden)
+    {
+        auto columns = format["columns"].array.map!(c => ColumnState(c["id"].str, c["id"].str != hidden)).array;
+        string key = format["layoutKey"].str;
+        return JSONValue([key: JSONValue(["columns": layoutToJson(columns), "defaults": format["defaults"]])]).toString;
+    }
+
+    const layouts = withColumnLayouts(null, edited(shown, "c2"));
+    assert(!shownOf(layouts, threads)["columns"][1]["visible"].boolean);
+    assert(shownOf(layouts, modules)["columns"][1]["visible"].boolean, "C2 of other lines is another column");
+    assert(shownOf(layouts, currentOf("{time:mdy} [{text}] {level} {word} {rest}"))["layoutKey"] != shown["layoutKey"], "one more column");
+    assert(withColumnLayouts(layouts, edited(shown, "")).length == 0, "the default layout is no layout");
+
+    // Saved on a log with the time alone, the dialog lets the level of another log stay hidden
+    const timeLevel = currentOf("{time:ymd} {level} {rest}"), timeOnly = currentOf("{time:ymd} {rest}");
+    auto levelHidden = withColumnLayouts(layouts, edited(shownOf(null, timeLevel), "level"));
+    assert(withColumnLayouts(levelHidden, edited(shownOf(levelHidden, timeOnly), "")) == levelHidden);
+}
+
 @("columnSettingsJson: DLT without a layout hides the counter, the session and the message IDs")
 unittest
 {
     import formats.dlt.format : dltFormatInfo;
 
-    auto j = parseJSON(columnSettingsJson(null, dltFormatInfo.id));
+    auto j = parseJSON(columnSettingsJson(null, CurrentFormat(dltFormatInfo)));
     foreach (ref f; j["formats"].array)
     {
-        if (f["id"].str != dltFormatInfo.id)
+        if (f["layoutKey"].str != dltFormatInfo.id)
             continue;
         string[] hidden;
         foreach (ref c; f["columns"].array)

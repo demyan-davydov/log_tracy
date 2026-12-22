@@ -203,20 +203,21 @@ behaviour: `.ai/knowledge/sciter.md`.
 - The row the user selects in one table is shown in the other (rule 28): D tells the row chosen (`logTableRowChosen`, with `delayed` for a drag and
   the keys), `SelectionFollower` (`row-selection.js`) waits where it must, `jumpStep` decides where to scroll, `scrollTo` and the quiet
   `pickRow` do it (`ViewTable.showMessage`). Go to Message is `MainViewTable.goToMessage`.
-- A document opened anew in its tab (Retry, a file truncated or of a format its first bytes
-  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`; told that the log is the same, read another way (its first bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
+- A document opened anew in its tab (Retry, a file truncated or of a format its first bytes or
+  more lines tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`, the history of Go to Message too; told that the log is the same, read another way (its bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
   are in the strip under it (`.view-progress`, `showProgress` of `status-view.js`).
 
 ## Table Columns
 
 - The columns of the log table come from the format's `ColumnInfo` schema as the user's layout of that format arranges it
-  (`log_core/column_layout`, `AppSettings.columnLayouts` by format id, edited in the Table section of Settings, `ui/columns_json`): the
+  (`log_core/column_layout`, `AppSettings.columnLayouts` by `layoutKey`, edited in the Table section of Settings, `ui/columns_json`): the
   table makes them in `ui/log_table/document_model` (`DocumentColumns`) and hears when they change. The value of each column, by its
   kind, is read by `log_core/column_values` (`ui/row_cells`).
 - Index (not a format column) stays first and Payload last; the others can be moved and hidden. A layout is one per format id, for all
-  its variants.
+  its variants; where each log tells its columns (`FormatInfo.columnsByLog`, custom text) one for each set of them: the key has the columns too
+  (`layoutKey`), and the Settings show those of the active document (`CurrentFormat`) with the values of its first record (`ui/column_samples`).
 - Without a layout of the user a column is shown as its `ColumnInfo.shownByDefault` says (`defaultLayout`); so is a column a layout
-  doesn't know. A layout equal to that default is dropped on saving (`withColumnLayouts`), so the default must count the flag.
+  doesn't know. A layout equal to that default is dropped on saving (`withColumnLayouts`, by the defaults the dialog gives back), so the default must count the flag.
 - Dragging to reorder (tabs, columns in Settings) shares `resources/drag-strip.js` (the elements: shifts, classes, marker) over
   `resources/drag-order.js` (the math).
 - How a column looks (its width, its ink) is the column's style in the table (`ptable_text/columnstyle`, the look `ui/log_table/log_look`

@@ -355,7 +355,7 @@ TimeBlocks blocksOf(Records records, in TimeColumn column) nothrow @nogc
 //! The least and the most time of the records of a log in its first Time column (timeRangeOf)
 struct TimeRange
 {
-    long min; //!< ns, of `kind`
+    long min; //!< ns, of `kind`; of times with no date with their day (Records.timeOf): the day is not written
     long max; //!< ditto
     TimeKind kind; //!< of the column
 }
@@ -383,6 +383,35 @@ bool timeRangeOf(Records records, bool blocksOnly, out TimeRange range)
     if (blocksOnly || !search.summarized)
         return blocks.extent(range.min, range.max);
     return search.extent(range.min, range.max, () {});
+}
+
+@("timeRangeOf: times with no date go on past midnight, records late over it too")
+unittest
+{
+    import formats.registry : createFormat;
+    import log_core.log_format : FormatChoice;
+
+    // The minutes from the least time to the most, by blocks of 2 records
+    static long lengthOf(string[] times, bool blocksOnly = false)
+    {
+        auto choice = FormatChoice("custom-text");
+        choice.lineTemplate = "{time:clock} {rest}";
+        string text;
+        foreach (time; times)
+            text ~= time ~ " up\n";
+        auto store = storeOf(new TestSource(text), createFormat(choice, null), TimeSummaryOptions(2));
+        summarizeTimes(store);
+        TimeRange range;
+        assert(timeRangeOf(store.records, blocksOnly, range) && range.kind == TimeKind.LocalNoDate);
+        return (range.max - range.min) / (60 * second);
+    }
+
+    assert(lengthOf(["10:02:00", "10:01:00", "10:05:00"]) == 4, "one day: the least and the most");
+    assert(lengthOf(["22:00:00", "23:59:00", "00:01:00", "03:10:00"]) == 310, "between blocks");
+    assert(lengthOf(["22:00:00", "00:01:00", "03:10:00"]) == 310, "within one, and after them");
+    assert(lengthOf(["22:00:00", "23:00:00", "03:10:00"], true) == 60, "the blocks alone");
+    assert(lengthOf(["22:00:00", "23:59:00", "00:01:00", "23:58:00"]) == 121, "the last one late");
+    assert(lengthOf(["00:01:00", "23:59:00", "00:02:00", "10:00:00"]) == 601, "the second one late");
 }
 
 //! Which record of some a search by time takes: the first or the last one (by number)

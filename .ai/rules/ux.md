@@ -286,8 +286,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     away from the end (the wheel, the bar, the keys, a jump) ends it too. Reaching the end by
     scrolling (End, the wheel, the bar) does not turn it on, and a new list (another filter or search,
     a file opened anew), however short, starts at its top and not following: a load never starts it
-    by chance. The same log read anew (a file opened empty, opened again once its first bytes tell
-    its format) is no new list: a table that followed its end follows on. The selection has nothing to do with it. The other table doesn't follow these moves. A
+    by chance. The same log read anew (a file opened empty or with few lines, opened again once its first
+    bytes, or more lines, tell its format) is no new list: a table that followed its end follows on. The selection has nothing to do with it. The other table doesn't follow these moves. A
     file emptied by a rotation is opened anew in its tab.
 
 ## Search
@@ -366,7 +366,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
     was shown; the reason disappears after a successful open or "+".
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
-    time, not by detection; with no saved format it is detected and then remembered. The
+    time, not by detection; with no saved format it is detected and then remembered, unless it was
+    told by too few lines: such a file is detected at each open till it has enough (or an anchor). The
     format is shown left of the name as a badge; all badges look uniform (three-letter
     abbreviations of the same shape). A file with no saved format has the same square, dashed
     and empty (user, 2026-12-17), not an empty place.
@@ -400,7 +401,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     strip may grow wider than the dialog and scroll.
 40. **Table columns are arranged per format.** For each format (by its id, all variants
     together) the user orders the columns and hides some; the layout is global for every log
-    of that format. Index stays first and Payload last. Columns are reordered by dragging with
+    of that format. Custom text, whose columns each log tells, is listed while the active tab is
+    of it, with the columns of that log; its layout is of the logs whose lines have the same
+    ones (user, 2026-12-21). Index stays first and Payload last. Columns are reordered by dragging with
     the feedback of rule 18. The editor shows the columns as they look: a strip of headers
     styled exactly like the table header, the visibility checkbox under each; a hidden
     column's header is faded.
@@ -513,11 +516,15 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     purpose: each is where the user is looking at that log or file. The list is the same in all
     three: "Detect automatically" first, then the formats by their own names, the one the log is
     open in bold (the menus have no check), the one detection picks for the file marked
-    "auto-detected" at the right, in the grey of a shortcut. In the recent list it is for a file
+    "auto-detected" at the right, in the grey of a shortcut. Custom text is disabled where no
+    columns are found in the lines of the log, a binary one too (user, 2026-12-21), and says
+    why in its tooltip, not in the item (user, 2026-12-21); not where nothing is known of the log (no byte yet, a file of
+    an archive not unpacked) and not where the log is open so. In the recent list it is for a file
     that is there and not open (an open one has its tab), and not for a file the system refused
     (no right, no disk: the format is not the matter), the item is disabled then. Picking opens
     the file anew in its tab (a file not open: in a new one), the filters stay (a rule of a
-    column the new format lacks is not applied), the anchors go (they number the messages of the
+    column the new format lacks, or of the same id in a text log whose lines are written
+    otherwise, is not applied), the anchors go (they number the messages of the
     old records), the choice is remembered for the file (rule 36). A format that can't read the
     file leaves the log as it was, with a notice (rule 19) or, from the list, a note under the
     file.
@@ -542,7 +549,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     out (so does the last record of a format whose record ends where the next begins: kmsg), and
     nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
 55. **A log read another way keeps its search.** When a log opens anew by itself because its first
-    bytes told another format (a stream, a log empty when opened), the query it was searched by
+    bytes, or the lines that came since, told another format (a stream, a log empty or short when opened), the query it was searched by
     runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
 56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:

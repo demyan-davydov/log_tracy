@@ -88,6 +88,23 @@ final class LogcatFormat : TextFormat
         return kind != TimeKind.None;
     }
 
+    override bool givesDateKeys() const pure nothrow @nogc
+    {
+        return _variant == Variant.Threadtime;
+    }
+
+    mixin DateKeysBy!dateKey;
+
+    //! "12-31 " as its bytes; a line with a year ("2026-12-31 ") has no such date
+    private static ulong dateKey(const(char)[] start) pure nothrow @nogc @safe
+    {
+        import log_core.text.text_parsing : bytesKey;
+
+        if (start.length > 4 && start[4] == '-')
+            return noDate;
+        return start.length >= 6 && start[2] == '-' && start[5] == ' ' ? bytesKey(start[0 .. 5]) : 0;
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

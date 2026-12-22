@@ -239,7 +239,7 @@ unittest
 @("keptNode: a number, its caveats kept with the answer")
 unittest
 {
-    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    const trimmed = Caveats(trimmed: [DocumentId(2)]);
     auto kept = ["n": EngineValue(Datum(Scalar(Number(42))), trimmed)];
     const answer = runSaved(`return investigation.n + 1;`, kept);
     assert(numberOf(answer) == 43 && answer.value.caveats.trimmed == [DocumentId(2)]);
@@ -248,7 +248,7 @@ unittest
 @("keptNode: an array and an object give their caveats back")
 unittest
 {
-    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    const trimmed = Caveats(trimmed: [DocumentId(2)]);
     ScriptResult object = ScriptResult.objectOf(["any"], [ScriptResult.of(true)]);
     ScriptResult array = ScriptResult.arrayOf([object]);
     object.value.caveats = trimmed;
@@ -285,7 +285,7 @@ unittest
 @("keptNode: a packed field gives its caveats back; read alone, it is not written; changed in place, it is")
 unittest
 {
-    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    const trimmed = Caveats(trimmed: [DocumentId(2)]);
     auto kept = ScriptResult.arrayOf([ScriptResult.of(EngineValue(Datum(Scalar(Number(1))), trimmed))]).packed;
     assert(kept.kind == ScriptResult.Kind.packedArray);
     const read = run(`return investigation.x[0] + 1;`, ScriptLimits.init, 10.seconds, null, investigationOf(["x": kept]));
@@ -394,7 +394,7 @@ unittest
 @("keptNode: a time, a fraction, a table as they were kept, with their caveats")
 unittest
 {
-    const trimmed = Caveats(null, false, [DocumentId(2)]);
+    const trimmed = Caveats(trimmed: [DocumentId(2)]);
     auto kept = ["t": EngineValue(Datum(Scalar(Moment(logcatTime(120)))), trimmed),
         "f": run(`return 2.5;`).value, "rows": run(`return openLogById(1).records().select(["tag"]);`).value];
     const elapsed = runSaved(`return openLogById(1).records().lastTimeUtc() - investigation.t;`, kept);

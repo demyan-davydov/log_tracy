@@ -13,7 +13,7 @@ test("the Summary: the full path, the size with the number of records, the forma
         path: "/logs/a.dlt",
         size: "245.3 MB · 1 234 567 records",
         dropped: null,
-        format: { name: "DLT", current: "dlt", detected: "text" },
+        format: { name: "DLT", current: "dlt", detected: "text", unfit: [] },
         fibex: null,
     });
 });
@@ -181,5 +181,6 @@ test("the time range of the log: from, to and the duration between them; one tim
     assert.equal(timeRangeText({ from: "2026/03/12 14:05:11", to: "2026/03/14 05:41:02", ms: 142_551_000 }),
         "2026/03/12\u00a014:05:11 — 2026/03/14\u00a005:41:02 · 1 d 15 h 35 min", "a time is never cut at its space");
     assert.equal(timeRangeText({ from: "2026/03/12 14:05:11", to: "2026/03/12 14:05:11", ms: 0 }), "2026/03/12\u00a014:05:11");
+    assert.equal(timeRangeText({ from: "10:00:00", to: "10:00:00", ms: 86_400_000 }), "10:00:00 — 10:00:00 · 1 d", "a day later, no dates");
     assert.equal(timeRangeText(null), null, "not known");
 });

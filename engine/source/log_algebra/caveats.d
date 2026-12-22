@@ -1,5 +1,6 @@
 //! What a value of the record sets carries besides itself (Caveats): the logs it related by
-//! clocks not aligned (log_algebra/clock), whether an operation over a growing log left
+//! clocks not aligned (log_algebra/clock), whether two were related with
+//! the days or years of one counted from its first record, whether an operation over a growing log left
 //! records undecided in it, and the logs whose earlier records (the head of a stream, cut by its
 //! ring) were gone when it was made of them: a closing alone may have had its opening there, a run
 //! or a count may be cut. They are about how an answer was found, so an empty value and no
@@ -19,19 +20,22 @@ struct Caveats
 {
     immutable(DocumentId)[] unaligned; //!< logs related by their time while their clocks are not aligned, in order
     bool undecided; //!< an operation the value was made of left records undecided (a growing log)
+    //! Two logs were related by their time while the days or the years of one are counted from its first record
+    //! (LogClock.datesCounted): times written alike may be days or years apart
+    bool datesCounted;
     immutable(DocumentId)[] trimmed; //!< logs whose earlier records were gone when the value was made of them, in order
 
     //! @returns true if there are none
     bool empty() const pure nothrow @nogc
     {
-        return unaligned.length == 0 && !undecided && trimmed.length == 0;
+        return unaligned.length == 0 && !undecided && trimmed.length == 0 && !datesCounted;
     }
 
     //! @returns the caveats of both
     Caveats join(const Caveats other) const pure nothrow
     {
         return Caveats(joined(unaligned, other.unaligned), undecided || other.undecided,
-            joined(trimmed, other.trimmed));
+            datesCounted || other.datesCounted, joined(trimmed, other.trimmed));
     }
 
     // The logs of both, each in order, once each and in order
@@ -69,11 +73,12 @@ struct Caveats
     //! @returns the caveat of every record of the log by `reading`: the log if its head is gone
     static Caveats headless(in LogReading reading) pure nothrow
     {
-        return reading.first == 0 ? Caveats.init : Caveats(null, false, [reading.log.log]);
+        return reading.first == 0 ? Caveats.init : Caveats(trimmed: [reading.log.log]);
     }
 
     //! @returns the caveat of relating the logs of `a` and `b` by time: theirs if their clocks
-    //!   are not aligned (log_algebra/clock.aligned), else none
+    //!   are not aligned (log_algebra/clock.aligned), with `datesCounted` if so of them; else none: who checked an offset
+    //!   related the counted days and years with it
     static Caveats relating(const LogReading a, const LogReading b) pure nothrow
     {
         import log_algebra.clock : aligned;
@@ -82,7 +87,14 @@ struct Caveats
             return Caveats.init;
         const first = a.log.log.toInt <= b.log.log.toInt ? a.log.log : b.log.log;
         const second = first == a.log.log ? b.log.log : a.log.log;
-        return Caveats([first, second]);
+        return Caveats([first, second]).join(comparing(a, b));
+    }
+
+    //! @returns the caveat of comparing the times of the logs of `a` and `b` as they are, aligned or not: `datesCounted` if the
+    //!   days or years of either are
+    static Caveats comparing(const LogReading a, const LogReading b) pure nothrow @nogc
+    {
+        return Caveats(datesCounted: !a.log.sameLog(b.log) && (a.clock.datesCounted || b.clock.datesCounted));
     }
 }
 
@@ -154,4 +166,13 @@ unittest
     assert(Caveats.relating(utc1, utc2).empty);
     assert(Caveats.relating(local, utc1).unaligned == [DocumentId(1), DocumentId(3)]);
     assert(Caveats.relating(local, local).empty, "one log");
+
+    const noDate = LogReading(LogRef(DocumentId(4), 1), 10, LogClock(TimeKind.LocalNoDate));
+    const noYear = LogReading(LogRef(DocumentId(5), 1), 10, LogClock(TimeKind.LocalNoYear));
+    assert(!Caveats.relating(local, utc1).datesCounted);
+    const both = Caveats.relating(noYear, noDate);
+    assert(both.unaligned == [DocumentId(4), DocumentId(5)] && both.datesCounted);
+    assert(Caveats.relating(utc1, noDate).datesCounted);
+    assert(Caveats.comparing(noDate, noYear) == Caveats(datesCounted: true));
+    assert(Caveats.comparing(noDate, noDate).empty && Caveats.comparing(local, utc1).empty);
 }

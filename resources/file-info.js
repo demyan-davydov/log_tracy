@@ -64,12 +64,13 @@ export function durationText(ms) {
 
 // The time range of a log, `range` of backend.timeRange ({from, to, ms}), as the Summary shows it: the
 // earliest and the latest time and the duration between them, the one time alone when they are the
-// same; null if it isn't known. A time keeps its date and its time of day on one line: a no-break space
-// between them, the line wraps only at the separators
+// same and nothing is between them (a log without dates may come to the same time of another day); null if it isn't
+// known. A time keeps its date and its time of day on one line: a no-break space between them, the line wraps only at
+// the separators
 export function timeRangeText(range) {
     if (!range) return null;
     const whole = (time) => time.replaceAll(" ", "\u00a0");
-    if (range.from === range.to) return whole(range.from);
+    if (range.from === range.to && !range.ms) return whole(range.from);
     return `${whole(range.from)} — ${whole(range.to)} · ${durationText(range.ms)}`;
 }
 
@@ -89,7 +90,7 @@ export function droppedText(info) {
 // format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
 // lines with no labels, the values tell what they are: the path (a stream's address) on the first; on the
 // second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
-// ({name, current, detected} to open the log anew in another; null for a log with no format, its file
+// ({name, current, detected, unfit} to open the log anew in another; null for a log with no format, its file
 // lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; the time
 // range of the log comes apart (timeRangeText of backend.timeRange) on the last. null if the
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with
@@ -107,7 +108,7 @@ export function fileSummary(info, status) {
         path: info.path,
         size: `${sizeText(info.bytes)} · ${records}`, // of what is kept
         dropped: dropped && `· ${dropped}`, // an element of its own after the size
-        format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId } : null,
+        format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId, unfit: info.unfit ?? [] } : null,
         fibex: info.descriptions ? descriptionsPart(info.descriptions) : null,
     };
 }

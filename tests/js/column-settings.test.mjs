@@ -7,7 +7,7 @@ import {
 } from "../../resources/column-settings.js";
 
 const dlt = {
-    id: "dlt", name: "DLT", payload: "Payload", defaults: ["time", "app", "ctx"],
+    layoutKey: "dlt", name: "DLT", payload: "Payload", defaults: ["time", "app", "ctx"].map(id => ({ id, visible: true })),
     columns: [
         { id: "ctx", title: "CtxId", visible: true },
         { id: "time", title: "Time", visible: false },
@@ -15,7 +15,7 @@ const dlt = {
     ]
 };
 const logcat = {
-    id: "logcat", name: "Android logcat", payload: "Message", defaults: ["tag"],
+    layoutKey: "logcat", name: "Android logcat", payload: "Message", defaults: [{ id: "tag", visible: true }],
     columns: [{ id: "tag", title: "Tag", visible: true }]
 };
 
@@ -50,8 +50,11 @@ test("the default layout is the order of the format, whatever columns are hidden
 
 test("the layouts of all the formats go back to the backend", () => {
     assert.deepEqual(layoutsOf([dlt, logcat]), {
-        dlt: [{ id: "ctx", visible: true }, { id: "time", visible: false }, { id: "app", visible: true }],
-        logcat: [{ id: "tag", visible: true }],
+        dlt: {
+            columns: [{ id: "ctx", visible: true }, { id: "time", visible: false }, { id: "app", visible: true }],
+            defaults: dlt.defaults,
+        },
+        logcat: { columns: [{ id: "tag", visible: true }], defaults: logcat.defaults },
     });
 });
 

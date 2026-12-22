@@ -14,6 +14,7 @@ import domain.index.record_store : RecordsLease;
 import domain.document_id;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
+import formats.registry : DetectedFormat;
 import domain.anchors;
 
 import utils.event_bus.event_bus_interface : SignalConsumer;
@@ -258,18 +259,33 @@ interface Document
     //! way again; unset for a document without one
     FormatChoice formatChoice() const;
 
-    //! Whether the format is a guess made before the bytes came (a log empty when opened): it
-    //! is not the format to remember for the log, its first bytes tell it
+    //! Whether the format is a guess: detected before the bytes came (a log empty when opened), or by too few lines
+    //! (registry.linesToTell). It is not the format to remember for the log: more of it tells better
     bool formatTentative() const;
+
+    //! Whether the format was chosen, but its columns told by too few lines (custom text picked for a short log): the format
+    //! is to be remembered for the log, its template of lines (FormatChoice.lineTemplate) not
+    bool columnsTentative() const;
 
     //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
     //! asks to detect it again may take this document
     bool formatDetected() const;
 
-    //! @brief The id of the format detection picks for the bytes taken of a stream, whatever
-    //! format it is open in; "" before the first of them, when no format fits, and for a
+    //! Whether more lines told a better format than the one shown (BetterFormatFound) and the log is still shown in this
+    //! one: an open that asks to detect the format, or for this one by its id, is to read the log anew, not to take this document
+    bool formatOutdone() const;
+
+    //! Whether this document is what an open that asks to detect the format would give: the one rule for the window and
+    //! the agents
+    final bool isAsDetected() const
+    {
+        return formatDetected && !formatOutdone;
+    }
+
+    //! @brief What the bytes taken of a stream tell of its format, whatever format it is open
+    //! in; DetectedFormat.init before the first of them and for a
     //! file (detected by its path: ui/detected_formats)
-    string detectedStreamFormat();
+    DetectedFormat detectedStreamFormat();
 
     //! @brief The same log opened anew in the format `choice` (`origin`: where it comes from)
     //! over the same bytes, when they can't be had again (a stream: a new connection would
@@ -278,6 +294,13 @@ interface Document
     //! goes as far as both let it go (SharedSource)
     //! @throws Exception if the format can't read it
     Document reopenedOver(FormatChoice choice, ChoiceOrigin origin);
+
+    //! @brief Whether a log opened anew is still this one: a rotation may have put another file at the path
+    //! @param other - of the same path: opened while the source of this one is not lost, over it (reopenedOver) if that
+    //!   gives a document (one source: the same log, nothing is compared)
+    //! @returns true if it has no fewer bytes and the same first ones: those a format is detected by
+    //!   (formats/registry.detectionHeadSize), a difference after them is not seen
+    bool isSameLog(Document other);
 
     //! @brief Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that
     //! failed): its source is lost to it from then on (sourceLost, SourceLost with the next
@@ -346,7 +369,7 @@ interface Document
     }
 
     //! What the user and the settings know the format of the document by (its id keys the
-    //! column layouts and the filter files); empty without a format
+    //! filter files and, by column_layout.layoutKey, the column layouts); empty without a format
     final FormatInfo formatInfo()
     {
         const f = format();
@@ -471,7 +494,7 @@ struct AttachmentsChanged
 }
 
 //! The format choice of the document is to be remembered anew: it took other descriptions
-//! (Document.loadDescriptions), or the first bytes confirmed a guessed format (the same choice,
+//! (Document.loadDescriptions), or its bytes confirmed a guessed format (the same choice,
 //! no guess any more)
 struct FormatReplaced
 {
@@ -480,6 +503,15 @@ struct FormatReplaced
     //! decoded anew: a document that can't be read, or descriptions dropped that the records
     //! weren't decoded by (remembered, not read)
     bool decodedAnew;
+}
+
+//! Enough lines came to a log whose format was detected by few of them (Document.formatTentative), and they tell another:
+//! `choice`, to open it anew by. Or lines came that tell the columns, or better ones, of a format chosen (custom text).
+//! Published once, for a log whose records are shown: the holder may leave it, the document
+//! goes on as it is (unlike ReopenWanted)
+struct BetterFormatFound
+{
+    FormatChoice choice;
 }
 
 //! What Document.descriptions tells is other than told before: a read started, failed or

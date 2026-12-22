@@ -180,8 +180,8 @@ function renderPlaceholder() {
     </div>);
     const list = placeholder.$(".recent-files");
     const now = Date.now();
-    for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected } of recentFiles) {
-        // The badge of the format the file opens in; an empty one keeps the names aligned
+    for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected, unfit } of recentFiles) {
+        // The badge of the format remembered for the file; an empty one keeps the names aligned
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
             : <div class="recent-file-badge empty"></div>;
@@ -193,7 +193,7 @@ function renderPlaceholder() {
                 </div>
                 <div class="recent-file-dir details">{dir}</div>
             </div>
-            {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, formats })}
+            {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, unfit, formats })}
         </div>;
         list.append(item);
         const added = list.lastElementChild;
@@ -220,9 +220,9 @@ function failureKindOf(path) {
 }
 
 // The "Open as" item of a menu: the list of the formats as a submenu, the one the log is open
-// in current, detecting it again first. `docId`: the tab's, for a menu of a tab
-function openAsMenuItem(label, formats, formatId, detectedId, docId) {
-    return <li command="open-as"><span>{label}</span><menu>{openAsListItems(formats, formatId, detectedId, docId)}</menu></li>;
+// in current, detecting it again first; `unfit`: those that can't open it. `docId`: the tab's, for a menu of a tab
+function openAsMenuItem(label, formats, formatId, detectedId, unfit, docId) {
+    return <li command="open-as"><span>{label}</span><menu>{openAsListItems(formats, formatId, detectedId, unfit, docId)}</menu></li>;
 }
 
 // The "⋮" button at the right of a recent file, shown on hover: a dropdown of
@@ -239,7 +239,7 @@ function recentFileMenuButton(file) {
     for (const { command, enabled } of recentFileMenu(file)) {
         if (command === "remove") items.push(<hr />);
         if (command === "open-as" && enabled) {
-            items.push(openAsMenuItem(tr("Open as"), file.formats, file.formatId, file.detectedId));
+            items.push(openAsMenuItem(tr("Open as"), file.formats, file.formatId, file.detectedId, file.unfit));
             continue;
         }
         items.push(enabled
@@ -560,13 +560,14 @@ function setupEvents() {
             <li class="copy-tab-path" docid={tab.id}>{stream ? tr("Copy Address") : tr("Copy Path")}</li>
             <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
-            {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, tab.id) : []}
+            {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, info.unfit, tab.id) : []}
         </menu>);
         return true;
     });
     // A format picked for the log of a tab: it is opened anew in that tab, which is shown first
     // (a refusal is a notice on its panel, and the user sees what the pick did)
     document.on("click", "menu.context li[command=open-as-format]", (evt, li) => {
+        if (li.hasAttribute("disabled")) return;
         const docId = parseInt(li.getAttribute("docid"));
         const format = li.getAttribute("format") ?? "";
         // On the next turn: not under the click that is still being handled inside the menu
@@ -910,8 +911,8 @@ globalThis.onAnchorApplied = function (docId, json) {
 };
 
 // Native: a document was opened anew in its tab, from its start: its file was truncated (a
-// rotation by copying it and emptying it), or its first bytes told another format (json "true":
-// the same log read another way)
+// rotation by copying it and emptying it), or its first bytes, or the lines that came since, told
+// another format (json "true": the same log read another way)
 globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");
 };

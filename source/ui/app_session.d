@@ -19,7 +19,7 @@ import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
-import formats.registry : formatInfo;
+import formats.registry : DetectedFormat, formatInfo;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
 import log_core.rule_filter : FilterSet, RuleId;
@@ -71,6 +71,13 @@ private struct Reopening
 {
     DocumentId docId;
     FormatChoice told;
+}
+
+/// A document whose format, told by a few lines or chosen before there were any, more of them tell better (BetterFormatFound)
+private struct BetterFormat
+{
+    DocumentId docId;
+    FormatChoice choice;
 }
 
 /// The result of opening a file: the id of its document, or why it can't be opened
@@ -208,6 +215,7 @@ final class AppSession
     private void delegate(DocumentId)[] _documentClosed; // told when the tab of a document goes
     private ViewListeners _viewListeners; // the painted tables, each hearing the views of its document
     private Reopening[] _reopen; // to be opened anew after the dispatch (ReopenWanted)
+    private BetterFormat[] _better; // to be shown in another format after the dispatch, if nothing keeps them (BetterFormatFound)
     // When each document began to open, until its load completes: the console tells
     // how long the whole load took (a load that never completes tells nothing)
     private MonoTime[DocumentId] _loadStarted;
@@ -267,6 +275,54 @@ final class AppSession
         _reopen = null;
         foreach (wanted; reopened)
             reopenWanted(wanted.docId, wanted.told);
+        auto better = _better;
+        _better = null;
+        foreach (found; better)
+            takeBetterFormat(found.docId, found.choice);
+    }
+
+    /// The log of a tab is opened anew in the format `choice`, told by more lines than the one it is shown in: the same
+    /// log read another way, its filters and search kept. Not if anything holds the numbers of its records: an anchor,
+    /// or another holder (an investigation of an agent). It stays as it is then, for good (Reopen as detects it), as it
+    /// does if it can't be opened anew or its path has another file by now. One opened that fails in its place
+    /// (Replaced.taken) is given up: lost, with Retry
+    private void takeBetterFormat(DocumentId docId, FormatChoice choice)
+    {
+        import std.stdio : writeln;
+
+        if (!_documents.isOpen(docId) || !_tabs.has(docId) || _documents.holders(docId) > 1)
+            return;
+        auto current = _documents.doc(docId);
+        if (current.sourceLost || current.exportAnchors.length)
+            return;
+        const openStart = MonoTime.currTime;
+        Document fresh;
+        try
+            fresh = openAnew(docId, toldFor(current, choice), current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
+        catch (Exception e)
+        {
+            writeln("Not shown by its columns: ", e.msg);
+            return;
+        }
+        if (!current.isSameLog(fresh))
+        {
+            fresh.destroy();
+            writeln("Not shown by its columns, another file by now: ", sourcePathOf(docId));
+            return;
+        }
+        const replaced = replaceDocument(docId, fresh, openStart, AnchorsOnReopen.dropped);
+        if (replaced.error.length == 0)
+            tellReread(docId);
+        else if (replaced.taken)
+            fresh.giveUp(); // it shows nothing of what it follows
+    }
+
+    /// The document was opened anew over the same log read another way: its tables follow on as they did, the script
+    /// runs its search again
+    private void tellReread(DocumentId docId)
+    {
+        _viewListeners.reread(docId);
+        _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId), "true");
     }
 
     /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation,
@@ -282,13 +338,13 @@ final class AppSession
         // format detected stays so, told by them or not; the variant they tell of one chosen is chosen
         auto current = _documents.doc(docId);
         const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        const error = reopen(docId, told.isSet ? told : current.formatChoice, origin, true, AnchorsOnReopen.dropped);
+        const error = reopen(docId, told.isSet ? toldFor(current, told) : current.columnsTentative ? unguessed(current) : current.formatChoice, origin, Capture.kept, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
-            // Told by its first bytes: the same log read another way, the tables follow on as they did, the script runs its search again
             if (told.isSet)
-                _viewListeners.reread(docId);
-            _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId), told.isSet ? "true" : null);
+                tellReread(docId);
+            else
+                _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId));
             return;
         }
         // Its rows are gone: shown lost, with Retry, rather than frozen on them; a stream takes
@@ -473,6 +529,7 @@ final class AppSession
     void closeAll()
     {
         _documentUis = null;
+        _tableColumns.reset();
         foreach (docId; _tabs.ids.dup)
         {
             _tabs.remove(docId);
@@ -555,7 +612,7 @@ final class AppSession
         const existing = _documents.findBySourcePath(path, (DocumentId id) => _tabs.has(id));
         if (existing.isValid)
         {
-            rememberRecentFile(RecentFile(path, rememberedChoice(_documents.doc(existing)), nowMs()));
+            rememberOpened(path, existing);
             showTab(existing);
             return OpenResult(existing);
         }
@@ -567,7 +624,7 @@ final class AppSession
         if (held.isValid)
         {
             joinTab(held, path);
-            rememberRecentFile(RecentFile(path, rememberedChoice(_documents.doc(held)), nowMs()));
+            rememberOpened(path, held);
             showTab(held);
             return OpenResult(held);
         }
@@ -587,7 +644,7 @@ final class AppSession
             const docId = hold.docId;
             _loadStarted[docId] = openStart; // the load goes on (BuildOffsetIndex)
             addTab(hold, path);
-            rememberRecentFile(RecentFile(path, rememberedChoice(document), nowMs()));
+            rememberOpened(path, docId);
             showTab(docId);
             return OpenResult(docId);
         }
@@ -670,25 +727,55 @@ final class AppSession
         return reopen(docId);
     }
 
-    /// The format to remember for a log: none while it is a guess made before its bytes came, the
-    /// descriptions the user chose still
-    private static FormatChoice rememberedChoice(Document document)
+    /// The one rule of the format the log at `path` is remembered by, shown by `document`: the one it has; none for a
+    /// guess (Document.formatTentative: more of the log tells better the next time), the descriptions the user chose
+    /// still; the one chosen without its columns while few lines told them (columnsTentative). A guess is remembered while anchors are kept with the file: they are numbers of its records
+    private FormatChoice rememberedChoice(string path, Document document)
     {
-        auto choice = document.formatChoice;
-        if (!document.formatTentative)
-            return choice;
-        FormatChoice guessed;
-        guessed.descriptions = choice.descriptions;
-        return guessed;
+        return hasKeptAnchors(path) ? document.formatChoice : unguessed(document);
     }
 
-    /// Writes the choice to open the file at `path` with again into the recent list, in place.
-    /// Returns: whether the list changed (it was another choice, or none)
-    private bool rememberFormat(string path, FormatChoice choice)
+    /// Whether the file has anchors kept in the settings; never a stream (saveAnchors)
+    private bool hasKeptAnchors(string path)
     {
-        const saved = savedFormat(_settings.recentFiles, path);
-        // Nothing new, or a choice with no format over one remembered already
-        if (!path.length || saved == choice || (!choice.isSet && saved.isSet))
+        return savedAnchors(_settings.recentFiles, path).length != 0;
+    }
+
+    /// The choice of a document without what few lines told: the format of a guess is to be detected, the descriptions as
+    /// they are; of one chosen the columns are to be told
+    private static FormatChoice unguessed(Document document)
+    {
+        auto choice = document.formatChoice;
+        if (document.formatTentative)
+        {
+            choice = FormatChoice.init;
+            choice.descriptions = document.formatChoice.descriptions;
+        }
+        else if (document.columnsTentative)
+            choice.lineTemplate = null;
+        return choice;
+    }
+
+    /// The choice to open the log of `current` anew by, which its lines told: `told`, but of a format chosen without its
+    /// columns, so that the new document tells them itself and knows whether its lines are enough
+    private static FormatChoice toldFor(Document current, FormatChoice told)
+    {
+        if (!current.formatDetected)
+            told.lineTemplate = null;
+        return told;
+    }
+
+    /// Brings the format of the file in the recent list to what the document `docId` tells by now (rememberedChoice): the
+    /// one it had is replaced, or forgotten for a guess. After the anchors kept with the file: they decide of a guess.
+    /// Only by a tab: what an agent reads the file in is not what the user opens it in.
+    /// Returns: whether the list changed
+    private bool rememberFormat(DocumentId docId)
+    {
+        const path = sourcePathOf(docId);
+        if (!path.length || !_tabs.has(docId))
+            return false;
+        const choice = rememberedChoice(path, _documents.doc(docId));
+        if (savedFormat(_settings.recentFiles, path) == choice)
             return false;
         _settings.recentFiles = withFormat(_settings.recentFiles, path, choice);
         return true;
@@ -736,7 +823,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, true);
+            fresh = openAnew(docId, choice, origin, Capture.kept);
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
@@ -744,7 +831,7 @@ final class AppSession
         }
         if (formatChangeOf(had, fresh.formatChoice) != FormatChange.records)
         {
-            const error = replaceDocument(docId, fresh, openStart, AnchorsOnReopen.dropped);
+            const error = replaceDocument(docId, fresh, openStart, AnchorsOnReopen.dropped).error;
             return error.length ? ReopenResult(DocumentId.init, error) : ReopenResult(docId);
         }
 
@@ -771,9 +858,8 @@ final class AppSession
     /// go (they name records of the format before), the format is remembered for the file
     private void formatChanged(string path, DocumentId docId)
     {
-        bool toSave = forgetAnchors(path);
-        toSave = rememberFormat(path, rememberedChoice(_documents.doc(docId))) || toSave;
-        if (toSave)
+        const dropped = forgetAnchors(path);
+        if (rememberFormat(docId) || dropped)
             settingsChanged();
     }
 
@@ -797,61 +883,67 @@ final class AppSession
         kept, //< Retry: the same file, unless its format reads other records
     }
 
-    /// Retry: the file of the document opened anew in its place, in the format it had (a guess made
-    /// by no byte is detected again, its descriptions kept), its anchors kept; a stream has its
+    /// What a document opened anew reads where the bytes can't be had again (a stream)
+    private enum Capture : bool
+    {
+        anew, //< Retry: its source connected again, a new capture
+        kept, //< the bytes taken (Document.reopenedOver), unless they are lost
+    }
+
+    /// Retry: the file of the document opened anew in its place, in the format it had (a guess is
+    /// detected again, its descriptions kept, unless anchors name its records), its anchors kept; a stream has its
     /// source anew. Returns: an error message for the UI, "" if it was replaced
     private string reopen(DocumentId docId)
     {
         auto current = _documents.doc(docId);
-        if (current.formatTentative)
-        {
-            FormatChoice anew;
-            anew.descriptions = current.formatChoice.descriptions;
-            return reopen(docId, anew, ChoiceOrigin.given, false, AnchorsOnReopen.kept);
-        }
+        if ((current.formatTentative || current.columnsTentative) && !hasKeptAnchors(sourcePathOf(docId)))
+            return reopen(docId, unguessed(current), ChoiceOrigin.given, Capture.anew, AnchorsOnReopen.kept);
         const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        return reopen(docId, current.formatChoice, origin, false, AnchorsOnReopen.kept);
+        return reopen(docId, current.formatChoice, origin, Capture.anew, AnchorsOnReopen.kept);
     }
 
     /// Opens the file of the document anew in its place, in the format `choice` (`origin`:
     /// where it comes from; picked by the user, none other is tried), its filters restored, its anchors as `anchors`
     /// tells. A document that can't be opened stays as it was.
-    /// @param keepCapture - over the same bytes where they can't be had again (a stream,
-    /// Document.reopenedOver), unless they are lost
     /// Returns: an error message for the UI, "" if it was replaced
-    private string reopen(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, bool keepCapture, AnchorsOnReopen anchors)
+    private string reopen(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, Capture capture, AnchorsOnReopen anchors)
     {
         import std.stdio : writeln;
 
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, keepCapture);
+            fresh = openAnew(docId, choice, origin, capture);
         catch (Exception e)
         {
             writeln("Reopening failed for ", sourcePathOf(docId), ": ", e.msg);
             return _catalog.translate(trTextOf(e));
         }
-        return replaceDocument(docId, fresh, openStart, anchors);
+        return replaceDocument(docId, fresh, openStart, anchors).error;
     }
 
     /// The file of the document `docId` opened anew in the format `choice` (`origin`: where it
     /// comes from), not yet in the store
-    /// @param keepCapture - over the same bytes where they can't be had again (a stream,
-    /// Document.reopenedOver), unless they are lost
     /// @throws Exception if it can't be
-    private Document openAnew(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, bool keepCapture)
+    private Document openAnew(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, Capture capture)
     {
         // Runs on the UI thread and may block on a disk that has just been reconnected or removed
         auto current = _documents.doc(docId);
-        auto fresh = keepCapture && !current.sourceLost ? current.reopenedOver(choice, origin) : null;
+        auto fresh = capture == Capture.kept && !current.sourceLost ? current.reopenedOver(choice, origin) : null;
         return fresh !is null ? fresh : _open(sourcePathOf(docId), choice, origin);
+    }
+
+    /// How replaceDocument went
+    private struct Replaced
+    {
+        string error; // a message for the UI; "": all done
+        bool taken; // the new document has the place, even after an error: that came later, its tab may show nothing
     }
 
     /// Puts `fresh`, the file of the document `docId` opened anew at `openStart`, in its place under
     /// the same id (DocumentStore.replace), its filters restored, its anchors as `anchors` tells.
-    /// Returns: an error message for the UI, "" if it was replaced
-    private string replaceDocument(DocumentId docId, Document fresh, MonoTime openStart, AnchorsOnReopen anchors)
+    /// `fresh` is the store's then, or destroyed if it was not taken
+    private Replaced replaceDocument(DocumentId docId, Document fresh, MonoTime openStart, AnchorsOnReopen anchors)
     {
         import std.stdio : writeln;
 
@@ -898,7 +990,7 @@ final class AppSession
                 toSave = forgetAnchors(path);
             if (tab)
                 _documentUis[docId].filters.restore(filters);
-            toSave = rememberFormat(path, rememberedChoice(fresh)) || toSave;
+            toSave = rememberFormat(docId) || toSave;
             if (toSave)
                 settingsChanged();
             if (old !is null)
@@ -908,14 +1000,14 @@ final class AppSession
 
             writeln("Reopened document ", id, ": ", path, " (open: ", openTime,
                 ", destroy old: ", destroyTime, ")");
-            return "";
+            return Replaced("", true);
         }
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
             if (!taken)
                 fresh.destroy(); // nobody else would close it, nor join its indexing
-            return _catalog.translate(trTextOf(e));
+            return Replaced(_catalog.translate(trTextOf(e)), taken);
         }
     }
 
@@ -1019,10 +1111,10 @@ final class AppSession
     // ── The views ────────────────────────────────────────────────────────────
 
     /// The columns the tables of `document` show: those of its format as the
-    /// layout of the format arranges them
+    /// layout of the user arranges them (column_layout.layoutKey)
     const(ColumnInfo)[] tableColumns(Document document)
     {
-        return _tableColumns.of(document.columns, document.formatInfo.id, _settings.columnLayouts);
+        return _tableColumns.of(document.columns, document.formatInfo, _settings.columnLayouts);
     }
 
     /// The first filter rule with a color a row of the document matches
@@ -1105,7 +1197,8 @@ final class AppSession
         return json.toString;
     }
 
-    /// The anchors of the document kept in the settings of its file, if they changed
+    /// The anchors of the document kept in the settings of its file, if they changed, and its format with them: a guess
+    /// is remembered from the first of them to the last (rememberedChoice)
     private void saveAnchors(DocumentId docId)
     {
         const path = sourcePathOf(docId);
@@ -1117,14 +1210,15 @@ final class AppSession
         if (anchors == _settings.recentFiles)
             return;
         _settings.recentFiles = anchors;
+        rememberFormat(docId);
         settingsChanged();
     }
 
-    /// The anchors kept in the settings of the file at `path` are dropped.
-    /// Returns: whether it had any
+    /// The anchors kept in the settings of the file at `path` are dropped; rememberFormat follows, for a guess was
+    /// remembered for them. Returns: whether it had any
     private bool forgetAnchors(string path)
     {
-        if (savedAnchors(_settings.recentFiles, path).length == 0)
+        if (!hasKeptAnchors(path))
             return false;
         _settings.recentFiles = withAnchors(_settings.recentFiles, path, null);
         return true;
@@ -1242,7 +1336,7 @@ final class AppSession
         ]).toString();
     }
 
-    /// What the File Info page shows of the document: {name, path, format, formatId, detectedId,
+    /// What the File Info page shows of the document: {name, path, format, formatId, detectedId, unfit,
     /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
@@ -1271,13 +1365,15 @@ final class AppSession
                 "problem": JSONValue(d.problem.empty ? "" : _catalog.translate(d.problem))
             ]);
         }
+        const detected = isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path);
         return JSONValue([
             "name": JSONValue(sourceDisplayName(path)),
             "path": JSONValue(path),
             "stream": JSONValue(isStreamAddress(path)), // a stream has an address, not a file
             "format": JSONValue(format is null ? "" : format.info.name),
             "formatId": JSONValue(document.formatChoice.id),
-            "detectedId": JSONValue(isStreamAddress(path) ? document.detectedStreamFormat : _detected.of(path)),
+            "detectedId": JSONValue(detected.id),
+            "unfit": JSONValue(detected.unfit),
             // The live part: the ring of a stream let the head go
             "records": JSONValue(live.records - live.firstRecord),
             "firstRecord": JSONValue(live.firstRecord), // the index of the first message left: Go to Message starts there
@@ -1927,10 +2023,24 @@ final class AppSession
     /// The Columns section of the Settings dialog, the format of the active document first
     string columnSettingsJson()
     {
-        return ui.app_settings.columnSettingsJson(_settings.columnLayouts, _documents.doc(_tabs.active).formatInfo.id);
+        return ui.app_settings.columnSettingsJson(_settings.columnLayouts, currentFormat);
     }
 
-    /// Saved by the Settings dialog: {format id: [{"id", "visible"}]}
+    private CurrentFormat currentFormat()
+    {
+        import ui.column_samples : columnSamples;
+
+        auto document = _documents.doc(_tabs.active);
+        auto current = CurrentFormat(document.formatInfo, document.columns);
+        if (current.info.columnsByLog && !document.sourceLost)
+        {
+            auto lease = document.leaseRecords();
+            current.samples = columnSamples(lease.records, current.columns);
+        }
+        return current;
+    }
+
+    /// Saved by the Settings dialog: as withColumnLayouts reads it
     void setColumnLayouts(string json)
     {
         _settings.columnLayouts = withColumnLayouts(_settings.columnLayouts, json);
@@ -1963,7 +2073,13 @@ final class AppSession
             // anchored are gone, also for Retry if it can't be opened anew
             if (auto path = sourcePathOf(e.docId))
                 if (forgetAnchors(path))
+                {
+                    rememberFormat(e.docId);
                     settingsChanged();
+                }
+        });
+        events.subscribe((const DocumentEvent!BetterFormatFound e) {
+            _better ~= BetterFormat(e.docId, e.event.choice);
         });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
@@ -1983,10 +2099,8 @@ final class AppSession
         });
         // The choice to open the file with again: written to the recent list, in place
         events.subscribe((const DocumentEvent!FormatReplaced e) {
-            const path = _documents.sourcePath(e.docId);
-            const choice = rememberedChoice(_documents.doc(e.docId));
             // The same choice taken again (a FIBEX read at the open, read anew): nothing to write
-            if (rememberFormat(path, choice))
+            if (rememberFormat(e.docId))
                 settingsChanged();
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
@@ -2133,14 +2247,18 @@ final class AppSession
     /// The one rule of which open document of a file reads it as asked: a document of the log at
     /// `path`, with no tab unless `tabbed` says, that may be taken (DocumentState.mayBeTaken) and
     /// reads it as `request` asks (FormatRequest.readBy, by the choice the file is remembered
-    /// with); invalid if none
+    /// with); invalid if none. A guess is not the format remembered, though the same by now: more
+    /// lines may change it. Nor is one whose lines told a better format what detection gives
     private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
     {
         const saved = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
-            return (tabbed == Tabbed.too || !_tabs.has(id)) && doc.state.mayBeTaken
-                && request.readBy(doc.formatChoice, doc.formatDetected, saved);
+            if ((tabbed == Tabbed.not && _tabs.has(id)) || !doc.state.mayBeTaken)
+                return false;
+            if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
+                return false;
+            return request.readBy(doc.formatChoice, doc.formatDetected, doc.formatOutdone, saved);
         });
     }
 
@@ -2181,11 +2299,14 @@ final class AppSession
     /// whose source is lost or whose load failed ignores it: its indexes stay till it is let go
     private void letTabGo(DocumentId docId)
     {
+        import std.algorithm : canFind;
+
         _documentUis.remove(docId);
         _loadStarted.remove(docId);
         releaseTabHold(docId);
         if (_documents.isOpen(docId))
             _documents.doc(docId).filterAnew(null, null);
+        _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
     }
 
@@ -2197,6 +2318,17 @@ final class AppSession
             _documents.release(*hold);
             _tabHolds.remove(docId);
         }
+    }
+
+    /// The file at `path`, just opened or shown by the tab `docId`, on top of the recent list, with its format
+    private void rememberOpened(string path, DocumentId docId)
+    {
+        const saved = savedFormat(_settings.recentFiles, path);
+        const choice = rememberedChoice(path, _documents.doc(docId));
+        rememberRecentFile(RecentFile(path, choice, nowMs()));
+        // With no format the list keeps the one it has (withRecentFile): not for a guess
+        if (saved.isSet && !choice.isSet && rememberFormat(docId))
+            settingsChanged();
     }
 
     /// Puts the file opened (or tried) on top of the recent list
@@ -2357,10 +2489,16 @@ version (unittest)
         FormatChoice formatChoice() const { return choice; }
         bool tentative;
         bool formatTentative() const { return tentative; }
+        bool fewLines; // what columnsTentative tells
+        bool columnsTentative() const { return fewLines; }
         bool detected = true; // what formatDetected tells: an agent opens a log so
         bool formatDetected() const { return detected; }
-        string streamFormat; // what detectedStreamFormat tells
-        string detectedStreamFormat() { return streamFormat; }
+        bool outdone; // what formatOutdone tells
+        bool formatOutdone() const { return outdone; }
+        bool sameLog = true; // what isSameLog tells
+        bool isSameLog(Document other) { return sameLog; }
+        DetectedFormat streamFormat; // what detectedStreamFormat tells
+        DetectedFormat detectedStreamFormat() { return streamFormat; }
         bool givenUp; // giveUp was asked: lost from then on, as a LogDocument
         void giveUp()
         {
@@ -2692,6 +2830,26 @@ unittest
     assert(cancelled);
 }
 
+@("AppSession.columnSettingsJson: custom text with the columns of the active tab")
+unittest
+{
+    import formats.registry : createFormat;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    f.session.openFile(testPath("/logs/a.log"));
+    auto choice = FormatChoice("custom-text");
+    choice.lineTemplate = "{time:ymd} [{word}] {rest}";
+    f.docOf(testPath("/logs/a.log")).shown = cast(LogFormat) createFormat(choice, null);
+
+    const settings = parseJSON(f.session.columnSettingsJson);
+    assert(settings["current"].str == "custom-text {time}[{}");
+    bool listed;
+    foreach (ref format; settings["formats"].array)
+        listed |= format["layoutKey"] == settings["current"] && format["columns"][1]["id"].str == "c2";
+    assert(listed);
+}
+
 @("AppSession: a file opened gets a document; the script is told later, not during the call")
 unittest
 {
@@ -2825,8 +2983,9 @@ unittest
     enum address = "tcp://127.0.0.1:3490";
     auto f = Fixture.make();
     const id = f.session.openFile(address).docId;
-    f.docOf(address).streamFormat = "logcat";
+    f.docOf(address).streamFormat = DetectedFormat("logcat", ["custom-text"]);
     assert(parseJSON(f.session.documentInfoJson(id))["detectedId"].str == "logcat");
+    assert(parseJSON(f.session.documentInfoJson(id))["unfit"][0].str == "custom-text", "the formats that can't open it");
 }
 
 @("AppSession: a file not open is detected again when the user asks it, not opened as it was last time")
@@ -2991,20 +3150,95 @@ unittest
     assert(moved != id && f.session.doc(moved) is beside, "other records over the same capture, under another id");
 }
 
-@("AppSession: a document opened anew with a guessed format leaves the remembered one")
+@("AppSession: a format told by few lines makes the file forget the one it had: Detect in the tab or in the list, a truncation")
 unittest
 {
-    auto f = Fixture.make();
     const path = testPath("/logs/a.log");
-    const id = f.session.openFile(path).docId;
+    // A file remembered as plain text, its tab open
+    static Fixture remembered(string path, out DocumentId id)
+    {
+        auto f = Fixture.make();
+        id = f.session.openFile(path).docId;
+        f.session.dispatchEvents();
+        assert(savedFormat(f.session.settings.recentFiles, path).isSet);
+        return f;
+    }
+
+    static FakeDocument guess()
+    {
+        auto doc = new FakeDocument;
+        doc.tentative = true;
+        doc.choice = FormatChoice("custom-text", 0);
+        return doc;
+    }
+
+    DocumentId id;
+    auto tab = remembered(path, id);
+    tab.docOf(path).offered = guess();
+    assert(tab.session.reopenAs(cast(int) id.toInt(), "").error == "");
+    assert(!savedFormat(tab.session.settings.recentFiles, path).isSet, "Reopen as: detected at the next open too");
+
+    auto list = remembered(path, id);
+    list.session.closeTab(cast(int) id.toInt());
+    list.records.guess = true;
+    assert(list.session.openFileAs(path, "").docId.isValid);
+    assert(!savedFormat(list.session.settings.recentFiles, path).isSet, "Open as");
+
+    auto rotated = remembered(path, id);
+    rotated.docOf(path).offered = guess();
+    rotated.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    rotated.session.dispatchEvents();
+    assert(!savedFormat(rotated.session.settings.recentFiles, path).isSet, "another log now");
+}
+
+@("AppSession: a document with no tab changes nothing of the format its file is remembered by")
+unittest
+{
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.log");
+    const picked = FormatChoice("logcat", 0);
+    settings.recentFiles = [RecentFile(path, picked, 1)];
+    auto f = Fixture.make(settings);
+    auto agents = new FakeDocument; // an AI session's, detected
+    const agent = f.store.add(agents, path);
+    agents.bus.publish(FormatReplaced(false)); // told for good
     f.session.dispatchEvents();
-    const had = savedFormat(f.session.settings.recentFiles, path);
-    auto over = new FakeDocument;
-    over.tentative = true;
-    over.choice = FormatChoice("logcat", 0);
-    f.docOf(path).offered = over;
-    assert(f.session.reopenAs(cast(int) id.toInt(), "logcat").error == "");
-    assert(savedFormat(f.session.settings.recentFiles, path) == had);
+    assert(savedFormat(f.session.settings.recentFiles, path) == picked);
+
+    agents.tentative = true;
+    auto anew = new FakeDocument;
+    anew.tentative = true;
+    agents.offered = anew;
+    agents.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    f.session.dispatchEvents();
+    assert(f.session.doc(agent.docId) is anew);
+    assert(savedFormat(f.session.settings.recentFiles, path) == picked);
+    f.store.release(agent);
+}
+
+@("AppSession: a document held without a tab by a guess is not joined for the same format remembered, nor once a better one was found")
+unittest
+{
+    auto settings = AppSettings.init;
+    const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
+    auto guess = new FakeDocument;
+    guess.tentative = true;
+    settings.recentFiles = [RecentFile(a, guess.choice, 1)];
+    auto f = Fixture.make(settings);
+    const guessHold = f.store.add(guess, a);
+    assert(f.session.openFile(a).docId != guessHold.docId, "more lines would change the format remembered");
+    assert(savedFormat(f.session.settings.recentFiles, a) == guess.choice);
+
+    auto outdone = new FakeDocument;
+    outdone.tentative = true;
+    const outdoneHold = f.store.add(outdone, b);
+    const joined = f.session.openFile(b).docId;
+    assert(joined == outdoneHold.docId, "few lines still: the same log");
+    f.session.closeTab(cast(int) joined.toInt());
+    outdone.outdone = true;
+    assert(f.session.openFile(b).docId != outdoneHold.docId, "detected by the lines there are now");
+    f.store.release(guessHold);
+    f.store.release(outdoneHold);
 }
 
 @("AppSession: Retry of a document whose format is a guess detects it again, the descriptions kept")
@@ -4682,11 +4916,14 @@ unittest
 unittest
 {
     import core.thread : Thread;
+    import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
 
     const path = buildPath(tempDir(), "log_tracy_session_test.log");
-    write(path, "first line\nsecond line\n");
+    enum lines = 30; // enough to tell the format by them
+    enum text = "a line of a note\n".replicate(lines);
+    write(path, text);
     scope (exit) remove(path);
 
     import domain.log_document : LogDocument;
@@ -4700,10 +4937,10 @@ unittest
     assert(id.isValid);
 
     waitForStatus(session, "onMainViewChanged", "ready");
-    assert(session.doc(id).mainView.itemsCount == 2);
+    assert(session.doc(id).mainView.itemsCount == lines);
     assert(session.settings.recentFiles[0].format.id.length, "the format detected is remembered");
     const info = parseJSON(session.documentInfoJson(id));
-    assert(info["records"].integer == 2 && info["bytes"].integer == "first line\nsecond line\n".length);
+    assert(info["records"].integer == lines && info["bytes"].integer == text.length);
 }
 
 @("AppSession: what the chips found is shown in the rows the search found, in both views")
@@ -5467,6 +5704,182 @@ unittest
     f.records.refuseOpen = false;
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
     assert(f.docOf(path).anchored.length == 0, "the anchors of the log the file had before");
+}
+
+version (unittest)
+{
+    /// A log of a tab whose format is a guess, and what is opened anew for a better one
+    private struct GuessedLog
+    {
+        Fixture f;
+        string path;
+        DocumentId id;
+        FakeDocument doc, over;
+
+        static GuessedLog make()
+        {
+            GuessedLog g;
+            g.f = Fixture.make();
+            g.path = testPath("/logs/a.log");
+            g.f.records.guess = true;
+            g.id = g.f.session.openFile(g.path).docId;
+            g.f.records.guess = false;
+            g.f.session.dispatchEvents();
+            g.doc = g.f.docOf(g.path);
+            g.over = new FakeDocument;
+            g.over.choice = columns;
+            g.doc.offered = g.over;
+            return g;
+        }
+
+        enum columns = FormatChoice("custom-text", 0);
+
+        /// More lines tell the columns: whether the tab shows the log by them then
+        bool taken()
+        {
+            f.session.takeScriptCalls();
+            doc.bus.publish(BetterFormatFound(columns));
+            f.session.dispatchEvents();
+            const told = f.session.takeScriptCalls().canFind(ScriptCall("onDocumentReopened", cast(int) id.toInt(), "true"));
+            const shown = f.session.doc(id) is over;
+            assert(told == shown);
+            return shown;
+        }
+
+        FormatChoice saved() { return savedFormat(f.session.settings.recentFiles, path); }
+    }
+}
+
+@("AppSession: a log whose lines tell a better format is shown by it in its tab, detected, and remembered with it")
+unittest
+{
+    auto g = GuessedLog.make();
+    assert(!g.saved.isSet);
+    ChoiceOrigin origin;
+    g.doc.askedOrigin = &origin;
+    assert(g.taken && origin == ChoiceOrigin.detected);
+    assert(g.saved == GuessedLog.columns && !g.over.givenUp);
+}
+
+@("AppSession: a format chosen whose columns few lines told is remembered without them, opened anew to tell them itself")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.tentative = g.doc.detected = false;
+    g.doc.fewLines = true;
+    g.doc.choice = FormatChoice("custom-text");
+    g.doc.choice.lineTemplate = "{level} {rest}";
+    g.doc.bus.publish(FormatReplaced(false));
+    g.f.session.dispatchEvents();
+    assert(g.saved == FormatChoice("custom-text"));
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.saved == g.doc.choice, "an anchor is of its records");
+    g.f.session.setAnchor(g.id, 4, false);
+    assert(g.saved == FormatChoice("custom-text"));
+
+    FormatChoice asked;
+    ChoiceOrigin origin;
+    g.doc.asked = &asked;
+    g.doc.askedOrigin = &origin;
+    FormatChoice better = g.doc.choice;
+    better.lineTemplate = "{level} {word}: {rest}";
+    g.doc.bus.publish(BetterFormatFound(better));
+    g.f.session.dispatchEvents();
+    assert(asked == FormatChoice("custom-text") && origin == ChoiceOrigin.given && g.f.session.doc(g.id) is g.over);
+}
+
+@("AppSession: a better format is not taken while an anchor or another holder has numbers of the records, nor once the source is lost")
+unittest
+{
+    auto anchored = GuessedLog.make();
+    anchored.f.session.setAnchor(anchored.id, 4, true);
+    assert(!anchored.taken);
+    assert(savedAnchors(anchored.f.session.settings.recentFiles, anchored.path) == [4] && !anchored.doc.givenUp);
+
+    auto shared_ = GuessedLog.make();
+    auto agent = shared_.f.store.hold(shared_.id);
+    assert(!shared_.taken);
+
+    auto lost = GuessedLog.make();
+    lost.doc.lost = true;
+    assert(!lost.taken);
+}
+
+@("AppSession: a better format that can't be opened, or by a path that has another file, leaves the tab as it was")
+unittest
+{
+    auto refused = GuessedLog.make();
+    refused.doc.offered = null;
+    refused.f.records.refuseOpen = true;
+    assert(!refused.taken && refused.f.session.doc(refused.id) is refused.doc && !refused.doc.givenUp);
+
+    auto other = GuessedLog.make();
+    other.doc.sameLog = false;
+    assert(!other.taken && other.f.session.doc(other.id) is other.doc && !other.doc.givenUp);
+}
+
+@("AppSession: a better format keeps the filters of the tab; found for a tab closed meanwhile, it opens nothing")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.f.session.filterCommand(g.id, (DocumentFilters filters) => filters.newSet());
+    assert(g.taken);
+    assert(g.f.session.filters(g.id).saved().length == 1);
+
+    auto closed = GuessedLog.make();
+    auto agent = closed.f.store.hold(closed.id);
+    closed.f.session.closeTab(cast(int) closed.id.toInt());
+    assert(!closed.taken && closed.f.session.doc(closed.id) is closed.doc);
+    closed.f.store.release(agent);
+}
+
+@("AppSession: a better format whose document took its place and then failed is given up, the script told nothing")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.f.session.subscribeViews(g.id, ViewListener((bool search, ViewVersion v) {}, () { throw new Exception("no columns"); }));
+    g.f.session.takeScriptCalls();
+    g.doc.bus.publish(BetterFormatFound(GuessedLog.columns));
+    g.f.session.dispatchEvents();
+    assert(g.f.session.doc(g.id) is g.over && g.over.givenUp);
+    assert(!namesOf(g.f.session.takeScriptCalls()).canFind("onDocumentReopened"));
+}
+
+@("AppSession: a guessed format is remembered from the first anchor to the last, not for a stream")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.saved == g.doc.choice, "the anchors are numbers of its records");
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.records.lastChoice == g.doc.choice && g.f.records.lastOrigin == ChoiceOrigin.detected, "Retry: by the same");
+
+    g.f.docOf(g.path).tentative = true;
+    g.f.session.setAnchor(g.id, 9, true);
+    g.f.session.setAnchor(g.id, 4, false);
+    assert(g.saved.isSet, "one is left");
+    g.f.session.setAnchor(g.id, 9, false);
+    assert(!g.saved.isSet, "detected at the next open");
+
+    auto f = Fixture.make();
+    const address = "tcp://127.0.0.1:3490";
+    f.records.guess = true;
+    const id = f.session.openFile(address).docId;
+    f.session.setAnchor(id, 4, true);
+    assert(!savedFormat(f.session.settings.recentFiles, address).isSet);
+}
+
+@("AppSession: a file truncated drops its anchors and the guess kept for them")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.saved.isSet);
+    g.f.records.guess = true;
+    g.over.tentative = true;
+    g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    assert(!g.saved.isSet);
 }
 
 @("AppSession: Retry keeps the anchors of the file")

@@ -648,14 +648,15 @@ unittest
     const(wchar)[] written(TimeKind kind)
     {
         buffer.clear();
-        putTime(buffer, 1_795_017_016_873_000_123L, kind, UTC()); // 2026-11-18 15:50:16.873000 UTC
+        // 2026-11-18 15:50:16.873000 UTC; a date with no year is stored in 2000
+        putTime(buffer, kind == TimeKind.LocalNoYear ? 974562616_873_000_123L : 1_795_017_016_873_000_123L, kind, UTC());
         return buffer[];
     }
 
     foreach (kind; [TimeKind.Absolute, TimeKind.Local])
         assert(timeParts.head(written(kind)) == "2026/11/18" && timeParts.body(written(kind)) == "15:50:16.873000");
     assert(timeParts.head(written(TimeKind.LocalNoYear)) == "11/18" && timeParts.body(written(TimeKind.LocalNoYear)) == "15:50:16.873000");
-    foreach (kind; [TimeKind.SinceBoot, TimeKind.None])
+    foreach (kind; [TimeKind.SinceBoot, TimeKind.LocalNoDate, TimeKind.None])
         assert(timeParts.head(written(kind)).length == 0 && timeParts.body(written(kind)) == written(kind), "no date");
 }
 

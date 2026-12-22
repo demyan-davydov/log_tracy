@@ -3,7 +3,9 @@
 // tests/js/rule-form.test.mjs.
 //
 // A condition is as a filter file has it (source/log_core/filter_file.d):
-// { column, check: "equals" | "contains" | "regex" | "range", value | min, max, ignoreCase }.
+// { column, check: "equals" | "contains" | "regex" | "range", value | min, max, ignoreCase, lineStart }.
+// The condition of a row is made without lineStart (it tells the columns of text logs apart): the
+// backend gives it that of the column of this log when it takes the rule.
 // The editor has a row per column a condition can be put on, by its kind:
 //   Text, Payload  { on, check, value, ignoreCase }
 //   Integer, Hex   { on, from, to }      an empty "to": a single value; hex in a hex column
@@ -115,15 +117,17 @@ function rowOf(condition, column) {
     return null;
 }
 
+// `missing` is of checkRule for this rule: missing[i] tells that condition i is on a column the log
+// doesn't have, though there is one of the same id ("c2" of a text log with other lines).
 // The rows of the conditions of a rule: { rows: {column id: row}, kept: [conditions] }
-export function rowsFromRule(rule, columns) {
+export function rowsFromRule(rule, columns, missing = []) {
     const editable = editableColumns(columns);
     const rows = {};
     for (const column of editable) rows[column.id] = emptyRow(column);
     const kept = [];
     const shown = new Set();
-    for (const condition of rule.conditions ?? []) {
-        const column = editable.find(c => c.id === condition.column);
+    for (const [i, condition] of (rule.conditions ?? []).entries()) {
+        const column = editable.find(c => c.id === condition.column && !missing[i]);
         const row = column && !shown.has(column.id) ? rowOf(condition, column) : null;
         if (row) {
             rows[column.id] = row;

@@ -50,7 +50,7 @@ export const startFiles = () => parsed(xcall("getStartFiles"), []);
 export const useLanguage = locale => parsed(xcall("useLanguage", locale), null);
 // The Columns section of Settings: { current, formats: [...] }, null if none
 export const columnSettings = () => parsed(xcall("getColumnSettings"), null);
-// The layouts the Settings dialog closed with: { format id: [{ id, visible }] }
+// The layouts the Settings dialog closed with: layoutsOf of column-settings.js
 export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.stringify(layouts));
 
 // ── The MCP server ───────────────────────────────────────────────────────────
@@ -121,7 +121,7 @@ export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refuse
 // ── Files and tabs ───────────────────────────────────────────────────────────
 
 // The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,
-// opened, format, lastUsed, detected }]
+// opened, format (the one remembered), lastUsed, detected, unfit }]
 export const recentFiles = () => parsed(xcall("getRecentFiles"), []);
 // The paths of the serial ports of the machine now
 export const serialPorts = () => parsed(xcall("getSerialPorts"), []);
@@ -215,10 +215,10 @@ export const startChipSearch = (docId, chips) => message(xcall("startChipSearch"
 export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
-// {name, path, stream, format, formatId, detectedId, bytes, records, firstRecord, openedTrimmed, descriptions} of the document for
+// {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, descriptions} of the document for
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
 // openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
-// null if it isn't open. stream: an address, not a file. descriptions: null for a log that takes none (no FIBEX row), else
+// null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // The time range of the log of the document for its File Info page: {from, to, ms}, from and to the

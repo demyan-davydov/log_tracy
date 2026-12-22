@@ -7,6 +7,18 @@
 - `formats/registry.detectFormat` asks every `FormatDetector` for a score on the first 64 KB
   and picks the best (in UTF-8: see Text Formats for UTF-16).
 - Plain text is the low-score fallback; data no detector accepts is refused.
+- Custom text (`formats/custom_text/format`) stands between: over plain text, under every format that knows
+  its lines. Its columns are not known beforehand: a template of the lines (`line_template`: its language and
+  the split of a line), guessed from the first lines (`template_guess`) by a `TemplateDetector`, is
+  `Detection.lineTemplate`, then `FormatChoice.lineTemplate`: the log opens with the same columns again.
+  `createBy` refuses a template the lines are not written by any more (the format is detected anew), and a
+  log with no columns when the format is picked by hand. Its columns belong to the format object;
+  `formatColumns` of its id gives the message only. The kind of its time is in the template
+  (`{time:ymd:absolute}`): a Time column has one kind. So is what follows the time after a space (`line_time.TimeTail`: a zone, AM/PM
+  `:12h`, a year), read only if most lines have it: else it is of the message; and `:comma`, a comma after the seconds that begins the next
+  cell, not a fraction. Plain text and columns told by few lines are a guess, told
+  again as more come (`registry.linesToTell`, which asks the `TemplateDetector`s; `architecture.md`, `BetterFormatFound`). A time of day alone is `TimeKind.LocalNoDate`:
+  the format tells it as written, the store adds its day, and its year to a date with no year (`domain/index/counted_periods`).
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
@@ -16,20 +28,21 @@
   bytes): the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
   the head of a regular file once while its size and time of change stay.
 - A recent file remembers the format it was opened with (`FormatChoice`: `FormatInfo.id`, the
-  variant, the text encoding and the file of descriptions; the descriptions are taken apart
+  variant, the text encoding, the template of the lines (custom text) and the file of descriptions; the descriptions are taken apart
   from `createFormat` and detection, by the document, and dropped for a format of none) and opens in it again through `createFormat`, without
   detection; a file with no saved format, one this build can't create (unknown id, invalid
-  variant) or whose data is not in the saved encoding (a UTF-16 mark or look) is detected.
+  variant), whose data is not in the saved encoding (a UTF-16 mark or look)
+  or whose lines are not written by the saved template is detected.
   Never change a format's `id`: settings refer to it.
 - A format tells its own `FormatInfo` (`LogFormat.info`, `Document.formatInfo`): what keys
-  the column layouts and the filter files of a document, also of one made from a `ByteSource`
+  the column layouts (with the columns, where each log tells them: `columnsByLog`, `layoutKey`) and the filter files of a document, also of one made from a `ByteSource`
   with no `FormatChoice`. `FormatChoice` is only how to open a file the same way again.
 - A format instance is created per document (it may hold a variant) and must stay immutable:
   the UI thread, the indexing thread (`scanRecords`) and the threads of a filter or a search
   call it concurrently. A document may replace its format by another instance of the same
   records (`Document.loadDescriptions`); the instance itself never changes.
 - What a change of the format choice asks of a document is told by the choices, not the
-  format objects (`log_core/log_format.formatChangeOf`): the id, variant and encoding decide
+  format objects (`log_core/log_format.formatChangeOf`): the id, variant, encoding and template of lines decide
   the records (`FormatChange.records`: the file read anew), the descriptions only the
   decoding (`FormatChange.decoding`: `Document.loadDescriptions`). No format knows another; a format that
   takes descriptions must keep its records, parts and transfers the same whatever they are.
@@ -49,7 +62,7 @@
   choice of descriptions, it opens at once and takes them once read, or tells why they can't
   be (`Document.descriptions`), the choice kept.
 - `formats/registry.formatColumns` gives the columns of all variants of a format (a column
-  layout is one per format id).
+  layout is one per format id); of custom text Payload only, each log tells its own (`layoutKey`).
 - A format with a Time column is a `TimedFormat` (`log_core/log_format`): `timeOf` tells the
   time of a record found by `scanRecords` without decoding it, exactly what `decode` puts into
   `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
@@ -247,10 +260,13 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't
   forget it. A format reads the time there by the same parsing of the line as `decodeText`
   (the line parsed whole: a line that doesn't parse has no time, as `decode` gives it); a
-  format of no time says so (`PlainTextFormat`). UTF-16 goes through `inEncoding` likewise.
+  format of no time says so (`PlainTextFormat`). It is a `ScanTimedFormat` too (the scan gives the times of the records, for a
+  log whose times have no date): a format whose `isRecordStart` reads the time overrides `readRecordStart`, to read it once. One
+  whose dates have no year and whose `isRecordStart` reads nothing gives the bytes of the date (`givesDateKeys`,
+  `DateKeysBy`; `DatedFormat`): the store reads the time only where they change. UTF-16 goes through `inEncoding` likewise.
 - Text formats parse UTF-8 only. UTF-16 is read by `inEncoding` (`log_core/text/text_format`):
   a `LogFormat` over the text format that finds lines and records in UTF-16 (a line ends at
-  the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`decodeText` their
+  the code unit U+000A, not at a `0x0A` byte) and gives `isRecordStart`/`readRecordStart`/`decodeText`/`timeOfText` their
   text converted to UTF-8 on the stack (`transcodeUtf16`, by `utils/utf`: a lone surrogate U+FFFD).
   A record's UTF-8 becomes the UTF-16 of `LogMessage` by `utils/utf` too: a byte that starts no
   character is one U+FFFD (not '?'), the byte after it read on its own. A UTF-16 record is cut at 2/3 of `maxRecordLength`

@@ -168,7 +168,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
   one definition of a growing log. Knows formats only through `LogFormat`,
   `detectFormat` and the interfaces a format may add, asked by a cast (`PartedFormat`,
-  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`).
+  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat` and `DatedFormat`).
 - `log_algebra/`: the engine of the record sets (`docs/stories/record-sets.md`, being built
   by the stages of its plan): pure D, no JS, Sciter or MCP. Its values so far: `LogRef` (a
   document and its generation, no lease) and `LogReading` (with the length of the log then, its first record left
@@ -218,7 +218,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   the offset to the common axis; checked; `aligned`: one log, or both UTC or checked; `zoned`, the
   clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
   year);
-  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of records left undecided,
+  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of days or years counted apart, a flag of records left undecided,
   logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
@@ -378,7 +378,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `y` read only in the windows of `x` (`inTimes`) when `x` is small for it
-  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, none of its own: it is
+  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, of its own only `datesCounted` (days or years counted from each log's first record): it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
@@ -1300,7 +1300,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
   `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
   closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
-  guessed before the first bytes (`Document.formatTentative`) is not remembered for the log; a
+  guessed before the first bytes, or by few lines (`Document.formatTentative`), is not remembered for the log; a
   format chosen (by hand, or remembered) for a source with no byte yet is, but its variant is a
   guess till the first bytes tell it, each time the source is opened empty (`domain/first_bytes`). The
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
@@ -1331,14 +1331,27 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   once enough came or after `detectWait`, again while no format reads them and they come, given up
   when the head is full, nothing more came for `detectWait`, or `detectLimit` (5 s) passed; passes wait for them unless a
   format was chosen; a format chosen the bytes don't show, another one does, stays as chosen, its
-  variant too), is opened anew: the document publishes
+  variant too; one whose columns the lines tell, custom text, waits for them however long and is offered as `BetterFormatFound`), is opened anew: the document publishes
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
-  capture, above; the script's `onDocumentReopened`). First bytes that confirm the guess publish
-  `FormatReplaced`, so the format is remembered; of a format whose creation reads the head
+  capture, above; the script's `onDocumentReopened`). First bytes that confirm the format of a log
+  chosen publish `FormatReplaced`; of a format whose creation reads the head
   (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
   instead, so the format is made by the head and its descriptions are read the usual way (a format
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
+  A format detected by few lines (plain or custom text: `registry.linesToTell`) stays a guess (`formatTentative`), and
+  `LogDocument` detects it again as lines come (`domain/format_recheck.FormatRecheck`, which waits for lines while the records are
+  shown; `FirstBytes` waits by time before there are any): by enough of them for good, before that once a log shown as plain text went
+  quiet. The same answer by enough lines publishes `FormatReplaced` (to be remembered), another one `BetterFormatFound`,
+  which the holder may leave: the document goes on as it is, unlike after `ReopenWanted`. `AppSession.takeBetterFormat` opens
+  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, the
+  source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
+  No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
+  detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
+  Custom text chosen stays chosen, but columns told by few lines are a guess too (`Document.columnsTentative`): detected again
+  likewise (the template only), the format remembered without the template till then.
+  A guess makes the file forget the format it had, but is remembered with the anchors of a file, whose numbers are of its
+  records: from the first to the last of them (`AppSession.rememberedChoice`, `rememberFormat`: only a tab changes it).
   `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)
   is read anew into the same document (`reopen` over `DocumentStore.replace`, as Retry); other
   records are another document, in the place of the tab (`DocumentTabs.replace`: its place and
@@ -1426,7 +1439,14 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
     first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
     readers' the leases') and built by its holder on request (below: the time summary stage);
-    the load reads no time. The store gives the blocks to build (`timesBehind`,
+    the load reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
+    days or years of its records as they are appended (`counted_periods.CountedPeriods` by the rules of `clock_days.ClockDays` and
+    `calendar_years.CalendarYears`, over a `period_list.PeriodList`; one writer, in order), by the times the scan itself gives
+    (`ScanTimedFormat.scanTimes`) or those read where the bytes of the date change (`DatedFormat.dateKeysOf`: syslog, logcat; `times_to_count.CountedTimes` chooses, off the lock),
+    and `Records` adds the day or year to every time
+    it reads, `timeOf` and `decode` alike (24:01 after midnight, written 00:01). The day after the last step back may be
+    another in `Records` taken later, so no block of the summary goes past it (`CountedPeriods.decided`). Switched off in one place:
+    `FormatFacets.counted` not set. A date with no year is written out by `log_message.asWritten` (a year added is 366 days). The store gives the blocks to build (`timesBehind`,
     `timesCovered`) and takes them built (`appendTimeBlock`, under the holder's lock). A summary
     that can't grow is of no use from then on. A reader reads the blocks built below the length
     of its `Records`, counted with them under the lock (`Records.timeBlocks`, a `TimeBlocks`:
@@ -1441,7 +1461,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
     read of the catalog for a packet only, under the lock taken once more (`LogIndex.packetsOfPacketAt`,
     `Transfers.packetsOfTransferAt`, a binary search of the packets in turn by offset: a packet keeps the index of its
     transfer, 16 bytes still; between the two locks the catalog only grows: the UI thread fetches and trims). What a `Records` reads of the format (`FormatFacets`: the
-    format, parted, transferring, marked, timed) is taken with it. The catalog keeps numbers only (the record
+    format, parted, transferring, marked, timed, counted) is taken with it. The catalog keeps numbers only (the record
     that opened each transfer, the offsets of its packets in turn); `LogIndex.attachments`
     reads the opening record and the first packet of each (on the UI thread, without a hold: the
     trim is on that thread too) and `attachmentOf` makes the file of them, its name and its type, and `openAttachment` opens one to be read on any

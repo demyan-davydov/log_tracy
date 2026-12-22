@@ -1,10 +1,10 @@
-//! The layout of the columns of a log table chosen by the user for a format:
+//! The layout of the columns of a log table chosen by the user for a format (layoutKey):
 //! the order of the movable columns and which of them are shown. The Index
 //! column (not a column of the format) stays first, Payload stays last and
 //! is always shown: neither is in a layout.
 module log_core.column_layout;
 
-import log_core.log_format : ColumnInfo, ColumnKind;
+import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo, lineStartOf;
 
 import std.algorithm : canFind, countUntil, filter, map;
 import std.array : array, insertInPlace;
@@ -14,6 +14,25 @@ struct ColumnState
 {
     string id; // ColumnInfo.id
     bool visible = true;
+}
+
+//! @brief What the settings keep the layout of the columns of a log by: the id of its format, one layout for all its logs.
+//!   Where each log tells its columns (FormatInfo.columnsByLog), the columns with it, in their order: "c2" of another
+//!   log is another column, so only the logs whose lines have the same ones share a layout. Stable: the settings keep it
+//! @param columns - all those of the document, as its format has them, not arranged
+string layoutKey(const FormatInfo format, const(ColumnInfo)[] columns)
+{
+    if (!format.columnsByLog)
+        return format.id;
+    string told;
+    foreach (ref column; columns)
+    {
+        if (column.lineStart.length)
+            told = column.lineStart; // holds all the columns before it
+        else if (column.kind != ColumnKind.Payload)
+            told ~= lineStartOf(column.id); // the time, the level
+    }
+    return told.length ? format.id ~ " " ~ told : format.id;
 }
 
 //! @returns the ids of the columns that can be moved and hidden: all but Payload
@@ -118,6 +137,28 @@ version (unittest)
     {
         return columns.map!(c => c.id[]).array;
     }
+}
+
+@("layoutKey: the id of the format; with the columns, where each log tells them")
+unittest
+{
+    enum format = FormatInfo("fmt"), byLog = FormatInfo("fmt", columnsByLog: true);
+    auto told = [column("time", ColumnKind.Time), column("c2"), column("level", ColumnKind.Level), column("payload", ColumnKind.Payload)];
+    told[1].lineStart = "{time}[{}";
+    assert(layoutKey(format, told) == "fmt" && layoutKey(byLog, null) == "fmt" && layoutKey(byLog, told[3 .. $]) == "fmt");
+
+    const key = layoutKey(byLog, told);
+    assert(key == "fmt {time}[{}{level}", key);
+    assert(layoutKey(byLog, told[0 .. 2] ~ told[3]) != key, "no level");
+    told[1].title = "Thread";
+    assert(layoutKey(byLog, told) == key, "however it is named");
+    told[1].lineStart = "{time}{}";
+    assert(layoutKey(byLog, told) != key, "another column");
+
+    // Without a text column too: a log of the time alone has no level to keep hidden
+    const timeOnly = layoutKey(byLog, [told[0], told[3]]);
+    const timeLevel = layoutKey(byLog, [told[0], told[2], told[3]]), levelTime = layoutKey(byLog, [told[2], told[0], told[3]]);
+    assert(timeOnly == "fmt {time}" && timeLevel == "fmt {time}{level}" && levelTime == "fmt {level}{time}");
 }
 
 @("defaultLayout: the movable columns in the order of the format, shown as it says")

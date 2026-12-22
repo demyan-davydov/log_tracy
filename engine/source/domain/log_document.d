@@ -4,7 +4,8 @@
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
 //! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
-//! it is truncated or its first bytes tell another format (ReopenWanted). A stream that keeps
+//! it is truncated or its first bytes tell another format (ReopenWanted); one told by a few lines is
+//! detected again as more come (FormatRecheck), a better one offered (BetterFormatFound). A stream that keeps
 //! only some of its bytes (RingSource) has the head of its log trimmed between passes
 //! (domain/ring_trim: when and how far).
 module domain.log_document;
@@ -23,9 +24,10 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, detectFormat, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
+import domain.format_recheck : FormatRecheck;
 import domain.held_wait : HeldWait;
 import domain.detected_stream_format : DetectedStreamFormat;
 import domain.ring_trim : RingCut, ringCut, roomWanted;
@@ -33,7 +35,7 @@ import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
-import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat, LinesToTell;
 
 import utils.lock_guard;
 
@@ -141,8 +143,20 @@ class LogDocument : Document
     private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
     private string _path; // the "path" the document was opened by
-    private bool _guess; // the format was told by no byte (formatTentative)
-    private bool _detected; // the format was detected, not chosen (formatDetected)
+    //! Where the format comes from, and whether more bytes may tell a better one
+    private enum Told
+    {
+        chosen, // by hand, or remembered: only its variant is told by the first bytes
+        chosenByFewLines, // chosen, its columns told by few lines, not remembered with it: _recheck tells them, over as below
+        byNothing, // detected with no byte: the first ones tell it (_firstBytes)
+        byFewLines, // detected, more lines may tell better: _recheck, over only if no format reads the log any more
+        settled, // detected, for good
+    }
+
+    private Told _told;
+    private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more
+    private FormatRecheck _recheck; // of a format told byFewLines, chosenByFewLines
+    private uint _offerRounds; // the rounds of dispatchEvents no pass starts in: BetterFormatFound is being answered
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
     private bool _reopenWanted; // ReopenWanted was published: nothing more is polled nor built
@@ -191,6 +205,7 @@ class LogDocument : Document
         // variant) is detected again instead of locking the file out
         LogFormat format;
         const descriptions = choice.descriptions;
+        const templateGiven = origin != ChoiceOrigin.picked && choice.lineTemplate.length != 0;
         if (choice.isSet && origin == ChoiceOrigin.picked)
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
@@ -201,7 +216,12 @@ class LogDocument : Document
         else if (choice.isSet)
         {
             try
+            {
+                // Chosen, its columns not known (Document.columnsTentative): told by the lines there are now
+                if (!templateGiven && !detectLater && formats.registry.formatInfo(choice.id).columnsByLog)
+                    choice = choiceFor(choice.id, name, live);
                 format = createFormat(choice, live);
+            }
             catch (Exception)
                 format = null;
         }
@@ -216,12 +236,20 @@ class LogDocument : Document
             choice.descriptions = null;
         this(source, format);
         _path = path;
-        _detected = detected || origin == ChoiceOrigin.detected; // what detected it before: detected
         if (detectLater)
+            _firstBytes = FirstBytes(name, detected ? FormatChoice.init : choice);
+        if (!detected && origin != ChoiceOrigin.detected) // what detected it before: detected
         {
-            _firstBytes = FirstBytes(name, detected ? null : choice.id);
-            _guess = detected;
+            _told = Told.chosen;
+            if (!detectLater && !templateGiven && choice.lineTemplate.length && linesToTell(choice, live) != LinesToTell.enough)
+                recheckFormat(Told.chosenByFewLines);
         }
+        else if (detectLater)
+            _told = Told.byNothing;
+        else if (linesToTell(choice, live) == LinesToTell.enough)
+            _told = Told.settled;
+        else
+            recheckFormat(Told.byFewLines);
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
@@ -236,26 +264,56 @@ class LogDocument : Document
         return _firstBytes.holdsSplit && _index.liveBytes.length > 0;
     }
 
+    // The format shown is told by few lines from now on, or by what may not be enough: _recheck tells.
+    // `told`: byFewLines, or chosenByFewLines (its columns only)
+    private void recheckFormat(Told told)
+    {
+        _told = told;
+        _recheck = FormatRecheck(withoutGz(_path), told == Told.chosenByFewLines);
+    }
+
     override bool formatTentative() const pure nothrow @nogc
     {
-        return _guess;
+        return _told == Told.byNothing || _told == Told.byFewLines;
+    }
+
+    override bool columnsTentative() const pure nothrow @nogc
+    {
+        return _told == Told.chosenByFewLines;
     }
 
     override bool formatDetected() const pure nothrow @nogc
     {
-        return _detected;
+        return _told != Told.chosen && _told != Told.chosenByFewLines;
     }
 
-    override string detectedStreamFormat()
+    override bool formatOutdone() const pure nothrow @nogc
+    {
+        return _outdone;
+    }
+
+    override DetectedFormat detectedStreamFormat()
     {
         // Asked at every progress of the File Info
-        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : "";
+        return _index.isStream ? _detectedStream.of(_path, _index.liveBytes, _index.state.head) : DetectedFormat.init;
     }
 
     override void giveUp()
     {
         _givenUp = true;
         stopTakingIfDone();
+    }
+
+    override bool isSameLog(Document other)
+    {
+        if (_shared !is null)
+            return true; // opened over the same source (reopenedOver)
+        auto another = cast(LogDocument) other;
+        if (another is null)
+            return false;
+        const mine = _index.liveBytes, its = another._index.liveBytes;
+        const head = mine.length < detectionHeadSize ? mine.length : detectionHeadSize;
+        return its.length >= mine.length && its[0 .. head] == mine[0 .. head];
     }
 
     override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
@@ -481,6 +539,8 @@ class LogDocument : Document
         // A source that got more bytes since the last pass (a file being
         // written, a stream): the next pass takes them
         startPassIfBehind();
+        if (_offerRounds)
+            --_offerRounds;
         tellStreamWait();
         tellStreamStatus();
     }
@@ -575,7 +635,8 @@ class LogDocument : Document
     //! @brief Asks the source for the bytes written since, every pollInterval while no
     //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
     //! for its rest. A file truncated, or empty when opened and of a format its first bytes
-    //! tell, is to be opened anew (ReopenWanted)
+    //! tell, is to be opened anew (ReopenWanted); a format told by few lines is detected again by
+    //! those that came (detectByMoreLines)
     private void pollSource()
     {
         if (_failed || sourceLost || _reopenWanted)
@@ -598,7 +659,11 @@ class LogDocument : Document
             wantReopen(ReopenWanted.Why.truncated);
             return;
         }
-        detectAnew(now);
+        if (_firstBytes.active)
+            detectAnew(now);
+        // Not once detectAnew asked to open the log anew: the new document detects it again
+        if (_recheck.active && !_reopenWanted)
+            detectByMoreLines(now);
         const held = _index.rangesHeldFrom;
         if (held != size_t.max && _heldWait.due(held, now))
             _index.closeRanges(held);
@@ -608,31 +673,68 @@ class LogDocument : Document
     //! splits them: once enough came, or they came slower than detectWait. Another format than
     //! its name told opens it anew by that format (ReopenWanted): its holders know the columns
     //! of the format they opened it with. So does the same one if its creation reads the head
-    //! (FormatInfo.readsHead): opened anew, its descriptions are read the usual way
+    //! (FormatInfo.readsHead): opened anew, its descriptions are read the usual way. A format
+    //! detected that they confirm is told for good by the lines (_recheck from then on)
     private void detectAnew(MonoTime now)
     {
-        if (!_firstBytes.active)
-            return;
         const bytes = _index.liveBytes;
         if (bytes.length == 0)
             return;
         FormatChoice choice;
-        if (_firstBytes.step(bytes, now, choice) != FirstBytes.Step.told)
+        const step = _firstBytes.step(bytes, now, choice);
+        // Whether they were enough, or only confirmed what a log before had (a file emptied), the recheck tells
+        if (step != FirstBytes.Step.wait && _told == Told.byNothing)
+            recheckFormat(Told.byFewLines);
+        if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
         choice.descriptions = _formatChoice.descriptions;
+        // Records are shown, and may have anchors or be held by an agent: the holder may leave it as it is
+        if (step == FirstBytes.Step.toldByLines && choice != _formatChoice)
+        {
+            offer(choice);
+            return;
+        }
         // A format whose creation reads the head (FormatInfo.readsHead) is made anew by it: the
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
-            // The guess was right: told by the bytes now, to be remembered
-            _guess = false;
-            _events.publish(FormatReplaced(false));
+            if (_told == Told.chosen)
+                _events.publish(FormatReplaced(false)); // a variant told is the one it has
             return;
         }
         // This document goes on as it is, a guess still, so that its holder sees the format
         // change and remembers none if opening anew fails
         wantReopen(ReopenWanted.Why.formatTold, choice);
+    }
+
+    //! The format told by few lines, detected again by those that came since: settled, to be remembered, or a better one,
+    //! which the holder may open the log anew by. It is asked once; if it doesn't, the format stays a guess. No pass
+    //! starts till it answered: the new lines read by the old format would be read for nothing, and it would wait for the pass
+    private void detectByMoreLines(MonoTime now)
+    {
+        FormatChoice choice;
+        final switch (_recheck.step(_index.liveBytes, _formatChoice, now, _index.sourceEnded, choice))
+        {
+        case FormatRecheck.Step.wait:
+        case FormatRecheck.Step.gaveUp:
+            break;
+        case FormatRecheck.Step.settled:
+            _told = formatDetected ? Told.settled : Told.chosen;
+            _events.publish(FormatReplaced(false));
+            break;
+        case FormatRecheck.Step.better:
+            offer(choice);
+            break;
+        }
+    }
+
+    // No pass starts till the holder answered
+    private void offer(FormatChoice choice)
+    {
+        _outdone = true;
+        _offerRounds = 2; // this one publishes it, the next one delivers it
+        _events.publish(BetterFormatFound(choice));
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
@@ -909,13 +1011,13 @@ class LogDocument : Document
     }
 
     //! Starts a pass of the index if it has something to bring up to date. Puts it off while
-    //! the first bytes are told (detectPending) or a poll goes first; none after a failure, a
-    //! loss or a ReopenWanted
+    //! the first bytes are told (detectPending), a better format is offered (_offerRounds) or a
+    //! poll goes first; none after a failure, a loss or a ReopenWanted
     private void startPassIfBehind()
     {
         if (passRunning || _failed || sourceLost || !_index.behind)
             return;
-        if (_reopenWanted || detectPending)
+        if (_reopenWanted || detectPending || _offerRounds)
             return; // not split by the format its name tells, while its bytes may tell another
         if (pollDue && _index.onlyTimesBehind)
             return; // the poll first: dispatchEvents starts it after
@@ -2814,6 +2916,26 @@ unittest
     assert(doc.formatChoice.id == "dlt", doc.formatChoice.id);
 }
 
+@("LogDocument: a short log in a gz is told for good once it is unpacked: no more lines come")
+unittest
+{
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.samples : gzipped;
+
+    const folder = testFolder("log_document_gz_short");
+    scope (exit)
+        rmdirRecurse(folder);
+    const gz = buildPath(folder, "notes.log.gz");
+    write(gz, gzipped(cast(const(ubyte)[]) "a note\nof two lines\n"));
+    auto doc = new LogDocument(gz);
+    scope (exit)
+        doc.destroy();
+    dispatchUntil(doc, () => !doc.formatTentative && doc.messageCount == 2);
+    assert(!doc.formatTentative && doc.formatChoice.id == "text" && !doc.formatOutdone);
+}
+
 @("LogDocument.detectedStreamFormat: by the bytes taken, whatever the stream is open as, none for a file")
 unittest
 {
@@ -2830,11 +2952,11 @@ unittest
     auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
-    assert(doc.detectedStreamFormat == "", "nothing to tell it by");
+    assert(doc.detectedStreamFormat.id == "", "nothing to tell it by");
     auto client = server.accept();
     send(client, line);
     dispatchUntil(doc, () => doc.messageCount == 1);
-    assert(doc.detectedStreamFormat == "logcat", doc.detectedStreamFormat);
+    assert(doc.detectedStreamFormat.id == "logcat", doc.detectedStreamFormat.id);
 
     const path = buildPath(tempDir(), "log_document_detected_" ~ thisProcessID.to!string ~ ".log");
     write(path, line);
@@ -2843,7 +2965,7 @@ unittest
     auto file = new LogDocument(path);
     scope (exit)
         file.destroy();
-    assert(file.detectedStreamFormat == "", "a file is detected by its path");
+    assert(file.detectedStreamFormat.id == "", "a file is detected by its path");
 }
 
 @("LogDocument: first bytes that confirm the guessed format tell it, to be remembered")
@@ -2862,9 +2984,337 @@ unittest
     doc.events.subscribe((const FormatReplaced e) { ++replaced; });
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => replaced > 0);
     assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
+}
+
+@("LogDocument: a stream of lines with columns is to be opened anew by their template")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    FormatChoice told;
+    doc.events.subscribe((const ReopenWanted e) { told = e.told; });
+    auto client = server.accept();
+    string lines;
+    foreach (i; 0 .. 20)
+        lines ~= "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n";
+    send(client, lines);
+    dispatchUntil(doc, () => told.isSet);
+    assert(told.id == "custom-text" && told.lineTemplate.length, told.id);
+}
+
+@("LogDocument: the format of a file of a few lines is a guess, detected; of enough lines, or chosen, it is not")
+unittest
+{
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_too_short.log");
+    scope (exit)
+        remove(path);
+    foreach (text, tentative; ["2026-01-01 10:00:00 INFO a\n": true, "a note\nof a few\nlines\n": true,
+            "a note\n".replicate(50): false])
+    {
+        write(path, text);
+        auto doc = new LogDocument(path);
+        scope (exit)
+            doc.destroy();
+        assert(doc.formatChoice.id == "text" && doc.formatTentative == tentative && doc.formatDetected, text);
+        auto chosen = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked);
+        scope (exit)
+            chosen.destroy();
+        assert(!chosen.formatTentative && !chosen.formatDetected, "picked by hand: remembered");
+        auto anew = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.detected);
+        scope (exit)
+            anew.destroy();
+        assert(anew.formatTentative == tentative && anew.formatDetected, "opened anew by a format detected: a guess as before");
+    }
+}
+
+version (unittest)
+{
+    // What a document told of its format: how many times it was settled, and the better ones found
+    private final class FormatNews
+    {
+        size_t settled;
+        FormatChoice[] better;
+
+        this(LogDocument doc)
+        {
+            doc.events.subscribe((const FormatReplaced e) { ++settled; });
+            doc.events.subscribe((const BetterFormatFound e) { better ~= e.choice; });
+        }
+    }
+
+    private enum string columnsLine = "2026-01-01 10:00:00 INFO [net] a line\n";
+}
+
+@("LogDocument: a growing file is detected again by enough lines, once, and grows on if its holder leaves it so")
+unittest
+{
+    import core.time : hours, msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_recheck_grows.log");
+    write(path, columnsLine);
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    auto news = new FormatNews(doc);
+    pollAfter(doc, 1.hours);
+    pollAfter(doc, 1.hours);
+    assert(!news.better.length && !news.settled, "one line, however long");
+    appendTo(path, columnsLine.replicate(40));
+    testNow += 300.msecs;
+    doc.dispatchEvents(); // published
+    doc.dispatchEvents(); // delivered: the holder may open the log anew now, no pass it would wait for
+    assert(news.better.length == 1 && news.better[0].id == "custom-text" && !news.settled);
+    assert(doc.formatOutdone && !doc.passRunning && doc.messageCount == 1);
+    doc.dispatchEvents();
+    waitIdle(doc);
+    assert(doc.messageCount == 41, "left as it is: the lines are read");
+    appendTo(path, columnsLine);
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, 1.hours);
+    assert(doc.messageCount == 42 && news.better.length == 1 && doc.formatChoice.id == "text", "it grows on as it is");
+    assert(doc.formatTentative, "not to be remembered");
+}
+
+@("LogDocument: a quiet file of a few lines is offered its columns; opened anew by them, it is detected again by enough")
+unittest
+{
+    import core.time : msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_recheck_quiet.log");
+    write(path, columnsLine);
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    auto news = new FormatNews(doc);
+    appendTo(path, columnsLine.replicate(3));
+    pollAfter(doc, 300.msecs);
+    assert(!news.better.length, "just come");
+    pollAfter(doc, FormatRecheck.quiet);
+    doc.dispatchEvents();
+    assert(news.better.length == 1);
+
+    auto anew = openWithTestClock(path, news.better[0], ChoiceOrigin.detected);
+    scope (exit)
+        anew.destroy();
+    waitIdle(anew);
+    assert(doc.isSameLog(anew) && anew.formatTentative);
+    auto later = new FormatNews(anew);
+    appendTo(path, columnsLine.replicate(40));
+    pollAfter(anew, 300.msecs);
+    anew.dispatchEvents();
+    assert(later.settled == 1 && !later.better.length && !anew.formatTentative, "the same: for good");
+}
+
+@("LogDocument: a format chosen, or one with signs of its own, is not detected again")
+unittest
+{
+    import core.time : hours;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_recheck_chosen.log");
+    scope (exit)
+        remove(path);
+    foreach (first, choice; ["one\n": FormatChoice("text"), "11-03 14:22:01.123  1234  1250 I Tag: text\n": FormatChoice.init])
+    {
+        write(path, first);
+        auto doc = openWithTestClock(path, choice);
+        scope (exit)
+            doc.destroy();
+        waitIdle(doc);
+        assert(!doc.formatTentative);
+        auto news = new FormatNews(doc);
+        appendTo(path, columnsLine.replicate(40));
+        pollAfter(doc, 1.hours);
+        doc.dispatchEvents();
+        assert(!news.better.length && !news.settled);
+    }
+}
+
+@("LogDocument: custom text chosen for an empty file is offered its columns once it has the lines, chosen still")
+unittest
+{
+    import core.time : hours, msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_slow.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("custom-text"));
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    auto news = new FormatNews(doc);
+    appendTo(path, columnsLine);
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, 1.hours);
+    waitIdle(doc);
+    assert(doc.messageCount == 1 && !news.better.length, "shown meanwhile");
+    appendTo(path, columnsLine.replicate(2));
+    pollAfter(doc, 300.msecs);
+    doc.dispatchEvents();
+    assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
+    assert(!doc.formatDetected && !doc.formatTentative, "chosen, as it was");
+    assert(doc.formatOutdone, "shown with no columns");
+}
+
+@("LogDocument: custom text chosen for a short log is chosen for good, its columns only by enough lines")
+unittest
+{
+    import core.time : msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_short.log");
+    scope (exit)
+        remove(path);
+    enum first = "2026-01-01 10:00:00 INFO [net] link: up\n";
+    // Picked now, or remembered so with no columns
+    foreach (origin; [ChoiceOrigin.picked, ChoiceOrigin.given])
+    {
+        write(path, first.replicate(3));
+        auto doc = openWithTestClock(path, FormatChoice("custom-text"), origin);
+        scope (exit)
+            doc.destroy();
+        waitIdle(doc);
+        assert(doc.formatChoice.lineTemplate.length && doc.columnsTentative && !doc.formatDetected && !doc.formatTentative);
+        auto news = new FormatNews(doc);
+        appendTo(path, columnsLine.replicate(40));
+        pollAfter(doc, 300.msecs);
+        doc.dispatchEvents();
+        assert(news.better.length == 1 && news.better[0].id == "custom-text" && doc.formatOutdone && doc.columnsTentative);
+        assert(news.better[0].lineTemplate != doc.formatChoice.lineTemplate);
+    }
+
+    write(path, columnsLine.replicate(3));
+    auto same = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.picked);
+    scope (exit)
+        same.destroy();
+    waitIdle(same);
+    auto settled = new FormatNews(same);
+    appendTo(path, columnsLine.replicate(40));
+    pollAfter(same, 300.msecs);
+    same.dispatchEvents();
+    assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
+
+    // Its columns remembered (with an anchor, or told by enough lines): not told anew
+    write(path, first.replicate(3));
+    auto known = openWithTestClock(path, same.formatChoice);
+    scope (exit)
+        known.destroy();
+    assert(!known.columnsTentative && !known.formatDetected);
+}
+
+@("LogDocument: a slow stream is offered its columns once it has the lines, over the same capture")
+unittest
+{
+    import log_core.tcp_transport : LocalServer, send;
+    import std.array : replicate;
+    import std.conv : to;
+
+    auto server = new LocalServer;
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
+    scope (exit)
+        doc.destroy();
+    auto news = new FormatNews(doc);
+    auto client = server.accept();
+    send(client, columnsLine);
+    dispatchUntil(doc, () => doc.messageCount == 1);
+    assert(doc.formatChoice.id == "text" && doc.formatTentative && !news.settled, "by one line: no more than a guess");
+    send(client, columnsLine.replicate(40));
+    dispatchUntil(doc, () => news.better.length > 0);
+    auto anew = cast(LogDocument) doc.reopenedOver(news.better[0], ChoiceOrigin.detected);
+    scope (exit)
+        anew.destroy();
+    assert(doc.isSameLog(anew));
+    dispatchUntil(anew, () => anew.messageCount == 41);
+    assert(!anew.formatTentative && anew.formatDetected);
+}
+
+@("LogDocument: a file emptied and opened anew by its format takes it for a guess when its first bytes confirm it")
+unittest
+{
+    import core.time : msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_recheck_emptied.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("text"), ChoiceOrigin.detected);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    auto news = new FormatNews(doc);
+    appendTo(path, columnsLine);
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(doc.formatTentative && !news.settled);
+    appendTo(path, columnsLine.replicate(40));
+    pollAfter(doc, 300.msecs);
+    doc.dispatchEvents();
+    assert(news.better.length == 1);
+}
+
+@("LogDocument.isSameLog: a file that begins alike and has no fewer bytes; not another at the path")
+unittest
+{
+    import std.file : remove, rename, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_same.log"), moved = path ~ ".1";
+    write(path, "one\ntwo\n");
+    scope (exit)
+        remove(path);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    foreach (content, same; ["one\ntwo\nthree\n": true, "one\n": false, "one\nTWO\nthree\n": false])
+    {
+        write(moved, content);
+        scope (exit)
+            remove(moved);
+        auto other = new LogDocument(moved);
+        scope (exit)
+            other.destroy();
+        assert(doc.isSameLog(other) == same, content);
+    }
 }
 
 @("LogDocument: the format of a stream with no byte yet is a guess, not one to remember")
@@ -2882,7 +3332,7 @@ unittest
     assert(doc.formatTentative, "told by nothing yet");
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => doc.messageCount == 20);
     assert(!doc.formatTentative, "its first bytes told");
 }
@@ -2903,7 +3353,7 @@ unittest
         doc.destroy();
     auto client = server.accept();
     foreach (i; 0 .. 20)
-        send(client, "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n");
+        send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => doc.messageCount == 20);
     assert(doc.messageCount == 20, "the records of the stream: " ~ doc.messageCount.to!string);
 }
@@ -5555,7 +6005,7 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    assert(doc.detectedStreamFormat == "dlt");
+    assert(doc.detectedStreamFormat.id == "dlt");
 }
 
 @("LogDocument: the bytes past the tail of its source are not of the log yet")
@@ -5809,7 +6259,7 @@ unittest
         doc.destroy();
     waitIdle(doc);
     assert(doc.formatChoice.id == "logcat", doc.formatChoice.id);
-    assert(doc.detectedStreamFormat == "logcat");
+    assert(doc.detectedStreamFormat.id == "logcat");
     assert(doc.state.openedTrimmed, "its records count from 0, though some went");
     DocumentItem item;
     assert(doc.messageCount == 1 && doc.mainView.fetchItem(0, item) && item.message.payloadText.to!string == "text");

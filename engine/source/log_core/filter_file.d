@@ -1,6 +1,6 @@
 //! The filter files of Log Tracy: a filter set (log_core/rule_filter) as
 //! JSON, the same for every log format, since the rules refer to the columns
-//! of the format by id. The settings keep the sets of a log the same way.
+//! of the format by id (and by the start of the line, where each log tells its columns). The settings keep the sets of a log the same way.
 //!
 //!   {
 //!     "type": "log-tracy-filter", "version": 1,
@@ -18,6 +18,9 @@
 //!     }]
 //!   }
 //!
+//! A condition on a column each log tells (a text log of the format "custom-text") may have the start of
+//! the line up to it (ColumnInfo.lineStart) too: {"column": "c2", "lineStart": "{time}[{}", ...}. It is not applied
+//! to a log whose "c2" is after another start; with none the id alone tells the column.
 //! An equals value is text as it was typed, on any column: a number ("12",
 //! "0x1F"), a level ("warn"), an enum label; the column takes it when the rule
 //! is applied. The bounds of a range are numbers, levels by name.
@@ -83,6 +86,8 @@ JSONValue rulesToJson(const(FilterRule)[] rules)
                 json["value"] = JSONValue(c.text); // as typed, a number or a level too
             if (c.ignoreCase)
                 json["ignoreCase"] = JSONValue(true);
+            if (c.lineStart.length)
+                json["lineStart"] = JSONValue(c.lineStart);
             conditions ~= json;
         }
         JSONValue json = [
@@ -179,6 +184,7 @@ FilterRule ruleFromJson(const(JSONValue) item)
                     throw new TrTextException(trText("a condition is an object"));
                 Condition condition;
                 condition.columnId = text(c, "column");
+                condition.lineStart = text(c, "lineStart");
                 condition.check = cast(Check) word(c, "check", checkWords, Check.Equals);
                 if (auto ignoreCase = "ignoreCase" in c.object)
                     condition.ignoreCase = ignoreCase.boolean;
@@ -379,4 +385,15 @@ unittest
         "rules": [{"conditions": [{"column": "x", "check": "nope", "value": "a"}]}]}`));
     assertThrown(parseFilterFile(`{"type": "log-tracy-filter", "version": 1,
         "rules": [{"kind": "sometimes"}]}`));
+}
+
+@("rulesToJson, ruleFromJson: the start of the line of a condition is kept, nothing is written without one")
+unittest
+{
+    FilterRule rule;
+    rule.conditions = [Condition("c2", Check.Equals, "main"), Condition("level", Check.Equals, "warn")];
+    rule.conditions[0].lineStart = "{time}[{}";
+    const json = rulesToJson([rule]);
+    assert("lineStart" !in json[0]["conditions"][1]);
+    assert(rulesFromJson(json)[0].conditions == rule.conditions);
 }
