@@ -655,11 +655,11 @@ modules stay: without them an agent makes its own.
     and its history, an editable list) draws its arrow inside its own frame, on its ground, as a
     part of it: not a button beside it. The focus ring goes round the whole field, the arrow too,
     and the list drops as wide as the field (user, 2026-12-17).
-74. **A switch of two menu items shows a check and turns the applied one off.** Sort by Time and
+77. **A switch of two menu items shows a check and turns the applied one off.** Sort by Time and
     Show in File Order: a check at the right of what is true of the log as shown, both for a log
     whose file order goes by time already; a checked item is disabled, drawn as any disabled item,
     check and all; no bold (user, 2026-12-16).
-75. **The sort marks of the titles show the order of the log as shown.** The order of the file
+78. **The sort marks of the titles show the order of the log as shown.** The order of the file
     marks the Index, a sort by time the Time column; records that go by time already (the two checks
-    of rule 74) mark both; a change asked or going on draws no mark on the column of the order to come,
+    of rule 77) mark both; a change asked or going on draws no mark on the column of the order to come,
     the rows shown keep theirs (user, 2026-12-17).
