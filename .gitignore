@@ -7,6 +7,9 @@ docs/stories/*
 !docs/experiments/
 docs/experiments/*
 !docs/experiments/*.md
+!docs/research/
+docs/research/*
+!docs/research/*.md
 .dub
 /build/
 .DS_Store
