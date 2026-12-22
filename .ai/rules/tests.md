@@ -34,6 +34,18 @@ Applies to every fix and feature, D and script alike.
 - `build.mjs test` also runs `scripts/utils/check-ai-context.mjs`: a name of `.ai/` the code lost
   fails it. Fix the name, or add a right one to the `allowed` list of the script.
 
+## Windows
+
+CI runs the tests on Windows too, and what passes on macOS may fail there. Write a test that touches files or
+paths so:
+
+- A file a document holds open (mapped): Windows refuses `std.file.write`, `append` and `remove` of it. Append with
+  `File(path, "ab")`. Close the document before the file is written anew or removed: the `scope (exit)` of the
+  close stands after the one of the removal, so it runs first.
+- Paths are joined by `buildPath` (D) and `join` (JS), in an expected value too, never by a "/" of a string
+  compared with a joined path. A path of `import.meta.url` goes through `fileURLToPath`, not `.pathname`.
+- A path put into JSON by hand is escaped: its backslashes break the text.
+
 ## Names and Output
 
 - Every D `unittest` has a name: `@("<subject>: <what it checks>")` on the line before it, the

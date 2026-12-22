@@ -96,6 +96,8 @@ crashes of the MCP server in the journal of the experiment mcp-assist, 2026-12-1
 - ldc for Windows (`check-windows`) aborts with "Broken module found" on a `synchronized`
   block inside `scope (exit)` / `scope (failure)`: lock there with a `nothrow` helper
   (`lock_nothrow`, `unlock_nothrow`), as `mcp/running_calls` does (`countOut`).
+- On Windows shutting a socket down doesn't return a `receive` that waits on it (POSIX does): the thread that
+  reads waits in `select` on the socket and on the `WakeSignal` its stop fires (`log_core/tcp_transport`).
 - `scanRecords` must keep resuming and leaving an incomplete last record for a later call.
 - `scanRecords` may get a window of the file, not the whole data (`domain/index/scan_window`): a `from`
   within the first bytes of its data (0, or below the size of a file header) is the start of the file, and

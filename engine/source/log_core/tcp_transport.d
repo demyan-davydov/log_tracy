@@ -29,8 +29,9 @@ final class TcpTransport : Transport
     private RetryPace _pace;
     private TransportState _state;
     private Mutex _mutex; // guards _socket
-    private WakeSignal _wake; // fired by stop(): wakes the pause of a retry and a connection being made
+    private WakeSignal _wake; // fired by stop(): wakes the pause of a retry, a connection being made, a read
     private Socket _socket; // the connection now: made by read(), shut down by stop()
+    private SocketSet _awaited; // what read() waits on, of its thread
 
     //! @param host - a name or an address; resolved at every attempt (stop() can't break a
     //! resolver that is slow: close() of the source leaves the thread, SpoolWriter.stopWait; an
@@ -42,6 +43,7 @@ final class TcpTransport : Transport
         _pace = RetryPace(retryDelayMsecs);
         _mutex = new Mutex;
         _wake = new WakeSignal;
+        _awaited = new SocketSet;
     }
 
     override size_t read(ubyte[] buffer)
@@ -56,7 +58,8 @@ final class TcpTransport : Transport
                     continue;
                 _state.setLink(ByteSource.Link.online);
             }
-            // Waits in the system: stop() shuts the connection down, and this returns
+            if (!waitForBytes())
+                break;
             const n = _socket.receive(buffer);
             if (n > 0 && n != Socket.ERROR)
                 return n;
@@ -95,6 +98,30 @@ final class TcpTransport : Transport
     private bool stopped() const nothrow @nogc
     {
         return _state.stopped;
+    }
+
+    //! Waits until the connection has something to tell (bytes or its end): false once stopped. Not
+    //! left to receive(): on Windows shutting the socket down doesn't return one that waits
+    private bool waitForBytes()
+    {
+        while (!stopped)
+        {
+            _awaited.reset();
+            _awaited.add(_socket);
+            try
+                _awaited.add(_wake.socket);
+            catch (Exception) // no signal to wait on: stop() is looked at after the backstop
+            {
+            }
+            try
+            {
+                if (Socket.select(_awaited, null, null, wakeBackstop) > 0 && _awaited.isSet(_socket))
+                    return true;
+            }
+            catch (Exception)
+                return true; // receive() tells what is wrong with the connection
+        }
+        return false;
     }
 
     //! One attempt, through the addresses of the host in turn: true with `_socket` the

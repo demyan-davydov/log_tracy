@@ -193,7 +193,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `TcpTransport` (`log_core/tcp_transport`, `std.socket`) is the first transport: a client that
   connects again at every loss (`retrying`, at most one attempt per retry delay) and never ends
   by itself; `stop()` shuts the connection down and fires the signal that the wait of a connection
-  under way and the pause wait on (not the resolver of a host name).
+  under way, the pause and the read wait on (not the resolver of a host name): a read never waits in
+  `receive`, which on Windows doesn't return when its socket is shut down.
   `UartTransport` (`log_core/uart_transport`, over `utils/serial_port`: a tty of Posix, a COM
   port of Windows, 8N1 raw) opens the port again when it is gone or not there yet, with the same
   rate of attempts; a read of the port waits on the port and the signal (`SerialPort.read` with a
