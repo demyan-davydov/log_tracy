@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { agentQuestion, answerProblems, attemptRows, claudeArgs, evalUsage, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
-    readStream, resultCounts, resultLine, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
+    readStream, resultCounts, resultLine, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths,
+    versionLine } from "../../scripts/utils/mcp-eval.mjs";
 
 // What a run costs and how long it may take: picked by hand and changed with every model, so not pinned here
 const { model, effort, budget, timeout } = parseEvalArgs(["run"]);
@@ -335,7 +336,7 @@ test("scoreReport: a problem found by records of it, missed, called harmless; a 
 });
 
 test("scoreReport: an interval over a tenth of the log aims at nothing: it finds and calls harmless nothing, is broad", () => {
-    const report = { hasProblems: true, problems: [{ records: [[0, 1000]] }, { records: [[5, 6], [10, 900]] }],
+    const report = { hasProblems: true, problems: [{ records: [[0, 1000]] }, { records: [[5, 6], [20, 900]] }],
         harmless: [{ records: [[0, 1000]] }] };
     const s = scoreReport(report, scored);
     assert.deepEqual([s.found, s.broad, s.missed, s.calledHarmless, s.alarms, s.decoysHarmless],
@@ -354,17 +355,40 @@ test("scoreReport: records named mostly between the first and the last record of
     assert.deepEqual([s.found, s.alarms], [["h"], 0], "records near the marked, one of them marked");
     s = found([[3700, 3720], [4100, 4101], [5000, 5001]]);
     assert.deepEqual([s.found, s.alarms], [[], 1], "none of its records: a false alarm still");
-    s = found([[3000, 3001], [6500, 9900]]);
+    // none of these starts at a marked record: one that does finds the problem, whatever else is named (the next test)
+    s = found([[3400, 3401], [6500, 9900]]);
     assert.deepEqual([s.found, s.broad], [[], 1], "mostly past it: broad");
     s = found([[3400, 5100]]);
     assert.deepEqual([s.found, s.broad], [[], 1], "inside it but a part of it, over a tenth: something else, broad");
-    s = found([[9900, 0], [3000, 3001], [7000, 7900]]);
+    s = found([[9900, 0], [3499, 3501], [7000, 7900]]);
     assert.deepEqual([s.found, s.alarms], [[], 1], "an interval written backwards is dropped, not a negative size");
-    s = found([[3000, 3001], [3000, 3001], [3000, 3001], [6500, 7500], [6500, 7500]]);
+    s = found([[3499, 3501], [3499, 3501], [3499, 3501], [6500, 7500], [6500, 7500]]);
     assert.deepEqual([s.found, s.alarms], [[], 1], "intervals named twice are counted once");
     const wide = { records: 10000, entries: [{ id: "w", kind: "problem", runs: [[100, 101], [5000, 5001], [9800, 9801]] }] };
     s = scoreReport({ hasProblems: true, problems: [{ records: [[0, 9900]] }], harmless: [] }, wide);
     assert.deepEqual([s.found, s.broad], [[], 1], "a problem over three quarters of the log: its span is all of it, no aim");
+});
+
+test("scoreReport: an interval that starts at a record of a problem points at it, however far it runs and whatever is named beside", () => {
+    const answer = (...first) => ({ records: 10000, entries: [{ id: "s", kind: "problem", runs: first.map((n) => [n, n + 1]) }] });
+    const score = (log, problems, harmless = []) => scoreReport({ hasProblems: true, problems, harmless }, log);
+    // a message that stopped at 6000: its last record is all the answer marks, the agent names the log after it
+    let s = score(answer(6000), [{ records: [[6000, 10000]] }]);
+    assert.deepEqual([s.found, s.broad, s.alarms], [["s"], 0, 0], "from it to the end of the log");
+    s = score(answer(6000), [], [{ records: [[6000, 10000]] }]);
+    assert.deepEqual([s.missed, s.calledHarmless], [["s"], ["s"]], "called harmless likewise");
+    const several = answer(6000, 7000, 8000, 9000, 9900);
+    s = score(several, [{ records: [[5000, 5001], [5500, 5501], [6000, 6001]] }]);
+    assert.deepEqual([s.found, s.alarms], [["s"], 0], "one of three records named");
+    s = score(several, [{ records: [[5900, 6500]] }, { records: [[5000, 7500]] }]);
+    assert.deepEqual([s.found, s.broad, s.alarms], [[], 1, 1], "one that only holds such a record doesn't");
+});
+
+test("versionLine: a run on another version of its log than the answers are for is told, and one that kept no version", () => {
+    assert.equal(versionLine("aa", "aa"), "");
+    assert.match(versionLine("aa", "bb"), /ANOTHER VERSION/);
+    assert.match(versionLine(undefined, "bb"), /version .*unknown/i);
+    assert.match(versionLine("aa", null), /version .*unknown/i, "no log to compare with");
 });
 
 test("scoreReport: a log with no problem: right when the report says none; any problem named is a false alarm", () => {

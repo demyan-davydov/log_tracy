@@ -6,8 +6,8 @@
 // `node scripts/utils/mcp-eval.mjs --help`.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
-    rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+    realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,7 +52,8 @@ another file than its log is told and not counted. Costs money: every run is a s
 
 score: the reports kept by run, against the answers, by records (scoreReport): for each run and for each series the
 problems found, missed, called harmless, the false alarms, the problems named over a tenth of the log (broad: they
-count for nothing), the decoys called harmless, whether "has problems" is right, the calls and the cost. Runs nothing.`;
+count for nothing), the decoys called harmless, whether "has problems" is right, the calls and the cost;
+a run on another version of its log than the one in --logs is told. Runs nothing.`;
 
 const commands = ["check", "run", "score"];
 
@@ -178,7 +179,8 @@ export function marksVerdict(answer, data) {
 /// How the report of an agent stands against the answer of its log, by records alone (the windows of time of an
 /// answer are wider than a problem: not counted). The intervals of each named thing are taken as a set (sorted,
 /// joined, the backward ones dropped). Entries by their ids, in the order of the answer:
-/// - found: a problem whose records the agent named as a problem: mostly its records, or a fair part of them; or
+/// - found: a problem whose records the agent named as a problem: mostly its records, or a fair part of them; or an
+///   interval that starts at one of them, however long (of a silence the answer marks the last record before it); or
 ///   records mostly between its first and last records (its span, three quarters of the log at most: one over all
 ///   the log has no span to aim at) holding twice what chance gives there of its records (an answer marks some of
 ///   a problem's records, not all);
@@ -187,7 +189,7 @@ export function marksVerdict(answer, data) {
 /// - broad: a problem or a harmless thing named with an interval over a tenth of the log aims at nothing (the
 ///   errors of all the log in one), finds nothing and calls nothing harmless, unless it is about the span of such
 ///   a problem (three quarters of it in the span and of the span in it: the span of a hang, from its start to the
-///   end); a long interval of something else inside a span is still broad
+///   end) or starts at a record of one; a long interval of something else inside a span is still broad
 export function scoreReport(report, answer) {
     const broadOver = answer.records / 10;
     // the intervals an agent named, as a set: sorted, the empty and backward ones dropped, the overlapping joined
@@ -214,15 +216,19 @@ export function scoreReport(report, answer) {
     // more of its records than chance gives records named at random in its span, twice at least
     const aimed = (intervals, runs, both) => inSpan(intervals, runs)
         && both > 2 * size(intervals) * size(runs) / size(span(runs));
+    // an interval that starts at a record of an entry points at it, however far it runs ("no more of it from here on")
+    // and whatever is named beside: of a silence an answer may mark no more than the last record before it
+    const startsAt = (intervals, runs) => intervals.some(([a]) => runs.some(([c, d]) => a >= c && a < d));
     const meets = (intervals, runs) => {
         const both = common(intervals, runs);
-        return both > 0 && (both * 2 >= size(intervals) || both * 4 >= size(runs) || aimed(intervals, runs, both));
+        return both > 0 && (startsAt(intervals, runs) || both * 2 >= size(intervals) || both * 4 >= size(runs)
+            || aimed(intervals, runs, both));
     };
     const problems = answer.entries.filter((e) => e.kind === "problem");
     const sameSpan = (intervals, runs) => inSpan(intervals, runs)
         && common(intervals, span(runs)) * 4 >= size(span(runs)) * 3;
     const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver)
-        && !problems.some((p) => sameSpan(intervals, p.runs));
+        && !problems.some((p) => sameSpan(intervals, p.runs) || startsAt(intervals, p.runs));
     const decoys = answer.entries.filter((e) => e.kind !== "problem");
     const found = [], missed = [], calledHarmless = [];
     const harmless = report.harmless.map((h) => normal(h.records)).filter((r) => !isBroad(r));
@@ -242,6 +248,13 @@ export function scoreReport(report, answer) {
         decoysHarmless: decoys.filter((d) => harmless.some((h) => meets(h, d.runs))).map((d) => d.id),
         hasProblemsRight: report.hasProblems === problems.length > 0,
     };
+}
+
+/// What the line of a run says when its log may not be the one the answers are for, "" when it is. `kept`: the hash of
+/// the log its series kept, undefined in one that kept none; `now`: the hash of the log in --logs, null if there is none
+export function versionLine(kept, now) {
+    if (!kept || !now) return "; version of the log unknown";
+    return kept === now ? "" : "; ANOTHER VERSION of the log than the answers are for";
 }
 
 /// The profile of sandbox-exec of a run in `dir` (a real path: /private/tmp, not /tmp): the folders of the user, the
@@ -638,14 +651,19 @@ async function runAll(options) {
 
 /// The runs of the series in `options.series` scored against the answers: a line by run, one by series
 function score(options) {
-    const answers = resolve(options.answers);
+    const answers = resolve(options.answers), logs = resolve(options.logs);
+    const hashes = new Map(); // of the logs of today, each read once
+    const hashNow = (log) => {
+        if (!hashes.has(log)) hashes.set(log, existsSync(join(logs, log)) ? sha256(join(logs, log)) : null);
+        return hashes.get(log);
+    };
     const ids = (list) => (options.entries && list.length > 0 ? ` (${list.join(", ")})` : "");
     let ok = true;
     for (const folder of options.series) {
         const meta = JSON.parse(readFileSync(join(folder, "meta.json"), "utf8"));
         const runs = readdirSync(folder).filter((d) => /\.(dlt|log)-\d+$/.test(d)).sort();
         const sum = { runs: 0, problems: 0, found: 0, calledHarmless: 0, alarms: 0, broad: 0, right: 0, calls: 0, cost: 0,
-            failed: 0, withResult: 0, refusals: 0 };
+            failed: 0, withResult: 0, refusals: 0, otherLog: 0 };
         console.log(`${folder}: ${meta.model}`);
         for (const run of runs) {
             const read = JSON.parse(readFileSync(join(folder, run, "result.json"), "utf8"));
@@ -664,6 +682,8 @@ function score(options) {
             }
             const answer = JSON.parse(readFileSync(join(answers, log.replace(/\.(dlt|log)$/, ".json")), "utf8"));
             const s = scoreReport(read.report, answer);
+            const version = versionLine(meta.logs?.[log], hashNow(log));
+            sum.otherLog += version ? 1 : 0;
             sum.problems += s.problems;
             sum.found += s.found.length;
             sum.broad += s.broad;
@@ -675,14 +695,15 @@ function score(options) {
                 + `; false alarms ${s.alarms}`
                 + `${s.alarmsOnDecoys.length > 0 ? `, on decoys ${s.alarmsOnDecoys.length}${ids(s.alarmsOnDecoys)}` : ""}`
                 + `${s.broad > 0 ? `; broad ${s.broad}` : ""}; decoys harmless ${s.decoysHarmless.length}; has problems ${s.hasProblemsRight ? "right" : "WRONG"}`
-                + `; ${calls} calls, $${(read.costUsd ?? 0).toFixed(3)}${resultLine(results)}`);
+                + `; ${calls} calls, $${(read.costUsd ?? 0).toFixed(3)}${resultLine(results)}${version}`);
         }
         const counted = sum.runs - sum.failed;
         console.log(`  in all: ${sum.runs} runs${sum.failed > 0 ? ` (${sum.failed} not counted)` : ""}; found `
             + `${sum.found}/${sum.problems}, called harmless ${sum.calledHarmless}; false alarms ${sum.alarms}; broad `
             + `${sum.broad}; has problems right ${sum.right}/${counted}; `
             + `${(sum.calls / Math.max(sum.runs, 1)).toFixed(1)} calls and $${(sum.cost / Math.max(sum.runs, 1)).toFixed(3)} a run`
-            + `; results in ${sum.withResult} runs, refusals ${sum.refusals}`);
+            + `; results in ${sum.withResult} runs, refusals ${sum.refusals}`
+            + `${sum.otherLog > 0 ? `; ${sum.otherLog} on another or an unknown version of the log` : ""}`);
         if (sum.failed > 0) ok = false;
     }
     return ok;
