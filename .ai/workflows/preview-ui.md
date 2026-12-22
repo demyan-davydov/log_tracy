@@ -2,10 +2,9 @@
 
 ## When
 
-Simple visual tweaks (a color, a hover style) are not checked by launching the app and taking
-screenshots: say the change is unchecked and let the user look. Preview only when the user
-asks or a cause can't be found otherwise, and say so first; no rounds of screenshots on one's
-own.
+The app is started to check something (a screenshot, the debug channel) only when the user asks
+for it. Otherwise say the change is unchecked in the app and let the user look; where a cause
+can't be found without running it, say so and ask.
 
 ## A Screenshot of the App
 

@@ -88,4 +88,4 @@ look at the header in its `marksOf` (`DltFormat`).
 
 - The format instance is immutable after creation (UI and indexing threads call it).
 - `LogMessage` is passed by `ref`, never `out`.
-- `node scripts/build.mjs test` passes; open a sample in the app.
+- `node scripts/build.mjs test` passes; ask the user to open a sample in the app.

@@ -2,7 +2,8 @@
 
 ## Scope
 
-Applies to all D code in `source/` and `scripts/*.d`.
+Applies to all D code of the repository: the program (`source/`), the engine (`engine/`), the utilities
+(`utils/`), the C API of Sciter (`sciter-capi/`) and the scripts (`scripts/`).
 
 ## Build
 

@@ -11,7 +11,7 @@ fresh context: a narrow question is answered more deeply than "anything wrong?".
 |---|---|---|---|
 | rules | `review-rules.md` | Does the change follow the rules of the repository? | every change |
 | architecture | `review-architecture.md` | Is each responsibility in its place, through the existing extension points, no more complex than needed? | a change across packages or of `app.d` / `dub.sdl`; a plan of a feature, before the code |
-| clarity | `review-clarity.md` | Can the changed code be understood from its slice (module comment, names, parameters, results), without reading the bodies? | any change of the code (`source/**/*.d`, `resources/*.js`); a plan of a feature, before the code |
+| clarity | `review-clarity.md` | Can the changed code be understood from its slice (module comment, names, parameters, results), without reading the bodies? | any change of the code (D of `source/`, `engine/`, `utils/`; `resources/*.js`); a plan of a feature, before the code |
 | performance | `review-performance.md` | Is it fast enough for a 1 GB log, and safe across the threads? | the indexing, formats, filters, the rows of the log table |
 | ux | `review-ux.md` | Does it behave and look as the user's requirements say? | what the user sees and does |
 

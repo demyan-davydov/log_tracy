@@ -21,11 +21,8 @@ against them; if a finding touches one, name the rule), `.ai/knowledge/ui.md`,
 
 Gather two kinds of evidence, both required:
 
-1. The CSS. Read `resources/style.css`, `resources/theme-light.css`,
-   `resources/theme-dark.css`, `resources/table.css`, `resources/tab-content.css`,
-   `resources/main-menu.css`, `resources/search-editor.css`, `resources/match-colors.css`,
-   `resources/win-frame.css`, `resources/osx-frame.css` and the `<style>` of every
-   `resources/*.htm`. Make an inventory of every font-family, font-size, line-height,
+1. The CSS. Read every `resources/*.css` (list the folder: all of them, the themes too) and
+   the `<style>` of every `resources/*.htm`. Make an inventory of every font-family, font-size, line-height,
    padding/margin/gap, control height, border width, border-radius and colour. Find the
    scale actually in use and the outliers (near-duplicates like 11px/12px/0.9em, colours
    hard-coded outside the theme files, units mixed for the same role).

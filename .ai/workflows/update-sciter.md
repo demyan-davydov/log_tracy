@@ -14,7 +14,7 @@ didn't stops the build: a new Sciter not packed yet.
    the archives (`<library>.br`) with the bumped `libs/SCITER_VERSION`: the binding
    (`sciter-capi/source/sciter/capi`) is written for the API of that version.
 3. Compare the SDK's C headers with `sciter-capi/source/sciter/capi` for changed signatures or structures.
-4. `node scripts/build.mjs test`, run the app and go
+4. `node scripts/build.mjs test`, then ask the user to go (or to let you go) in the app
    through the table (fast scroll, scrollbar drag), popups, the menu and the text selection:
    the behaviours of `.ai/knowledge/sciter.md` may change between versions. Update that file
    for what changed. Code of Windows only (`version (Windows)` in `sciter-capi/source/sciter/capi`) is

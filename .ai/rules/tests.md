@@ -48,6 +48,9 @@ Applies to every fix and feature, D and script alike.
 
 ## What Gets Tested
 
+- No new test for a look (a color, a shadow, sizes, spacing, a small visual fix) unless the user
+  asks for one: change the code, adjust the tests the change breaks, and let the user look.
+  Behaviour other code relies on (geometry, hit areas, data) is tested first as usual.
 - The logic lives where it can be tested: Sciter-free D modules (`ui/app_session`,
   `ui/filter_commands`, the state machines) and Sciter-free script modules under `tests/js`.
 - Keep tests deterministic: control clocks, randomness and external effects.

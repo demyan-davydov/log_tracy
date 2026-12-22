@@ -1,6 +1,6 @@
 // Which lenses of the review (.ai/workflows/review.md) a change needs, by the files it touches:
 // the rules always, architecture for a change across packages (or of the composition root),
-// clarity for any change of the code (the D of source/, the script of the window), performance and threads for the indexing, the formats, the filters and the hot rows of the log
+// clarity for any change of the code (the D of the program, the engine and the utilities, the script of the window), performance and threads for the indexing, the formats, the filters and the hot rows of the log
 // table, UX for what the user sees. `node scripts/utils/review-lenses.mjs [base]`
 // prints { base, paths, lenses } as JSON for the change of the current branch against `base`
 // (default master) plus the uncommitted and untracked files; on `base` itself, the uncommitted

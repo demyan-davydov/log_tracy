@@ -226,7 +226,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     selected row too; the Payload is in the main ink, the levels in their own colors. Every title of the header is
     centered and every value is at the right of its cell, except the Payload: its title and its
     text are at the left. The value of every cell stands in the middle of its row's height (a row
-    scrolled half out of sight: rule 45).
+    scrolled half out of sight: rule 74).
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole, and no cell of it is filled. Its anchor cell has a bar of the color at its left
     edge: 3 dips wide at the default font size, wider with the font (2 dips at least), as high as
@@ -391,8 +391,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     (Appearance: language, theme; Table: the font size first, then single-line rows, the
     monospace payload, then the columns); one
     Save/Cancel for all. The theme is the system's (the one of a new installation), light or
-    dark; the system's is followed as soon as the system changes (on macOS, with Sciter 6.0.5.7,
-    only at the next start: `.ai/knowledge/sciter.md`), and its sample is one table, half light
+    dark; the system's is followed as soon as the system changes, and its sample is one table, half light
     and half dark. The font size is a flat slider (a thin track, the accent left of a white knob), by steps
     of 5% from 80% to 200%: a tick under every step, longer every 10%, a label every 20% (100%
     stronger); the size the dialog opened with is a faint circle at its place on the track, no
@@ -492,14 +491,14 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     in place of the line under the rule of 2026-12-15). The message of a command is a line under the
     columns. A set switched off fades. Only the switch toggles a set or a rule, not a click on the name:
     the double-click there edits (user, 2026-12-15). A switch toggled keeps the focus and the scroll.
-45. **Cells of a tall row stay in view.** When the Payload makes a row taller than the text of
+74. **Cells of a tall row stay in view.** When the Payload makes a row taller than the text of
     the other cells, the text of every other column (the anchor, the Index, the columns of the
     format; their marks with it) stays aligned in the part of its cell on the screen while the
     row is cut by the top or the bottom of the rows, never out of its cell's paddings. The
     Payload does not move. That text is centered in the part of its cell on the screen (in the
     whole cell while the row is all seen), not at the top by the first line of the Payload:
     on purpose.
-46. **Scroll bars of the log tables.** Both (down the rows and, with single-line rows, sideways)
+75. **Scroll bars of the log tables.** Both (down the rows and, with single-line rows, sideways)
     behave the same and lie over the edge of the rows, taking no room from them. Either can be
     turned off. A bar is not shown while there is nothing to scroll that way; otherwise it is
     shown at rest too, as a thin strip at the edge. The mouse over its hover area at the edge
@@ -625,7 +624,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     accent), Done (a check, green), Failed (a cross, red), Cancelled (a grey square); what the
     plate doesn't say: how long a done call took stays after the arguments, a failed one's error
     is a line under the row (below) (user, 2026-12-17, as the mockup, in place of the icon alone of 2026-12-14).
-69. **Choices go from the most convenient to the least.** Among options side by side (the AI
+76. **Choices go from the most convenient to the least.** Among options side by side (the AI
     clients of the MCP Server page), the one that works at once comes first and the one that
     asks most of the user comes last: the Universal block, pasted in a file by hand, after the
     clients that take one command (user, 2026-12-16).
