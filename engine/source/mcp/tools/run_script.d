@@ -56,13 +56,13 @@ struct GoalField
 //! model would do if the answer is otherwise) after the probes of 946556ef: `ifNot` came empty of sense ("drill",
 //! "x"), the next step is seen in the next call anyway (docs/stories/top-messages-pages.md)
 immutable GoalField[] goalFields = [
-    GoalField("question", "The one question this program answers, of this log: 'does audiod start again after its "
-        ~ "crash at #620110?', not 'look at errors'", "the one question the program answers"),
+    GoalField("question", "The one question this program answers, of this log: 'does playerd start again after its "
+        ~ "crash at #1200?', not 'look at errors'", "the one question the program answers"),
     GoalField("expect", "The answer you expect, as you will see it: a count, a record, the text of a message ('one "
-        ~ `record "audiod started" after #620110'), not 'something interesting'`,
+        ~ `record "playerd started" after #1200'), not 'something interesting'`,
         "the answer you expect (a count, a record, a message)"),
-    GoalField("hypothesis", "What you suspect and where, that this answer bears on: 'audiod crashes for want of "
-        ~ "memory: warnings of memory before #620110', not 'errors'", "what you suspect and where"),
+    GoalField("hypothesis", "What you suspect and where, that this answer bears on: 'playerd crashes for want of "
+        ~ "memory: warnings of memory before #1200', not 'errors'", "what you suspect and where"),
 ];
 
 //! @returns the schema of the argument `goal`: an object of goalFields, each a string not empty, all required
