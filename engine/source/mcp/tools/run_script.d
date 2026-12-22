@@ -1737,7 +1737,7 @@ unittest
     assert(!listed.isError, listed.text);
     string[] functions, objects;
     foreach (pair; parseJSON(valueLine(listed)).array)
-        if (pair[0].str !in ofJs)
+        if (pair[0].str !in ofJs && pair[0].str != "changes") // a refusal: a method of a set since 2026-12-22
             (pair[1].str == "function" ? functions : objects) ~= pair[0].str;
     assert(functions.canFind("openLog") && objects.canFind("investigation"), functions.to!string ~ objects.to!string);
 

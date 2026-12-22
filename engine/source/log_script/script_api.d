@@ -47,7 +47,7 @@ import log_script.script_spans : atDepthMethod, blocksMethod, containingMethod, 
     endsMethod, gapRunsMethod, orphansMethod, overlappingMethod, overLimitMethod, spansAtMethod, spansCountMethod,
     spansSliceMethod, spanWindowsMethod, startsMethod, unclosedMethod;
 import log_script.script_stop : ScriptStop;
-import log_script.script_changes : changesFunction;
+import log_script.script_changes : changesMethod, oldChangesFunction;
 import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, histogramMethod,
     sortByMethod, tableAtMethod, tableCountMethod, tableSliceMethod, tableTotalProperty, topMessagesMethod;
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
@@ -193,6 +193,7 @@ package void install(ref Context context, ref ScriptRun run) @system
         .method!indexOfMethod("indexOf").method!snapshotMethod("snapshot").method!timeRangeMethod("timeRange")
         .method!timeRangeBootMsMethod("timeRangeBootMs").method!timeExtentUtcMethod("timeExtentUtc").method!groupByMethod("groupBy")
         .method!distinctMethod("distinct").method!topMessagesMethod("topMessages")
+        .method!changesMethod("changes")
         .method!extractMethod("extract").method!histogramMethod("histogram").method!aroundMethod("around")
         .method!withinMethod("within").method!precededByMethod("precededBy").method!followedByMethod("followedBy")
         .method!notPrecededByMethod("notPrecededBy").method!notFollowedByMethod("notFollowedBy")
@@ -253,7 +254,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     context.setGlobalFunction!openLogByIdFunction("openLogById");
     context.setGlobalFunction!tabFunction("tab");
     context.setGlobalFunction!colFunction("col");
-    context.setGlobalFunction!changesFunction("changes");
+    context.setGlobalFunction!oldChangesFunction("changes");
     context.setGlobalFunction!reFunction("re");
     context.setGlobalFunction!textFunction("text");
     context.setGlobalFunction!isTimeComparableFunction("isTimeComparable");
@@ -1324,11 +1325,11 @@ unittest
     assert(errorOf(run(`return re("a", "\uDC00");`)).kind == ScriptErrorKind.badArgument);
 }
 
-@("changes: a library function of every program, over a set and its parts")
+@("changes: a method of a set and of its parts")
 unittest
 {
-    assert(numberOf(run(`return changes(openLogById(1).records(), {per: "tag"}).count;`)) == 4);
-    assert(numberOf(run(`return changes(openLogById(1).records().where(col("tag").eq("none"))).count;`)) == 0);
+    assert(numberOf(run(`return openLogById(1).records().changes({per: "tag"}).count;`)) == 4);
+    assert(numberOf(run(`return openLogById(1).records().where(col("tag").eq("none")).changes().count;`)) == 0);
 }
 
 @("where: a function of JS is refused as such, the hint showing the predicate that takes its place")
@@ -1579,7 +1580,7 @@ unittest
             `openLogById(1).records().topMessages(3, [])`, `openLogById(1).records().histogram(1000, [])`, `openLogById(1).records().groupBy("tag").sortBy("count", [])`,
             `openLogById(1).records().precededBy(openLogById(1).records(), 1000, [])`, `col("tag").eq("Net", [])`,
             `openLogById(1).records().topMessages(3, openLogById(1).records())`, `col("tag").eq("Net", col("tag"))`,
-            `changes(openLogById(1).records(), openLogById(1).records().at(0))`])
+            `openLogById(1).records().changes(openLogById(1).records().at(0))`])
     {
         const error = errorOf(run(`return ` ~ code ~ `;`));
         assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("options"), code ~ ": "

@@ -312,7 +312,7 @@ unittest
             && eq(r.topMessages(3, {per: [col("tag")]}), r.topMessages(3, {per: ["tag"]}))
             && eq(r.select([col("tag")]), r.select(["tag"]))
             && eq(r.extract(re("id=(\\d+)"), 1, {column: col("payload")}), r.extract(re("id=(\\d+)"), 1, {column: "payload"}))
-            && changes(r, {per: col("tag")}).count === changes(r, {per: "tag"}).count ? 1 : 0;`;
+            && r.changes({per: col("tag")}).count === r.changes({per: "tag"}).count ? 1 : 0;`;
     assert(numberOf(run(same)) == 1);
 }
 

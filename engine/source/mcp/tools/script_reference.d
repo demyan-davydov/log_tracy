@@ -38,12 +38,11 @@ private immutable ApiName[] apiNames = [
     entry!"col"(spellings: ["Col"]),
     entry!"text",
     entry!"re",
-    entry!"changes",
     entry!"timeWindow",
     entry!"isTimeComparable",
     entry!"investigation",
     entry!"Log",
-    entry!"RecordSet",
+    entry!"RecordSet"(aliases: ["changes"]), // a function until 2026-12-22, asked by that name
     entry!"Record",
     entry!"Column",
     entry!"Predicate",
