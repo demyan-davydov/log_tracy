@@ -11,10 +11,6 @@
       "Bash(dub describe *)",
       "Bash(git check-ignore *)",
       "mcp__terminal__read_terminal"
-    ],
-    "ask": [
-      "Bash(git commit *)",
-      "Bash(git push *)"
     ]
   }
 }
