@@ -58,7 +58,7 @@ menu {
     /* The font of the text at the body's size (style.css), not the system's of menus (9pt): the
        menus as large as the rest of the window */
     font-family: inherit;
-    font-size: 10pt;
+    font-size: var(--font-body);
     font-weight: normal;
     font-rendering-mode: classic;
     behavior: menu;

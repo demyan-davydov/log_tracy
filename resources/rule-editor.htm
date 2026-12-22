@@ -12,6 +12,7 @@
     <style src="theme-light.css" />
     <style src="theme-dark.css" />
     <style src="style.css" />
+    <style src="table.css" /> <!-- the built-in monospace font (@font-face) -->
     <style>
         html, body { background: var(--bg-main); color: var(--text-main); }
         body { flow: vertical; }
@@ -103,7 +104,7 @@
         /* A condition on a column the log doesn't have: not applied, not a mistake */
         .kept-error.missing { color: var(--text-hint); }
         .kept { flow: horizontal; vertical-align: middle; border-spacing: 8dip; }
-        .kept > .text { width: *; font-family: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }
+        .kept > .text { width: *; font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; }
         .kept-remove { width: 16dip; height: 16dip; border-radius: 8dip; cursor: pointer; color: var(--tab-close); }
         .kept-remove:hover { background: var(--tab-close-hover); }
 

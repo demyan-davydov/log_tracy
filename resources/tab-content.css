@@ -57,7 +57,7 @@
 
 .status-title {
     text-align: center;
-    font-size: 12pt;
+    font-size: var(--font-title);
     font-weight: 600;
 }
 
@@ -107,7 +107,7 @@
 }
 
 .status-view.compact .status-title {
-    font-size: 10pt;
+    font-size: var(--font-body);
 }
 
 /* ---- The progress of a filter or a search under the table it is filling:

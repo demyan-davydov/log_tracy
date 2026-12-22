@@ -314,6 +314,14 @@ Under the SIL Open Font License, Version 1.1, in the same words as the JetBrains
 
 ==============================================================================
 
+Manrope 4.505 (the font of the interface), https://github.com/googlefonts/manrope
+
+Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+Under the SIL Open Font License, Version 1.1, in the same words as the JetBrains Mono license above.
+
+==============================================================================
+
 QuickJS-NG 0.18.0 (JavaScript engine), https://github.com/quickjs-ng/quickjs
 
 The MIT License (MIT)
