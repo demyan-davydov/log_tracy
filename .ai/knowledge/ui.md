@@ -364,7 +364,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   Summary then the files). The panel shows the Summary or the file by `style.display` and moves the keys from a
   part that hides to the list. The Summary: `file-info.js` (`fileSummary`, three lines: the path; the size,
   the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it, a read going on or why one failed;
-  the format and the FIBEX are `<button type="menu">`s with a list each: "Reopen as" the formats,
+  the format and the FIBEX are `<button type="menu">`s with a list each: the formats to reopen in,
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
   their lists made anew only when they change; the last line is the time range of the log:
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time

@@ -509,8 +509,8 @@ modules stay: without them an agent makes its own.
     its track puts the thumb there at once. How it comes, goes and widens is made smooth last
     (the user, 2026-11-20).
 51. **Open as: one choice everywhere.** A log can be opened in another format by hand where
-    its format is told or its file is: the Format row of File Info (the link "Reopen as" with a
-    small triangle after it, written as text, a list), the context menu of its tab ("Reopen as",
+    its format is told or its file is: the Format row of File Info (a button with the format's
+    name and a small triangle, its list without a title, "Reopen as" in the button's tooltip), the context menu of its tab ("Reopen as",
     a submenu; none for a log with no format, its file lost) and the menu of a file of the
     recent list ("Open as", a submenu: the file is not open). One action in three places is on
     purpose: each is where the user is looking at that log or file. The list is the same in all

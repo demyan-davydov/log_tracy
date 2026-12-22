@@ -610,8 +610,8 @@ export class DocumentPane {
     }
 
     // The format the log is open in (fileSummary `format`) as a button with the list of the formats to
-    // open it anew in (the one it is open in current), under a title "Reopen as" that says what a pick
-    // does. A `<button type="menu">` (`popup-menu`), as the "⋮" of a recent file: Sciter opens its list on
+    // open it anew in (the one it is open in current); what a pick does ("Reopen as") is the tooltip of
+    // the button. A `<button type="menu">` (`popup-menu`), as the "⋮" of a recent file: Sciter opens its list on
     // a press and shuts it on the next one. Changed only when it changed, and in place: the button that
     // owns the list stays (a list open under it is shut first), as an owner taken away under its open
     // list leaves the popup and the next click is lost
@@ -630,8 +630,6 @@ export class DocumentPane {
         cell.$(".open-as-label").innerText = menuButtonText(format.name);
         if (list.state.popup) list.state.popup = false;
         list.innerHTML = "";
-        list.append(<li disabled>{tr("Reopen as")}</li>);
-        list.append(<hr />);
         for (const item of openAsListItems(backend.formats(), format.current, format.detected, format.unfit)) list.append(item);
     }
 
