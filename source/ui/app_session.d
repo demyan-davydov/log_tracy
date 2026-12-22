@@ -282,7 +282,8 @@ final class AppSession
 
     /// The log of a tab is opened anew in the format `choice`, told by more lines than the one it is shown in: the same
     /// log read another way, its filters and search kept. Not if anything holds the numbers of its records: an anchor,
-    /// or another holder (an investigation of an agent). It stays as it is then, for good (Reopen as detects it), as it
+    /// or another holder (an investigation of an agent); nor if it is sorted by time or being sorted: opened anew, it
+    /// would be in the order of the file. It stays as it is then, for good (Reopen as detects it), as it
     /// does if it can't be opened anew or its path has another file by now. One opened that fails in its place
     /// (Replaced.taken) is given up: lost, with Retry
     private void takeBetterFormat(DocumentId docId, FormatChoice choice)
@@ -293,6 +294,9 @@ final class AppSession
             return;
         auto current = _documents.doc(docId);
         if (current.sourceLost || current.exportAnchors.length)
+            return;
+        const order = current.orderState;
+        if (order.shown == ViewOrder.byTime || order.asked == ViewOrder.byTime)
             return;
         const openStart = MonoTime.currTime;
         Document fresh;
@@ -1484,11 +1488,12 @@ final class AppSession
         return document;
     }
 
-    /// The press of tableHolds is let go (Document.releaseMerges): of the document it held (`held`, null: none), even if
-    /// another took its place in the tab meanwhile (opened anew: AppSession.reopenWanted), which held nothing
-    void tableLetsGo(Document held)
+    /// The press of tableHolds on the document `docId` is let go (Document.releaseMerges): of the document it held (`held`,
+    /// null: none). If it is gone meanwhile (its tab closed, or another opened anew in its place, which held nothing),
+    /// nothing is asked: it is destroyed
+    void tableLetsGo(DocumentId docId, Document held)
     {
-        if (held !is null)
+        if (held !is null && held is _documents.doc(docId))
             held.releaseMerges();
     }
 
@@ -4801,24 +4806,10 @@ unittest
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     auto held = f.session.tableHolds(id);
     assert(held is doc);
-    f.session.tableLetsGo(held);
+    f.session.tableLetsGo(id, held);
     assert(doc.orderCalls == ["hold", "letGo"]);
-    f.session.tableLetsGo(f.session.tableHolds(DocumentId.init)); // none open: the null document, which holds nothing
-    f.session.tableLetsGo(null);
-}
-
-@("AppSession.tableLetsGo: a press held over a reopen lets go of the document it held, not of the one in its place")
-unittest
-{
-    auto f = Fixture.make();
-    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
-    auto before = f.docOf(testPath("/logs/a.dlt"));
-    auto held = f.session.tableHolds(id);
-    auto after = new FakeDocument();
-    f.store.replace(id, after); // opened anew in its tab (AppSession.reopenWanted) while the mouse is held
-    f.session.tableLetsGo(held);
-    assert(before.orderCalls == ["hold", "letGo"], "the hold and its let go pair");
-    assert(after.orderCalls.length == 0, "the new one held nothing: it lets go of nothing");
+    f.session.tableLetsGo(DocumentId.init, f.session.tableHolds(DocumentId.init)); // none open: the null document, which holds nothing
+    f.session.tableLetsGo(id, null);
 }
 
 @("AppSession: once the window closes the order of a document is asked of it no more")
@@ -6519,6 +6510,37 @@ unittest
     auto lost = GuessedLog.make();
     lost.doc.lost = true;
     assert(!lost.taken);
+}
+
+@("AppSession: a better format is not taken while the log is sorted by time or being sorted: the order would be lost")
+unittest
+{
+    import domain.document : OrderChangePhase, ViewOrder;
+
+    auto sorted = GuessedLog.make();
+    sorted.doc.sortState.shown = sorted.doc.sortState.asked = ViewOrder.byTime;
+    assert(!sorted.taken && !sorted.doc.givenUp);
+
+    auto sorting = GuessedLog.make();
+    sorting.doc.sortState.asked = ViewOrder.byTime;
+    sorting.doc.sortState.phase = OrderChangePhase.runs;
+    assert(!sorting.taken);
+}
+
+@("AppSession.tableLetsGo: a press held as its document is replaced or its tab closed asks nothing of the document gone")
+unittest
+{
+    auto g = GuessedLog.make();
+    auto held = g.f.session.tableHolds(g.id);
+    assert(held is g.doc && g.taken);
+    g.f.session.tableLetsGo(g.id, held);
+    assert(g.doc.orderCalls.length == 0 && g.over.orderCalls.length == 0, "one is destroyed, the other held nothing");
+
+    auto closed = GuessedLog.make();
+    held = closed.f.session.tableHolds(closed.id);
+    closed.f.session.closeTab(cast(int) closed.id.toInt());
+    closed.f.session.tableLetsGo(closed.id, held);
+    assert(closed.doc.orderCalls.length == 0);
 }
 
 @("AppSession: a better format that can't be opened, or by a path that has another file, leaves the tab as it was")

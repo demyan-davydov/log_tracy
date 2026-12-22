@@ -289,8 +289,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   shown; `FirstBytes` waits by time before there are any): by enough of them for good, before that once a log shown as plain text went
   quiet. The same answer by enough lines publishes `FormatReplaced` (to be remembered), another one `BetterFormatFound`,
   which the holder may leave: the document goes on as it is, unlike after `ReopenWanted`. `AppSession.takeBetterFormat` opens
-  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, the
-  source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
+  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, it is
+  sorted by time or being sorted (the order would be lost), the source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
   No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
   detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
   Custom text chosen stays chosen, but columns told by few lines are a guess too (`Document.columnsTentative`): detected again

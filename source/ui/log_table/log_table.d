@@ -62,7 +62,7 @@ private enum double logScrollBarWidth = 13;
 /// A press of a table holds the merges of its document's views once however often the mouse is captured meanwhile,
 /// till it is let go or the table goes (`end`): a hold kept would stop the merges for good (Document.holdMerges). What
 /// `hold` held (`Held`: the document) is what `release` lets go, even if another took its place meanwhile (a document
-/// opened anew in its tab), so that the holds and the lets go of each pair
+/// opened anew in its tab): the session asks nothing of one gone (AppSession.tableLetsGo)
 struct PressHold(Held)
 {
     private bool _pressed;
@@ -303,7 +303,7 @@ final class LogTable
     void captured(bool on)
     {
         _press.capture(on, () => _source.session.tableHolds(_source.docId),
-            (Document held) => _source.session.tableLetsGo(held));
+            (Document held) => _source.session.tableLetsGo(_source.docId, held));
     }
 
     /// The table and the model let go of the document and the column host. Silently: the tables of a host go together, and
@@ -314,7 +314,7 @@ final class LogTable
         _source.session.unsubscribeViews(_orderHandle);
         _table.detachSilently(); // first: nothing after it may fit the widths of the host
         _table.cancelPress(); // a drag that was on goes with the table
-        _press.end((Document held) => _source.session.tableLetsGo(held));
+        _press.end((Document held) => _source.session.tableLetsGo(_source.docId, held));
         _table.dispose();
         _model.dispose(); // the model stops hearing its source
     }
