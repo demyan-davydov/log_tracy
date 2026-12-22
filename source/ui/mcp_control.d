@@ -1,5 +1,5 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
-//! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, findings and
+//! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, their results, its findings and
 //! journal, close an investigation, check a port,
 //! give the commands that connect a client, share the state of the app with the AI clients (on from the start:
 //! docs/backlog.md, «MCP: шеринг состояния программы»; docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
@@ -97,7 +97,7 @@ interface McpControl
     //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"
     //!   (session.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
     //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
-    //!   ("model", "idle", "sessionEnded", "user"), "when"}] (the names closed in this start of the server, the oldest
+    //!   ("model", "idle", "sessionEnded", "user"), "when", "lastCallBy", "lastCallAt"}] (the names closed in this start of the server, the oldest
     //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
     //!   times in ms since 1970; all empty while it doesn't serve. An investigation open or closed, once a call of it
     //!   ended, has "totals": {"spent" (ms from the start of its first call to the end of its latest), "busy" (ms while
@@ -113,10 +113,23 @@ interface McpControl
     //!   before a restart too
     McpFinding[] findings();
 
+    //! @returns the results of the investigations of the server, those of the servers before a restart too, the one set
+    //!   the longest ago first: [{"investigation" (its name), "goal" (of the investigation), "question" (it answers: the
+    //!   goal, or as made clearer), "outcome" ("found", "suspected", "nothing_found", "not_enough_data"), "answer",
+    //!   "conclusions": [{"statement", "confidence" ("proven", "likely", "guess"), "findings", "against" (ids of findings,
+    //!   removed since or not), "doubts"}], "hypotheses" (not taken): [{"statement", "status" ("rejected", "undecided"),
+    //!   "why"}], "checked", "unchecked" (texts), "client" (session.clientText, "" if unnamed), "when" (ms since 1970),
+    //!   "wentOn" (the investigation went on since: it may be of the past)}]; texts not given are ""
+    string resultsJson();
+
+    //! @returns the revision of the results of resultsJson: another once they changed, so the page asks for them only
+    //!   then; 0: none was set since Log Tracy started
+    ulong resultsRevision();
+
     //! @returns the last calls of every client of the server since it started, the oldest first: [{"id", "tool", "client"
     //!   (who called: session.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
     //!   if none), "investigationStep" (what it did to its investigation once its tool ran without an error, answered
-    //!   or cancelled: "opens", "closes", else "none"), "arguments" (short, without the investigation and the code),
+    //!   or cancelled: "opens", "closes", "concludes" (set its result), else "none"), "arguments" (short, without the investigation and the code),
     //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
     //!   if none), "started" (ms since 1970), "took" (ms), "state" ("running", "done", "failed", "cancelled"),
     //!   "error", "task" (of a call that became a task of MCP: "running", "waiting" for the client till "keptUntil"

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
-    readStream, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
+    readStream, resultCounts, resultLine, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
 const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
     model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, goal: false, series: [], entries: false };
@@ -216,12 +216,14 @@ test("readStream: the report, the logs opened, the calls of each tool, the error
         },
         sides: { main: { calls: 2, toolErrors: 1, requests: 0, input: 0, peak: 0 },
             sub: { calls: 0, toolErrors: 0, requests: 0, input: 0, peak: 0 }, agents: 0 },
-        failure: null,
+        results: [], failure: null,
     });
     const cut = stream.slice(0, 3).map((l) => JSON.stringify(l)).join("\n");
     assert.equal(readStream(cut).failure, "the agent ended without a result");
     const refused = [...stream.slice(0, 5), { type: "result", subtype: "error_max_budget_usd", is_error: true }];
     assert.equal(readStream(refused.map((l) => JSON.stringify(l)).join("\n")).failure, "error_max_budget_usd");
+    const limited = { type: "result", subtype: "success", is_error: true, result: "You've hit your weekly limit" };
+    assert.equal(readStream(JSON.stringify(limited)).failure, "You've hit your weekly limit", "not \"success\"");
 });
 
 // an agent that hands a question to an investigator: the messages of the investigator carry the id of the call of
@@ -249,6 +251,25 @@ test("readStream: the calls, errors, requests and tokens of the agent and of its
         sub: { calls: 1, toolErrors: 1, requests: 2, input: 110, peak: 60 },
         agents: 1,
     });
+});
+
+test("readStream: each result the agent set of its investigation, a refused one too, with the refusal", () => {
+    const call = (id, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id,
+        name: "mcp__log-tracy__set_investigation_result", input }] } });
+    const answered = (id, content, error) => ({ type: "user", message: { content: [{ type: "tool_result",
+        tool_use_id: id, is_error: error, content }] } });
+    const read = readStream([call("r1", { name: "boot", outcome: "found" }), answered("r1", "no checked", true),
+        call("r2", { name: "boot", outcome: "suspected" }), answered("r2", [{ type: "text", text: "Result set" }], false),
+        call("r3", { name: "boot" })].map((l) => JSON.stringify(l)).join("\n"));
+    assert.deepEqual(read.results, [{ given: { name: "boot", outcome: "found" }, state: "refused", refusal: "no checked" },
+        { given: { name: "boot", outcome: "suspected" }, state: "taken", refusal: null },
+        { given: { name: "boot" }, state: "unanswered", refusal: null }]);
+    assert.deepEqual(resultCounts(read.results), { taken: 1, refused: 1, unanswered: 1, outcome: "suspected" }, "a run cut is no refusal");
+    assert.deepEqual(resultCounts([{ given: { outcome: "found" }, refusal: null }]),
+        { taken: 1, refused: 0, unanswered: 0, outcome: "found" }, "of a run kept before the state was");
+    assert.deepEqual(resultCounts([]), { taken: 0, refused: 0, unanswered: 0, outcome: null });
+    assert.equal(resultLine(resultCounts(read.results)), "; result suspected, refused 1, not answered 1");
+    assert.equal(resultLine(resultCounts([])), "");
 });
 
 test("strayPaths: every log opened but the one of the run", () => {

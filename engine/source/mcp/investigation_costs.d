@@ -2,7 +2,7 @@
 //! расследования»): from the start of its first call to the end of its latest, the time of its calls together and the
 //! characters the model wrote and read in them (mcp/call_size). Kept by the id of the investigation, which a call
 //! takes as it starts (the one that makes it, as it ends): an investigation made again under its name counts anew, a
-//! call refused once its investigation is closed or naming none counts to none, a long call counts to the one it
+//! call once its investigation is closed (refused, or its result taken) or naming none counts to none, a long call counts to the one it
 //! started in. The calls of no investigation are not told to it. One a server, kept by SharedWork, told by the
 //! observers of the calls of its sessions (LogSession); thread-safe, its lock a leaf (the lookup of an id is called
 //! outside it). It keeps a cost for every investigation the server made in its run: a few numbers each. The times are

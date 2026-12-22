@@ -24,7 +24,7 @@ that fit. Log Tracy does it the other way round:
 - **Intermediate results stay in the app.** What a program found is kept in its investigation
   (`investigation.errors = ...`) and the next program starts from it, without sending the records
   back and forth.
-- **Few tools, short descriptions.** Ten tools in all, so the list costs little in every request.
+- **Few tools, short descriptions.** Eleven tools in all, so the list costs little in every request.
 - **Stable record numbers.** A record has the same number in every answer, the window and the
   findings, so the model refers to it instead of quoting it again.
 - **Long work in the background.** A program running longer than 10 seconds becomes an MCP task:
@@ -68,7 +68,10 @@ last hour, and lists:
 
 - **Findings**: records of a log with the model's comment. Click a range and the records are
   selected in the log. You can name a finding to the model by its number.
-- **Investigations**: one per question, with its goal, its logs and its findings. Close one to
+- **Investigations**: one per question, with its goal, its logs, its result and its findings.
+  The result is the model's own word on the question: the answer, its conclusions and how sure it
+  is of each, what it checked and what it didn't. The number of a finding in it scrolls to the finding, the
+  record numbers after it go to the records. Close one to
   let its logs and data go. Its head says how long it took, from its first call to the end of its
   latest (pauses included), the work of the server in brackets, and an estimate of the tokens the
   tools gave the model and took from it: the characters of the calls divided by 3.5, so the model
@@ -90,6 +93,7 @@ speed while the app is in the background.
 | `close_log` | Lets one log of an investigation go. |
 | `list_tabs` | The user's tabs: logs, filters, search, selected and anchored records. |
 | `add_finding`, `list_findings`, `remove_finding` | Findings the user sees in the window. |
+| `set_investigation_result` | What an investigation came to: the answer, the conclusions with how sure each is, what was checked. |
 
 Programs read DLT, logcat, syslog, text, pcap and every other format of the window, logs in
 archives, and logs among the files sent inside a DLT log.

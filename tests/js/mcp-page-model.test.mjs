@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setCatalog } from "../../resources/i18n/i18n.js";
-import { summaryOf, pageKind, listItems, listAreas, dismissKey, itemLine, waitingTasks, canClose, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
+import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, canDismiss, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
     findingsOf, logsOf, investigationLine, investigationCost, tokensText, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "../../resources/mcp-page-model.js";
 
@@ -35,13 +35,13 @@ const at = (hours, minutes) => new Date(2026, 11, 13, hours, minutes).getTime();
 const boot = { name: "boot", goal: "why the ECU restarts", created: at(10, 2), lastCallBy: "claude-code 2.1",
     lastCallAt: at(10, 41), running: 0, closing: false };
 const net = { ...boot, name: "net", goal: "what drops the link", created: at(9, 50), lastCallBy: "codex 0.9", lastCallAt: at(9, 58) };
-const can = { name: "can", goal: "the timeouts", by: "idle", when: at(9, 30) };
+const can = { name: "can", goal: "the timeouts", by: "idle", when: at(9, 30), lastCallBy: "codex 0.9", lastCallAt: at(9, 28) };
 const call = (id, investigation = "", more = {}) => ({ id, tool: "run_script", client: "codex 0.9", investigation,
     investigationStep: "none", arguments: "", code: "", started: at(10, id), took: 5, state: "done", error: "", task: "none",
     ...more });
 
 test("what the page shows: the summary alone while off with nothing kept, a calm empty view while it runs with no work, else the work", () => {
-    const none = { investigations: [], closed: [], findings: [], journal: [] };
+    const none = { investigations: [], closed: [], findings: [], results: [], journal: [] };
     assert.equal(pageKind({ enabled: false }, none), "summary");
     assert.equal(pageKind({ enabled: true, running: false }, none), "summary");
     assert.equal(pageKind({ enabled: true, running: true }, none), "empty");
@@ -49,22 +49,23 @@ test("what the page shows: the summary alone while off with nothing kept, a calm
     assert.equal(pageKind({ enabled: true, running: true }, { ...none, closed: [can] }), "work");
     assert.equal(pageKind({ enabled: true, running: true }, { ...none, journal: [call(1)] }), "work");
     assert.equal(pageKind({ enabled: false }, { ...none, findings: [{ id: 1 }] }), "work", "the findings outlive the server");
+    assert.equal(pageKind({ enabled: false }, { ...none, results: [bootResult] }), "work", "so do the results");
 });
 
 test("the list: the findings, the investigations open and closing as created, the closed ones latest first, the calls outside if any", () => {
     const closing = { ...boot, name: "disk", created: at(10, 30), running: 1, closing: true };
     const items = listItems({ investigations: [boot, net, closing], closed: [can, { ...can, name: "disk", by: "user", when: at(10, 50) },
-        { ...can, name: "old", by: "model", when: at(9, 40) }] }, [call(1), call(2, "boot")], new Set());
+        { ...can, name: "old", by: "model", when: at(9, 40) }], results: [] }, [call(1), call(2, "boot")], new Map());
     assert.deepEqual(items.map(i => i.key), ["findings", "inv:net", "inv:boot", "inv:disk", "inv:old", "inv:can", "outside"]);
     assert.equal(items[3].info.closing, true);
     assert.equal(items[3].closed.by, "user", "closing: open still, closed already");
     assert.equal(items[4].info, null);
-    assert.deepEqual(listItems({ investigations: [], closed: [] }, [call(1, "boot")], new Set()).map(i => i.key), ["findings"],
+    assert.deepEqual(listItems({ investigations: [], closed: [], results: [] }, [call(1, "boot")], new Map()).map(i => i.key), ["findings"],
         "no calls outside: no item");
-    const dismissed = new Set([dismissKey(can)]);
-    assert.deepEqual(listItems({ investigations: [], closed: [can] }, [], dismissed).map(i => i.key), ["findings"],
+    const dismissed = new Map([[can.name, closedOrConcludedAt({ closed: can })]]);
+    assert.deepEqual(listItems({ investigations: [], closed: [can], results: [] }, [], dismissed).map(i => i.key), ["findings"],
         "a closed one removed from the page");
-    assert.deepEqual(listItems({ investigations: [], closed: [{ ...can, when: at(11, 0) }] }, [], dismissed).map(i => i.key),
+    assert.deepEqual(listItems({ investigations: [], closed: [{ ...can, when: at(11, 0) }], results: [] }, [], dismissed).map(i => i.key),
         ["findings", "inv:can"], "closed again later: shown again");
 });
 
@@ -88,7 +89,7 @@ test("the line under an investigation: its program, a result waiting till when, 
     assert.equal(itemLine(item({ ...boot, lastCallBy: "" }), none, now), "unnamed client · 10:41");
     assert.equal(itemLine(item({ ...boot, running: 1 }), none, now), "a program runs");
     const waiting = waitingTasks([call(44, "boot", { task: "waiting", keptUntil: at(10, 54) })]);
-    assert.equal(itemLine(item(boot), waiting, now), "a result waits for the client till 10:54");
+    assert.equal(itemLine(item(boot), waiting, now), "an answer waits till 10:54");
     assert.equal(itemLine(item(boot), waiting, at(10, 55)), "claude-code 2.1 · 10:41", "expired: none waits");
     assert.equal(itemLine({ ...item(boot), info: { ...boot, closing: true, running: 1 }, closed: { ...can, by: "user" } }, none, now),
         "closing: a program runs");
@@ -113,6 +114,15 @@ test("an investigation is closed by the user while open, not while closing nor o
     assert.equal(canClose(item({ ...boot, closing: true }, can)), false);
     assert.equal(canClose(item(null, can)), false);
     assert.equal(canClose({ key: "findings", kind: "findings" }), false);
+});
+
+test("an investigation is removed from the page once closed or forgotten, not while open or closing", () => {
+    const item = (info, closed, result = null) => ({ key: "inv:boot", kind: "investigation", name: "boot", info, closed, result });
+    assert.equal(canDismiss(item(boot, null)), false);
+    assert.equal(canDismiss(item({ ...boot, closing: true }, can)), false);
+    assert.equal(canDismiss(item(null, can)), true);
+    assert.equal(canDismiss(item(null, null, { outcome: "found" })), true, "forgotten, its result left");
+    assert.equal(canDismiss({ key: "findings", kind: "findings" }), false);
 });
 
 test("the names of the items; the key of a call: its id with its start (the ids begin anew with the server)", () => {
@@ -160,11 +170,11 @@ test("whose a finding is, among all of them: its investigation, the client that 
 
 test("the line of an investigation selected: when made and the last call; of one closed, when, then why", () => {
     assert.equal(investigationLine({ info: boot, closed: null }), "Created 10:02, last call by claude-code 2.1 at 10:41");
-    assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "closed by you at 09:30");
-    assert.equal(investigationLine({ info: null, closed: { ...can, by: "model" } }), "closed by the model at 09:30");
-    assert.equal(investigationLine({ info: null, closed: can }), "closed at 09:30: no calls for long");
-    assert.equal(investigationLine({ info: null, closed: { ...can, by: "sessionEnded" } }), "closed at 09:30: its session ended");
-    assert.equal(investigationLine({ info: null, closed: { ...can, by: "later" } }), "closed at 09:30");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "user" } }), "Last call by codex 0.9 at 09:28, closed by you at 09:30");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "model" } }), "Last call by codex 0.9 at 09:28, closed by the model at 09:30");
+    assert.equal(investigationLine({ info: null, closed: can }), "Last call by codex 0.9 at 09:28, closed at 09:30: no calls for long");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "sessionEnded" } }), "Last call by codex 0.9 at 09:28, closed at 09:30: its session ended");
+    assert.equal(investigationLine({ info: null, closed: { ...can, by: "later" } }), "Last call by codex 0.9 at 09:28, closed at 09:30");
     assert.equal(investigationLine({ info: { ...boot, closing: true }, closed: { ...can, by: "user" } }),
         "Created 10:02, last call by claude-code 2.1 at 10:41, closed by you at 09:30");
 });
@@ -287,6 +297,8 @@ test("the calls of an investigation: its close marked, those after it refused (g
     const [block] = journalGroups([call(1, "opens"), call(2), call(3, "closes"), call(4), call(5, "closes")]);
     assert.deepEqual(block.calls.map(c => c.id), [1, 2, 3, 4, 5]);
     assert.deepEqual(block.marks, ["", "", "closing", "afterClose", "afterClose"], "a second close closed nothing");
+    const [told] = journalGroups([call(1, "opens"), call(2, "closes"), call(3, "concludes"), call(4)]);
+    assert.deepEqual(told.marks, ["", "closing", "", "afterClose"], "a result set after the close was taken");
     const [open] = journalGroups([call(1, "opens"), call(2)]);
     assert.deepEqual(open.marks, ["", ""], "an open investigation marks nothing");
 });
@@ -328,7 +340,6 @@ test("the notice of a jump that didn't land on its record", () => {
     assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
     assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
     assert.equal(jumpNotice("trimmed", 1234), "Record 1234 was removed with the earlier ones");
-    assert.equal(jumpNotice("trimmed", null), "Removed with the earlier records", "the whole finding");
     assert.equal(jumpNotice("gone", 1), "The finding is gone");
     assert.equal(jumpNotice("fileMissing", 1), "File not found");
 });
@@ -455,4 +466,90 @@ test("errorSpans: \\r\\n ends a line, \\v and \\f don't; the column counts chara
     // "😀" is one character and two units: the column 3 is `x`, the offset 3
     assert.deepEqual(errorSpans("😀;x", { line: 1, column: 3 }), { line: [0, 4], char: [3, 4] });
     assert.deepEqual(errorSpans("😀;x", { line: 1, column: 1 }), { line: [0, 4], char: [0, 2] });
+});
+
+// A result of the investigation boot, as backend.mcpResults() gives it
+const bootResult = { investigation: "boot", goal: "why it restarts", question: "why it restarts", outcome: "found",
+    answer: "The watchdog", conclusions: [], hypotheses: [], checked: ["the starts"], unchecked: [],
+    client: "claude-code 2.1", when: at(10, 40), wentOn: false };
+
+test("listItems: a result goes with its investigation, open or closed; of one the server knows no more it is an item of its own", () => {
+    const closedCan = { ...bootResult, investigation: "can", when: at(9, 0) };
+    const old = { ...bootResult, investigation: "old", goal: "an old goal", when: at(9, 45) };
+    const items = listItems({ investigations: [boot], closed: [can], results: [closedCan, old, bootResult] }, [], new Map());
+    assert.deepEqual(items.map(i => i.key), ["findings", "inv:boot", "inv:old", "inv:can"], "the closed and the known no more, the latest first");
+    assert.equal(items[1].result, bootResult);
+    assert.equal(items[3].result, closedCan);
+    const left = items[2];
+    assert.ok(!left.info && !left.closed && left.result === old);
+    assert.deepEqual(items.map(itemState), ["", "open", "forgotten", "closed"]);
+    assert.equal(itemState({ kind: "investigation", info: { ...boot, closing: true }, closed: can }), "closing");
+    assert.equal(itemGoal(left), "an old goal");
+    assert.equal(itemGoal(items[1]), boot.goal);
+    assert.equal(itemGoal(items[3]), can.goal);
+    assert.equal(investigationLine(left), "Result set by claude-code 2.1 at " + clockText(old.when), "nothing else is known of it");
+    assert.equal(investigationCost(left), null);
+    assert.equal(canClose(left), false);
+    assert.equal(listItems({ investigations: [boot], closed: [], results: [] }, [], new Map())[1].result, null);
+});
+
+test("listItems: an investigation removed from the list stays away with its result, till it is closed or gets a result later", () => {
+    const result = { ...bootResult, investigation: "can", when: can.when + 1000 };
+    const [, item] = listItems({ investigations: [], closed: [can], results: [result] }, [], new Map());
+    const dismissed = new Map([["can", closedOrConcludedAt(item)]]);
+    const keys = (closed, results) => listItems({ investigations: [], closed, results }, [], dismissed).map(i => i.key);
+    assert.deepEqual(keys([can], [result]), ["findings"]);
+    assert.deepEqual(keys([], [result]), ["findings"], "the server started again: its result alone doesn't bring it back");
+    assert.deepEqual(keys([], [{ ...result, when: result.when + 1 }]), ["findings", "inv:can"], "a new result");
+    assert.deepEqual(keys([{ ...can, when: result.when + 1 }], [result]), ["findings", "inv:can"], "closed again");
+});
+
+test("itemLine: the outcome of the result, open or closed; what goes on now first; none of a result maybe of the past", () => {
+    const none = new Map(), now = at(10, 50);
+    const line = (more, result = bootResult, waiting = none) => itemLine({ key: "inv:boot", kind: "investigation", name: "boot",
+        info: null, closed: null, ...more, result }, waiting, now);
+    assert.equal(line({ info: boot }), "answer found · 10:40");
+    assert.equal(line({ closed: can }), "answer found · 10:40");
+    assert.equal(line({}), "answer found · 10:40", "known no more");
+    assert.equal(line({ info: boot }, { ...bootResult, outcome: "suspected" }), "suspicions · 10:40");
+    assert.equal(line({ info: boot }, { ...bootResult, outcome: "nothing_found" }), "nothing found · 10:40");
+    assert.equal(line({ info: boot }, { ...bootResult, outcome: "not_enough_data" }), "not enough data · 10:40");
+    assert.equal(line({ info: { ...boot, running: 1 } }), "a program runs");
+    assert.equal(line({ info: boot }, bootResult, new Map([["boot", at(10, 54)]])), "an answer waits till 10:54");
+    const past = { ...bootResult, wentOn: true };
+    assert.equal(line({ info: boot }, past), "claude-code 2.1 · 10:41");
+    assert.equal(line({ closed: { ...can, by: "model" } }, past), "closed by the model");
+    assert.equal(line({}, past), "its result may be out of date", "known no more: nobody closed it");
+});
+
+test("resultView: its outcome and when, the question if it is not the goal shown, how sure each conclusion is and its findings", () => {
+    const findings = [{ id: 1, jump: "open", investigation: "boot" }, { id: 2, jump: "fileMissing", investigation: "other" }];
+    const result = { ...bootResult, conclusions: [
+        { statement: "It bit", confidence: "proven", findings: [1, 2], against: [7], doubts: "no kick seen" },
+        { statement: "A bad config", confidence: "guess", findings: [], against: [1], doubts: "" }],
+        hypotheses: [{ statement: "the power", status: "rejected", why: "it is steady" }, { statement: "heat", status: "undecided", why: "" }],
+        unchecked: ["the kernel"] };
+    const item = { kind: "investigation", name: "boot", info: { ...boot, goal: result.goal }, closed: null, result };
+    const view = resultView(item, findings);
+    assert.deepEqual([view.time, view.outcome], ["10:40", "answer found"]);
+    assert.equal(view.past, "");
+    assert.equal(view.question, "", "the goal is in the head of the item");
+    assert.equal(view.answer, "The watchdog");
+    const [one, two] = findings;
+    assert.deepEqual(view.conclusions, [
+        { statement: "It bit", confidence: "proven", doubts: "no kick seen", findings: [
+            { id: 1, place: "0", against: false, finding: one, reason: null },
+            { id: 2, place: "1", against: false, finding: two, reason: findingReason("fileMissing") },
+            { id: 7, place: "2", against: true, finding: null, reason: "This finding was removed" }] },
+        { statement: "A bad config", confidence: "a guess", doubts: "", findings: [
+            { id: 1, place: "3", against: true, finding: one, reason: null }] }], "each has a place of its own, of the same finding too");
+    assert.deepEqual(view.lists, [{ title: "Hypotheses rejected", items: [{ text: "the power", note: "it is steady" }] },
+        { title: "Hypotheses undecided", items: [{ text: "heat", note: "" }] }, { title: "Checked", items: [{ text: "the starts", note: "" }] },
+        { title: "Not checked", items: [{ text: "the kernel", note: "" }] }]);
+
+    const again = resultView({ ...item, info: { ...boot, goal: "another goal" }, result: { ...result, wentOn: true } }, findings);
+    assert.equal(again.question, "why it restarts", "made again under the name: the result answers the goal before");
+    assert.equal(again.past, "The investigation went on since: the result may be out of date");
+    assert.equal(resultView({ ...item, result: null }, findings), null);
+    assert.equal(resultView({ kind: "findings", key: "findings" }, findings), null);
 });

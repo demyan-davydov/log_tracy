@@ -3,11 +3,12 @@
 //! names is checked as it is added. A finding is of a log of an investigation or of a tab of the user, and takes no
 //! hold of the log (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering). The
 //! records are read as models write them too: a pair [from, to] as [from, to), a JSON array of pairs, a text quoted
-//! once more (intervalText). The
+//! once more (intervalText). remove_finding says which results of investigations name the finding removed. The
 //! errors of the store (its limits, a missing id) are passed on as they are.
 module mcp.tools.finding_tools;
 
 import mcp.findings : Finding, FindingLog, Findings;
+import mcp.investigation_results : InvestigationResults;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.tools.record_range : rangesData, recordsText;
@@ -18,8 +19,9 @@ import std.json : JSONValue;
 import utils.interval_set : Interval;
 
 //! @returns the tools over the findings `findings` of the server whose logs are `logs`, its investigations
-//!   `investigations`
-Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations investigations)
+//!   `investigations`; `results`, their results, for remove_finding to say which of them name the finding
+Tool[] findingTools(InvestigationLogs logs, Investigations investigations, Findings findings,
+    InvestigationResults results)
 {
     import mcp.session : CallContext, ToolAnnotations;
     import std.json : parseJSON;
@@ -73,13 +75,22 @@ Tool[] findingTools(InvestigationLogs logs, Findings findings, Investigations in
             "description": "Id of the finding"}}, "required": ["id"]}`),
         annotations: ToolAnnotations(false, false, true),
         run: (const JSONValue arguments, CallContext context) {
+            import mcp.investigation_results : namesFinding;
+            import mcp.investigations : quotedNames;
             import mcp.tools.arguments : Arguments;
+            import std.algorithm.iteration : filter, map;
+            import std.array : array;
             import std.format : format;
 
             auto args = Arguments(arguments, ["id"]);
             const id = cast(uint) args.integer("id", 1, uint.max);
             findings.remove(id);
-            return ToolResult(format!"Finding %s removed"(id));
+            auto text = format!"Finding %s removed"(id);
+            const naming = results.list.filter!(r => r.content.namesFinding(id)).map!(r => r.investigation).array;
+            if (naming.length)
+                text ~= format!"; the result of investigation %s names it: set it again with set_investigation_result if it no longer holds"(
+                    quotedNames(naming));
+            return ToolResult(text);
         },
     };
     return [add, list, remove];
@@ -265,6 +276,7 @@ version (unittest)
         ToolFixture f;
         Findings findings;
         Investigations investigations;
+        InvestigationResults results;
         Tool[] tools;
 
         static Fixture make(string name)
@@ -275,7 +287,8 @@ version (unittest)
 
             x.findings = new Findings;
             x.investigations = new Investigations(new InvestigationFields, null);
-            x.tools = findingTools(x.f.logs, x.findings, x.investigations);
+            x.results = new InvestigationResults;
+            x.tools = findingTools(x.f.logs, x.investigations, x.findings, x.results);
             return x;
         }
 
@@ -486,6 +499,23 @@ unittest
     assert(x.call("remove_finding", `{"id": 1}`).text == "Finding 1 removed");
     assert(x.findings.list.length == 1 && x.findings.list[0].id == 2);
     assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }).canFind("no finding 1: removed, or Log Tracy was restarted"));
+}
+
+@("remove_finding: the investigations whose results name it are said")
+unittest
+{
+    import mcp.investigation_results : Conclusion, Confidence, InvestigationResult, Outcome, ResultContent;
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("remove_finding_result");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openText(5);
+    x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "1", "comment": "a"}`);
+    x.results.set(InvestigationResult("boot", "a goal", ResultContent("q", Outcome.found, "a",
+        [Conclusion("s", Confidence.proven, [1])])));
+    const removed = x.call("remove_finding", `{"id": 1}`);
+    assert(removed.text.canFind(`"boot"`) && removed.text.canFind("set_investigation_result"), removed.text);
 }
 
 @("list_findings: one finding by its id, the number the user names; one there isn't is said")

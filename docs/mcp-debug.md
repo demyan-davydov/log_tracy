@@ -31,8 +31,8 @@ The server speaks both (`docs/stories/mcp-stateless.md`), on every transport, an
   (`"clientCapabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}}`) becomes a task of MCP when it runs
   longer than 10 s (`TaskSettings`, trial values): asked for by `tasks/get`, cancelled by `tasks/cancel` (below).
 
-The state is the server's either way: the investigations with their logs and fields, the findings and the journal
-of the calls are shared by every client of the server, whatever its era (`list_investigations` and `list_findings`
+The state is the server's either way: the investigations with their logs and fields, the findings, the results of the
+investigations and the journal of the calls are shared by every client of the server, whatever its era (`list_investigations` and `list_findings`
 say which client called last). An investigation ends by `close_investigation`, from the window, after an hour
 without calls (a trial value; `--mcp --headless` doesn't look, its one client ends it), or with the legacy session its last call came from. What shares one server: the window and every
 `--mcp` relaying to it, its clients over HTTP too; `--mcp --headless` and `--mcp-http` each a process of their own.
@@ -50,7 +50,7 @@ folder.
 ## Check it without a client
 
 ```sh
-node scripts/utils/mcp-smoke.mjs    # builds, then a session of 2025-06-18: initialize, tools/list, describe_script_api (the text of RecordSet), create_investigation, run_script in it (openLog, waits till it loads; list_investigations shows the log) (a field of the investigation kept, read, listed, deleted; a time and a table kept and read; a zone given to a log and let go; a chain of sets of one log; a table of groups kept and read, a histogram; windows of time and the records within them; runs by gaps as spans kept and read again), close_log (a log another investigation holds stays theirs, one let go is refused after), list_investigations, close_investigation; and requests of 2026-07-28 without a session in the same process: server/discover, tools/list, the investigation open seen without initialize (over stdio both eras share the one session of the process), a run_script of 11 s become a task and asked for by tasks/get, another cancelled by tasks/cancel
+node scripts/utils/mcp-smoke.mjs    # builds, then a session of 2025-06-18: initialize, tools/list, describe_script_api (the text of RecordSet), create_investigation, run_script in it (openLog, waits till it loads; list_investigations shows the log) (a field of the investigation kept, read, listed, deleted; a time and a table kept and read; a zone given to a log and let go; a chain of sets of one log; a table of groups kept and read, a histogram; windows of time and the records within them; runs by gaps as spans kept and read again), close_log (a log another investigation holds stays theirs, one let go is refused after), list_investigations, set_investigation_result, close_investigation (its result read after); and requests of 2026-07-28 without a session in the same process: server/discover, tools/list, the investigation open seen without initialize (over stdio both eras share the one session of the process), a run_script of 11 s become a task and asked for by tasks/get, another cancelled by tasks/cancel
 ```
 
 It opens `build/mcp-smoke.dlt` (made once by `gen-log`, or `--log <file>`), checks that stdout

@@ -19,6 +19,7 @@ import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
 import mcp.findings : Finding, Findings;
+import mcp.investigation_results : InvestigationResults;
 import mcp.investigations : Investigations;
 import mcp.logs : HeldLog;
 import mcp.investigation_costs : InvestigationCosts;
@@ -148,7 +149,9 @@ final class WindowMcpHost : McpControl
     private TrText _failure; // why it doesn't serve though on; "": it does
     private bool _stopped;
     private Findings _findings; // of every server it starts: they outlive a restart
+    private InvestigationResults _results; // of the investigations of every server it starts, as the findings
     private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
+    private shared ulong _resultsRevision; // another with each change of _results; 0: none since the start
     private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
 
     //! @param post - posts a task to the window's event loop
@@ -170,6 +173,8 @@ final class WindowMcpHost : McpControl
         _state = new WindowAppState;
         _findings = new Findings;
         _findings.onChanged = (const(Finding)[] findings) nothrow { markChanged(); };
+        _results = new InvestigationResults;
+        _results.onChanged = &resultsChanged;
     }
 
     void apply(in McpSettings settings)
@@ -193,7 +198,7 @@ final class WindowMcpHost : McpControl
         _failure = TrText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                &markChanged, _state, _findings);
+                &markChanged, _state, _findings, _results);
         else
             writeTurnedOff();
         markChanged();
@@ -259,7 +264,8 @@ final class WindowMcpHost : McpControl
             foreach (c; investigations.closedNames)
             {
                 JSONValue j = ["name": JSONValue(c.name), "goal": JSONValue(c.goal),
-                    "by": JSONValue(c.by.to!string), "when": msecsOf(c.when)];
+                    "by": JSONValue(c.by.to!string), "when": msecsOf(c.when),
+                    "lastCallBy": JSONValue(clientText(c.lastCaller.client)), "lastCallAt": msecsOf(c.lastCallAt)];
                 addTotals(j, c.id);
                 closed ~= j;
             }
@@ -300,6 +306,37 @@ final class WindowMcpHost : McpControl
         return found;
     }
 
+    string resultsJson()
+    {
+        import mcp.session : clientText;
+        import std.json : JSONValue;
+
+        JSONValue[] results;
+        foreach (r; _results.list)
+        {
+            JSONValue[] conclusions, hypotheses;
+            foreach (ref c; r.content.conclusions)
+                conclusions ~= JSONValue(["statement": JSONValue(c.statement), "confidence": JSONValue(cast(string) c.confidence),
+                    "findings": JSONValue(c.findings.dup), "against": JSONValue(c.against.dup), "doubts": JSONValue(c.doubts)]);
+            foreach (ref h; r.content.hypotheses)
+                hypotheses ~= JSONValue(["statement": h.statement, "status": cast(string) h.status, "why": h.why]);
+            results ~= JSONValue(["investigation": JSONValue(r.investigation), "goal": JSONValue(r.goal),
+                "question": JSONValue(r.content.question), "outcome": JSONValue(cast(string) r.content.outcome),
+                "answer": JSONValue(r.content.answer), "conclusions": JSONValue(conclusions),
+                "hypotheses": JSONValue(hypotheses), "checked": JSONValue(r.content.checked.dup),
+                "unchecked": JSONValue(r.content.unchecked.dup), "client": JSONValue(clientText(r.client)),
+                "when": msecsOf(r.when), "wentOn": JSONValue(r.wentOn)]);
+        }
+        return JSONValue(results).toString;
+    }
+
+    ulong resultsRevision()
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(_resultsRevision);
+    }
+
     string journalJson()
     {
         import mcp.call_journal : CallTask;
@@ -334,6 +371,15 @@ final class WindowMcpHost : McpControl
         import core.atomic : atomicExchange;
 
         return atomicExchange(&_changed, false);
+    }
+
+    // From any thread
+    private void resultsChanged() nothrow
+    {
+        import core.atomic : atomicOp;
+
+        atomicOp!"+="(_resultsRevision, 1);
+        markChanged();
     }
 
     private void markChanged() nothrow
@@ -474,9 +520,11 @@ final class WindowMcp
     //! @brief As above; `failure` says why if it can't be started
     //! @param changed - told that the logs held or the journal changed, from any thread
     //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
+    //! @param results - of its investigations, kept as the findings
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref TrText failure,
-        void delegate() nothrow changed = null, AppState state = null, Findings findings = null)
+        void delegate() nothrow changed = null, AppState state = null, Findings findings = null,
+        InvestigationResults results = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
@@ -496,6 +544,8 @@ final class WindowMcp
             logServer.appState = state;
             if (findings !is null)
                 logServer.findings = findings;
+            if (results !is null)
+                logServer.results = results;
             work = new SharedWork(logServer, changed);
             server = new McpServer(logServer, work, serverSettings, log);
         }
@@ -1355,8 +1405,31 @@ unittest
     const second = t.host.findings()[1];
     assert(second.path == other && second.log == 2 && second.generation == 1, second.to!string);
 
+    post(port, id, `{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "set_investigation_result",`
+        ~ ` "arguments": {"investigation": "q", "outcome": "found", "answer": "three lines", "checked": ["all"],`
+        ~ ` "unchecked": ["the rest"], "conclusions": [{"statement": "s", "confidence": "likely", "findings": [1], "against": [2],`
+        ~ ` "doubts": "d"}], "hypotheses": [{"statement": "h", "status": "rejected", "why": "w"}]}}}`);
+
+    const result = parseJSON(t.host.resultsJson()).array[0];
+    assert(result["investigation"].str == "q" && result["outcome"].str == "found" && result["answer"].str == "three lines"
+        && result["checked"][0].str == "all" && result["client"].str == "claude-code 2.1" && result["when"].integer > 0
+        && !result["wentOn"].boolean && result["question"].str == result["goal"].str, result.toString);
+    assert(result["conclusions"].toString == `[{"against":[2],"confidence":"likely","doubts":"d","findings":[1],"statement":"s"}]`
+        && result["hypotheses"].toString == `[{"statement":"h","status":"rejected","why":"w"}]`
+        && result["unchecked"][0].str == "the rest", "as the page reads them: " ~ result.toString);
+    const last = parseJSON(t.host.journalJson()).array[$ - 1];
+    assert(last["investigationStep"].str == "concludes", last.toString);
+    const setAt = t.host.resultsRevision;
+    assert(setAt != 0);
+    post(port, id, `{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "list_findings", "arguments": {}}}`);
+    assert(t.host.resultsRevision == setAt, "another change of the server");
+    post(port, id, `{"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"investigation": "q", "script": "return 1;"}}}`);
+    assert(t.host.resultsRevision != setAt && parseJSON(t.host.resultsJson()).array[0]["wentOn"].boolean, "a program ran since");
+
     t.host.apply(serving("another")); // a new token: restarted
     assert(t.host.findings().length == 2, "the findings outlive the server");
+    assert(parseJSON(t.host.resultsJson()).array[0]["answer"].str == "three lines", "so do the results");
     assert(parseJSON(t.host.journalJson()).array.length == 0, "the journal starts again");
     assert(t.host.journalRevision != revision && t.host.journalRevision != 0, "a revision of the new journal");
     assert(parseJSON(t.host.heldLogsJson()).array.length == 0, "its logs went with it");
@@ -1408,7 +1481,8 @@ unittest
     now = parseJSON(t.host.investigationsJson());
     assert(now["investigations"].array.length == 0 && now["closed"][0]["name"].str == "q"
         && now["closed"][0]["by"].str == "user" && now["closed"][0]["goal"].str == "the lines"
-        && now["closed"][0]["when"].integer > 0, now.toString);
+        && now["closed"][0]["when"].integer > 0 && now["closed"][0]["lastCallBy"].str == q["lastCallBy"].str
+        && now["closed"][0]["lastCallAt"].integer > 0, now.toString);
     assert(now["closed"][0]["totals"]["characters"].integer >= counted["characters"].integer, "kept once closed: " ~ now.toString);
     waitFor(() => parseJSON(t.host.heldLogsJson()).array.length == 0);
     const after = post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_script",`

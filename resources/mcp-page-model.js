@@ -1,13 +1,13 @@
 // What the MCP Server page shows (docs/stories/mcp.md, «Этап 9»; docs/stories/mcp-stateless.md, 5d), without
 // Sciter (tests/js): the summary of the server, which view the page has, the clients that called, the list on the
 // left (the findings, the investigations, the calls outside them: listItems) and what each item says of itself
-// (itemLine, the results waiting found in one pass of the journal: waitingTasks), whether it may be closed, which item stays selected, what the item selected shows (its calls, findings, logs), the text of a call (a task of
+// (itemLine, the answers waiting found in one pass of the journal: waitingTasks), whether it may be closed, which item stays selected, what the item selected shows (its calls, findings, logs, its result: resultView), the text of a call (a task of
 // MCP too) and the blocks of the calls of an investigation (journalGroups); when the page renders (PageRenders, not
 // while hidden: HiddenUpdates), what keeps its scroll on the call read (scrollAnchor) and which code it colors
 // (codeToColor), where the script of a failed call failed (errorPlaceText, errorPlace, errorSpans).
 // The state, settings, logs and investigations are those of backend.mcpState(); the findings of
-// backend.mcpFindings(), the journal of backend.mcpJournal().
-import { tr, trn } from "./i18n/i18n.js";
+// backend.mcpFindings(), the results of backend.mcpResults(), the journal of backend.mcpJournal().
+import { tr, trc, trn } from "./i18n/i18n.js";
 import { durationParts } from "./file-info.js";
 
 // The summary line: { text, failed (said in the error color) }. Whole texts
@@ -27,11 +27,11 @@ export function summaryOf(state, settings) {
 }
 
 // What the page shows under the summary: "summary" (nothing more: the server is off or failed, nothing of it kept),
-// "empty" (it runs, no work yet), "work". `work`: { investigations, closed, findings, journal }; the findings
-// outlive the server
+// "empty" (it runs, no work yet), "work". `work`: { investigations, closed, findings, results, journal }; the
+// findings and the results outlive the server
 export function pageKind(state, work) {
-    const { investigations, closed, findings, journal } = work;
-    if (investigations.length || closed.length || findings.length || journal.length) return "work";
+    const { investigations, closed, findings, results, journal } = work;
+    if ([investigations, closed, findings, results, journal].some(part => part.length)) return "work";
     return state?.enabled && state.running ? "empty" : "summary";
 }
 
@@ -53,27 +53,42 @@ export function clientsLine(clients) {
     return tr("Clients: {list}", { list: clients.map(c => `${clientName(c.client)} (${clockText(c.lastCall)})`).join(" · ") });
 }
 
-// What removes the closed investigation `closed` (backend: { name, when }) from the page, not from the server: closed
-// again later, it is shown again
-export function dismissKey(closed) {
-    return `${closed.name} ${closed.when}`;
+// What the server knows of the investigation of `item` (listItems): "open", "closing" (closed, a program of it runs
+// still), "closed", "forgotten" (the server started again, or closed too many since: only its result is left, and
+// nothing is known of its close, logs and calls); "" of an item of another kind
+export function itemState({ kind, info, closed }) {
+    if (kind !== "investigation") return "";
+    if (info) return info.closing ? "closing" : "open";
+    return closed ? "closed" : "forgotten";
 }
 
-// The items of the list on the left, in order: { key: "findings", kind: "findings" }; the investigations, { key:
-// "inv:" + name, kind: "investigation", name, info (open or closing: of backend investigations; null once closed),
-// closed (its record of backend closed; null while open) }, the open and closing ones as created, then the closed
-// ones the latest first, those in `dismissed` (dismissKey) left out; { key: "outside", kind: "outside" } if a call
-// of `journal` is of no investigation. Keyed by the name: an investigation closed stays the same item
-export function listItems({ investigations, closed }, journal, dismissed) {
+// When the investigation of `item` was closed or given its result, the later of the two (ms). One the user removes from
+// the page (not from the server) is kept by it (`dismissed` of listItems): closed or concluded again, it is shown again
+export function closedOrConcludedAt({ closed, result }) {
+    return Math.max(closed?.when ?? 0, result?.when ?? 0);
+}
+
+// The items of the list on the left, in order:
+// - { key: "findings", kind: "findings" };
+// - the investigations, { key: "inv:" + name, kind: "investigation", name, info (of backend investigations; null: not
+//   open), closed (its record of backend closed; null: none, or open), result (of `results`, backend.mcpResults; null:
+//   none) }, one a name, their states by itemState: the open and closing ones as created, then the closed and the
+//   forgotten ones, the latest first (closedOrConcludedAt). Those of `dismissed` (a Map of the names the user removed from the page
+//   to their closedOrConcludedAt then) only if closed or concluded again since;
+// - { key: "outside", kind: "outside" } if a call of `journal` is of no investigation.
+// Keyed by the name: an investigation closed stays the same item
+export function listItems({ investigations, closed, results }, journal, dismissed) {
     const items = [{ key: "findings", kind: "findings" }];
     const open = [...investigations].sort((a, b) => a.created - b.created);
     const closedOf = name => closed.filter(c => c.name === name).pop() ?? null;
-    for (const info of open)
-        items.push({ key: "inv:" + info.name, kind: "investigation", name: info.name, info, closed: info.closing ? closedOf(info.name) : null });
-    const gone = closed.filter(c => !open.some(i => i.name === c.name) && !dismissed.has(dismissKey(c)))
-        .sort((a, b) => b.when - a.when);
-    for (const c of gone)
-        items.push({ key: "inv:" + c.name, kind: "investigation", name: c.name, info: null, closed: c });
+    const resultOf = new Map(results.map(r => [r.investigation, r]));
+    const item = (name, info, closed) => ({ key: "inv:" + name, kind: "investigation", name, info, closed, result: resultOf.get(name) ?? null });
+    for (const info of open) items.push(item(info.name, info, info.closing ? closedOf(info.name) : null));
+    const shown = new Set(open.map(i => i.name));
+    const gone = [...closed.filter(c => !shown.has(c.name)).map(c => item(c.name, null, c)),
+        ...results.filter(r => !shown.has(r.investigation) && !closedOf(r.investigation)).map(r => item(r.investigation, null, null))];
+    items.push(...gone.filter(i => closedOrConcludedAt(i) > (dismissed.get(i.name) ?? -1))
+        .sort((a, b) => closedOrConcludedAt(b) - closedOrConcludedAt(a)));
     if (journal.some(call => !call.investigation)) items.push({ key: "outside", kind: "outside" });
     return items;
 }
@@ -110,8 +125,8 @@ function closedAtText(by, time) {
     return tr("closed at {time}", { time });
 }
 
-// The results of tasks of MCP waiting for the client, of `journal` in one pass: a Map of the name of an investigation
-// to the latest time (keptUntil) one of its results waits till; calls of no investigation left out. Whether that time
+// The answers of calls that became tasks of MCP waiting for the client (not the result of an investigation), of
+// `journal` in one pass: a Map of the name of an investigation to the latest time (keptUntil) one of them waits till; calls of no investigation left out. Whether that time
 // passed is itemLine's
 export function waitingTasks(journal) {
     const waiting = new Map();
@@ -121,19 +136,90 @@ export function waitingTasks(journal) {
     return waiting;
 }
 
-// The line under an item of the list (listItems) at `now`: of an investigation, why it was closed, that it closes
-// while its program runs, that a program of it runs, till when a result of a task of it waits for the client
-// (`waiting`: waitingTasks), else who called it last and when; "" for the others. The time a result waits is told,
-// not that it still does: the line isn't rendered again when it passes
+// The line under an item of the list (listItems) at `now`, the first of these that is so; "" for the items that are no
+// investigation:
+// - of one open or closing: that it closes while its program runs; that a program of it runs; till when the answer of a
+//   call of it waits for the client (`waiting`: waitingTasks; the time is told, not that it still waits: the line isn't
+//   rendered again when it passes); the outcome of its result (outcomeLine); who called it last and when;
+// - of one closed or forgotten: the outcome of its result; why it was closed; of one forgotten, that its result may be
+//   out of date (else it had an outcome)
 export function itemLine(item, waiting, now) {
-    if (item.kind !== "investigation") return "";
+    const state = itemState(item);
+    if (!state) return "";
     const { info } = item;
-    if (!info) return closedText(item.closed.by);
-    if (info.closing) return tr("closing: a program runs");
+    const outcome = outcomeLine(item.result);
+    if (state === "closed") return outcome || closedText(item.closed.by);
+    if (state === "forgotten") return outcome || tr("its result may be out of date");
+    if (state === "closing") return tr("closing: a program runs");
     if (info.running) return tr("a program runs");
     const until = waiting.get(item.name) ?? 0;
-    if (until > now) return tr("a result waits for the client till {time}", { time: clockText(until) });
-    return `${clientName(info.lastCallBy)} · ${clockText(info.lastCallAt)}`;
+    if (until > now) return tr("an answer waits till {time}", { time: clockText(until) });
+    return outcome || `${clientName(info.lastCallBy)} · ${clockText(info.lastCallAt)}`;
+}
+
+// The word of the outcome of a result (backend); one not known as it is
+function outcomeText(outcome) {
+    switch (outcome) {
+        case "found": return trc("result", "answer found");
+        case "suspected": return trc("result", "suspicions");
+        case "nothing_found": return trc("result", "nothing found");
+        case "not_enough_data": return trc("result", "not enough data");
+    }
+    return outcome;
+}
+
+// The outcome of `result` in the list and when it was set; "" for none, or one that may be of the past
+function outcomeLine(result) {
+    return result && !result.wentOn ? `${outcomeText(result.outcome)} · ${clockText(result.when)}` : "";
+}
+
+// How sure a conclusion is, a word as the model said it: the server doesn't check it, so the page doesn't color it
+function confidenceText(confidence) {
+    switch (confidence) {
+        case "proven": return trc("conclusion", "proven");
+        case "likely": return trc("conclusion", "likely");
+        case "guess": return trc("conclusion", "a guess");
+    }
+    return confidence;
+}
+
+// The goal of the investigation of `item`: of one forgotten (itemState), as its result keeps it
+export function itemGoal({ info, closed, result }) {
+    return (info ?? closed ?? result).goal;
+}
+
+// The result of the item shown, its texts ready; null: it has none. { time (it was set), outcome, past (that it may be
+// out of date; "" if not), question (it answers, if it is not the goal shown over it; else ""), answer, conclusions:
+// [{ statement, confidence (a word), doubts ("" if none said), findings: [{ id, place (its own in the result: a finding
+// may be named twice), against (it speaks against the conclusion; those for it come first), finding (of `findings`;
+// null: removed), reason (why it leads nowhere now, null if it leads to its records) }] }], lists (those of short texts
+// that have any: the hypotheses rejected, undecided, what was checked, what not): [{ title, items: [{ text, note (why,
+// of a hypothesis; "" if none) }] }] }. `findings`: all of backend.mcpFindings, as a result may name one of another
+// investigation. Not the client that set it: a client is named in the head of the investigation
+// (investigationLine; user, 2026-12-21)
+export function resultView(item, findings) {
+    const { result } = item;
+    if (!result) return null;
+    let places = 0;
+    const named = (ids, against) => ids.map(id => {
+        const finding = findings.find(f => f.id === id) ?? null;
+        return { id, place: String(places++), against, finding,
+            reason: finding ? findingReason(finding.jump) : tr("This finding was removed") };
+    });
+    const hypotheses = status => result.hypotheses.filter(h => h.status === status).map(h => ({ text: h.statement, note: h.why }));
+    const texts = items => items.map(text => ({ text, note: "" }));
+    return {
+        time: clockText(result.when),
+        outcome: outcomeText(result.outcome),
+        past: result.wentOn ? tr("The investigation went on since: the result may be out of date") : "",
+        question: result.question === itemGoal(item) ? "" : result.question,
+        answer: result.answer,
+        conclusions: result.conclusions.map(c => ({ statement: c.statement, confidence: confidenceText(c.confidence),
+            doubts: c.doubts, findings: [...named(c.findings, false), ...named(c.against, true)] })),
+        lists: [{ title: tr("Hypotheses rejected"), items: hypotheses("rejected") }, { title: tr("Hypotheses undecided"), items: hypotheses("undecided") },
+            { title: tr("Checked"), items: texts(result.checked) }, { title: tr("Not checked"), items: texts(result.unchecked) }]
+            .filter(list => list.items.length),
+    };
 }
 
 // The characters of the calls (backend totals.characters: what the model wrote and read) to one token, the same for
@@ -168,7 +254,7 @@ function shortDurationText(ms) {
 
 // What the calls of the investigation of `item` came to (backend totals, of info or of closed): { text (the time from
 // its first call to the end of its latest, the time of the server in brackets, the estimate of tokens), title (what
-// they are) }; null if no call of it ended. The form of the word of tokens is of the number shown: "1K" and "4.2K"
+// they are) }; null if no call of it ended or it is forgotten (itemState). The form of the word of tokens is of the number shown: "1K" and "4.2K"
 // say a thousand
 export function investigationCost({ info, closed }) {
     const totals = (info ?? closed)?.totals;
@@ -183,19 +269,27 @@ export function investigationCost({ info, closed }) {
     };
 }
 
-// The line of the investigation selected under its goal: when it was made and its last call, when and why it was
-// closed; what its calls came to follows it (investigationCost)
-export function investigationLine({ info, closed }) {
+// The line of the investigation selected under its goal: when it was made (while it is open) and its last call,
+// when and why it was closed; what its calls came to follows it (investigationCost); of one forgotten
+// (itemState) only who set its result and when is known
+export function investigationLine({ info, closed, result }) {
     const parts = [];
     if (info) parts.push(tr("Created {created}, last call by {client} at {time}", { created: clockText(info.created),
         client: clientName(info.lastCallBy), time: clockText(info.lastCallAt) }));
+    else if (closed) parts.push(tr("Last call by {client} at {time}", { client: clientName(closed.lastCallBy), time: clockText(closed.lastCallAt) }));
+    else parts.push(tr("Result set by {client} at {time}", { client: clientName(result.client), time: clockText(result.when) }));
     if (closed) parts.push(closedAtText(closed.by, clockText(closed.when)));
     return parts.join(", ");
 }
 
 // Whether the user may close the investigation of `item` ("Close Investigation"): one open, not closing
 export function canClose(item) {
-    return item.kind === "investigation" && !!item.info && !item.info.closing;
+    return itemState(item) === "open";
+}
+
+// Whether the user may remove `item` from the page (the bin): an investigation closed or forgotten
+export function canDismiss(item) {
+    return ["closed", "forgotten"].includes(itemState(item));
 }
 
 // The name of an item of the list
@@ -322,10 +416,10 @@ function taskText(call, now) {
 // of no investigation, { kind: "investigation", name, calls, marks, closed } for the calls of an investigation
 // of run_script (call.investigation), the block where its first call was; marks[i] of
 // calls[i]: "closing" (the call that closed it), "afterClose" (a call after that:
-// refused), "" else. What a call did to
+// refused; not one that set its result, which is taken), "" else. What a call did to
 // its investigation is the backend's word (call.investigationStep): "opens" begins a block of its
 // own, "closes" closes it; a call of the name of an investigation closed, made again by
-// nothing, goes with that investigation (it was refused)
+// nothing, goes with that investigation (it was refused, or set its result)
 export function journalGroups(journal) {
     const groups = [];
     const blocks = new Map(); // the last block of each name, closed or not
@@ -342,7 +436,8 @@ export function journalGroups(journal) {
         }
         block.calls.push(call);
         // A close of an investigation closed already closed nothing ("nothing to close"): after it, as the others
-        block.marks.push(block.closed ? "afterClose" : call.investigationStep === "closes" ? "closing" : "");
+        block.marks.push(call.investigationStep === "concludes" ? "" : block.closed ? "afterClose"
+            : call.investigationStep === "closes" ? "closing" : "");
         if (call.investigationStep === "closes") block.closed = true;
     }
     return groups;
@@ -373,9 +468,7 @@ export function jumpNotice(step, record) {
     switch (step) {
         case "hidden": return tr("Record {n} is hidden by the filters", { n: record });
         case "missing": return tr("The log has no record {n}", { n: record });
-        case "trimmed":
-            if (record === null) break; // the whole finding
-            return tr("Record {n} was removed with the earlier ones", { n: record });
+        case "trimmed": return tr("Record {n} was removed with the earlier ones", { n: record });
         case "gone": return tr("The finding is gone");
     }
     return findingReason(step) ?? "";

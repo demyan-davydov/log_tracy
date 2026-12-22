@@ -28,6 +28,7 @@ enum InvestigationStep : ubyte
     none,
     opens, /// it made the investigation (create_investigation)
     closes, /// it closed the investigation (close_investigation)
+    concludes, /// it set its result (set_investigation_result): taken of one closed too
 }
 
 //! What became of the task of MCP a call became (CallEntry.task)

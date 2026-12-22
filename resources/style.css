@@ -1006,6 +1006,112 @@ frameset > splitter:active {
     overflow-wrap: break-word;
 }
 
+/* The result of an investigation, on a plate as a call's (.mcp-call-plate): the head and the bars over the lists on
+   the grey of a card, the conclusions and the lists on the ground of the page, a line between the parts (user,
+   2026-12-21). Selectable text, only the findings named and their ranges are pressed */
+.mcp-result {
+    flow: vertical;
+    border: 1dip solid var(--border-color);
+    border-radius: 8dip;
+    background: var(--bg-details);
+    overflow: hidden;
+    behavior: selectable;
+    cursor: text;
+}
+
+.mcp-result-head {
+    flow: horizontal;
+    border-spacing: 8dip;
+    padding: 4dip 8dip;
+}
+
+/* The outcome, a grey plate as that of a call cancelled: the word of the model, no color of a thing done */
+.mcp-result-outcome {
+    height: 1.3em;
+    padding: 0 5dip;
+    border-radius: 0.65em;
+    white-space: nowrap;
+    font-size: var(--font-small);
+    font-weight: 600;
+    line-height: 1.3em;
+    color: var(--text-label);
+    background: var(--btn-default-hover);
+}
+
+.mcp-result-text {
+    width: *;
+    white-space: pre-wrap;
+    overflow-x: hidden;
+    overflow-wrap: break-word;
+}
+
+/* Under the row of the head, on its ground: the answer, the question, that the result may be out of date */
+.mcp-result-under {
+    padding: 0 8dip 4dip;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    color: var(--text-label);
+}
+
+.mcp-result-answer {
+    color: var(--text-main);
+}
+
+/* In the color of a warning, said in words too */
+.mcp-result-past {
+    color: var(--log-warn);
+}
+
+/* A conclusion, or the items of a list */
+.mcp-result-part {
+    flow: vertical;
+    border-spacing: 2dip;
+    padding: 6dip 8dip;
+    border-top: 1dip solid var(--border-color);
+    background: var(--bg-main);
+}
+
+/* The title of a list, over the whole width */
+.mcp-result-bar {
+    padding: 3dip 8dip;
+    border-top: 1dip solid var(--border-color);
+    color: var(--text-label);
+}
+
+.mcp-result-note,
+.mcp-result-named {
+    color: var(--text-label);
+}
+
+.mcp-result-named {
+    white-space: pre-wrap; /* the spaces around the links: its markup is one line */
+}
+
+/* A bulleted list, its bullets in the room at its left */
+.mcp-result-items {
+    margin: 0;
+    padding: 0 0 0 1.3em;
+    list-style-type: disc;
+}
+
+.mcp-result-items > li {
+    margin: 0 0 2dip;
+}
+
+/* A finding named: a link to it on the page (rule 61 of .ai/rules/ux.md) */
+.mcp-result-finding {
+    color: var(--text-link);
+    cursor: pointer;
+}
+
+.mcp-result-finding:hover {
+    text-decoration: underline;
+}
+
+.mcp-result-removed {
+    text-decoration: line-through;
+}
+
 /* The findings: a numbered list of selectable text, copied as it is; only the links of their ranges are pressed,
    in the sinking phase (mcp-page.js: a selectable element keeps the click) */
 .mcp-findings {
@@ -1021,6 +1127,11 @@ frameset > splitter:active {
 .mcp-finding {
     flow: horizontal;
     border-spacing: 0.3em;
+}
+
+/* Come to from a result (McpPage.showFinding), for a moment */
+.mcp-finding.pointed {
+    background: var(--bg-item-selected);
 }
 
 .mcp-finding-body {
@@ -1091,6 +1202,7 @@ frameset > splitter:active {
     opacity: 0.55;
 }
 
+.mcp-result-named.unavailable .mcp-record,
 .mcp-finding.unavailable .mcp-record {
     color: inherit;
     text-decoration: none;

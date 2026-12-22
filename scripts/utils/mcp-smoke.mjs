@@ -2,8 +2,8 @@
 // stdio as a client would, in both eras of the protocol: a session of 2025-06-18 (initialize, the list of tools, an investigation, a log opened by a program and waited for
 // till it loads, programs of run_script over it (a number, a record set, a time, a table, fields of an investigation
 // kept and read again, a zone given to a log, a chain of sets of one log, a table of groups kept and read, a histogram,
-// windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed and
-// closed) and requests of revision 2026-07-28 without a session in the same process (server/discover, the list of tools,
+// windows of time and the records within them, runs by gaps as spans kept and read again, the investigation listed, its result
+// set, closed, the result read after) and requests of revision 2026-07-28 without a session in the same process (server/discover, the list of tools,
 // the investigation open seen without initialize, a long run_script become a task of MCP asked for by tasks/get, another
 // cancelled by tasks/cancel), the end of the input. Checks that the process writes nothing to stdout but JSON-RPC messages, one a line,
 // and that it ends at the end of its input. Over stdio both eras go to the one session of the process: that the
@@ -238,7 +238,13 @@ async function main(options) {
         const deleted = await script({ script: `delete investigation.errors; return Object.keys(investigation).includes("errors");` });
         if (deleted.data.kind !== "boolean" || deleted.data.flag !== false || !deleted.data.saved?.deleted.includes("errors")) throw new Error(`delete investigation.errors kept it: ${deleted.text}`);
         await statelessChecks(client, "smoke"); // before close_investigation: it needs smoke open
+        const result = await client.call("set_investigation_result", { investigation: "smoke", outcome: "nothing_found",
+            answer: "the programs answer", checked: ["counts, sets, fields"],
+            conclusions: [{ statement: "the server works", confidence: "likely" }] });
+        if (result.data.outcome !== "nothing_found") throw new Error(`set_investigation_result set no result: ${result.text}`);
         const closed = await client.call("close_investigation", { name: "smoke" });
+        const resultKept = await client.call("list_investigations", { name: "smoke" });
+        if (resultKept.data.investigations[0]?.result?.conclusions?.length !== 1) throw new Error(`the result didn't outlive its investigation: ${resultKept.text}`);
         if (closed.data.closed !== true) throw new Error(`close_investigation kept the investigation: ${closed.text}`);
         if (!closed.data.logs?.includes(id)) throw new Error(`close_investigation let the log of the investigation stay: ${closed.text}`);
         let refused = null;
