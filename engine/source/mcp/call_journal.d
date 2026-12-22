@@ -266,8 +266,8 @@ private string cutText(string text, size_t max)
     return text[0 .. end] ~ "\n…";
 }
 
-//! @returns the arguments of a call as a short line for people: `log=3, regex="err|fail",
-//!   limit=50`; a long value is cut with "…" (a path keeps its end: the name of the file), the
+//! @returns the arguments of a call as a short line for people: `logId=1, comment="reset here",
+//!   records="[120, 125)"`; a long value is cut with "…" (a path keeps its end: the name of the file), the
 //!   whole line too at `max` characters
 string argumentsText(const JSONValue arguments, size_t max = 160)
 {
@@ -297,7 +297,7 @@ private string[] sortedKeys(const JSONValue object)
 
 private int rank(string name)
 {
-    return name == "log" ? 0 : name == "path" ? 1 : 2;
+    return name == "logId" ? 0 : name == "path" ? 1 : 2;
 }
 
 private string valueText(string name, const JSONValue value)
@@ -512,8 +512,8 @@ unittest
     import std.array : replicate;
     import std.json : parseJSON;
 
-    assert(argumentsText(parseJSON(`{"regex": "err|fail", "log": 3, "limit": 50}`))
-        == `log=3, limit=50, regex="err|fail"`);
+    assert(argumentsText(parseJSON(`{"records": "[120, 125)", "comment": "reset here", "logId": 1}`))
+        == `logId=1, comment="reset here", records="[120, 125)"`);
     assert(argumentsText(parseJSON(`{"path": "/logs/a.dlt"}`)) == `path="/logs/a.dlt"`);
     const deep = "/" ~ "папка/".replicate(20) ~ "a.dlt";
     assert(argumentsText(parseJSON(`{"path": "` ~ deep ~ `"}`)) == `path="…` ~ "/папка".replicate(9) ~ `/a.dlt"`,
