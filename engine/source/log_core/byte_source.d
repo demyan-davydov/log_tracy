@@ -30,7 +30,8 @@ interface ByteSource
         //! None are expected, the source may still give more when it is polled: a file. A record
         //! cut by its end waits where it is
         idle,
-        //! A stream that is connected or being reconnected: the record cut by the end waits
+        //! A stream that is connected or being reconnected, or a file being made (State.filling):
+        //! the record cut by the end waits
         expectsMore,
         //! No byte will ever come: a record cut by the end of the data is let out (LogFormat.
         //! scanRecords, final_), the open messages of parts are closed

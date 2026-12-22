@@ -186,7 +186,7 @@ struct DocumentState
     bool loaded; /// the load reached the end of the log once (a source may grow after)
     size_t attachments; /// the files sent in the log found so far (Document.attachments lists them)
     bool sourceLost; /// its source is lost to it (Document.sourceLost)
-    bool expectsMore; /// bytes of the log are on their way (a stream that is connected)
+    bool expectsMore; /// bytes of the log are on their way (ByteSource.Flow.expectsMore)
     ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
     bool spoolFailed; /// the bytes of a stream can't be kept (ByteSource.State.spoolFailed)
     //! Every record of the bytes taken is found: a record cut by their end waits for its rest,

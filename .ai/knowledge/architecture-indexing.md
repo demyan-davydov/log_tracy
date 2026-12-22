@@ -460,11 +460,12 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     user: no progress, no operation told; its end, however it ended, is told by
     `TimeSummaryPassEnded` (the File Info page shows the range anew); a summary that can't grow ends it,
     only a lost file fails the pass. A poll of the source due goes first: such a pass doesn't start until the source
-    was polled, and one running is stopped by it while the source is still written (not
-    complete: a quiet one has nothing new), the next pass of the summary going on from its
-    blocks. The summary grows with the log a pass of its
-    own after each load of new bytes, by whole blocks; a reader reads the records after them
-    by their time alone (`domain/time_search.summaryTail`, past it a sample and decoding).
+    was polled, and one running is stopped by it while the source isn't ended (a file never
+    is, written or not: only a poll tells whether it got bytes, so each due poll stops the
+    pass), the next pass of the summary going on from its blocks. The summary grows with the
+    log a pass of its own after each load of new bytes, by whole blocks; a reader reads the
+    records after them by their time alone (`domain/time_search.summaryTail`, past it a
+    sample and decoding).
 - The offset index grows over `utils/chunked_array` (`domain/index/`):
   - it grows by chunks (mmap / VirtualAlloc) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without

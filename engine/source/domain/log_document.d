@@ -636,7 +636,8 @@ class LogDocument : Document
     //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
     //! for its rest. A file truncated, or empty when opened and of a format its first bytes
     //! tell, is to be opened anew (ReopenWanted); a format told by few lines is detected again by
-    //! those that came (detectByMoreLines)
+    //! those that came (detectByMoreLines). A pass of the time summary that runs over a source
+    //! not ended is stopped for it
     private void pollSource()
     {
         if (_failed || sourceLost || _reopenWanted)
@@ -646,8 +647,9 @@ class LogDocument : Document
             return;
         if (passRunning)
         {
-            // The time summary is no operation of the user: what a source still written got
-            // goes first. A quiet one has nothing new: the pass goes on
+            // The time summary is no operation of the user: what a source not ended got goes
+            // first. A file is never ended, written or not, and only a poll tells if it got
+            // bytes: each due poll stops the pass, the next one goes on from its blocks
             if (_pass == PassKind.times && !_index.sourceEnded)
                 _index.cancelCurrentOperation();
             return;
@@ -1457,8 +1459,9 @@ version (unittest)
         return path;
     }
 
-    /// Bytes in memory: all of them at once, or written in parts (a source being written).
-    /// Tells when it is closed; lost when the test says so
+    /// Bytes in memory: all of them at once, or written in parts: a stream or a file being made
+    /// (`filling`), which expect more, or else a file being written (`stream` false), idle as a
+    /// real one. Tells when it is closed; lost when the test says so
     private final class MemorySource : ByteSource
     {
         bool stream; /// what isStream() tells: one written in parts is
@@ -1526,7 +1529,7 @@ version (unittest)
 
             // The flow before the length (ByteSource.state): bytes that came in between are not
             // taken for the end of the source
-            const flow = _complete ? Flow.ended : Flow.expectsMore;
+            const flow = _complete ? Flow.ended : stream || filling ? Flow.expectsMore : Flow.idle;
             const lost = atomicLoad(isLost);
             if (flow == Flow.ended && atomicLoad(spoolLost))
                 return State.spoolLost(data.length);
