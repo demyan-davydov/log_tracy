@@ -353,8 +353,10 @@ package string cutText(string text, size_t chars)
 private string cutToJson(string text, size_t budget, out size_t shown)
 {
     import mcp.call_size : jsonCharacters;
+    import std.algorithm.comparison : min;
+    import std.utf : count;
 
-    shown = budget;
+    shown = min(budget, text.count); // from its own length: a step from past it would cut nothing
     auto cut = cutText(text, shown);
     for (size_t size = jsonCharacters(JSONValue(cut)); size > budget && shown > 0; size = jsonCharacters(JSONValue(cut)))
     {
@@ -869,6 +871,70 @@ unittest
     const after = answerOf(ScriptResult.objectOf(["many", "late"], [ScriptResult.arrayOf(strings),
         ScriptResult.arrayOf(strings)]));
     assert("many" in after.structured["parts"].object && "late" !in after.structured["parts"].object, after.text);
+}
+
+@("valueAnswer: a long cell of a table is cut in the data as in the text; a row or a record too long for a structure is cut shorter, for what goes after it to be told")
+unittest
+{
+    import log_algebra.log_ref : LogRef;
+    import log_algebra.value : RecordRef;
+    import log_script.script_result : ScriptResult;
+    import std.array : replicate;
+
+    auto f = ToolFixture.make("script_answer_long_cell");
+    scope (exit)
+        f.close();
+    const id = f.open("quotes.logcat", cast(const(ubyte)[])("11-03 14:22:01.123  1234  1250 I Tag: "
+        ~ `"`.replicate(20_000) ~ "\n"));
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    enum budget = 4000;
+    auto builder = TableBuilder([Field("values.payload", CellType.text)]);
+    builder.addRow([Cell("x".replicate(45_000))]);
+    const table = EngineValue(Datum(builder.build(0)));
+    ScriptResult text(string s) => ScriptResult.of(s);
+    auto within(EngineValue value) => ScriptResult.objectOf(["errors", "long", "total"],
+        [text("five"), ScriptResult.of(value), text("last")]);
+
+    const alone = valueAnswer(table, logs, clocksOf(logs), shape(20, budget), stopNever);
+    assert(alone.structured["rows"][0]["values"]["payload"].str == "x".replicate(300) ~ "…");
+    const cut = valueAnswer(within(table), logs, clocksOf(logs), shape(20, budget), stopNever).structured["parts"];
+    assert(cut["long"]["shown"].integer == 1 && cut["total"].str == "last");
+
+    // Asked for by max_chars, the text is longer than the answer may be, or leaves no room for what goes after it
+    const record = EngineValue(Datum(Scalar(RecordRef(LogRef(DocumentId(id), logs.find(DocumentId(id)).info.generation), 0))));
+    foreach (maxChars; [3850, 20_000])
+        foreach (of; [table, record])
+        {
+            const long_ = AnswerShape(20, maxChars, budget, UTC());
+            const answer = valueAnswer(within(of), logs, clocksOf(logs), long_, stopNever);
+            const parts = answer.structured["parts"];
+            assert(parts["total"].str == "last", answer.text);
+            const row = "row" in parts["long"].object ? parts["long"]["row"] : parts["long"]["rows"][0];
+            const shown = row["values"]["payload"].str;
+            assert(shown.length > 100 && shown.canFind("…"), answer.text);
+            assert(answer.structured["truncated"].boolean && answer.structured.toString.length < budget + 400);
+            // the one value of a structure too: no rows would leave nothing to read
+            const only = valueAnswer(ScriptResult.arrayOf([ScriptResult.of(of)]), logs, clocksOf(logs), long_, stopNever);
+            assert(only.structured["parts"][0].toString.length > 100 && only.structured.toString.length < budget + 400, only.text);
+            assert("shown" !in only.structured["parts"][0].object || only.structured["parts"][0]["shown"].integer == 1);
+        }
+}
+
+@("valueAnswer: a string a little over the budget as JSON loses its end alone, the note says from where to read on")
+unittest
+{
+    import log_script.script_result : ScriptResult;
+    import std.array : replicate;
+
+    auto f = ToolFixture.make("script_answer_string_edge");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    // 2001 quotes are 4004 characters of JSON: 1998 and the mark of the cut are 3999
+    const answer = valueAnswer(ScriptResult.of(`"`.replicate(2001)), logs, clocksOf(logs), shape(20, 4000), stopNever);
+    assert(answer.structured["text"].str == `"`.replicate(1998) ~ "…" && answer.text.canFind("s.slice(1998)"), answer.text);
 }
 
 @("valueAnswer: a number with a fraction")

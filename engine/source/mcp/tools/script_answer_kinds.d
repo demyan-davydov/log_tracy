@@ -293,8 +293,9 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
                 return n.to!string;
             }
         }, (string text) {
-            value = text;
-            return cutText(text, shape.maxChars);
+            const shown = cutText(text, shape.maxChars);
+            value = shown;
+            return shown;
         }, (ref const ComputedRecords set) => setCellText(set, value));
     }
 

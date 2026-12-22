@@ -19,6 +19,9 @@ private size_t rowsBudget(size_t budget) pure nothrow @safe @nogc
     return budget - budget / 4;
 }
 
+// Fewer characters of a text say nothing: a row of them gives way to the count of its set
+private enum size_t leastChars = 20;
+
 // The answer of an array or an object: its text an outline, a line a leaf and the rows of a set under
 // it; its data `parts`, the same structure with the data of each value
 package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs logs, scope ClockOf clockOf,
@@ -49,7 +52,8 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
         return list.type == JSONType.object ? list.object.length == 0 : list.array.length == 0;
     }
 
-    bool leaf(const ScriptResult node, out string text, out JSONValue data)
+    // `chars`: the most characters of a text of a row or a record, if fewer than the shape takes; 0: no rows either
+    bool leaf(const ScriptResult node, out string text, out JSONValue data, size_t chars = size_t.max)
     {
         import log_algebra.table : NoValue;
         import log_algebra.value : Moment, Number, Real, Scalar;
@@ -99,7 +103,12 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
                 break;
             AnswerShape left = shape;
             const forRows = rowsBudget(shape.budget);
-            left.budget = used < forRows ? forRows - used : 0;
+            left.budget = chars > 0 && used < forRows ? forRows - used : 0;
+            if (chars < left.maxChars)
+            {
+                left.maxChars = chars;
+                cut = true;
+            }
             if (left.budget == 0)
             {
                 left.rows = 0;
@@ -173,11 +182,23 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             }
             else
             {
+                // The rows of a set are indented here; by bytes: a string of the program may not be UTF-8
+                size_t sizeOf() => max(headText + characters(below) + 1 + 2 * (depth + 1) * below.representation.count('\n'),
+                    headJson + jsonCharacters(value));
+
                 if (!leaf(item, below, value))
                     return false;
-                // The rows of a set are indented here; by bytes: a string of the program may not be UTF-8
-                const size = max(headText + characters(below) + 1 + 2 * (depth + 1) * below.representation.count('\n'),
-                    headJson + jsonCharacters(value));
+                size_t size = sizeOf();
+                // Its first row, or a record, is written whatever its length: one that takes the room kept for what
+                // goes after it (all but some of it, for the head of the value) has its texts cut shorter
+                const most = used < rowsBudget(shape.budget) ? shape.budget - shape.budget / 8 : shape.budget;
+                for (size_t chars = shape.maxChars; chars > 0 && used + size > most
+                    && item.kind == ScriptResult.Kind.value; size = sizeOf())
+                {
+                    chars = chars < 4 * leastChars ? 0 : chars / 4;
+                    if (!leaf(item, below, value, chars))
+                        return false;
+                }
                 full = any && used + size > shape.budget;
                 if (full)
                     break;
