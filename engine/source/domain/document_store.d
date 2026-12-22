@@ -103,6 +103,11 @@ private class NullDocument : Document
         return false;
     }
 
+    override bool columnsTentative() const
+    {
+        return false;
+    }
+
     override bool formatTentative() const
     {
         return false;

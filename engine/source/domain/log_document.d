@@ -147,14 +147,15 @@ class LogDocument : Document
     private enum Told
     {
         chosen, // by hand, or remembered: only its variant is told by the first bytes
+        chosenByFewLines, // chosen, its columns told by few lines, not remembered with it: _recheck tells them, over as below
         byNothing, // detected with no byte: the first ones tell it (_firstBytes)
         byFewLines, // detected, more lines may tell better: _recheck, over only if no format reads the log any more
-        outdone, // detected, a better one was found by more lines (BetterFormatFound): a guess still, detected no more
         settled, // detected, for good
     }
 
     private Told _told;
-    private FormatRecheck _recheck; // of a format told byFewLines
+    private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more
+    private FormatRecheck _recheck; // of a format told byFewLines, chosenByFewLines
     private uint _offerRounds; // the rounds of dispatchEvents no pass starts in: BetterFormatFound is being answered
     private DetectedStreamFormat _detectedStream; // what detectedStreamFormat tells
     private SharedSource _shared; // the source of a stream or of a file unpacked, which a document opened anew may hold too
@@ -204,6 +205,7 @@ class LogDocument : Document
         // variant) is detected again instead of locking the file out
         LogFormat format;
         const descriptions = choice.descriptions;
+        const templateGiven = origin != ChoiceOrigin.picked && choice.lineTemplate.length != 0;
         if (choice.isSet && origin == ChoiceOrigin.picked)
         {
             // Picked by the user: the variant and the encoding are the file's for that format, and no
@@ -214,7 +216,12 @@ class LogDocument : Document
         else if (choice.isSet)
         {
             try
+            {
+                // Chosen, its columns not known (Document.columnsTentative): told by the lines there are now
+                if (!templateGiven && !detectLater && formats.registry.formatInfo(choice.id).columnsByLog)
+                    choice = choiceFor(choice.id, name, live);
                 format = createFormat(choice, live);
+            }
             catch (Exception)
                 format = null;
         }
@@ -232,13 +239,17 @@ class LogDocument : Document
         if (detectLater)
             _firstBytes = FirstBytes(name, detected ? FormatChoice.init : choice);
         if (!detected && origin != ChoiceOrigin.detected) // what detected it before: detected
+        {
             _told = Told.chosen;
+            if (!detectLater && !templateGiven && choice.lineTemplate.length && linesToTell(choice, live) != LinesToTell.enough)
+                recheckFormat(Told.chosenByFewLines);
+        }
         else if (detectLater)
             _told = Told.byNothing;
         else if (linesToTell(choice, live) == LinesToTell.enough)
             _told = Told.settled;
         else
-            recheckFormat();
+            recheckFormat(Told.byFewLines);
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
@@ -253,26 +264,32 @@ class LogDocument : Document
         return _firstBytes.holdsSplit && _index.liveBytes.length > 0;
     }
 
-    // The format shown is told by few lines from now on, or by what may not be enough: _recheck tells
-    private void recheckFormat()
+    // The format shown is told by few lines from now on, or by what may not be enough: _recheck tells.
+    // `told`: byFewLines, or chosenByFewLines (its columns only)
+    private void recheckFormat(Told told)
     {
-        _told = Told.byFewLines;
-        _recheck = FormatRecheck(withoutGz(_path));
+        _told = told;
+        _recheck = FormatRecheck(withoutGz(_path), told == Told.chosenByFewLines);
     }
 
     override bool formatTentative() const pure nothrow @nogc
     {
-        return _told == Told.byNothing || _told == Told.byFewLines || _told == Told.outdone;
+        return _told == Told.byNothing || _told == Told.byFewLines;
+    }
+
+    override bool columnsTentative() const pure nothrow @nogc
+    {
+        return _told == Told.chosenByFewLines;
     }
 
     override bool formatDetected() const pure nothrow @nogc
     {
-        return _told != Told.chosen;
+        return _told != Told.chosen && _told != Told.chosenByFewLines;
     }
 
     override bool formatOutdone() const pure nothrow @nogc
     {
-        return _told == Told.outdone;
+        return _outdone;
     }
 
     override DetectedFormat detectedStreamFormat()
@@ -667,7 +684,7 @@ class LogDocument : Document
         const step = _firstBytes.step(bytes, now, choice);
         // Whether they were enough, or only confirmed what a log before had (a file emptied), the recheck tells
         if (step != FirstBytes.Step.wait && _told == Told.byNothing)
-            recheckFormat();
+            recheckFormat(Told.byFewLines);
         if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
@@ -703,11 +720,10 @@ class LogDocument : Document
         case FormatRecheck.Step.gaveUp:
             break;
         case FormatRecheck.Step.settled:
-            _told = Told.settled;
+            _told = formatDetected ? Told.settled : Told.chosen;
             _events.publish(FormatReplaced(false));
             break;
         case FormatRecheck.Step.better:
-            _told = Told.outdone;
             offer(choice);
             break;
         }
@@ -716,6 +732,7 @@ class LogDocument : Document
     // No pass starts till the holder answered
     private void offer(FormatChoice choice)
     {
+        _outdone = true;
         _offerRounds = 2; // this one publishes it, the next one delivers it
         _events.publish(BetterFormatFound(choice));
     }
@@ -3168,6 +3185,55 @@ unittest
     doc.dispatchEvents();
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
     assert(!doc.formatDetected && !doc.formatTentative, "chosen, as it was");
+    assert(doc.formatOutdone, "shown with no columns");
+}
+
+@("LogDocument: custom text chosen for a short log is chosen for good, its columns only by enough lines")
+unittest
+{
+    import core.time : msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_short.log");
+    scope (exit)
+        remove(path);
+    enum first = "2026-01-01 10:00:00 INFO [net] link: up\n";
+    // Picked now, or remembered so with no columns
+    foreach (origin; [ChoiceOrigin.picked, ChoiceOrigin.given])
+    {
+        write(path, first.replicate(3));
+        auto doc = openWithTestClock(path, FormatChoice("custom-text"), origin);
+        scope (exit)
+            doc.destroy();
+        waitIdle(doc);
+        assert(doc.formatChoice.lineTemplate.length && doc.columnsTentative && !doc.formatDetected && !doc.formatTentative);
+        auto news = new FormatNews(doc);
+        appendTo(path, columnsLine.replicate(40));
+        pollAfter(doc, 300.msecs);
+        doc.dispatchEvents();
+        assert(news.better.length == 1 && news.better[0].id == "custom-text" && doc.formatOutdone && doc.columnsTentative);
+        assert(news.better[0].lineTemplate != doc.formatChoice.lineTemplate);
+    }
+
+    write(path, columnsLine.replicate(3));
+    auto same = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.picked);
+    scope (exit)
+        same.destroy();
+    waitIdle(same);
+    auto settled = new FormatNews(same);
+    appendTo(path, columnsLine.replicate(40));
+    pollAfter(same, 300.msecs);
+    same.dispatchEvents();
+    assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
+
+    // Its columns remembered (with an anchor, or told by enough lines): not told anew
+    write(path, first.replicate(3));
+    auto known = openWithTestClock(path, same.formatChoice);
+    scope (exit)
+        known.destroy();
+    assert(!known.columnsTentative && !known.formatDetected);
 }
 
 @("LogDocument: a slow stream is offered its columns once it has the lines, over the same capture")

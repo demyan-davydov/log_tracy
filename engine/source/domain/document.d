@@ -263,12 +263,16 @@ interface Document
     //! (registry.linesToTell). It is not the format to remember for the log: more of it tells better
     bool formatTentative() const;
 
+    //! Whether the format was chosen, but its columns told by too few lines (custom text picked for a short log): the format
+    //! is to be remembered for the log, its template of lines (FormatChoice.lineTemplate) not
+    bool columnsTentative() const;
+
     //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
     //! asks to detect it again may take this document
     bool formatDetected() const;
 
     //! Whether more lines told a better format than the one shown (BetterFormatFound) and the log is still shown in this
-    //! one: an open that asks to detect the format is to detect it anew, not to take this document
+    //! one: an open that asks to detect the format, or for this one by its id, is to read the log anew, not to take this document
     bool formatOutdone() const;
 
     //! Whether this document is what an open that asks to detect the format would give: the one rule for the window and
@@ -502,7 +506,7 @@ struct FormatReplaced
 }
 
 //! Enough lines came to a log whose format was detected by few of them (Document.formatTentative), and they tell another:
-//! `choice`, to open it anew by. Or lines came that tell the columns of a format chosen before there were any (custom text).
+//! `choice`, to open it anew by. Or lines came that tell the columns, or better ones, of a format chosen (custom text).
 //! Published once, for a log whose records are shown: the holder may leave it, the document
 //! goes on as it is (unlike ReopenWanted)
 struct BetterFormatFound

@@ -699,7 +699,7 @@ final class InvestigationLogs
     }
 
     // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
-    // (FormatRequest.readBy of the window: detected, or picked by its id), one that may be taken
+    // (FormatRequest.readBy of the window: detected, or picked by its id; not one whose lines told better columns), one that may be taken
     // (DocumentState.mayBeTaken: not done for, its source not lost); a log of the server already
     // gets the owner. A stream is no file to open
     // @returns 1 + the index in _logs of the log taken; 0 if none is read so
@@ -711,7 +711,8 @@ final class InvestigationLogs
         _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
-                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id : doc.isAsDetected);
+                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id && !doc.formatOutdone
+                    : doc.isAsDetected);
             });
         }, cancelled);
         if (!id.isValid)
@@ -1390,6 +1391,46 @@ unittest
 
     const opened = logs.open(path, null, investigationA);
     assert(opened.id != tab.docId && opened.format.id == "custom-text");
+}
+
+@("InvestigationLogs.open: custom text asked by its id is not a log held without the columns its lines tell by now")
+unittest
+{
+    import domain.first_bytes : FirstBytes;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import std.array : replicate;
+    import std.file : append, rmdirRecurse, write;
+    import std.path : dirName;
+
+    enum line = "2026-01-01 10:00:00 INFO [net] a line\n";
+    const path = writeTextLog("asked.log", 1);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    write(path, "");
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    const first = logs.open(path, "custom-text", investigationA);
+    void waitFor(scope bool delegate() done)
+    {
+        const deadline = MonoTime.currTime + 5.seconds;
+        while (!done() && MonoTime.currTime < deadline)
+        {
+            store.dispatchEvents();
+            Thread.sleep(5.msecs);
+        }
+    }
+
+    append(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
+    waitFor(() => store.doc(first.id).messageCount == 1);
+    append(path, line.replicate(40));
+    waitFor(() => store.doc(first.id).formatOutdone);
+    assert(store.doc(first.id).formatOutdone && !store.doc(first.id).formatChoice.lineTemplate.length);
+
+    const anew = logs.open(path, "custom-text", investigationA);
+    assert(anew.id != first.id && store.doc(anew.id).formatChoice.lineTemplate.length);
 }
 
 @("InvestigationLogs: a log read anew is said until an answer says it, with the generation of its document")

@@ -5,15 +5,16 @@
 //! Columns, a name after the colon is the title of a text column:
 //! - `{time:<TimeStyle>}`, `{level}`: at most one of each. The time has one kind in the whole log, the usual
 //!   one of its style (line_time.usualKind) unless named, as timeKindName does: `{time:ymd:absolute}` has a zone.
-//!   `:12h` at the end: AM or PM after a space, `{time:mdy:12h}`. What the template doesn't name is left to the message (TimeTail);
+//!   `:12h` after it: AM or PM after a space, `{time:mdy:12h}`; `:comma` at the end: a comma after the seconds
+//!   begins the next cell of a table, not a fraction, `{time:ymd:comma},{text}`. What the template doesn't name is left to the message (TimeTail);
 //! - `{word}`, `{text}`, `{number}`: the text columns, LineFields.maxFields at most;
 //! - `{rest}`: the rest of the line as it is, the last rule of every template.
 //! Between them, not shown:
 //! - a space: any spaces and tabs, none too;
 //! - `\t`: one tab; `\\`, `\{`: the sign itself;
 //! - any other text: itself (the brackets about a column too);
-//! - `{sep:-:|}`: a separator that is not the same in every line: a run, not empty, of any of the signs
-//!   after the colon and of spaces and tabs.
+//! - `{sep:-:|}`: a separator that is not the same in every line, not empty: spaces and tabs, a hard sign or soft ones
+//!   together of those after the colon, spaces and tabs. A sign that begins a value (` -5`) is not of it.
 //! A text column has something after it before the next column, a space at least.
 //!
 //! Where a text column ends (hard and soft signs: formats/custom_text/line_signs), "what is next" the rule
@@ -330,12 +331,22 @@ private bool isOf(char c, const(char)[] signs) pure nothrow @nogc @safe
     return false;
 }
 
+// The separator at the front of `s`, as the guess goes past one (line_signs.signsAt): spaces, one hard sign or the soft
+// ones together, spaces. Signs that begin a value (" -5", " --all") are not of it
 private size_t sepRun(const(char)[] s, const(char)[] signs) pure nothrow @nogc @safe
 {
-    size_t n;
-    while (n < s.length && (isBlank(s[n]) || isOf(s[n], signs)))
+    const blank = blankRun(s);
+    size_t n = blank;
+    if (n < s.length && isHardSign(s[n]) && isOf(s[n], signs))
         ++n;
-    return n;
+    else
+    {
+        while (n < s.length && !isHardSign(s[n]) && isOf(s[n], signs))
+            ++n;
+        if (n == blank || (blank && n < s.length && !isBlank(s[n])))
+            return blank;
+    }
+    return n + blankRun(s[n .. $]);
 }
 
 // The rule a field ends at: the first one after it that is no blank; `spaced` if a blank is before it
@@ -491,9 +502,11 @@ private Rule parseField(string text)
     switch (name)
     {
     case "time":
-        enum halfDaySign = ":12h";
-        const halfDay = given.endsWith(halfDaySign);
-        const named = halfDay ? given[0 .. $ - halfDaySign.length] : given;
+        enum halfDaySign = ":12h", commaSign = ":comma";
+        const commaParts = given.endsWith(commaSign);
+        const clocked = commaParts ? given[0 .. $ - commaSign.length] : given;
+        const halfDay = clocked.endsWith(halfDaySign);
+        const named = halfDay ? clocked[0 .. $ - halfDaySign.length] : clocked;
         const second = named.indexOf(':');
         const styleName = second < 0 ? named : named[0 .. second];
         enforce([__traits(allMembers, TimeStyle)].canFind(styleName), "no way to write a time: " ~ text);
@@ -506,7 +519,7 @@ private Rule parseField(string text)
             enforce(at >= 0 && canHaveKind(style, kinds[at]), "a time is never so: " ~ text);
             kind = kinds[at];
         }
-        return Rule(RuleKind.time, style, null, kind, TimeTail.of(style, kind, halfDay));
+        return Rule(RuleKind.time, style, null, kind, TimeTail.of(style, kind, halfDay, commaParts));
     case "sep":
         enforce(given.length, "a {sep:} without signs");
         return Rule(RuleKind.sep, TimeStyle.init, given);
@@ -617,6 +630,8 @@ unittest
     assert(cut("{time:clock} {rest}", "07:56:46 PM: suspend") == ["PM: suspend"]);
     assert(cut("{time:clock:12h} {rest}", "07:56:46 PM go") == ["go"]);
     assert(cut("{time:month} {rest}", "Oct 24 07:56:46 2048 bytes") == ["2048 bytes"]);
+    assert(cut("{time:ymd:comma},{text},{rest}", "2026-10-24 07:56:46,370,go") == ["370", "go"]);
+    assert(cut("{time:mdy:12h:comma},{text},{rest}", "10/24/2026 07:56:46 PM,370,go") == ["370", "go"]);
     assert(cut("{time:month:local:12h} {rest}", "Oct 24 07:56:46 PM 2026 go") == ["go"]);
 }
 
@@ -641,6 +656,10 @@ unittest
     enum t = "{word}{sep:-:|>}{rest}";
     foreach (line; ["my-app - go: on", "my-app: go: on", "my-app | go: on", "my-app|go: on", "my-app\tgo: on", "my-app -> go: on"])
         assert(cut(t, line) == ["my-app", "go: on"], line);
+    // Of the message is what the guess (signsAt) takes for the start of a value
+    assert(cut(t, "net - -5 dBm") == ["net", "-5 dBm"] && cut(t, "net: --force") == ["net", "--force"]);
+    assert(cut(t, "net| |x") == ["net", "|x"], "one hard sign");
+    assert(cut("{level}{sep:-:}{rest}", "INFO -5 dBm") == ["-5 dBm"], "spaces part them too");
     foreach (line; ["the my-app - go", "the my-app: go", "the my-app|go"])
         assert(cut("{text}{sep:-:|}{rest}", line) == ["the my-app", "go"], line);
 }

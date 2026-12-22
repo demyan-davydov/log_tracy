@@ -3,7 +3,7 @@
 module domain.format_recheck;
 
 import core.time : MonoTime, seconds;
-import formats.registry : detectFormat, linesToTell;
+import formats.registry : choiceFor, detectFormat, linesToTell;
 import log_core.log_format : FormatChoice, LinesToTell;
 
 //! @brief Detects the format again once the log has the lines to tell it by, for good; before that once the log went quiet,
@@ -22,14 +22,17 @@ struct FormatRecheck
         gaveUp, // no format reads the bytes and no more will tell: the one it has stays, not for good
     }
 
+    private bool _chosen; // the format is: only its template is told
     private string _path; // the "path" of the log, a hint to the formats; null: nothing to tell
     private size_t _length = size_t.max; // of the bytes at the last step
     private MonoTime _grewAt; // when they became so many
     private LinesToTell _lines; // ...and what linesToTell says of them
     private bool _tried; // detected by them already
 
-    this(string path)
+    //! @param chosen - the format was chosen, not detected: it stays, its template of lines is told anew
+    this(string path, bool chosen = false)
     {
+        _chosen = chosen;
         _path = path;
     }
 
@@ -40,7 +43,7 @@ struct FormatRecheck
     }
 
     //! @param bytes - the live ones: they grow at their end
-    //! @param has - the format the log is shown in, detected
+    //! @param has - the format the log is shown in
     //! @param ended - no more bytes will come
     //! @param choice - the better one, when told; the descriptions of `has` are in it
     Step step(const(ubyte)[] bytes, in FormatChoice has, MonoTime now, bool ended, out FormatChoice choice)
@@ -60,9 +63,15 @@ struct FormatRecheck
         const path = _path;
         if (last)
             _path = null;
-        try
-            detectFormat(path, bytes, choice);
-        catch (Exception)
+        bool told = true;
+        if (_chosen)
+            choice = choiceFor(has.id, path, bytes, told);
+        else
+            try
+                detectFormat(path, bytes, choice);
+            catch (Exception)
+                told = false;
+        if (!told)
             return last ? Step.gaveUp : Step.wait;
         choice.descriptions = has.descriptions;
         if (choice == has)
@@ -140,6 +149,24 @@ unittest
     assert(r.step(lines(3, header), few, at(60.seconds), false, choice) == FormatRecheck.Step.wait);
     const others = lines(3, header) ~ lines(60);
     assert(r.step(others, few, at(61.seconds), false, choice) == FormatRecheck.Step.better && choice != few);
+}
+
+@("FormatRecheck: of a format chosen the template is told anew, the format stays")
+unittest
+{
+    import formats.registry : choiceFor;
+
+    enum string header = "2026-10-24 07:56:46 [main] INFO net: up\n";
+    const few = choiceFor("custom-text", "a.log", lines(3, header));
+    FormatChoice choice;
+    auto better = FormatRecheck("a.log", true);
+    assert(better.step(lines(3, header), few, at(60.seconds), false, choice) == FormatRecheck.Step.wait);
+    assert(better.step(lines(3, header) ~ lines(60), few, at(61.seconds), false, choice) == FormatRecheck.Step.better);
+    assert(choice.id == "custom-text" && choice.lineTemplate != few.lineTemplate);
+
+    auto none = FormatRecheck("a.log", true);
+    assert(none.step(lines(60, "a note\n"), few, at(0.seconds), false, choice) == FormatRecheck.Step.gaveUp && !none.active,
+        "no columns by more lines: not plain text for it");
 }
 
 @("FormatRecheck: a source that ended has no more lines to wait for; bytes no format reads give up")

@@ -13,9 +13,11 @@ enum TimeStyle : ubyte
     ymd, //!< 2026-10-24 07:56:46,123 +03:00; `/` and `.` in the date, `T` before the time, no zone too; 20261024T075646
     dmy, //!< 24.10.2026 07:56:46; `/` and `-` too, one digit, a year of two, AM and PM
     mdy, //!< 10/24/2026 07:56:46 PM; as dmy, the month first
+    yymd, //!< 26/10/24 07:56:46: a year of two digits first; `-` and `.` too
     month, //!< Oct 24 07:56:46, a day of the week before it and a year after it or not
     dayMonth, //!< 24 Oct 2026 07:56:46 +0300; `-` and `/` too
     md, //!< 10-24 07:56:46: no year, the month first; `/` too
+    dm, //!< 24/10 07:56:46: as md, the day first
     clf, //!< 24/Oct/2026:07:56:46 +0300
     clock, //!< 07:56:46.123: no date
     epoch, //!< since 1970: seconds (a fraction too), ms, us or ns, by the count of digits
@@ -27,9 +29,9 @@ TimeKind usualKind(TimeStyle style) pure nothrow @nogc @safe
 {
     final switch (style)
     {
-    case TimeStyle.ymd, TimeStyle.dmy, TimeStyle.mdy, TimeStyle.dayMonth:
+    case TimeStyle.ymd, TimeStyle.dmy, TimeStyle.mdy, TimeStyle.yymd, TimeStyle.dayMonth:
         return TimeKind.Local;
-    case TimeStyle.month, TimeStyle.md:
+    case TimeStyle.month, TimeStyle.md, TimeStyle.dm:
         return TimeKind.LocalNoYear;
     case TimeStyle.clf, TimeStyle.epoch:
         return TimeKind.Absolute;
@@ -54,26 +56,37 @@ struct TimeTail
     bool zone; //!< " +0300", " UTC"
     bool halfDay; //!< " PM"
     bool year; //!< TimeStyle.month: " 2026"
+    //! A comma right after the seconds parts the time from the next cell of a table (",1407,INFO"): no fraction, as it is otherwise
+    bool commaParts;
 
     //! Whatever may be there: to look for a time, not to split a line
     enum TimeTail any = TimeTail(true, true, true);
 
     //! @returns the tail of the times most of which are read as `kind`
-    static TimeTail of(TimeStyle style, TimeKind kind, bool halfDay) pure nothrow @nogc @safe
+    static TimeTail of(TimeStyle style, TimeKind kind, bool halfDay, bool commaParts) pure nothrow @nogc @safe
     {
-        return TimeTail(kind == TimeKind.Absolute, halfDay, style == TimeStyle.month && kind == TimeKind.Local);
+        return TimeTail(kind == TimeKind.Absolute, halfDay, style == TimeStyle.month && kind == TimeKind.Local, commaParts);
     }
 }
 
 private enum long second = 1_000_000_000L;
 private enum long day = 24 * 3600 * second;
 
-//! @returns true if `s` begins with a date of three numbers that is one in the order of `style` (dmy, mdy):
-//!   readTime takes a date of the other order too, if it can be no other
-bool isOfOrder(const(char)[] s, TimeStyle style) pure nothrow @nogc @safe
+//! A date of numbers; its year is log_core's noYear if none is written
+struct DateNumbers
 {
-    uint year, month, dayOf;
-    return readDate(s, style, year, month, dayOf) && isValidDate(year, month, dayOf);
+    uint year, month, day;
+}
+
+//! @returns true if `s` begins with a date of numbers that is one in the order of `style` (dmy, mdy, yymd, md, dm):
+//!   readTime takes a date of the other order too, if it can be no other
+bool isOfOrder(const(char)[] s, TimeStyle style, out DateNumbers date) pure nothrow @nogc @safe
+{
+    const read = style == TimeStyle.md || style == TimeStyle.dm ? readShortDate(s, style, date.month, date.day)
+        : readDate(s, style, date.year, date.month, date.day);
+    if (style == TimeStyle.md || style == TimeStyle.dm)
+        date.year = noYear;
+    return read && isValidDate(date.year, date.month, date.day);
 }
 
 //! @brief Reads a time written as `style` from the front of `s`, past it: a word of its own, there is none
@@ -88,25 +101,24 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
     case TimeStyle.ymd:
     case TimeStyle.dmy:
     case TimeStyle.mdy:
+    case TimeStyle.yymd:
         uint year, month, dayOf;
         long clock;
-        const compact = style == TimeStyle.ymd && s.length > 8 && !isDigit(s[8]) && readDigits(s, 8, year);
+        auto afterDate = s; // digits that are no compact date are read anew: "2026-1-2"
+        const compact = style == TimeStyle.ymd && s.length > 8 && !isDigit(s[8]) && readDigits(afterDate, 8, year);
         if (compact)
         {
+            s = afterDate;
             dayOf = year % 100;
             month = year / 100 % 100;
             year /= 10_000;
         }
         if ((!compact && !readDate(s, style, year, month, dayOf)) || !readDateEnd(s)
-            || !(compact && readCompactClock(s, clock) || readClock(s, tail.halfDay, clock)))
+            || !(compact && readCompactClock(s, tail, clock) || readClock(s, tail, clock)))
             return false;
         // No such month: the date is in the other order, which the first lines of the log may not have told
-        if (style != TimeStyle.ymd && month > 12)
-        {
-            const other = month;
-            month = dayOf;
-            dayOf = other;
-        }
+        if ((style == TimeStyle.dmy || style == TimeStyle.mdy) && month > 12)
+            swap(month, dayOf);
         if (!isValidDate(year, month, dayOf))
             return false;
         ns = toEpochNs(year, month, dayOf, clock);
@@ -119,7 +131,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
         uint yearOf, monthOf, dayNumber;
         long clockOf;
         if (!readNumber(s, dayNumber) || !readBetween(s) || !readMonthName(s, monthOf) || !readBetween(s)
-            || !readNumber(s, yearOf) || yearOf < 1970 || yearOf > 2099 || !readDateEnd(s) || !readClock(s, tail.halfDay, clockOf)
+            || !readNumber(s, yearOf) || yearOf < 1970 || yearOf > 2099 || !readDateEnd(s) || !readClock(s, tail, clockOf)
             || !isValidDate(yearOf, monthOf, dayNumber))
             return false;
         ns = toEpochNs(yearOf, monthOf, dayNumber, clockOf);
@@ -127,10 +139,14 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
         readZone(s, tail.zone, ns, kind);
         return ended(s);
     case TimeStyle.md:
+    case TimeStyle.dm:
         uint m, d;
         long c;
-        if (!readDigits(s, 2, m) || !(readChar(s, '-') || readChar(s, '/')) || !readDigits(s, 2, d) || !readDateEnd(s)
-            || !readClock(s, tail.halfDay, c) || !isValidDate(noYear, m, d))
+        if (!readShortDate(s, style, m, d) || !readDateEnd(s) || !readClock(s, tail, c))
+            return false;
+        if (m > 12) // as above
+            swap(m, d);
+        if (!isValidDate(noYear, m, d))
             return false;
         ns = toEpochNs(noYear, m, d, c);
         kind = TimeKind.LocalNoYear;
@@ -140,7 +156,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
         return readClfDateTime(s, ns) && ended(s);
     case TimeStyle.clock:
         long clock;
-        if (!readClock(s, tail.halfDay, clock))
+        if (!readClock(s, tail, clock))
             return false;
         ns = toEpochNs(noYear, 1, 1, clock);
         kind = TimeKind.LocalNoDate;
@@ -157,9 +173,11 @@ private bool ended(const(char)[] s) pure nothrow @nogc @safe
     return s.length == 0 || !(isDigit(s[0]) || isLetter(s[0]) || s[0] == '_');
 }
 
-// Three numbers and one sign between them; the year has four digits (at the end two do: of this century), the others one or two
+// Three numbers and one sign between them; the year has four digits (at the end two do, and in front for yymd: of this
+// century), the others one or two
 private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out uint month, out uint dayOf) pure nothrow @nogc @safe
 {
+    const yearFirst = style == TimeStyle.ymd || style == TimeStyle.yymd;
     uint[3] parts;
     char sign;
     foreach (i, ref part; parts)
@@ -168,8 +186,8 @@ private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out u
         if (!readNumber(s, part))
             return false;
         const digits = before - s.length;
-        const isYear = i == (style == TimeStyle.ymd ? 0 : 2);
-        if (isYear ? digits != 4 && (i == 0 || digits != 2) : digits > 2)
+        const isYear = i == (yearFirst ? 0 : 2);
+        if (!isYear ? digits > 2 : style == TimeStyle.yymd ? digits != 2 : digits != 4 && (yearFirst || digits != 2))
             return false;
         if (i == 2)
             break;
@@ -178,12 +196,30 @@ private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out u
         sign = s[0];
         s = s[1 .. $];
     }
-    year = parts[style == TimeStyle.ymd ? 0 : 2];
+    year = parts[yearFirst ? 0 : 2];
     if (year < 100)
         year += 2000;
     month = parts[style == TimeStyle.mdy ? 0 : 1];
-    dayOf = parts[style == TimeStyle.ymd ? 2 : style == TimeStyle.dmy ? 0 : 1];
+    dayOf = parts[yearFirst ? 2 : style == TimeStyle.dmy ? 0 : 1];
     return true;
+}
+
+// Two numbers of two digits, `-` or `/` between them: a date with no year (md, dm)
+private bool readShortDate(ref const(char)[] s, TimeStyle style, out uint month, out uint dayOf) pure nothrow @nogc @safe
+{
+    uint first, last;
+    if (!readDigits(s, 2, first) || !(readChar(s, '-') || readChar(s, '/')) || !readDigits(s, 2, last))
+        return false;
+    month = style == TimeStyle.md ? first : last;
+    dayOf = style == TimeStyle.md ? last : first;
+    return true;
+}
+
+private void swap(ref uint a, ref uint b) pure nothrow @nogc @safe
+{
+    const had = a;
+    a = b;
+    b = had;
 }
 
 // What parts a day from the name of its month, and that from the year
@@ -201,8 +237,17 @@ private bool readDateEnd(ref const(char)[] s) pure nothrow @nogc @safe
     return skipSpaces(s);
 }
 
-// H:MM:SS, a fraction after `.`, `,` or `:`, AM or PM (after a space if `spacedHalfDay`)
-private bool readClock(ref const(char)[] s, bool spacedHalfDay, out long ns) pure nothrow @nogc @safe
+// The no-break spaces some libraries write before AM and PM (Intl of JavaScript: U+202F); no words of a message are parted so
+private void skipNoBreakSpace(ref const(char)[] s) pure nothrow @nogc @safe
+{
+    if (s.length >= 3 && s[0 .. 3] == "\u202F")
+        s = s[3 .. $];
+    else if (s.length >= 2 && s[0 .. 2] == "\u00A0")
+        s = s[2 .. $];
+}
+
+// H:MM:SS, a fraction after `.`, `,` (not if tail.commaParts) or `:`, AM or PM (after a space if tail.halfDay)
+private bool readClock(ref const(char)[] s, TimeTail tail, out long ns) pure nothrow @nogc @safe
 {
     uint[3] parts;
     foreach (i, ref part; parts)
@@ -215,7 +260,7 @@ private bool readClock(ref const(char)[] s, bool spacedHalfDay, out long ns) pur
             return false;
     }
     uint fraction;
-    if (s.length > 1 && (s[0] == '.' || s[0] == ',' || (s[0] == ':' && s.length > 3 && isDigit(s[2]) && isDigit(s[3])))
+    if (s.length > 1 && (s[0] == '.' || (s[0] == ',' && !tail.commaParts) || (s[0] == ':' && s.length > 3 && isDigit(s[2]) && isDigit(s[3])))
         && isDigit(s[1]))
     {
         s = s[1 .. $];
@@ -223,7 +268,8 @@ private bool readClock(ref const(char)[] s, bool spacedHalfDay, out long ns) pur
             return false;
     }
     auto rest = s;
-    if (spacedHalfDay)
+    skipNoBreakSpace(rest);
+    if (tail.halfDay)
         skipSpaces(rest);
     if (rest.length > 1 && (rest[1] | 0x20) == 'm' && ((rest[0] | 0x20) == 'a' || (rest[0] | 0x20) == 'p')
         && ended(rest[2 .. $]) && parts[0] >= 1 && parts[0] <= 12)
@@ -238,13 +284,13 @@ private bool readClock(ref const(char)[] s, bool spacedHalfDay, out long ns) pur
 }
 
 // HHMMSS and a fraction or not; with none `s` stays
-private bool readCompactClock(ref const(char)[] s, out long ns) pure nothrow @nogc @safe
+private bool readCompactClock(ref const(char)[] s, TimeTail tail, out long ns) pure nothrow @nogc @safe
 {
     auto rest = s;
     uint value, fraction;
     if (!readDigits(rest, 6, value) || (rest.length && isDigit(rest[0])))
         return false;
-    if (rest.length > 1 && (rest[0] == '.' || rest[0] == ',') && isDigit(rest[1]))
+    if (rest.length > 1 && (rest[0] == '.' || (rest[0] == ',' && !tail.commaParts)) && isDigit(rest[1]))
     {
         rest = rest[1 .. $];
         if (!readFraction(rest, fraction))
@@ -258,7 +304,7 @@ private bool readCompactClock(ref const(char)[] s, out long ns) pure nothrow @no
     return true;
 }
 
-// Z, UTC, GMT, +HH, +HHMM, +HH:MM, if `spaced` after a space too (not Z and +HH then); with none `s` stays
+// Z, UTC, GMT, +HH, +HHMM, +HH:MM, an offset after UTC and GMT too (UTC+3 then), if `spaced` after a space too (not Z and +HH then); with none `s` stays
 private void readZone(ref const(char)[] s, bool spaced, ref long ns, ref TimeKind kind) pure nothrow @nogc @safe
 {
     auto rest = s;
@@ -266,15 +312,16 @@ private void readZone(ref const(char)[] s, bool spaced, ref long ns, ref TimeKin
         skipSpaces(rest);
     const apart = rest.length != s.length;
     long offset;
-    if (rest.length >= 3 && (rest[0 .. 3] == "UTC" || rest[0 .. 3] == "GMT"))
+    const named = rest.length >= 3 && (rest[0 .. 3] == "UTC" || rest[0 .. 3] == "GMT");
+    if (named)
         rest = rest[3 .. $];
-    else if (rest.length && !apart && rest[0] == 'Z')
-        rest = rest[1 .. $];
-    else if (rest.length >= 3 && (rest[0] == '+' || rest[0] == '-') && isDigit(rest[1]) && isDigit(rest[2]))
+    const signed = rest.length >= 2 && (rest[0] == '+' || rest[0] == '-') && isDigit(rest[1]);
+    const twoDigits = signed && rest.length >= 3 && isDigit(rest[2]);
+    if (twoDigits || (named && signed))
     {
         const sign = rest[0] == '-' ? -1 : 1;
-        const hours = (rest[1] - '0') * 10 + rest[2] - '0';
-        rest = rest[3 .. $];
+        const hours = twoDigits ? (rest[1] - '0') * 10 + rest[2] - '0' : rest[1] - '0';
+        rest = rest[twoDigits ? 3 : 2 .. $];
         const colon = rest.length >= 3 && rest[0] == ':' ? 1 : 0;
         int minutes;
         if (rest.length >= 2 + colon && isDigit(rest[colon]) && isDigit(rest[colon + 1]))
@@ -282,13 +329,15 @@ private void readZone(ref const(char)[] s, bool spaced, ref long ns, ref TimeKin
             minutes = (rest[colon] - '0') * 10 + rest[colon + 1] - '0';
             rest = rest[colon + 2 .. $];
         }
-        else if (apart || (rest.length > 1 && rest[0] == '.' && isDigit(rest[1])))
+        else if ((apart && !named) || (rest.length > 1 && rest[0] == '.' && isDigit(rest[1])))
             return; // a number
         if (hours > 14 || minutes > 59)
             return;
         offset = sign * (hours * 60L + minutes) * 60 * second;
     }
-    else
+    else if (rest.length && !apart && !named && rest[0] == 'Z')
+        rest = rest[1 .. $];
+    else if (!named)
         return;
     if (!ended(rest))
         return;
@@ -311,7 +360,7 @@ private bool readMonthTime(ref const(char)[] s, TimeTail tail, out long ns, out 
         }
     uint month, dayOf, year;
     long clock;
-    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf) || !skipSpaces(s) || !readClock(s, tail.halfDay, clock))
+    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf) || !skipSpaces(s) || !readClock(s, tail, clock))
         return false;
     kind = TimeKind.LocalNoYear;
     auto rest = s;
@@ -403,6 +452,16 @@ unittest
         check("10/24/26 07:56:46]", mdy, at, TimeKind.Local, "]");
         check("24 Oct 2026 07:56:46 +0300 x", dayMonth, at - 3 * 3600 * second, TimeKind.Absolute, " x");
         check("24-Oct-2026 07:56:46", dayMonth, at, TimeKind.Local);
+        check("26/10/24 07:56:46 x", yymd, at, TimeKind.Local, " x");
+        check("2026-10-24 07:56:46 GMT+0300 x", ymd, at - 3 * 3600 * second, TimeKind.Absolute, " x");
+        check("2026-10-24 07:56:46 UTC+03:00]", ymd, at - 3 * 3600 * second, TimeKind.Absolute, "]");
+        check("2026-10-24 07:56:46 GMT-3 x", ymd, at + 3 * 3600 * second, TimeKind.Absolute, " x");
+        check("2026-10-24 07:56:46 UTC - x", ymd, at, TimeKind.Absolute, " - x");
+        check("10/24/2026, 7:56:46\u202FPM - x", mdy, at + 12 * 3600 * second, TimeKind.Local, " - x");
+        check("10/24/2026, 7:56:46\u00A0AM", mdy, at, TimeKind.Local);
+        check("2026-1-2 07:56:46 x", ymd, toEpochNs(2026, 1, 2, at % day), TimeKind.Local, " x");
+        check("24/10 07:56:46 x", dm, toEpochNs(noYear, 10, 24, at % day), TimeKind.LocalNoYear, " x");
+        check("24/10 07:56:46", md, toEpochNs(noYear, 10, 24, at % day), TimeKind.LocalNoYear); // no month 24
         check("10-24 07:56:46.5 x", md, toEpochNs(noYear, 10, 24, at % day) + 500 * ms, TimeKind.LocalNoYear, " x");
         check("24/Oct/2026:07:56:46 +0000]", clf, at, TimeKind.Absolute, "]");
         check("07:56:46.250", clock, toEpochNs(noYear, 1, 1, at % day) + 250 * ms, TimeKind.LocalNoDate);
@@ -429,6 +488,10 @@ unittest
         foreach (words; [" -10 dBm", " -1000 rpm", " UTC sync", " PM: suspend"])
             assert(leftOf("2026-10-24 07:56:46" ~ words, ymd, none) == words, words);
         assert(leftOf("Oct 24 07:56:46 2048 bytes", month, none) == " 2048 bytes");
+        assert(leftOf("2026-10-24 07:56:46,370,x", ymd, none) == ",x", "a fraction");
+        assert(leftOf("2026-10-24 07:56:46,370,x", ymd, TimeTail(commaParts: true)) == ",370,x", "a cell");
+        assert(leftOf("20261024T075646,370,x", ymd, TimeTail(commaParts: true)) == ",370,x");
+        assert(leftOf("2026-10-24 07:56:46.5,370,x", ymd, TimeTail(commaParts: true)) == ",370,x");
         assert(leftOf("Oct 24 07:56:46 2026 x", month, TimeTail(year: true)) == " x");
         foreach (end; ["Z", "UTC", "+03", "-0800", "PM"])
             assert(leftOf("2026-10-24 07:56:46" ~ end ~ " x", ymd, none) == " x", end);
@@ -449,8 +512,16 @@ unittest
 
     with (TimeStyle)
     {
+        static bool isOfOrder(const(char)[] s, TimeStyle style)
+        {
+            DateNumbers date;
+            return .isOfOrder(s, style, date);
+        }
+
         assert(isOfOrder("10/24/2026 x", mdy) && !isOfOrder("24/10/2026 x", mdy) && isOfOrder("24/10/2026", dmy));
         assert(isOfOrder("05/06/2026", mdy) && isOfOrder("05/06/2026", dmy) && !isOfOrder("x", dmy));
+        assert(isOfOrder("26/10/24", yymd) && !isOfOrder("26/10/2024", yymd) && !isOfOrder("26/13/24", yymd));
+        assert(isOfOrder("24/10 x", dm) && !isOfOrder("24/10 x", md) && isOfOrder("05-10", md));
         assert(!reads("2026-13-24 07:56:46", ymd) && !reads("2026-10-24", ymd) && !reads("", ymd));
         assert(!reads("32/13/2026 07:56:46", mdy) && !reads("32/13/2026 07:56:46", dmy));
         assert(!reads("24:56:46", clock) && !reads("12:30:45abc", clock) && !reads("12:30", clock));

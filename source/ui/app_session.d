@@ -298,7 +298,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
+            fresh = openAnew(docId, toldFor(current, choice), current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
         catch (Exception e)
         {
             writeln("Not shown by its columns: ", e.msg);
@@ -338,7 +338,7 @@ final class AppSession
         // format detected stays so, told by them or not; the variant they tell of one chosen is chosen
         auto current = _documents.doc(docId);
         const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        const error = reopen(docId, told.isSet ? told : current.formatChoice, origin, Capture.kept, AnchorsOnReopen.dropped);
+        const error = reopen(docId, told.isSet ? toldFor(current, told) : current.columnsTentative ? unguessed(current) : current.formatChoice, origin, Capture.kept, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
             if (told.isSet)
@@ -729,10 +729,10 @@ final class AppSession
 
     /// The one rule of the format the log at `path` is remembered by, shown by `document`: the one it has; none for a
     /// guess (Document.formatTentative: more of the log tells better the next time), the descriptions the user chose
-    /// still. A guess is remembered while anchors are kept with the file: they are numbers of its records
+    /// still; the one chosen without its columns while few lines told them (columnsTentative). A guess is remembered while anchors are kept with the file: they are numbers of its records
     private FormatChoice rememberedChoice(string path, Document document)
     {
-        return document.formatTentative && !hasKeptAnchors(path) ? unguessed(document) : document.formatChoice;
+        return hasKeptAnchors(path) ? document.formatChoice : unguessed(document);
     }
 
     /// Whether the file has anchors kept in the settings; never a stream (saveAnchors)
@@ -741,12 +741,28 @@ final class AppSession
         return savedAnchors(_settings.recentFiles, path).length != 0;
     }
 
-    /// The choice of a document without its format: to be detected, the descriptions as they are
+    /// The choice of a document without what few lines told: the format of a guess is to be detected, the descriptions as
+    /// they are; of one chosen the columns are to be told
     private static FormatChoice unguessed(Document document)
     {
-        FormatChoice choice;
-        choice.descriptions = document.formatChoice.descriptions;
+        auto choice = document.formatChoice;
+        if (document.formatTentative)
+        {
+            choice = FormatChoice.init;
+            choice.descriptions = document.formatChoice.descriptions;
+        }
+        else if (document.columnsTentative)
+            choice.lineTemplate = null;
         return choice;
+    }
+
+    /// The choice to open the log of `current` anew by, which its lines told: `told`, but of a format chosen without its
+    /// columns, so that the new document tells them itself and knows whether its lines are enough
+    private static FormatChoice toldFor(Document current, FormatChoice told)
+    {
+        if (!current.formatDetected)
+            told.lineTemplate = null;
+        return told;
     }
 
     /// Brings the format of the file in the recent list to what the document `docId` tells by now (rememberedChoice): the
@@ -880,7 +896,7 @@ final class AppSession
     private string reopen(DocumentId docId)
     {
         auto current = _documents.doc(docId);
-        if (current.formatTentative && !hasKeptAnchors(sourcePathOf(docId)))
+        if ((current.formatTentative || current.columnsTentative) && !hasKeptAnchors(sourcePathOf(docId)))
             return reopen(docId, unguessed(current), ChoiceOrigin.given, Capture.anew, AnchorsOnReopen.kept);
         const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
         return reopen(docId, current.formatChoice, origin, Capture.anew, AnchorsOnReopen.kept);
@@ -2242,7 +2258,7 @@ final class AppSession
                 return false;
             if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
                 return false;
-            return request.readBy(doc.formatChoice, doc.isAsDetected, saved);
+            return request.readBy(doc.formatChoice, doc.formatDetected, doc.formatOutdone, saved);
         });
     }
 
@@ -2473,6 +2489,8 @@ version (unittest)
         FormatChoice formatChoice() const { return choice; }
         bool tentative;
         bool formatTentative() const { return tentative; }
+        bool fewLines; // what columnsTentative tells
+        bool columnsTentative() const { return fewLines; }
         bool detected = true; // what formatDetected tells: an agent opens a log so
         bool formatDetected() const { return detected; }
         bool outdone; // what formatOutdone tells
@@ -5741,6 +5759,33 @@ unittest
     g.doc.askedOrigin = &origin;
     assert(g.taken && origin == ChoiceOrigin.detected);
     assert(g.saved == GuessedLog.columns && !g.over.givenUp);
+}
+
+@("AppSession: a format chosen whose columns few lines told is remembered without them, opened anew to tell them itself")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.tentative = g.doc.detected = false;
+    g.doc.fewLines = true;
+    g.doc.choice = FormatChoice("custom-text");
+    g.doc.choice.lineTemplate = "{level} {rest}";
+    g.doc.bus.publish(FormatReplaced(false));
+    g.f.session.dispatchEvents();
+    assert(g.saved == FormatChoice("custom-text"));
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.saved == g.doc.choice, "an anchor is of its records");
+    g.f.session.setAnchor(g.id, 4, false);
+    assert(g.saved == FormatChoice("custom-text"));
+
+    FormatChoice asked;
+    ChoiceOrigin origin;
+    g.doc.asked = &asked;
+    g.doc.askedOrigin = &origin;
+    FormatChoice better = g.doc.choice;
+    better.lineTemplate = "{level} {word}: {rest}";
+    g.doc.bus.publish(BetterFormatFound(better));
+    g.f.session.dispatchEvents();
+    assert(asked == FormatChoice("custom-text") && origin == ChoiceOrigin.given && g.f.session.doc(g.id) is g.over);
 }
 
 @("AppSession: a better format is not taken while an anchor or another holder has numbers of the records, nor once the source is lost")

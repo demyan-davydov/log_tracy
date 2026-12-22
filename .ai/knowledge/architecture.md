@@ -1348,6 +1348,8 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
   No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
   detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
+  Custom text chosen stays chosen, but columns told by few lines are a guess too (`Document.columnsTentative`): detected again
+  likewise (the template only), the format remembered without the template till then.
   A guess makes the file forget the format it had, but is remembered with the anchors of a file, whose numbers are of its
   records: from the first to the last of them (`AppSession.rememberedChoice`, `rememberFormat`: only a tab changes it).
   `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)

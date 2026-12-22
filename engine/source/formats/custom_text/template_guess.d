@@ -6,7 +6,7 @@ module formats.custom_text.template_guess;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isLetter, isSoftSign, signsAt, trimmed, wordLength;
 import formats.custom_text.line_template : LineFields, LineTemplate, numberEnd, readLevel;
-import formats.custom_text.line_time : isOfOrder, readTime, TimeStyle, TimeTail, usualKind;
+import formats.custom_text.line_time : DateNumbers, isOfOrder, readTime, TimeStyle, TimeTail, usualKind;
 import log_core.log_level : LogLevel;
 import log_core.log_message : TimeKind, timeKindName;
 
@@ -21,7 +21,8 @@ struct TemplateGuess
     size_t lines; //!< looked at, the empty ones left out
     size_t records; //!< of them those that begin a record: with the time at its place, all if they have none
     size_t matched; //!< of the lines those the template splits; 0 without one
-    //! No line tells the day from the month: the style is dmy after `.` and `-`, mdy after `/`, which may be wrong
+    //! No line tells the order of the date: the style is dmy after `.` and `-`, mdy after `/` (yymd if there is no such
+    //! month), md with no year, which may be wrong
     bool dateOrderUnknown;
 }
 
@@ -144,7 +145,9 @@ private Records recordsOf(const(char)[][] lines)
                     continue;
                 if (!isTimeAt(line[i .. $], style))
                     continue;
-                const kept = style == TimeStyle.mdy ? TimeStyle.dmy : style; // told apart below
+                // Told apart below
+                const kept = style == TimeStyle.mdy || style == TimeStyle.yymd ? TimeStyle.dmy
+                    : style == TimeStyle.dm ? TimeStyle.md : style;
                 byPlace.require(Place(kept, words), null) ~= line;
                 break search;
             }
@@ -169,29 +172,92 @@ private Records recordsOf(const(char)[][] lines)
     found.timed = true;
     if (found.style == TimeStyle.dmy)
         tellDateOrder(found);
+    else if (found.style == TimeStyle.md)
+        tellShortDateOrder(found);
     return found;
 }
 
-private void tellDateOrder(ref Records found)
+// The dates of `lines`, each from its first digit on: one a line, the time looked for as recordsOf does
+private const(char)[][] datesOf(const(const(char)[])[] lines, scope bool delegate(const(char)[]) isDate)
 {
-    size_t asDmy, asMdy;
-    char sign;
-    foreach (line; found.lines)
+    const(char)[][] dates;
+    foreach (line; lines)
         foreach (i; 0 .. min(line.length, maxTimeAt))
         {
             if (i > 0 && (isDigit(line[i - 1]) || isLetter(line[i - 1])))
                 continue;
-            if (!isTimeAt(line[i .. $], TimeStyle.dmy))
+            if (!isDate(line[i .. $]))
                 continue;
-            const dmy = isOfOrder(line[i .. $], TimeStyle.dmy), mdy = isOfOrder(line[i .. $], TimeStyle.mdy);
-            asDmy += dmy && !mdy;
-            asMdy += mdy && !dmy;
-            sign = line[i + (isDigit(line[i + 1]) ? 2 : 1)];
+            dates ~= line[i .. $];
             break;
         }
+    return dates;
+}
+
+// The order of a date with its year: by the dates that are none in the other order
+private void tellDateOrder(ref Records found)
+{
+    const dates = datesOf(found.lines, s => isTimeAt(s, TimeStyle.dmy) || isTimeAt(s, TimeStyle.yymd));
+    size_t asDmy, asMdy;
+    char sign;
+    foreach (date; dates)
+    {
+        DateNumbers numbers;
+        const dmy = isOfOrder(date, TimeStyle.dmy, numbers), mdy = isOfOrder(date, TimeStyle.mdy, numbers);
+        asDmy += dmy && !mdy;
+        asMdy += mdy && !dmy;
+        sign = date[isDigit(date[1]) ? 2 : 1];
+    }
     found.dateOrderUnknown = asDmy == 0 && asMdy == 0;
     found.style = asDmy > asMdy ? TimeStyle.dmy : asMdy > asDmy ? TimeStyle.mdy
         : sign == '/' ? TimeStyle.mdy : TimeStyle.dmy;
+
+    // Two digits in front may be the year: the days change more often than the years
+    bool[uint] years, days;
+    size_t asYearFirst;
+    foreach (date; dates)
+    {
+        DateNumbers numbers;
+        if (!isOfOrder(date, TimeStyle.yymd, numbers))
+            continue;
+        ++asYearFirst;
+        years[numbers.year] = true;
+        days[numbers.day] = true;
+    }
+    if (!asYearFirst || asYearFirst < nearly(dates.length))
+        return;
+    if (days.length > years.length)
+    {
+        found.style = TimeStyle.yymd;
+        found.dateOrderUnknown = false;
+    }
+    else if (days.length == 1 && years.length == 1 && found.style == TimeStyle.dmy && sign == '/')
+    {
+        // One day, 26/10/24: so write Spark and Hadoop, the day first is rare with a year of two digits
+        found.style = TimeStyle.yymd;
+        found.dateOrderUnknown = true;
+    }
+}
+
+// The order of a date with no year: by the dates that are none in the other order, else the day is what changes
+private void tellShortDateOrder(ref Records found)
+{
+    size_t asMd, asDm;
+    bool[uint] firsts, lasts;
+    foreach (date; datesOf(found.lines, s => isTimeAt(s, TimeStyle.md)))
+    {
+        DateNumbers numbers;
+        const dm = isOfOrder(date, TimeStyle.dm, numbers), md = isOfOrder(date, TimeStyle.md, numbers);
+        asMd += md && !dm;
+        asDm += dm && !md;
+        if (md)
+        {
+            firsts[numbers.month] = true;
+            lasts[numbers.day] = true;
+        }
+    }
+    found.dateOrderUnknown = asMd == asDm && firsts.length == lasts.length;
+    found.style = asDm > asMd || (asDm == asMd && firsts.length > lasts.length) ? TimeStyle.dm : TimeStyle.md;
 }
 
 // ─── The Columns ────────────────────────────────────────────────────────────
@@ -404,10 +470,34 @@ private struct Walk
         foreach (kind, n; kinds)
             if (n > kinds[most])
                 most = cast(TimeKind) kind;
-        const halfDay = halfDays * 2 > timed;
-        tail = TimeTail.of(_style, most, halfDay);
+        const halfDay = halfDays * 2 > timed, commaParts = commaPartsCells(lines);
+        tail = TimeTail.of(_style, most, halfDay, commaParts);
         return "{time:" ~ _style.to!string ~ (most == usualKind(_style) ? "" : ":" ~ timeKindName(most))
-            ~ (halfDay ? ":12h" : "") ~ "}";
+            ~ (halfDay ? ":12h" : "") ~ (commaParts ? ":comma" : "") ~ "}";
+    }
+
+    // Whether the digits after "07:56:46," are the next cell of a table, not a fraction of the second: another comma
+    // follows them in most lines, and they are not of the length of one (ms, us, ns) in nearly all
+    private bool commaPartsCells(const(const(char)[])[] lines) const
+    {
+        enum TimeTail parted = { zone: true, halfDay: true, year: true, commaParts: true };
+        size_t[10] byLength; // the lines by the digits of the cell, 9 and more together
+        size_t cells;
+        foreach (s; lines)
+        {
+            const end = timeEnd(s, parted);
+            if (!end || end >= s.length || s[end] != ',')
+                continue;
+            size_t digits;
+            while (end + 1 + digits < s.length && isDigit(s[end + 1 + digits]))
+                ++digits;
+            if (!digits || end + 1 + digits >= s.length || s[end + 1 + digits] != ',')
+                continue;
+            ++cells;
+            ++byLength[min(digits, 9)];
+        }
+        const alike = nearly(cells);
+        return cells * 2 > lines.length && byLength[3] < alike && byLength[6] < alike && byLength[9] < alike;
     }
 
     private Found tryLevel()
@@ -860,6 +950,49 @@ unittest
     assert(g.text == "{time:mdy} {rest}" && g.dateOrderUnknown);
     g = of("03.04.2025", "03.05.2025");
     assert(g.text == "{time:dmy} {rest}" && g.dateOrderUnknown);
+}
+
+@("guessTemplate: a year of two digits in front told by the days that change after it")
+unittest
+{
+    static string of(string[] dates...)
+    {
+        string head;
+        foreach (date; dates)
+            head ~= date ~ " 10:00:00 a\n" ~ date ~ " 10:00:01 (b)\n";
+        const text = guessTemplate(head).text;
+        return text.length ? text[0 .. $ - " {rest}".length] : "";
+    }
+
+    assert(of("26/10/24", "26/10/25") == "{time:yymd}" && of("26-10-24", "26-10-25") == "{time:yymd}");
+    assert(of("25/12/30", "25/12/31", "26/01/01") == "{time:yymd}", "over the New Year");
+    assert(of("26/10/24", "27/10/24") == "{time:dmy}" && of("10/24/26", "10/25/26") == "{time:mdy}");
+    assert(of("26/10/24", "26/10/24") == "{time:yymd}", "one day: as Spark and Hadoop write it");
+    assert(of("26.10.24", "26.10.24") == "{time:dmy}" && of("05/03/26", "05/03/26") == "{time:mdy}");
+}
+
+@("guessTemplate: the day told from the month with no year: by a number that is no month, by the one that changes")
+unittest
+{
+    static string of(string a, string b)
+    {
+        return guessTemplate(a ~ " 10:00:00 a\n" ~ b ~ " 10:00:01 (b)\n" ~ b ~ " 10:00:02 c\n").text;
+    }
+
+    assert(of("05/10", "13/10") == "{time:dm} {rest}" && of("10/05", "10/13") == "{time:md} {rest}");
+    assert(of("05/10", "06/10") == "{time:dm} {rest}" && of("10-05", "10-06") == "{time:md} {rest}");
+    assert(of("05/10", "05/10") == "{time:md} {rest}", "as most write it");
+}
+
+@("guessTemplate: a number after a comma is a cell of a table unless it is as long as a fraction in all the lines")
+unittest
+{
+    check("{time:ymd:comma},{text},{level},{rest}", ["2026-10-24 07:56:46,370,INFO,up", "2026-10-24 07:56:47,1407,WARN,slow",
+        "2026-10-24 07:56:48,370,INFO,on"]);
+    check("{time:ymd},{level},{rest}", ["2026-10-24 07:56:46,370,INFO,up", "2026-10-24 07:56:47,407,WARN,slow",
+        "2026-10-24 07:56:48,370,INFO,on"]);
+    check("{time:ymd} {level} {rest}", ["2026-10-24 07:56:46,37 INFO up", "2026-10-24 07:56:47,407 WARN slow",
+        "2026-10-24 07:56:48,370 INFO on"]);
 }
 
 @("guessTemplate: a line cut by the end of the head is left out, line breaks of Windows")
