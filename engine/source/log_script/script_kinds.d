@@ -404,13 +404,13 @@ package Value recordValuesProperty(Context context, ref JsRecord self)
     });
 }
 
-// A record written out by JSON.stringify: its log and its number; its caveats kept by the run
+// A record written out by JSON.stringify: the id of its log and its number, named as in an answer; its caveats kept by the run
 package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value[] args)
 {
     return guarded(context, "toJSON", (ref ScriptRun run) {
         run.tally.caveats = run.tally.caveats.join(self.record.caveats);
         auto written = context.newObject();
-        written["log"] = context.make(cast(double) self.record.value.log.log.toInt);
+        written["logId"] = context.make(cast(double) self.record.value.log.log.toInt);
         written[recordNumberField] = context.make(cast(double) self.record.value.record);
         return written;
     });
@@ -710,7 +710,7 @@ unittest
 unittest
 {
     const record = errorOf(run(`throw new Error(JSON.stringify(openLogById(1).records().at(1)));`));
-    assert(record.message == `Error: {"log":1,"number":1}`, record.message);
+    assert(record.message == `Error: {"logId":1,"number":1}`, record.message);
 }
 
 @("toJSON: windows, spans or a table is a wrong argument (a set is its count, first and last)")
