@@ -74,7 +74,9 @@ struct ColumnInfo
     string title;
     ColumnKind kind;
     int field = -1; // LogMessage field for the field kinds
-    TimeKind timeKind; // Time: how the time is shown; Duration: None, or SinceBoot for a time since the device started
+    // Time: the kind of the times of its records, how they are shown: a time of another kind is none to what reads
+    // the log by time, with no error. Duration: None, or SinceBoot for a time since the device started
+    TimeKind timeKind;
     long unitsPerSecond; // Duration
     string[] labels; // Enum
     bool byLevel; // the cell is colored by the level of its record (an HTTP status)
@@ -391,7 +393,10 @@ struct FormatInfo
 //! Where the format choice a log is opened with comes from
 enum ChoiceOrigin : ubyte
 {
-    given, //< remembered, or a finding's: one that can't read the log gives way to detection
+    given, //< a finding's, or that of the document it is opened anew in place of: taken as it is, for the numbers of
+           //< its records to hold; one that can't read the log gives way to detection
+    remembered, //< from the last time: as given, but the variant of a text format is told again by its lines
+                //< (registry.withVariantOf)
     picked, //< by the user (its id only): the variant and the encoding are the log's, no other stands in
     detected, //< detected before: the document it is opened anew in place of was (its first bytes
               //< telling the format, or not), as a choice chosen stays chosen

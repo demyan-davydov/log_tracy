@@ -4,8 +4,8 @@
 //!   RFC 5424: "<165>1 2026-11-03T14:22:01.003Z host app procid msgid [data] message"
 //! BSD and ISO lines may start with a "<priority>". A time with a zone is a
 //! moment (shown in the user's zone), one without is shown as written: each
-//! record has its own kind of time. Lines that don't fit keep their text as
-//! the payload.
+//! record has its own kind of time, the time column that of most lines of the
+//! head (SyslogDetector). Lines that don't fit keep their text as the payload.
 module formats.syslog.syslog;
 
 import log_core.log_format;
@@ -31,11 +31,14 @@ enum FormatInfo syslogFormatInfo = FormatInfo("syslog", "Syslog", "SYS");
 
 final class SyslogFormat : TextFormat
 {
+    //! How most lines are written. Both ISO ones read a line of the other too, which keeps its own kind of time.
+    //! Kept by the settings (variantOf): a new one goes last
     enum Kind
     {
         Bsd, // "Mmm dd hh:mm:ss": no year
-        Iso, // ISO 8601, with a zone (a moment) or without (as written)
+        Iso, // ISO 8601, most with a zone: a moment
         Rfc5424,
+        IsoLocal, // ISO 8601, most without a zone: as written
     }
 
     private immutable Kind _kind;
@@ -78,6 +81,8 @@ final class SyslogFormat : TextFormat
             return _hasPriority ? bsdLevelColumns : bsdColumns;
         case Kind.Iso:
             return _hasPriority ? isoLevelColumns : isoColumns;
+        case Kind.IsoLocal:
+            return _hasPriority ? isoLocalLevelColumns : isoLocalColumns;
         case Kind.Rfc5424:
             return rfc5424Columns;
         }
@@ -159,18 +164,18 @@ private ColumnInfo timeColumn(TimeKind kind)
     return ColumnInfo("time", "Time", ColumnKind.Time, -1, kind);
 }
 
-private static immutable ColumnInfo[] bsdColumns = [
-    timeColumn(TimeKind.LocalNoYear), hostColumn, appColumn, pidColumn, payloadColumn
-];
-private static immutable ColumnInfo[] bsdLevelColumns = [
-    timeColumn(TimeKind.LocalNoYear), hostColumn, appColumn, pidColumn, levelColumn, payloadColumn
-];
-private static immutable ColumnInfo[] isoColumns = [
-    timeColumn(TimeKind.Absolute), hostColumn, appColumn, pidColumn, payloadColumn
-];
-private static immutable ColumnInfo[] isoLevelColumns = [
-    timeColumn(TimeKind.Absolute), hostColumn, appColumn, pidColumn, levelColumn, payloadColumn
-];
+// Of the lines that may start with a "<priority>": the level is told by it
+private ColumnInfo[] lineColumns(TimeKind kind, bool withLevel)
+{
+    return [timeColumn(kind), hostColumn, appColumn, pidColumn] ~ (withLevel ? [levelColumn] : null) ~ payloadColumn;
+}
+
+private static immutable ColumnInfo[] bsdColumns = lineColumns(TimeKind.LocalNoYear, false);
+private static immutable ColumnInfo[] bsdLevelColumns = lineColumns(TimeKind.LocalNoYear, true);
+private static immutable ColumnInfo[] isoColumns = lineColumns(TimeKind.Absolute, false);
+private static immutable ColumnInfo[] isoLevelColumns = lineColumns(TimeKind.Absolute, true);
+private static immutable ColumnInfo[] isoLocalColumns = lineColumns(TimeKind.Local, false);
+private static immutable ColumnInfo[] isoLocalLevelColumns = lineColumns(TimeKind.Local, true);
 private static immutable ColumnInfo[] rfc5424Columns = [
     timeColumn(TimeKind.Absolute), hostColumn, appColumn,
     ColumnInfo("pid", "PID", ColumnKind.Text, SyslogField.ProcId, hint: "Process ID"),
@@ -201,6 +206,7 @@ final class SyslogDetector : FormatDetector
         static immutable Kind[3] kinds = [Kind.Rfc5424, Kind.Iso, Kind.Bsd];
 
         size_t lines;
+        size_t withoutZone; // of the ISO lines, all counted as Kind.Iso
         size_t[Kind.max + 1] fits, withPriority;
         SyslogLine parsed;
         forEachSampleLine(head, (const(char)[] line) {
@@ -214,6 +220,7 @@ final class SyslogDetector : FormatDetector
                     ++fits[kind];
                     if (parsed.hasPriority)
                         ++withPriority[kind];
+                    withoutZone += kind == Kind.Iso && parsed.timeKind == TimeKind.Local;
                     break;
                 }
             }
@@ -223,7 +230,8 @@ final class SyslogDetector : FormatDetector
             if (count > fits[best])
                 best = kind;
         const bool priority = withPriority[best] * 2 > fits[best];
-        return detectionByShare(fits[best], lines, SyslogFormat.variantOf(cast(Kind) best, priority));
+        const kind = best == Kind.Iso && withoutZone * 2 > fits[best] ? Kind.IsoLocal : cast(Kind) best;
+        return detectionByShare(fits[best], lines, SyslogFormat.variantOf(kind, priority));
     }
 
     override LogFormat create(int variant, const(ubyte)[] head) const
@@ -268,6 +276,7 @@ private bool parseLine(SyslogFormat.Kind kind, const(char)[] s, out SyslogLine l
         line.timeKind = TimeKind.LocalNoYear;
         break;
     case SyslogFormat.Kind.Iso:
+    case SyslogFormat.Kind.IsoLocal: // a line of the other kind keeps its fields
         long time, offset;
         bool hasZone;
         // Syslog writes a 'T' (rsyslog, journalctl): application logs a space
@@ -545,7 +554,7 @@ unittest
 unittest
 {
     LogMessage!wchar msg;
-    foreach (kind; [SyslogFormat.Kind.Bsd, SyslogFormat.Kind.Iso, SyslogFormat.Kind.Rfc5424])
+    foreach (kind; [SyslogFormat.Kind.Bsd, SyslogFormat.Kind.Iso, SyslogFormat.Kind.IsoLocal, SyslogFormat.Kind.Rfc5424])
     {
         decodeLine(kind, "    a continued line", msg);
         assert(msg.timeKind == TimeKind.None && msg.level == LogLevel.None);
@@ -569,10 +578,13 @@ unittest
     assert(ids(SyslogFormat.Kind.Bsd, true) == ["time", "host", "app", "pid", "level", "payload"]);
     assert(ids(SyslogFormat.Kind.Rfc5424, false)
             == ["time", "host", "app", "pid", "msgid", "level", "data", "payload"], "always a priority");
-    foreach (kind; [SyslogFormat.Kind.Bsd, SyslogFormat.Kind.Iso, SyslogFormat.Kind.Rfc5424])
+    foreach (kind; [SyslogFormat.Kind.Bsd, SyslogFormat.Kind.Iso, SyslogFormat.Kind.IsoLocal, SyslogFormat.Kind.Rfc5424])
         assert(appColumnId(new SyslogFormat(kind, true).columns) == "app");
     assert(new SyslogFormat(SyslogFormat.Kind.Bsd, false).columns[0].timeKind == TimeKind.LocalNoYear);
     assert(new SyslogFormat(SyslogFormat.Kind.Iso, false).columns[0].timeKind == TimeKind.Absolute);
+    assert(new SyslogFormat(SyslogFormat.Kind.IsoLocal, false).columns[0].timeKind == TimeKind.Local);
+    assert(new SyslogFormat(SyslogFormat.Kind.IsoLocal, true).columns[0].timeKind == TimeKind.Local);
+    assert(ids(SyslogFormat.Kind.IsoLocal, true) == ids(SyslogFormat.Kind.Iso, true));
     assert(new SyslogFormat(SyslogFormat.Kind.Rfc5424, false).columns[0].timeKind == TimeKind.Absolute);
 }
 
@@ -593,12 +605,30 @@ unittest
     expect("Nov  3 14:22:01 host sshd[812]: a\nNov  3 14:22:02 host kernel: b\n", Kind.Bsd, false);
     expect("<34>Nov  3 14:22:01 host su: a\n<13>Nov  3 14:22:02 host x: b\n", Kind.Bsd, true);
     expect("2026-11-03T14:22:01.1+01:00 host app[1]: a\n", Kind.Iso, false);
-    expect("2026-11-03T14:22:01 host app[1]: a\n", Kind.Iso, false);
+    expect("2026-11-03T14:22:01 host app[1]: a\n", Kind.IsoLocal, false);
+    expect("<34>2026-11-03T14:22:01 host app[1]: a\n", Kind.IsoLocal, true);
     expect("<165>1 2026-11-03T14:22:01.003Z host app - ID47 - a\n", Kind.Rfc5424, true);
 
     foreach (other; ["11-03 14:22:01.123  1234  1250 I Tag: logcat\n", "[    0.000000] Linux version\n",
             "just some\ntext lines\n"])
         assert(detector.detect("x.log", bytes(other)).score == 0, other);
+}
+
+@("SyslogDetector: the time column of ISO lines is of the kind of the times of most, with a zone or without")
+unittest
+{
+    enum zoned = "2026-11-03T14:22:01.5+01:00 host app[1]: a\n", local = "2026-11-03T14:22:01.5 host app[1]: a\n";
+    auto detector = new SyslogDetector();
+    LogMessage!wchar msg;
+    foreach (line, other; [zoned: local, local: zoned])
+        foreach (log; [line, other ~ line ~ line])
+        {
+            const d = detector.detect("syslog", bytes(log));
+            assert(d.score == detector.detect("syslog", bytes(zoned)).score, "the lines of both kinds fit: " ~ log);
+            const format = detector.create(d.variant, bytes(log));
+            assert(format.decode(msg, bytes(line)));
+            assert(format.columns[0].kind == ColumnKind.Time && format.columns[0].timeKind == msg.timeKind, log);
+        }
 }
 
 @("SyslogDetector: application logs with an ISO time are not syslog")

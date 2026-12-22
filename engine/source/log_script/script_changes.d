@@ -348,20 +348,39 @@ version (unittest)
         return text;
     }
 
-    // A run of `code` over the log `log` (newsLog by default) as log 1
+    // A run of `code` over the logcat log `log` (newsLog by default), of the variant its detector tells, as log 1
     auto runOverNews(string code, string log = newsLog())
     {
         import core.time : seconds;
         import domain.document_id : DocumentId;
         import domain.index.test_store : storeOf, TestSource;
-        import formats.logcat : LogcatFormat;
+        import formats.logcat : LogcatDetector;
         import log_algebra.evaluation : TestEvaluation;
         import log_script.script_run : runScript, testHost;
         import log_script.script_stop : ScriptStop;
 
+        auto detector = new LogcatDetector();
+        const head = cast(const(ubyte)[]) log;
         auto t = TestEvaluation([DocumentId(1): storeOf(new TestSource(log),
-            new LogcatFormat(LogcatFormat.Variant.Threadtime))]);
+            detector.create(detector.detect("x.log", head).variant, head))]);
         return runScript(code, testHost(t.evaluation, new ScriptStop(10.seconds, null)));
+    }
+}
+
+@("changes: a log whose lines have a year is read by time as one without")
+unittest
+{
+    import log_script.script_run : numberOf;
+    import std.array : replace;
+
+    enum r = `const r = openLogById(1).records(); `;
+    const log = quietLog(), withYear = log.replace("11-03 14:22", "2026-11-03 14:22");
+    foreach (what; [`r.changes({per: "tag"}).silent.length`, `r.changes({per: "tag"}).paused.length`,
+        `r.changes({per: "tag"}).restarted.length`])
+    {
+        const expected = numberOf(runOverNews(r ~ `return ` ~ what ~ `;`, log));
+        assert(expected > 0, what ~ ": something to tell");
+        assert(numberOf(runOverNews(r ~ `return ` ~ what ~ `;`, withYear)) == expected, what);
     }
 }
 

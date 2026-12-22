@@ -33,7 +33,11 @@
   from `createFormat` and detection, by the document, and dropped for a format of none) and opens in it again through `createFormat`, without
   detection; a file with no saved format, one this build can't create (unknown id, invalid
   variant), whose data is not in the saved encoding (a UTF-16 mark or look)
-  or whose lines are not written by the saved template is detected.
+  or whose lines are not written by the saved template is detected. The variant of a text format remembered is told again by the
+  lines (`ChoiceOrigin.remembered`, `registry.withVariantOf`): the file may have been written anew, or remembered by a
+  build of other variants; that of a binary one stays, it splits the records (`variantByLines`); two
+  choices of a text format are compared without it (`inVariantOf`: a held document to join, the tab of a finding). A document opened anew
+  (Retry) and a finding's keep the variant they had: their record numbers are of it. A new variant goes last in its enum: the settings keep the number.
   Never change a format's `id`: settings refer to it.
 - A format tells its own `FormatInfo` (`LogFormat.info`, `Document.formatInfo`): what keys
   the column layouts (with the columns, where each log tells them: `columnsByLog`, `layoutKey`) and the filter files of a document, also of one made from a `ByteSource`
@@ -69,11 +73,15 @@
   `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
   summary is asked for, in parallel, a stage of its own (`.ai/knowledge/architecture-indexing.md`):
   keep it cheap. A joined message (`PartedFormat`) has the time of its
-  first part. A format without a Time column may be one too (every text format is): it is
+  first part. The `timeKind` of the Time column is that of the times of its records: a time of
+  another kind is none to all that reads the log by time (`TimeColumn.timeOf`), with no error, so
+  lines whose times differ in kind are variants of the format (`LogcatFormat.Variant`: with a
+  year and without; `SyslogFormat.Kind`: ISO with a zone and without), the detector picks that of most lines. A format without a Time column may be one too (every text format is): it is
   asked nothing. There is no fallback
   through `decode`: the contract test of `formats/registry` takes a sample of every detector
   and variant with a Time column (no sample, or no `TimedFormat`, fails it), its text ones in
-  UTF-16 too, and compares `timeOf` with `decode` record by record. A format that takes
+  UTF-16 too, and compares `timeOf` with `decode` record by record; another one has every line of the text samples detected
+  alone and fails if the Time column is not of the kind of its time. A format that takes
   descriptions keeps the times of its records (`formatChangeOf`, `withDescriptions`).
 
 Adding a format, step by step: `.ai/workflows/add-format.md`.

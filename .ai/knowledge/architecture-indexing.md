@@ -290,7 +290,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
-  gets `ChoiceOrigin.picked` (`detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `Document.formatDetected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
+  gets `ChoiceOrigin.picked` (`remembered` for the format of the last time, `given` for a finding's and a reopen's, `detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `Document.formatDetected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
   other format stands in for one that can't read the file; a `FormatException` says why:
   `unrecognized` (detection) or `unreadable` (the format asked for), the failure of the system
   is any other exception; `OpenResult.failureJson` carries the `kind`). Opened anew but by

@@ -24,7 +24,7 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions, withVariantOf;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.format_recheck : FormatRecheck;
@@ -220,6 +220,8 @@ class LogDocument : Document
                 // Chosen, its columns not known (Document.columnsTentative): told by the lines there are now
                 if (!templateGiven && !detectLater && formats.registry.formatInfo(choice.id).columnsByLog)
                     choice = choiceFor(choice.id, name, live);
+                else if (origin == ChoiceOrigin.remembered)
+                    choice = withVariantOf(choice, name, live);
                 format = createFormat(choice, live);
             }
             catch (Exception)
@@ -4896,6 +4898,41 @@ unittest
         assert(fallback.formatChoice.id == logcatFormatInfo.id, bad.id);
         assert(fallback.formatChoice.variant != 99, bad.id);
     }
+}
+
+@("LogDocument: a text format remembered reads the file by the variant its lines have now, a choice given by the one it has")
+unittest
+{
+    import formats.logcat : LogcatFormat, logcatFormatInfo;
+    import log_core.column_lookup : firstTimeColumn;
+    import log_core.log_message : TimeKind;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    alias Variant = LogcatFormat.Variant;
+    const path = buildPath(tempDir(), "log_document_remembered_variant.log");
+    scope (exit)
+        remove(path);
+    enum noYear = "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    void expect(string log, Variant remembered, Variant read, TimeKind kind)
+    {
+        write(path, log);
+        auto given = new LogDocument(path, FormatChoice(logcatFormatInfo.id, remembered), ChoiceOrigin.given);
+        assert(given.formatChoice.variant == remembered, "a finding's, or that of a document opened anew");
+        given.destroy();
+        auto doc = new LogDocument(path, FormatChoice(logcatFormatInfo.id, remembered), ChoiceOrigin.remembered);
+        scope (exit)
+            doc.destroy();
+        assert(doc.formatChoice == FormatChoice(logcatFormatInfo.id, read), log);
+        assert(!doc.formatDetected, "remembered still");
+        const columns = doc.format.columns;
+        assert(read == Variant.Brief || columns[firstTimeColumn(columns)].timeKind == kind, log);
+    }
+
+    // Remembered before the variants were told apart; written anew over the same path since
+    expect("2026-" ~ noYear, Variant.Threadtime, Variant.ThreadtimeYear, TimeKind.Local);
+    expect(noYear, Variant.ThreadtimeYear, Variant.Threadtime, TimeKind.LocalNoYear);
+    expect("just notes\n", Variant.Brief, Variant.Brief, TimeKind.None); // no line of the format tells one
 }
 
 @("LogDocument: a document of a source knows its format by the format, without a choice")

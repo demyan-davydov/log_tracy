@@ -44,7 +44,9 @@ Background: `.ai/knowledge/formats.md`.
    without it a filter rule of one log is applied to another column of the same id in the next.
 8. A variant with a Time column gets a sample in `timedSamples` of `formats/registry` (lines
    with a time, without one, of another kind): the contract test of `TimedFormat` fails
-   without it.
+   without it. The `timeKind` of the column is that of the times of its records: a time of another kind is none to
+   what reads the log by time, with no error. Lines whose times differ in kind are variants, told by most lines
+   (`LogcatFormat.Variant`, `SyslogFormat.Kind`).
    Dates with no year (`TimeKind.LocalNoYear`): override `givesDateKeys` and mix in `DateKeysBy` (see `formats/logcat`), or
    every time is read as the log loads.
 9. Update `docs/formats.md`.

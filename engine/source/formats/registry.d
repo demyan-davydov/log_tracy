@@ -270,6 +270,43 @@ FormatChoice choiceFor(string id, string path, const(ubyte)[] data, out bool rea
     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format \"{format}\"", "format", id));
 }
 
+//! @brief The choice remembered for a file, its variant told again by the lines the file has now: it may have been
+//! written anew over the same path, or the variants of this build are not those of the one that remembered it.
+//! Of a format of variantByLines only
+//! @returns `choice` as it is when its format finds nothing of its own in `data`, or reads it in another encoding
+FormatChoice withVariantOf(FormatChoice choice, string path, const(ubyte)[] data)
+{
+    if (!variantByLines(choice.id))
+        return choice;
+    bool reads;
+    const told = choiceFor(choice.id, path, data, reads);
+    if (!reads || told.encoding != choice.encoding)
+        return choice;
+    choice.variant = told.variant;
+    return choice;
+}
+
+//! @returns whether the variant of the format `id` is what its lines tell, so that one remembered means no more than the
+//! format: of a text format. The bytes tell a variant of a binary one less surely (the storage header of DLT), and it
+//! splits the data into other records. False too of a format whose columns the log tells (columnsByLog), not a variant,
+//! and of an id no format has
+bool variantByLines(string id)
+{
+    foreach (detector; detectors())
+        if (detector.info.id == id)
+            return !detector.info.columnsByLog && cast(TextFormat) detector.create(detector.variants[0], null) !is null;
+    return false;
+}
+
+//! @returns `choice` with the variant of `read`, what a document reads the same log in, if both are of one format of
+//! variantByLines: its variants number the records alike, so `choice` is told from `read` by the rest alone
+FormatChoice inVariantOf(FormatChoice choice, const FormatChoice read)
+{
+    if (choice.id == read.id && variantByLines(choice.id))
+        choice.variant = read.variant;
+    return choice;
+}
+
 //! @returns the encoding the text in `head` looks to be in: by its byte order mark, else guessed
 private TextEncoding encodingOf(const(ubyte)[] head)
 {
@@ -872,6 +909,39 @@ unittest
     assert(choiceFor(dltFormatInfo.id, "x.txt", data).encoding == TextEncoding.utf8, "DLT is not text");
 }
 
+@("withVariantOf: the variant is told again by the lines, never of DLT, nor by data the format doesn't read")
+unittest
+{
+    import formats.dlt.format : DltDetector, dltFormatInfo;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import formats.syslog.syslog : SyslogFormat, syslogFormatInfo;
+    import log_core.text_encoding : utf16Bytes;
+
+    alias Kind = SyslogFormat.Kind;
+    enum local = "2026-11-03T14:22:01 host app[1]: a\n";
+    auto remembered = FormatChoice(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Iso, false));
+    auto told = FormatChoice(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.IsoLocal, false));
+    assert(withVariantOf(remembered, "x.log", cast(const(ubyte)[]) local) == told);
+    assert(withVariantOf(remembered, "x.log", cast(const(ubyte)[]) "just notes\n") == remembered);
+
+    const wide = utf16Bytes(local, TextEncoding.utf16le, true);
+    assert(withVariantOf(remembered, "x.log", wide) == remembered, "another encoding: createFormat refuses it");
+    remembered.encoding = told.encoding = TextEncoding.utf16le;
+    assert(withVariantOf(remembered, "x.log", wide) == told);
+
+    const dlt = FormatChoice(dltFormatInfo.id, DltDetector.Variant.noStorageHeader);
+    assert(withVariantOf(dlt, "x.dlt", buildDltMessage()) == dlt, "its variant splits the records");
+}
+
+@("variantByLines: of the text formats, but the one whose columns the log tells; not of DLT nor of an unknown id")
+unittest
+{
+    foreach (id; ["logcat", "syslog", "dmesg", "access-log"])
+        assert(variantByLines(id), id);
+    foreach (id; ["dlt", "pcap", "custom-text", "nope", ""])
+        assert(!variantByLines(id), id);
+}
+
 @("choiceFor: an unknown format id is an unreadable-format error")
 unittest
 {
@@ -1129,6 +1199,9 @@ version (unittest)
             text("11-03 14:22:01.123  1234  1250 I Tag: no year\n--------- beginning of main\n12-03 14:22:01.123  1234  1250 I Tag: a month\n"
                 ~ "12-04 14:22:01.123  1234  1250 I Tag: a day\n"
                 ~ "2026-11-03 14:22:01.123  1234  1250 W Tag: a year\n"));
+        all ~= TimedSample(logcatFormatInfo.id, LogcatFormat.Variant.ThreadtimeYear,
+            text("2026-11-03 14:22:01.123  1234  1250 I Tag: a year\n--------- beginning of main\n"
+                ~ "11-03 14:22:01.123  1234  1250 W Tag: no year\n"));
         all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Monotonic,
             text("[    3.141592] usb 1-1: new\n<6>[    4.5] x\nno time\n"));
         all ~= TimedSample(dmesgFormatInfo.id, DmesgFormat.Variant.Decoded,
@@ -1152,6 +1225,9 @@ version (unittest)
             all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Iso, priority),
                 text(pri ~ "2026-11-03T14:22:01.123456+01:00 host app[1]: a zone\n" ~ pri
                     ~ "2026-11-03T14:22:01 host app: no zone\nno time\n"));
+            all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.IsoLocal, priority),
+                text(pri ~ "2026-11-03T14:22:01.123456 host app[1]: no zone\n" ~ pri
+                    ~ "2026-11-03T14:22:01+01:00 host app: a zone\nno time\n"));
             all ~= TimedSample(syslogFormatInfo.id, SyslogFormat.variantOf(Kind.Rfc5424, priority),
                 text("<34>1 2026-11-03T22:14:15Z host su 77 - - failed\n<14>1 2026-11-03T22:14:15.5+02:00 host app - - -\n"
                     ~ "no time\n"));
@@ -1206,7 +1282,8 @@ version (unittest)
         size_t[64] offsets;
         const r = format.scanRecords(data, 0, offsets[], true);
         assert(r.next == data.length, what ~ ": the sample is scanned at once");
-        size_t timedRecords;
+        const column = format.columns[firstTimeColumn(format.columns)].timeKind;
+        size_t ofColumn; // the records whose time is of the kind of the column
         LogMessage!wchar msg;
         foreach (i, offset; offsets[0 .. r.count])
         {
@@ -1219,11 +1296,10 @@ version (unittest)
             const at = text(what, ", record ", i);
             assert(has == (msg.timeKind != TimeKind.None), at ~ ": a time as decode tells it");
             assert(!has || (ns == msg.timeNs && kind == msg.timeKind), at ~ ": the time of decode");
-            timedRecords += has;
+            ofColumn += has && kind == column;
         }
-        assert(timedRecords > 0, what ~ ": a sample with a time");
+        assert(ofColumn > 0, what ~ ": a time of the kind of the column (another is none to what reads the log by time)");
 
-        const column = format.columns[firstTimeColumn(format.columns)].timeKind;
         const scanTimed = cast(const ScanTimedFormat) format;
         const dated = cast(const DatedFormat) format;
         assert(column != TimeKind.LocalNoDate || scanTimed !is null, what ~ ": the days of its times are counted");
@@ -1284,6 +1360,37 @@ unittest
     TimeKind kind;
     assert(format.timeOf(data, 0, ns, kind) && ns == msg.timeNs && kind == msg.timeKind);
     assert(ns == 1000 * 1_000_000_000L, "the first part's");
+}
+
+@("TimedFormat: a log whose times are all of one kind is detected with a Time column of that kind")
+unittest
+{
+    import log_core.column_lookup : firstTimeColumn;
+    import std.conv : text;
+
+    foreach (sample; timedSamples())
+    {
+        auto detector = detectors().filter!(d => d.info.id == sample.id).front;
+        auto format = createdBy(detector, FormatChoice(sample.id, sample.variant, TextEncoding.utf8, null, sample.lineTemplate),
+            sample.data);
+        if (cast(TextFormat) format is null || sample.lineTemplate.length)
+            continue; // a record of a binary format is no log by itself; a template tells its own column
+        size_t[64] offsets;
+        const r = format.scanRecords(sample.data, 0, offsets[], true);
+        LogMessage!wchar msg;
+        foreach (offset; offsets[0 .. r.count])
+        {
+            const record = format.recordAt(sample.data, offset);
+            format.decode(msg, record);
+            const found = detector.detect("x.log", record);
+            if (msg.timeKind == TimeKind.None || found.score == 0)
+                continue;
+            const columns = detector.create(found.variant, record).columns;
+            const at = firstTimeColumn(columns);
+            assert(at < columns.length && columns[at].timeKind == msg.timeKind,
+                text(sample.id, " ", sample.variant, ": lines as \"", cast(const(char)[]) record, "\" need a variant of their own"));
+        }
+    }
 }
 
 @("TimedFormat: every format with a Time column tells the time of a record as decode gives it")

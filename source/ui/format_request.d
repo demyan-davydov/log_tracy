@@ -3,7 +3,7 @@
 //! already reads the log as asked (ui/app_session gives it a tab then, instead of a second one).
 module ui.format_request;
 
-import log_core.log_format : FormatChange, formatChangeOf, FormatChoice;
+import log_core.log_format : ChoiceOrigin, FormatChange, formatChangeOf, FormatChoice;
 
 /// What an open asks of the format of the file: the one it had last time, detected again, the one
 /// the user picked, or an exact choice (a finding's: the format with its variant and descriptions)
@@ -29,6 +29,18 @@ struct FormatRequest
             case Kind.exact: return choice;
             case Kind.detect: return FormatChoice.init;
             case Kind.picked: return FormatChoice(id);
+        }
+    }
+
+    /// Where the choice it opens with comes from
+    ChoiceOrigin origin() const pure nothrow @nogc @safe
+    {
+        final switch (kind)
+        {
+            case Kind.remembered: return ChoiceOrigin.remembered;
+            case Kind.picked: return ChoiceOrigin.picked;
+            case Kind.detect: // no choice
+            case Kind.exact: return ChoiceOrigin.given;
         }
     }
 
@@ -59,6 +71,15 @@ struct FormatRequest
             case Kind.exact: return formatChangeOf(choice, has) == FormatChange.none;
         }
     }
+}
+
+@("FormatRequest.origin: a format remembered has its variant told by the lines, an exact one is taken as it is")
+unittest
+{
+    assert(FormatRequest.remembered.origin == ChoiceOrigin.remembered);
+    assert(FormatRequest.exact(FormatChoice("logcat", 1)).origin == ChoiceOrigin.given);
+    assert(FormatRequest.pick("logcat").origin == ChoiceOrigin.picked);
+    assert(FormatRequest.pick("").origin == ChoiceOrigin.given, "no choice: detected");
 }
 
 @("FormatRequest.readBy: the records and the descriptions asked for, a format detected for detection, by the id alone if picked")

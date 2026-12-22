@@ -19,7 +19,7 @@ import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
-import formats.registry : DetectedFormat, formatInfo;
+import formats.registry : DetectedFormat, formatInfo, inVariantOf;
 import ui.detected_formats : DetectedFormats;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChange, FormatChoice, formatChangeOf, FormatException, LogFormat;
 import log_core.rule_filter : FilterSet, RuleId;
@@ -633,7 +633,7 @@ final class AppSession
         {
             // Opened the way it was last time: the format may have been chosen by hand
             const openStart = MonoTime.currTime;
-            const origin = request.kind == FormatRequest.Kind.picked ? ChoiceOrigin.picked : ChoiceOrigin.given;
+            const origin = request.origin;
             const choice = request.chosen(saved);
             // Read beside a log another holder holds without a tab in another format, over its bytes
             // where they can't be had again (a stream: not connected again); that one stays as it is
@@ -1967,7 +1967,8 @@ final class AppSession
         }
         const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
         const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
-        return findingJump(f.stamp, now, f.choice, tab.isValid ? &choice : null);
+        // The file may be opened since by the variant its lines have now: the same numbers
+        return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null);
     }
 
     /// The commands that connect a client to the server on `port` with `token`, saved or not
@@ -2247,13 +2248,15 @@ final class AppSession
     /// The one rule of which open document of a file reads it as asked: a document of the log at
     /// `path`, with no tab unless `tabbed` says, that may be taken (DocumentState.mayBeTaken) and
     /// reads it as `request` asks (FormatRequest.readBy, by the choice the file is remembered
-    /// with); invalid if none. A guess is not the format remembered, though the same by now: more
-    /// lines may change it. Nor is one whose lines told a better format what detection gives
+    /// with, its variant whatever the lines told the document: inVariantOf); invalid if none. A
+    /// guess is not the format remembered, though the same by now: more lines may change it. Nor is
+    /// one whose lines told a better format what detection gives
     private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
     {
-        const saved = savedFormat(_settings.recentFiles, path);
+        const remembered = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
+            const saved = inVariantOf(remembered, doc.formatChoice);
             if ((tabbed == Tabbed.not && _tabs.has(id)) || !doc.state.mayBeTaken)
                 return false;
             if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
@@ -3837,6 +3840,30 @@ unittest
     assert(g.session.openFile(a).docId == second.docId);
     g.store.release(first);
     g.store.release(second);
+}
+
+@("AppSession: a document held without a tab is joined whatever variant its text format was remembered with, not of DLT")
+unittest
+{
+    foreach (format; ["logcat", "dlt"])
+    {
+        auto settings = AppSettings.init;
+        const path = testPath("/logs/a.log");
+        settings.recentFiles = [RecentFile(path, FormatChoice(format, 0), 1)];
+        auto f = Fixture.make(settings);
+        auto agentsOwn = new FakeDocument;
+        agentsOwn.choice = FormatChoice(format, 1);
+        const agent = f.store.add(agentsOwn, path);
+        scope (exit)
+            f.store.release(agent);
+
+        const joined = f.session.openFile(path).docId == agent.docId;
+        assert(joined == (format == "logcat"), format);
+        if (joined)
+            assert(savedFormat(f.session.settings.recentFiles, path) == agentsOwn.choice, "remembered as it is read");
+        else
+            assert(f.records.lastOrigin == ChoiceOrigin.remembered);
+    }
 }
 
 @("AppSession: a document held without a tab whose source is lost is not joined")
@@ -5591,6 +5618,35 @@ unittest
     assert(parseJSON(f.session.goToMcpFinding(9))["refused"].str == "gone");
 }
 
+@("AppSession: a finding leads to the tab of its file whatever variant of its text format the tab reads, not of DLT")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import utils.file_stamp : fileStamp;
+    import utils.interval_set : Interval;
+
+    const path = buildPath(tempDir, "app_session_finding_variant.log");
+    write(path, "one\ntwo\n");
+    scope (exit)
+        remove(path);
+    foreach (format; ["logcat", "dlt"])
+    {
+        auto f = Fixture.make();
+        auto mcp = new FakeMcp;
+        f.session.setMcpControl(mcp, true);
+        auto document = new FakeDocument;
+        document.choice = FormatChoice(format, 1);
+        const held = f.store.add(document, path);
+        scope (exit)
+            f.store.release(held);
+        assert(f.session.openFile(path, document.choice).docId == held.docId, "its tab");
+        mcp.findingsOf = [McpFinding(1, path, FormatChoice(format, 0), fileStamp(path), [Interval(1, 1)], 1, "here")];
+        assert(parseJSON(f.session.mcpFindingsJson()).array[0]["jump"].str == (format == "logcat" ? "tab" : "formatDiffers"),
+            format);
+    }
+}
+
 @("AppSession: a finding of a file in an archive leads by the archive: there to open, changed once it is written again")
 unittest
 {
@@ -5994,6 +6050,36 @@ unittest
     assert(f.docOf(path) !is old, "opened anew");
     assert(f.docOf(path).anchored == [4], "the same file, its messages numbered as before");
     assert(savedAnchors(f.session.settings.recentFiles, path) == [4]);
+}
+
+@("AppSession: Retry reads a file grown by lines of another variant as before, its anchors kept")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.stdio : File;
+
+    const path = buildPath(tempDir(), "log_tracy_session_retry_variant.log");
+    enum noYear = "11-03 14:22:01.123  1234  1250 I Tag: text\n";
+    write(path, noYear.replicate(20));
+    scope (exit) remove(path);
+
+    auto session = new AppSession(AppSettings.init, new DocumentStore(),
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin),
+        (in AppSettings s) {});
+    scope (exit) session.closeAll();
+    const id = session.openFile(path).docId;
+    waitForStatus(session, "onMainViewChanged", "ready");
+    const had = session.doc(id).formatChoice;
+    session.setAnchor(id, 4, true);
+
+    // Most lines have a year now. Not std.file.append: Windows refuses it of a file a document holds
+    File(path, "ab").rawWrite(("2026-" ~ noYear).replicate(200));
+    assert(session.retryDocument(cast(int) id.toInt()) == "");
+    assert(session.doc(id).formatChoice == had);
+    assert(savedAnchors(session.settings.recentFiles, path) == [4]);
 }
 
 @("AppSession: Retry drops the anchors when the file opens in a format of other records")

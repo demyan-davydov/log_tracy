@@ -82,7 +82,7 @@ private void lineBufferedOutput()
 }
 
 /// The document of a log file: the window and the MCP adapter open files alike; `origin` says where `choice`
-/// comes from (log_core/log_format.ChoiceOrigin): picked by its id, or given (an unset one: detected)
+/// comes from (log_core/log_format.ChoiceOrigin): picked by its id, remembered, or given (an unset one: detected)
 private Document openDocument(string path, FormatChoice choice, ChoiceOrigin origin)
 {
 	return new LogDocument(path, choice, origin);

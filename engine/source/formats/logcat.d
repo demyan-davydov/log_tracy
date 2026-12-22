@@ -26,23 +26,27 @@ enum FormatInfo logcatFormatInfo = FormatInfo("logcat", "Android logcat", "ADB")
 //! the payload.
 final class LogcatFormat : TextFormat
 {
+    //! How most lines are written: the time column is of the kind of their times. Both variants with a time read a
+    //! line of the other too, which keeps its own kind. Kept by the settings: a new one goes last
     enum Variant
     {
-        Threadtime, // time with or without a year (-v year): each record has its kind
+        Threadtime, // most times without a year
         Brief, // no time, no thread
+        ThreadtimeYear, // most times with a year (-v year)
     }
 
     private immutable Variant _variant;
 
-    private static immutable ColumnInfo[] _threadtimeColumns = [
-        ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.LocalNoYear),
+    private static ColumnInfo[] threadtimeColumns(TimeKind kind) pure => [
+        ColumnInfo("time", "Time", ColumnKind.Time, -1, kind),
         ColumnInfo("pid", "PID", ColumnKind.Integer, LogcatField.Pid, hint: "Process ID"),
         ColumnInfo("tid", "TID", ColumnKind.Integer, LogcatField.Tid, hint: "Thread ID"),
         ColumnInfo("level", "Level", ColumnKind.Level, -1),
         ColumnInfo("tag", "Tag", ColumnKind.Text, LogcatField.Tag, isApp: true),
         ColumnInfo("payload", "Message", ColumnKind.Payload),
     ];
-
+    private static immutable ColumnInfo[] _noYearColumns = threadtimeColumns(TimeKind.LocalNoYear);
+    private static immutable ColumnInfo[] _yearColumns = threadtimeColumns(TimeKind.Local);
 
     private static immutable ColumnInfo[] _briefColumns = [
         ColumnInfo("pid", "PID", ColumnKind.Integer, LogcatField.Pid, hint: "Process ID"),
@@ -72,7 +76,9 @@ final class LogcatFormat : TextFormat
         final switch (_variant)
         {
         case Variant.Threadtime:
-            return _threadtimeColumns;
+            return _noYearColumns;
+        case Variant.ThreadtimeYear:
+            return _yearColumns;
         case Variant.Brief:
             return _briefColumns;
         }
@@ -150,18 +156,21 @@ final class LogcatDetector : FormatDetector
 
     override Detection detect(string path, const(ubyte)[] head) const
     {
-        size_t lines, threadtime, brief;
+        size_t lines, threadtime, withYear, brief;
         LogcatLine parsed;
         forEachSampleLine(head, (const(char)[] line) {
             if (line.length == 0 || isDivider(line))
                 return;
             ++lines;
             if (parseThreadtime(line, parsed))
+            {
                 ++threadtime;
+                withYear += parsed.timeKind == TimeKind.Local;
+            }
             else if (parseBrief(line, parsed))
                 ++brief;
         });
-        auto variant = LogcatFormat.Variant.Threadtime;
+        auto variant = withYear * 2 > threadtime ? LogcatFormat.Variant.ThreadtimeYear : LogcatFormat.Variant.Threadtime;
         size_t best = threadtime;
         if (brief > best)
         {
@@ -376,7 +385,7 @@ unittest
     assert(msg.number(LogcatField.Pid) == 4321);
     assert(msg.payloadText == "low memory (x): y"w);
     assert(msg.timeKind == TimeKind.None);
-    foreach (variant; [LogcatFormat.Variant.Brief, LogcatFormat.Variant.Threadtime])
+    foreach (variant; [LogcatFormat.Variant.Brief, LogcatFormat.Variant.Threadtime, LogcatFormat.Variant.ThreadtimeYear])
         assert(appColumnId(new LogcatFormat(variant).columns) == "tag");
 }
 
@@ -393,13 +402,30 @@ unittest
     assert(d.score == 1.0f && d.variant == LogcatFormat.Variant.Threadtime);
 
     d = detector.detect("x.log", bytes("2026-11-03 14:22:01.123  1  2 D T: a\n"));
-    assert(d.score == 1.0f && d.variant == LogcatFormat.Variant.Threadtime, "-v year: the same variant");
+    assert(d.score == 1.0f && d.variant == LogcatFormat.Variant.ThreadtimeYear, "-v year");
 
     d = detector.detect("x.log", bytes("I/Tag( 12): a\nE/Other(  3): b\nnoise\n"));
     assert(d.score > PlainTextDetector.fallbackScore && d.variant == LogcatFormat.Variant.Brief);
 
     assert(detector.detect("x.log", bytes("just some\ntext lines\n")).score == 0);
     assert(detector.detect("x.log", bytes("Nov  3 14:22:01 host app[1]: syslog\n")).score == 0);
+}
+
+@("LogcatDetector: the time column is of the kind of the times of most lines, with a year or without")
+unittest
+{
+    enum noYearLine = "11-03 14:22:01.123  1  2 I T: x\n", yearLine = "2026-" ~ noYearLine;
+    auto detector = new LogcatDetector();
+    LogMessage!wchar msg;
+    foreach (line, other; [noYearLine: yearLine, yearLine: noYearLine])
+        foreach (log; [line, "--------- beginning of main\n" ~ other ~ line ~ line])
+        {
+            const d = detector.detect("x.log", bytes(log));
+            assert(d.score == 1.0f, log);
+            const format = cast(const(LogcatFormat)) detector.create(d.variant, bytes(log));
+            assert(decodeLine(format, line, msg));
+            assert(format.columns[0].kind == ColumnKind.Time && format.columns[0].timeKind == msg.timeKind, log);
+        }
 }
 
 @("LogcatFormat brief: a message right after the colon keeps its first character")

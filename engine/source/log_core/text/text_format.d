@@ -129,13 +129,18 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
 
 //! @brief The dates of the records of a text format as DatedFormat tells them, by `keyOf` of the start of a text: for a format
 //! whose times have no year and that doesn't read them to tell where a record starts. Mixed into its class, not a virtual call
-//! of each record: that costs more than the key itself
+//! of each record: that costs more than the key itself. The class overrides givesDateKeys: every key is 0 while it is false
 //! @param keyOf - ulong(const(char)[] start), a key of DatedFormat.dateKeysOf; `start` is dateKeyRoom bytes at most, which may
 //!   go on past the end of the line
 mixin template DateKeysBy(alias keyOf)
 {
     override void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
     {
+        if (!givesDateKeys) // a log of dates with a year may hold a line without one: no key of it either
+        {
+            keys[] = 0;
+            return;
+        }
         foreach (i, offset; offsets)
         {
             const text = cast(const(char)[]) data[offset .. $];
@@ -145,7 +150,7 @@ mixin template DateKeysBy(alias keyOf)
 
     protected override ulong dateKeyOfText(const(char)[] start) const nothrow @nogc
     {
-        return keyOf(start);
+        return givesDateKeys ? keyOf(start) : 0;
     }
 }
 
