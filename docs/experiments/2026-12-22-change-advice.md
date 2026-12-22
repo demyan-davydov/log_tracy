@@ -6,7 +6,7 @@ silent, a request with no answer, a value that drifts…». `docs/stories/mcp-ev
 
 ## Как восстановить
 
-Две сборки `plain` одного коммита `5cd101da`: `build/plain-advice-with` и `build/plain-advice-without` (одна фраза убрана;
+Две сборки `plain` одного коммита `f62e4997`: `build/plain-advice-with` и `build/plain-advice-without` (одна фраза убрана;
 слова о ровном фоне и «проблем может и не быть» остались в обеих). Sonnet 5.5, effort medium, все 16 рабочих логов, по
 одному прогону на версию, обе версии лога одновременно. Серии `build/mcp-eval/advice-{with,without}-<лог>`, $7,40.
 
