@@ -2,11 +2,17 @@
 // Run: node --test "tests/js/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { icoFile, icoSizes, iconsetNames, pngSizes } from "../../scripts/utils/make-icons.mjs";
+import { icoFile, icoSizes, iconsetNames, pngSizes, sourceOfSize } from "../../scripts/utils/make-icons.mjs";
 
 test("the PNGs: every size the .ico and the iconset take is made", () => {
     const taken = [...icoSizes, ...iconsetNames.map(([, size]) => size)];
     assert.deepEqual(taken.filter((size) => !pngSizes.includes(size)), []);
+});
+
+test("the source of a size: 16 px is drawn by hand, up to 48 the plain hat, from 64 the logo", () => {
+    assert.deepEqual(pngSizes.map((size) => [size, sourceOfSize(size)]), [
+        [16, "logo-16.png"], [24, "logo-small.png"], [32, "logo-small.png"], [48, "logo-small.png"],
+        [64, "logo.png"], [128, "logo.png"], [256, "logo.png"], [512, "logo.png"], [1024, "logo.png"]]);
 });
 
 test("the .ico: a header, an entry per image, then the PNGs as they are", () => {

@@ -204,7 +204,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   built by the session into the list of the files (`preview`; the script never makes one), parsed
   by `ui/attachment_url`, read whole by `AppSession.attachmentBytesOfUrl` on the UI thread, no limit
   of size; the window only hands it on. The icons of the program are not built in:
-  `resources/app-icons/`, made of its `logo.png` by `scripts/utils/make-icons.mjs`, are taken by `dist`.
+  `resources/app-icons/`, made of its pictures by `scripts/utils/make-icons.mjs`, are taken by `dist`.
 - The script's `console.log` goes to the program's log (`appLog` of `utils/app_log`, which never
   throws) as `info [script]: ...` lines (errors as `error [script]: ...`): stdout, next to the
   backend's `writeln`.

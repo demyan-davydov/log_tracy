@@ -1,6 +1,7 @@
-// Makes the icons of the program from its logo, resources/app-icons/logo.png (square, 1024 px):
-// png/icon-<size>.png of every size, app.ico (Windows, built in by resources/app.rc),
-// app.icns (the macOS bundle) and app.png (Linux, the .deb). Run it on macOS after the logo
+// Makes the icons of the program from the pictures of resources/app-icons/: logo.png (square,
+// 1024 px), logo-small.png (the same, simpler, for the small sizes) and logo-16.png (16 px, drawn
+// by hand): png/icon-<size>.png of every size, app.ico (Windows, built in by resources/app.rc),
+// app.icns (the macOS bundle) and app.png (Linux, the .deb). Run it on macOS after a picture
 // changes and commit what it writes: it resizes with sips and packs the .icns with iconutil.
 // Run: node scripts/utils/make-icons.mjs. Tests: tests/js/make-icons-script.test.mjs.
 import { spawnSync } from "node:child_process";
@@ -18,6 +19,14 @@ export const icoSizes = [16, 24, 32, 48, 64, 128, 256];
 /// The images of an .iconset for iconutil: its name and its size in pixels.
 export const iconsetNames = [16, 32, 128, 256, 512].flatMap((size) =>
     [[`icon_${size}x${size}.png`, size], [`icon_${size}x${size}@2x.png`, size * 2]]);
+
+/// The picture of app-icons/ that the PNG of `size` is made of: the 16 px one is drawn by hand
+/// and taken as it is; on the other small ones the details of the logo only blur, so they are
+/// made of the simpler logo.
+export function sourceOfSize(size) {
+    if (size === 16) return "logo-16.png";
+    return size <= 48 ? "logo-small.png" : "logo.png";
+}
 
 /// An .ico of PNG images (`[{ size, png }]`, Windows Vista and newer read them): the header,
 /// an entry of 16 bytes per image, then the images as they are.
@@ -55,19 +64,30 @@ function resize(source, size, out) {
     runOrFail("sips", ["-z", String(size), String(size), source, "--out", out]);
 }
 
+/// Fails unless `picture` is a square of `side` px, or of more when not `exactly`.
+function checkSquare(picture, side, exactly) {
+    const dimensions = runOrFail("sips", ["-g", "pixelWidth", "-g", "pixelHeight", picture]);
+    const [width, height] = [/pixelWidth: (\d+)/, /pixelHeight: (\d+)/].map((r) => Number(dimensions.match(r)?.[1]));
+    if (width !== height || (exactly ? width !== side : width < side))
+        throw new Error(`${picture} is ${width}×${height}: a square of ${side} px${exactly ? "" : " or more"} is needed`);
+}
+
 function main() {
     if (process.platform !== "darwin") throw new Error("the icons are made on macOS (sips, iconutil)");
     const dir = resolve(fileURLToPath(new URL("../../resources/app-icons", import.meta.url)));
-    const logo = join(dir, "logo.png");
-    const dimensions = runOrFail("sips", ["-g", "pixelWidth", "-g", "pixelHeight", logo]);
-    const [width, height] = [/pixelWidth: (\d+)/, /pixelHeight: (\d+)/].map((r) => Number(dimensions.match(r)?.[1]));
-    if (width !== height || width < 1024) throw new Error(`${logo} is ${width}×${height}: a square of 1024 px or more is needed`);
-
+    // a picture that is resized must be at least the largest size made of it, a drawn one exactly its size
+    checkSquare(join(dir, "logo.png"), 1024, false);
+    checkSquare(join(dir, "logo-small.png"), 1024, false);
+    checkSquare(join(dir, sourceOfSize(16)), 16, true);
     const png = join(dir, "png");
     rmSync(png, { recursive: true, force: true });
     mkdirSync(png, { recursive: true });
     const pngOf = (size) => join(png, `icon-${size}.png`);
-    for (const size of pngSizes) resize(logo, size, pngOf(size));
+    for (const size of pngSizes) {
+        const source = join(dir, sourceOfSize(size));
+        if (size === 16) copyFileSync(source, pngOf(size));
+        else resize(source, size, pngOf(size));
+    }
 
     writeFileSync(join(dir, "app.ico"), icoFile(icoSizes.map((size) => ({ size, png: readFileSync(pngOf(size)) }))));
 

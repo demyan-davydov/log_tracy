@@ -239,10 +239,12 @@ added or updated, update the file too.
   it runs where it is unpacked. The program is unsigned: Windows SmartScreen warns about it
   on the first start ("More info", then "Run anyway").
 
-The icons of the three systems are made of the logo, `resources/app-icons/logo.png` (a square of
-1024 px), by `node scripts/utils/make-icons.mjs` on macOS (`sips`, `iconutil`): `app.icns` for the
-bundle, `app.ico` for Windows (16 to 256 px), `app.png` for Linux and `png/icon-<size>.png`
-of every size from 16 to 1024. Run it after the logo changes and commit what it writes.
+The icons of the three systems are made by `node scripts/utils/make-icons.mjs` on macOS (`sips`,
+`iconutil`): `app.icns` for the bundle, `app.ico` for Windows (16 to 256 px), `app.png` for Linux
+and `png/icon-<size>.png` of every size from 16 to 1024. Its pictures are in `resources/app-icons/`:
+`logo.png` (a square of 1024 px) for 64 px and up, `logo-small.png`, a simpler one, for 24 to 48 px,
+and `logo-16.png`, drawn pixel by pixel and taken as it is. The two large ones are rendered from the
+`.svg` of the same name. Run it after a picture changes and commit what it writes.
 
 ### A release
 

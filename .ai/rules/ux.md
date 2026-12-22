@@ -190,8 +190,8 @@ modules stay: without them an agent makes its own.
 ## Tabs and the Menu
 
 24. **"+" opens a New Tab, not a dialog.** With files open, "+" opens a "New Tab" (last in the
-    strip, one at most; "+" again shows it) with the start screen: the hat of the program's
-    logo, centered, under it the title, one line: "Open a file (⌘O) or a stream (UART, TCP,
+    strip, one at most; "+" again shows it) with the start screen: the program's
+    hat, centered, under it the title, one line: "Open a file (⌘O) or a stream (UART, TCP,
     UDP)", whose words "file" and "stream" are links opening their dialogs, then the recent
     files. A file opened from it takes its place; ⌘O /
     File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab

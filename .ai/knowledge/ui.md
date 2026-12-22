@@ -405,9 +405,12 @@ of the past), else who called last or why it was closed. The page hears the pres
   the buttons by a class `icon-close`, `icon-edit`, `icon-export`, `icon-plus`, `icon-menu`,
   `icon-chevron-down`, `icon-bottom-panel-shown`, `icon-bottom-panel-hidden` of `style.css`) and colors it by `fill` or `stroke` with the variables of
   the theme (`.ai/knowledge/sciter.md`: no currentColor). No glyphs as icons. The icons of the
-  program itself are `app-icons/` (not built in); `icons/hat.png`, the hat of the start screen,
-  is cut out of its logo and keeps its own colors; the light theme shows `icons/hat-light.png`,
-  the same hat with its cream darker at the same hue. The log table draws its marks as glyphs.
+  program itself are `app-icons/` (not built in); `icons/hat.png`, the hat of the start screen and
+  of About, keeps its own colors; the light theme shows `icons/hat-light.png`, the same hat with its
+  cream darker. Both are rendered from `app-icons/hat.svg` and `app-icons/hat-light.svg`. The icons
+  of the program are the same hat on a rounded square (`app-icons/logo.svg`), with a plain band on
+  the small ones (`app-icons/logo-small.svg`), drawn by hand at 16 px (`app-icons/logo-16.png`);
+  `scripts/utils/make-icons.mjs` says which size takes which. The log table draws its marks as glyphs.
 - File dialogs' type filters: `file-types.js`; OS services: `platform.js`
 - Translations: `i18n/` (see `.ai/knowledge/i18n.md`)
 - Visual standards (spacing, radii, typography): `docs/ui-guidelines.md`
