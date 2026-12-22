@@ -4,7 +4,7 @@
 //! is always shown: neither is in a layout.
 module log_core.column_layout;
 
-import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo, lineStartOf;
 
 import std.algorithm : canFind, countUntil, filter, map;
 import std.array : array, insertInPlace;
@@ -30,7 +30,7 @@ string layoutKey(const FormatInfo format, const(ColumnInfo)[] columns)
         if (column.lineStart.length)
             told = column.lineStart; // holds all the columns before it
         else if (column.kind != ColumnKind.Payload)
-            told ~= "{" ~ column.id ~ "}"; // the time, the level
+            told ~= lineStartOf(column.id); // the time, the level
     }
     return told.length ? format.id ~ " " ~ told : format.id;
 }

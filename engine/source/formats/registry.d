@@ -101,7 +101,7 @@ LogFormat detectStructuredFormat(string path, const(ubyte)[] data)
     {
         FormatChoice choice;
         auto format = detectFormat(path, data, choice);
-        return isAnyText(choice.id) ? null : format;
+        return format.info.readsAnyText ? null : format;
     }
     catch (Exception)
         return null;
@@ -171,36 +171,27 @@ LogFormat createFormat(FormatChoice choice, const(ubyte)[] data)
     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format \"{format}\"", "format", choice.id));
 }
 
-// Whether the format reads any text: plain text, or by columns its lines tell. How sure it is depends on how many there were
-private bool isAnyText(string id)
-{
-    import formats.custom_text.format : customTextFormatInfo;
-    import formats.plain_text : plainTextFormatInfo;
-
-    return id == plainTextFormatInfo.id || id == customTextFormatInfo.id;
-}
-
-//! Whether a log has the lines to detect its format again by
-enum LinesToTell
-{
-    tooFew, //!< not yet: too few to find columns by, or columns found already, which only `enough` lines tell better
-    early, //!< more may tell another one, but the log shows no columns and has lines to look for them: worth a try if no more come
-    enough, //!< more tell nothing new: lines enough, all the bytes detection looks at, or a format with signs of its own
-}
-
-//! @param choice - the format the log is shown in, detected by `data` or by fewer bytes of it
+//! @param choice - the format the log is shown in, detected by `data` or by fewer bytes of it, or chosen
 //! @param data - the first bytes of the log there are now
-//! @returns whether they have the lines to detect it again by
+//! @returns whether they have the lines to detect it again by: the detectors that look for columns tell (TemplateDetector),
+//!   its own of a format of them, any of them of plain text, which one of them may take over
 LinesToTell linesToTell(in FormatChoice choice, const(ubyte)[] data)
 {
-    import formats.custom_text.template_guess : enoughLines, lineCount, minLines;
-
-    if (!isAnyText(choice.id) || data.length >= detectionHeadSize)
+    if (data.length >= detectionHeadSize)
         return LinesToTell.enough;
-    const lines = lineCount(cast(const(char)[]) utf8Head(data, choice.encoding));
-    if (lines >= enoughLines)
-        return LinesToTell.enough;
-    return lines >= minLines && !choice.lineTemplate.length ? LinesToTell.early : LinesToTell.tooFew;
+    const anyMayTake = formatInfo(choice.id).readsAnyText && !choice.lineTemplate.length;
+    const(ubyte)[] head;
+    auto least = LinesToTell.enough;
+    foreach (detector; detectors())
+    {
+        auto byTemplate = cast(const TemplateDetector) detector;
+        if (byTemplate is null || !(anyMayTake || detector.info.id == choice.id))
+            continue;
+        if (head is null)
+            head = utf8Head(data, choice.encoding);
+        least = min(least, byTemplate.linesToTell(choice.lineTemplate.length != 0, head));
+    }
+    return least;
 }
 
 //! What the first bytes of a log tell for the choice of its format by hand ("Open as")

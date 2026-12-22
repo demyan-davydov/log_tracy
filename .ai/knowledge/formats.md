@@ -14,8 +14,9 @@
   `createBy` refuses a template the lines are not written by any more (the format is detected anew), and a
   log with no columns when the format is picked by hand. Its columns belong to the format object;
   `formatColumns` of its id gives the message only. The kind of its time is in the template
-  (`{time:ymd:absolute}`): a Time column has one kind. Plain text and columns told by few lines are a guess, told
-  again as more come (`registry.linesToTell`; `architecture.md`, `BetterFormatFound`). A time of day alone is `TimeKind.LocalNoDate`:
+  (`{time:ymd:absolute}`): a Time column has one kind. So is what follows the time after a space (`line_time.TimeTail`: a zone, AM/PM
+  `:12h`, a year), read only if most lines have it: else it is of the message. Plain text and columns told by few lines are a guess, told
+  again as more come (`registry.linesToTell`, which asks the `TemplateDetector`s; `architecture.md`, `BetterFormatFound`). A time of day alone is `TimeKind.LocalNoDate`:
   the format tells it as written, the store adds its day, and its year to a date with no year (`domain/index/counted_periods`).
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:

@@ -21,21 +21,21 @@ struct Caveats
     immutable(DocumentId)[] unaligned; //!< logs related by their time while their clocks are not aligned, in order
     bool undecided; //!< an operation the value was made of left records undecided (a growing log)
     //! Two logs were related by their time while the days or the years of one are counted from its first record
-    //! (LogClock.counted): times written alike may be days or years apart
-    bool counted;
+    //! (LogClock.datesCounted): times written alike may be days or years apart
+    bool datesCounted;
     immutable(DocumentId)[] trimmed; //!< logs whose earlier records were gone when the value was made of them, in order
 
     //! @returns true if there are none
     bool empty() const pure nothrow @nogc
     {
-        return unaligned.length == 0 && !undecided && trimmed.length == 0 && !counted;
+        return unaligned.length == 0 && !undecided && trimmed.length == 0 && !datesCounted;
     }
 
     //! @returns the caveats of both
     Caveats join(const Caveats other) const pure nothrow
     {
         return Caveats(joined(unaligned, other.unaligned), undecided || other.undecided,
-            counted || other.counted, joined(trimmed, other.trimmed));
+            datesCounted || other.datesCounted, joined(trimmed, other.trimmed));
     }
 
     // The logs of both, each in order, once each and in order
@@ -77,7 +77,7 @@ struct Caveats
     }
 
     //! @returns the caveat of relating the logs of `a` and `b` by time: theirs if their clocks
-    //!   are not aligned (log_algebra/clock.aligned), with `counted` if so of them; else none: who checked an offset
+    //!   are not aligned (log_algebra/clock.aligned), with `datesCounted` if so of them; else none: who checked an offset
     //!   related the counted days and years with it
     static Caveats relating(const LogReading a, const LogReading b) pure nothrow
     {
@@ -90,11 +90,11 @@ struct Caveats
         return Caveats([first, second]).join(comparing(a, b));
     }
 
-    //! @returns the caveat of comparing the times of the logs of `a` and `b` as they are, aligned or not: `counted` if the
+    //! @returns the caveat of comparing the times of the logs of `a` and `b` as they are, aligned or not: `datesCounted` if the
     //!   days or years of either are
     static Caveats comparing(const LogReading a, const LogReading b) pure nothrow @nogc
     {
-        return Caveats(counted: !a.log.sameLog(b.log) && (a.clock.counted || b.clock.counted));
+        return Caveats(datesCounted: !a.log.sameLog(b.log) && (a.clock.datesCounted || b.clock.datesCounted));
     }
 }
 
@@ -169,10 +169,10 @@ unittest
 
     const noDate = LogReading(LogRef(DocumentId(4), 1), 10, LogClock(TimeKind.LocalNoDate));
     const noYear = LogReading(LogRef(DocumentId(5), 1), 10, LogClock(TimeKind.LocalNoYear));
-    assert(!Caveats.relating(local, utc1).counted);
+    assert(!Caveats.relating(local, utc1).datesCounted);
     const both = Caveats.relating(noYear, noDate);
-    assert(both.unaligned == [DocumentId(4), DocumentId(5)] && both.counted);
-    assert(Caveats.relating(utc1, noDate).counted);
-    assert(Caveats.comparing(noDate, noYear) == Caveats(counted: true));
+    assert(both.unaligned == [DocumentId(4), DocumentId(5)] && both.datesCounted);
+    assert(Caveats.relating(utc1, noDate).datesCounted);
+    assert(Caveats.comparing(noDate, noYear) == Caveats(datesCounted: true));
     assert(Caveats.comparing(noDate, noDate).empty && Caveats.comparing(local, utc1).empty);
 }

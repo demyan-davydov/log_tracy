@@ -245,8 +245,8 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
         throw new TrTextException(trText("no column \"{column}\" in this log", "column", condition.columnId));
     const column = &columns[index];
     if (!fitsLineStart(condition, *column))
-        throw new TrTextException(trText("made for lines that begin with {start}, {column} is another column here",
-            "start", condition.lineStart, "column", column.title));
+        throw new TrTextException(trText("made for a log with other lines, {column} is another column here",
+            "column", column.title));
 
     ColumnCondition compiled;
     compiled.kind = column.kind;
@@ -1299,7 +1299,7 @@ unittest
 
     assert(errorWith("{time}[{}") == "");
     assert(errorWith("") == "", "made for no lines in particular: by the id");
-    assert(errorWith("{time}{}") == "made for lines that begin with {time}{}, C2 is another column here");
+    assert(errorWith("{time}{}") == "made for a log with other lines, C2 is another column here");
     column.lineStart = "";
     assert(errorWith("{time}[{}").length, "a format of its own c2");
 }

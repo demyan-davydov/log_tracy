@@ -308,8 +308,8 @@ private JSONValue streamFields(in StreamAddress address)
 }
 
 /// The recent list for the placeholder, the newest first: [{"path", "name", "dir", "stream", "fields" (of a stream), "exists",
-/// "opened" (one of `openPaths`), "format": {"id", "shortName", "name"} if known, "detected": the
-/// id of the format detection picks for the file if it is there and one fits,
+/// "opened" (one of `openPaths`), "format": {"id", "shortName", "name"} of the one remembered, if any,
+/// "detected": the id of the format detection picks for the file if it is there and one fits, "unfit": the ids of those that can't open it,
 /// "lastUsed" (ms since the Unix epoch) if known}]
 string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
     scope DetectedFormat delegate(string path) detectedOf = null)
@@ -330,10 +330,9 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
             item.object["fields"] = streamFields(address);
         const there = sourceExists(file.path);
         item.object["exists"] = JSONValue(there);
-        DetectedFormat detected;
         if (there && detectedOf !is null) // what "Detect automatically" would open it as, marked in its menu
         {
-            detected = detectedOf(file.path);
+            const detected = detectedOf(file.path);
             if (detected.id.length)
                 item.object["detected"] = JSONValue(detected.id);
             if (detected.unfit.length)
@@ -342,8 +341,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
         item.object["opened"] = JSONValue(opened.canFind!(p => filenameCmp(p, file.path) == 0));
         if (file.lastUsed > 0)
             item.object["lastUsed"] = JSONValue(file.lastUsed);
-        // None remembered for a log too short to tell: the badge of what it opens as
-        const info = formatInfo(file.format.isSet ? file.format.id : detected.id);
+        const info = formatInfo(file.format.id); // the one remembered only: a guess is "detected"
         if (info.id.length)
             item.object["format"] = JSONValue(["id": info.id, "shortName": info.shortName, "name": info.name]);
         items ~= item;
@@ -650,15 +648,15 @@ unittest
     assert(j[1]["path"].str == missing && !j[1]["exists"].boolean);
 }
 
-@("recentFilesJson: the badge of a file of no format remembered is of the one it opens as")
+@("recentFilesJson: a file of no format remembered has none, only what detection picks")
 unittest
 {
     const path = buildPath(tempDir(), "log_tracy_recent_short_test.log");
     std.file.write(path, "one line\n");
     scope (exit) remove(path);
     const list = [RecentFile(path)];
-    assert(parseJSON(recentFilesJson(list, null, (string p) => DetectedFormat("text")))[0]["format"]["id"].str == "text");
-    assert("format" !in parseJSON(recentFilesJson(list))[0], "not told what it is");
+    const file = parseJSON(recentFilesJson(list, null, (string p) => DetectedFormat("text")))[0];
+    assert("format" !in file && file["detected"].str == "text");
 }
 
 @("recentFilesJson: the name of a file and the folder it is in; of a stream its host and port, and the address under them")

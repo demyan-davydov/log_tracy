@@ -5,7 +5,7 @@ module formats.custom_text.format;
 
 import formats.custom_text.line_signs : blankRun;
 import formats.custom_text.line_template : isTextColumn, LineFields, LineTemplate, RuleKind;
-import formats.custom_text.template_guess : guessTemplate;
+import formats.custom_text.template_guess : enoughLines, guessTemplate, lineCount, minLines;
 import log_core.log_format;
 import log_core.log_message : LogMessage, TimeKind;
 import log_core.text.text_format;
@@ -13,7 +13,7 @@ import log_core.text.text_format;
 import utils.tr_text : trText;
 
 //! How the user and the settings know CustomTextFormat
-enum FormatInfo customTextFormatInfo = FormatInfo("custom-text", "Custom text", "CTX", columnsByLog: true);
+enum FormatInfo customTextFormatInfo = FormatInfo("custom-text", "Custom text", "CTX", readsAnyText: true, columnsByLog: true);
 
 //! The columns of a template: the time, the level, its text columns (`c2`: the second in the table), the message.
 //! With no template (a log of no bytes yet) a record is a line, its text the message
@@ -164,6 +164,14 @@ final class CustomTextDetector : TemplateDetector
         if (head.length && !(made.isSet && fits(made, head)))
             throw new FormatException(FormatException.Kind.unreadable, trText("no columns are found in the lines of the log"));
         return new CustomTextFormat(immutable LineTemplate(made.tupleof));
+    }
+
+    override LinesToTell linesToTell(bool columnsFound, const(ubyte)[] head) const
+    {
+        const lines = lineCount(cast(const(char)[]) head);
+        if (lines >= enoughLines)
+            return LinesToTell.enough;
+        return lines >= minLines && !columnsFound ? LinesToTell.early : LinesToTell.tooFew;
     }
 }
 
@@ -336,4 +344,20 @@ unittest
     assertThrown!FormatException(detector.createBy("{word", head));
     assertThrown!FormatException(detector.createBy("", head));
     assert(detector.createBy("", null) !is null, "a log of no bytes yet");
+}
+
+@("CustomTextFormat: the key of a layout is the start of the line up to the last column, however it ends")
+unittest
+{
+    import log_core.column_layout : layoutKey;
+
+    static string keyOf(string lineTemplate)
+    {
+        auto format = formatBy(lineTemplate);
+        return layoutKey(format.info, format.columns);
+    }
+
+    // What the text column after them begins with is their key too: one notation
+    foreach (start; ["{time:ymd} ", "{level} ", "{time:ymd} {level} ", "{level} {time:clock} "])
+        assert(keyOf(start ~ "{word} {rest}") == keyOf(start ~ "{rest}") ~ "{}", start);
 }

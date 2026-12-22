@@ -181,7 +181,7 @@ function renderPlaceholder() {
     const list = placeholder.$(".recent-files");
     const now = Date.now();
     for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected, unfit } of recentFiles) {
-        // The badge of the format the file opens in; an empty one keeps the names aligned
+        // The badge of the format remembered for the file; an empty one keeps the names aligned
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
             : <div class="recent-file-badge empty"></div>;

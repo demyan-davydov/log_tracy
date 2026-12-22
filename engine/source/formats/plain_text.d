@@ -6,7 +6,7 @@ import log_core.log_message : LogMessage, TimeKind;
 import log_core.text.text_format;
 
 //! How the user and the settings know PlainTextFormat
-enum FormatInfo plainTextFormatInfo = FormatInfo("text", "Plain text", "TXT");
+enum FormatInfo plainTextFormatInfo = FormatInfo("text", "Plain text", "TXT", readsAnyText: true);
 
 //! Any text: a record per line, only the payload. The fallback for text that
 //! no other format recognises.

@@ -46,6 +46,25 @@ bool canHaveKind(TimeStyle style, TimeKind kind) pure nothrow @nogc @safe
     return kind == usualKind(style) || (usualKind(style) == TimeKind.Local && kind == TimeKind.Absolute);
 }
 
+//! What the lines of a log write after the time with a space before it. The words of a message may look the same
+//! ("-10 dBm", "PM: suspend", "2048 bytes"), so each is read only if the log is known to write it; the same
+//! right after the time ("07:56:46Z", "7:56:46PM") is always of it
+struct TimeTail
+{
+    bool zone; //!< " +0300", " UTC"
+    bool halfDay; //!< " PM"
+    bool year; //!< TimeStyle.month: " 2026"
+
+    //! Whatever may be there: to look for a time, not to split a line
+    enum TimeTail any = TimeTail(true, true, true);
+
+    //! @returns the tail of the times most of which are read as `kind`
+    static TimeTail of(TimeStyle style, TimeKind kind, bool halfDay) pure nothrow @nogc @safe
+    {
+        return TimeTail(kind == TimeKind.Absolute, halfDay, style == TimeStyle.month && kind == TimeKind.Local);
+    }
+}
+
 private enum long second = 1_000_000_000L;
 private enum long day = 24 * 3600 * second;
 
@@ -59,9 +78,10 @@ bool isOfOrder(const(char)[] s, TimeStyle style) pure nothrow @nogc @safe
 
 //! @brief Reads a time written as `style` from the front of `s`, past it: a word of its own, there is none
 //! in "12:30:45abc"
+//! @param tail - what may follow the time after a space
 //! @param ns, kind - as LogMessage.timeNs and timeKind; a zone makes it Absolute
 //! @returns false if there is none; `s` is moved partly then
-bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind kind) pure nothrow @nogc @safe
+bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, out TimeKind kind) pure nothrow @nogc @safe
 {
     final switch (style)
     {
@@ -78,7 +98,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind ki
             year /= 10_000;
         }
         if ((!compact && !readDate(s, style, year, month, dayOf)) || !readDateEnd(s)
-            || !(compact && readCompactClock(s, clock) || readClock(s, clock)))
+            || !(compact && readCompactClock(s, clock) || readClock(s, tail.halfDay, clock)))
             return false;
         // No such month: the date is in the other order, which the first lines of the log may not have told
         if (style != TimeStyle.ymd && month > 12)
@@ -91,26 +111,26 @@ bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind ki
             return false;
         ns = toEpochNs(year, month, dayOf, clock);
         kind = TimeKind.Local;
-        readZone(s, ns, kind);
+        readZone(s, tail.zone, ns, kind);
         return ended(s);
     case TimeStyle.month:
-        return readMonthTime(s, ns, kind) && ended(s);
+        return readMonthTime(s, tail, ns, kind) && ended(s);
     case TimeStyle.dayMonth:
         uint yearOf, monthOf, dayNumber;
         long clockOf;
         if (!readNumber(s, dayNumber) || !readBetween(s) || !readMonthName(s, monthOf) || !readBetween(s)
-            || !readNumber(s, yearOf) || yearOf < 1970 || yearOf > 2099 || !readDateEnd(s) || !readClock(s, clockOf)
+            || !readNumber(s, yearOf) || yearOf < 1970 || yearOf > 2099 || !readDateEnd(s) || !readClock(s, tail.halfDay, clockOf)
             || !isValidDate(yearOf, monthOf, dayNumber))
             return false;
         ns = toEpochNs(yearOf, monthOf, dayNumber, clockOf);
         kind = TimeKind.Local;
-        readZone(s, ns, kind);
+        readZone(s, tail.zone, ns, kind);
         return ended(s);
     case TimeStyle.md:
         uint m, d;
         long c;
         if (!readDigits(s, 2, m) || !(readChar(s, '-') || readChar(s, '/')) || !readDigits(s, 2, d) || !readDateEnd(s)
-            || !readClock(s, c) || !isValidDate(noYear, m, d))
+            || !readClock(s, tail.halfDay, c) || !isValidDate(noYear, m, d))
             return false;
         ns = toEpochNs(noYear, m, d, c);
         kind = TimeKind.LocalNoYear;
@@ -120,7 +140,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, out long ns, out TimeKind ki
         return readClfDateTime(s, ns) && ended(s);
     case TimeStyle.clock:
         long clock;
-        if (!readClock(s, clock))
+        if (!readClock(s, tail.halfDay, clock))
             return false;
         ns = toEpochNs(noYear, 1, 1, clock);
         kind = TimeKind.LocalNoDate;
@@ -181,8 +201,8 @@ private bool readDateEnd(ref const(char)[] s) pure nothrow @nogc @safe
     return skipSpaces(s);
 }
 
-// H:MM:SS, a fraction after `.`, `,` or `:`, AM or PM
-private bool readClock(ref const(char)[] s, out long ns) pure nothrow @nogc @safe
+// H:MM:SS, a fraction after `.`, `,` or `:`, AM or PM (after a space if `spacedHalfDay`)
+private bool readClock(ref const(char)[] s, bool spacedHalfDay, out long ns) pure nothrow @nogc @safe
 {
     uint[3] parts;
     foreach (i, ref part; parts)
@@ -203,7 +223,8 @@ private bool readClock(ref const(char)[] s, out long ns) pure nothrow @nogc @saf
             return false;
     }
     auto rest = s;
-    skipSpaces(rest);
+    if (spacedHalfDay)
+        skipSpaces(rest);
     if (rest.length > 1 && (rest[1] | 0x20) == 'm' && ((rest[0] | 0x20) == 'a' || (rest[0] | 0x20) == 'p')
         && ended(rest[2 .. $]) && parts[0] >= 1 && parts[0] <= 12)
     {
@@ -237,15 +258,17 @@ private bool readCompactClock(ref const(char)[] s, out long ns) pure nothrow @no
     return true;
 }
 
-// Z, UTC, GMT, +HH, +HHMM, +HH:MM, a space before it too; with none `s` stays
-private void readZone(ref const(char)[] s, ref long ns, ref TimeKind kind) pure nothrow @nogc @safe
+// Z, UTC, GMT, +HH, +HHMM, +HH:MM, if `spaced` after a space too (not Z and +HH then); with none `s` stays
+private void readZone(ref const(char)[] s, bool spaced, ref long ns, ref TimeKind kind) pure nothrow @nogc @safe
 {
     auto rest = s;
-    skipSpaces(rest);
+    if (spaced)
+        skipSpaces(rest);
+    const apart = rest.length != s.length;
     long offset;
     if (rest.length >= 3 && (rest[0 .. 3] == "UTC" || rest[0 .. 3] == "GMT"))
         rest = rest[3 .. $];
-    else if (rest.length && rest.ptr is s.ptr && rest[0] == 'Z')
+    else if (rest.length && !apart && rest[0] == 'Z')
         rest = rest[1 .. $];
     else if (rest.length >= 3 && (rest[0] == '+' || rest[0] == '-') && isDigit(rest[1]) && isDigit(rest[2]))
     {
@@ -259,6 +282,8 @@ private void readZone(ref const(char)[] s, ref long ns, ref TimeKind kind) pure 
             minutes = (rest[colon] - '0') * 10 + rest[colon + 1] - '0';
             rest = rest[colon + 2 .. $];
         }
+        else if (apart || (rest.length > 1 && rest[0] == '.' && isDigit(rest[1])))
+            return; // a number
         if (hours > 14 || minutes > 59)
             return;
         offset = sign * (hours * 60L + minutes) * 60 * second;
@@ -272,7 +297,7 @@ private void readZone(ref const(char)[] s, ref long ns, ref TimeKind kind) pure 
     kind = TimeKind.Absolute;
 }
 
-private bool readMonthTime(ref const(char)[] s, out long ns, out TimeKind kind) pure nothrow @nogc @safe
+private bool readMonthTime(ref const(char)[] s, TimeTail tail, out long ns, out TimeKind kind) pure nothrow @nogc @safe
 {
     static immutable string[7] week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     foreach (name; week)
@@ -286,11 +311,11 @@ private bool readMonthTime(ref const(char)[] s, out long ns, out TimeKind kind) 
         }
     uint month, dayOf, year;
     long clock;
-    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf) || !skipSpaces(s) || !readClock(s, clock))
+    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf) || !skipSpaces(s) || !readClock(s, tail.halfDay, clock))
         return false;
     kind = TimeKind.LocalNoYear;
     auto rest = s;
-    if (skipSpaces(rest) && rest.length >= 4)
+    if (tail.year && skipSpaces(rest) && rest.length >= 4)
     {
         const before = rest.length;
         if (readNumber(rest, year) && before - rest.length == 4 && year >= 1970 && year < 2100 && ended(rest))
@@ -344,7 +369,7 @@ unittest
         const(char)[] s = text;
         long ns;
         TimeKind kind;
-        assert(readTime(s, style, ns, kind), text);
+        assert(readTime(s, style, TimeTail.any, ns, kind), text);
         assert(ns == want, text ~ ": " ~ ns.to!string);
         assert(kind == wantKind, text);
         assert(s == left, text);
@@ -387,6 +412,31 @@ unittest
     }
 }
 
+@("readTime: a word after a space is of the time only if the log writes it there; one right after always")
+unittest
+{
+    static string leftOf(const(char)[] s, TimeStyle style, TimeTail tail)
+    {
+        long ns;
+        TimeKind kind;
+        assert(readTime(s, style, tail, ns, kind));
+        return s.idup;
+    }
+
+    enum none = TimeTail.init;
+    with (TimeStyle)
+    {
+        foreach (words; [" -10 dBm", " -1000 rpm", " UTC sync", " PM: suspend"])
+            assert(leftOf("2026-10-24 07:56:46" ~ words, ymd, none) == words, words);
+        assert(leftOf("Oct 24 07:56:46 2048 bytes", month, none) == " 2048 bytes");
+        assert(leftOf("Oct 24 07:56:46 2026 x", month, TimeTail(year: true)) == " x");
+        foreach (end; ["Z", "UTC", "+03", "-0800", "PM"])
+            assert(leftOf("2026-10-24 07:56:46" ~ end ~ " x", ymd, none) == " x", end);
+        foreach (number; [" -10 dBm", " -12.5 V"])
+            assert(leftOf("2026-10-24 07:56:46" ~ number, ymd, TimeTail.any) == number, "a zone after a space has its minutes");
+    }
+}
+
 @("readTime: what is no time of the style")
 unittest
 {
@@ -394,7 +444,7 @@ unittest
     {
         long ns;
         TimeKind kind;
-        return readTime(s, style, ns, kind);
+        return readTime(s, style, TimeTail.any, ns, kind);
     }
 
     with (TimeStyle)

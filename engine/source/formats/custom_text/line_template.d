@@ -4,7 +4,8 @@
 //!
 //! Columns, a name after the colon is the title of a text column:
 //! - `{time:<TimeStyle>}`, `{level}`: at most one of each. The time has one kind in the whole log, the usual
-//!   one of its style (line_time.usualKind) unless named, as timeKindName does: `{time:ymd:absolute}` has a zone;
+//!   one of its style (line_time.usualKind) unless named, as timeKindName does: `{time:ymd:absolute}` has a zone.
+//!   `:12h` at the end: AM or PM after a space, `{time:mdy:12h}`. What the template doesn't name is left to the message (TimeTail);
 //! - `{word}`, `{text}`, `{number}`: the text columns, LineFields.maxFields at most;
 //! - `{rest}`: the rest of the line as it is, the last rule of every template.
 //! Between them, not shown:
@@ -27,7 +28,8 @@
 module formats.custom_text.line_template;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, isSoftSign, trimmed, wordLength;
-import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, usualKind;
+import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, TimeTail, usualKind;
+import log_core.log_format : lineStartOf;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind, timeKindName;
 
@@ -51,6 +53,7 @@ struct Rule
     TimeStyle style; // time
     string text; // literal: itself; sep: its signs; word, text, number: the title given, "" for none
     TimeKind timeKind; // time: the one most lines have; a line may have another (LineFields.timeKind)
+    TimeTail tail; // time
 }
 
 //! What a line holds by a template: slices of the line
@@ -154,10 +157,10 @@ struct LineTemplate
                 line ~= "{sep}";
                 break;
             case RuleKind.time:
-                line ~= "{time}";
+                line ~= lineStartOf("time");
                 break;
             case RuleKind.level:
-                line ~= "{level}";
+                line ~= lineStartOf("level");
                 break;
             case RuleKind.word:
             case RuleKind.text:
@@ -211,7 +214,7 @@ struct LineTemplate
                 auto afterTime = s;
                 long ns;
                 TimeKind kind;
-                if (!readTime(afterTime, rule.style, ns, kind))
+                if (!readTime(afterTime, rule.style, rule.tail, ns, kind))
                     return false;
                 into.timeNs = ns;
                 into.timeKind = kind;
@@ -477,7 +480,7 @@ private Rule[] parseRules(string text)
 
 private Rule parseField(string text)
 {
-    import std.algorithm.searching : canFind, countUntil;
+    import std.algorithm.searching : canFind, countUntil, endsWith;
     import std.conv : to;
     import std.exception : enforce;
     import std.string : indexOf;
@@ -488,19 +491,22 @@ private Rule parseField(string text)
     switch (name)
     {
     case "time":
-        const second = given.indexOf(':');
-        const styleName = second < 0 ? given : given[0 .. second];
+        enum halfDaySign = ":12h";
+        const halfDay = given.endsWith(halfDaySign);
+        const named = halfDay ? given[0 .. $ - halfDaySign.length] : given;
+        const second = named.indexOf(':');
+        const styleName = second < 0 ? named : named[0 .. second];
         enforce([__traits(allMembers, TimeStyle)].canFind(styleName), "no way to write a time: " ~ text);
         const style = styleName.to!TimeStyle;
         auto kind = usualKind(style);
         if (second >= 0)
         {
             const kinds = [TimeKind.Absolute, TimeKind.Local, TimeKind.LocalNoYear, TimeKind.LocalNoDate];
-            const at = kinds.countUntil!(k => timeKindName(k) == given[second + 1 .. $]);
+            const at = kinds.countUntil!(k => timeKindName(k) == named[second + 1 .. $]);
             enforce(at >= 0 && canHaveKind(style, kinds[at]), "a time is never so: " ~ text);
             kind = kinds[at];
         }
-        return Rule(RuleKind.time, style, null, kind);
+        return Rule(RuleKind.time, style, null, kind, TimeTail.of(style, kind, halfDay));
     case "sep":
         enforce(given.length, "a {sep:} without signs");
         return Rule(RuleKind.sep, TimeStyle.init, given);
@@ -601,6 +607,17 @@ unittest
     assert(of("clock") == TimeKind.LocalNoDate && of("epoch") == TimeKind.Absolute);
     foreach (none; ["ymd:", "ymd:x", "ymd:none", "clock:absolute", "ymd:localnoyear"])
         assertThrown(of(none), none);
+}
+
+@("LineTemplate.split: the words after the time are of the message unless the template names them")
+unittest
+{
+    assert(cut("{time:ymd} {rest}", "2026-10-24 07:56:46 -1000 rpm") == ["-1000 rpm"]);
+    assert(cut("{time:ymd:absolute} {rest}", "2026-10-24 07:56:46 +0300 go") == ["go"]);
+    assert(cut("{time:clock} {rest}", "07:56:46 PM: suspend") == ["PM: suspend"]);
+    assert(cut("{time:clock:12h} {rest}", "07:56:46 PM go") == ["go"]);
+    assert(cut("{time:month} {rest}", "Oct 24 07:56:46 2048 bytes") == ["2048 bytes"]);
+    assert(cut("{time:month:local:12h} {rest}", "Oct 24 07:56:46 PM 2026 go") == ["go"]);
 }
 
 @("LineTemplate.split: brackets, spaces inside them")

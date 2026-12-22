@@ -770,7 +770,7 @@ unittest
     auto counted = TestEvaluation([one: canStore([10, 20]), two: canStore([3610, 3620])]);
     counted.logs.clocks[two] = LogClock(TimeKind.LocalNoDate);
     assert(clockOffsets(counted.evaluation, all(counted.evaluation, one), all(counted.evaluation, two)).caveats
-        == Caveats(counted: true),
+        == Caveats(datesCounted: true),
         "the days of a log are counted");
 }
 

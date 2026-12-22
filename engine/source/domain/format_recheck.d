@@ -3,8 +3,8 @@
 module domain.format_recheck;
 
 import core.time : MonoTime, seconds;
-import formats.registry : detectFormat, LinesToTell, linesToTell;
-import log_core.log_format : FormatChoice;
+import formats.registry : detectFormat, linesToTell;
+import log_core.log_format : FormatChoice, LinesToTell;
 
 //! @brief Detects the format again once the log has the lines to tell it by, for good; before that once the log went quiet,
 //! if it shows no columns and has the lines to try (registry.linesToTell). Sciter-free, of one thread

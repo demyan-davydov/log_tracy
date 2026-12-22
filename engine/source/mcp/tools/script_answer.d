@@ -379,12 +379,12 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
             caveats.unaligned.map!(log => log.toInt)));
         result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
     }
-    if (caveats.counted)
+    if (caveats.datesCounted)
     {
         addNote(result, "Logs were related by time while the times of one have no date or no year: it is counted from the first "
             ~ "record of each log, so times written alike in two logs may be a day or a year apart, and records near in time not "
             ~ "found: compare the times as written");
-        result.structured["counted"] = true;
+        result.structured["datesCounted"] = true;
     }
     if (caveats.undecided)
     {
@@ -574,7 +574,7 @@ unittest
     caveats.undecided = true;
     caveats.trimmed = [DocumentId(id)];
     caveats.unaligned = [DocumentId(1), DocumentId(2)];
-    caveats.counted = true;
+    caveats.datesCounted = true;
     const answer = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     const notes = notesOf(answer);
     assert(notes.length == 4, answer.text);
@@ -582,7 +582,7 @@ unittest
         && answer.text.canFind("clocks are not aligned"), answer.text);
     assert(answer.structured["undecided"].boolean && answer.structured["goneBefore"].integer == 0
         && "trimmed" !in answer.structured.object && answer.structured["unaligned"].array.length == 2);
-    assert(answer.text.canFind("have no date or no year") && answer.structured["counted"].boolean);
+    assert(answer.text.canFind("have no date or no year") && answer.structured["datesCounted"].boolean);
 
     caveats = Caveats.init;
     caveats.trimmed = [DocumentId(id), DocumentId(id + 1)];

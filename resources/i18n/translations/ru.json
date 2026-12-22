@@ -378,7 +378,7 @@
     "likely|conclusion": "вероятно",
     "low priority": "низкий приоритет",
     "made by a later version of Log Tracy (version {version})": "сделан более новой версией Log Tracy (версия {version})",
-    "made for lines that begin with {start}, {column} is another column here": "создано для строк, которые начинаются с {start}, здесь {column} — другая колонка",
+    "made for a log with other lines, {column} is another column here": "создано для лога с другими строками, здесь {column} — другая колонка",
     "made for {format} logs: the rules on columns this log doesn't have aren't applied": "сделан для журналов {format}: правила на колонки, которых нет в этом журнале, не применяются",
     "no FIBEX files (*.xml) in {folder}": "в папке {folder} нет файлов FIBEX (*.xml)",
     "no column \"{column}\" in this log": "в этом журнале нет колонки «{column}»",

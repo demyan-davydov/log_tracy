@@ -6,7 +6,7 @@ module formats.custom_text.template_guess;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isLetter, isSoftSign, signsAt, trimmed, wordLength;
 import formats.custom_text.line_template : LineFields, LineTemplate, numberEnd, readLevel;
-import formats.custom_text.line_time : isOfOrder, readTime, TimeStyle, usualKind;
+import formats.custom_text.line_time : isOfOrder, readTime, TimeStyle, TimeTail, usualKind;
 import log_core.log_level : LogLevel;
 import log_core.log_message : TimeKind, timeKindName;
 
@@ -112,7 +112,7 @@ private bool isTimeAt(const(char)[] s, TimeStyle style) pure nothrow @nogc @safe
 {
     long ns;
     TimeKind kind;
-    return readTime(s, style, ns, kind);
+    return readTime(s, style, TimeTail.any, ns, kind);
 }
 
 private Records recordsOf(const(char)[][] lines)
@@ -356,12 +356,12 @@ private struct Walk
 
     // ── Columns ──
 
-    private size_t timeEnd(const(char)[] s) const
+    private size_t timeEnd(const(char)[] s, TimeTail tail = TimeTail.any) const
     {
         long ns;
         TimeKind kind;
         auto left = s;
-        return readTime(left, _style, ns, kind) ? s.length - left.length : 0;
+        return readTime(left, _style, tail, ns, kind) ? s.length - left.length : 0;
     }
 
     private static size_t levelEnd(const(char)[] s)
@@ -375,31 +375,39 @@ private struct Walk
     {
         if (!_timeAhead || !_rests.mostHave(s => timeEnd(s) > 0))
             return Found.no;
-        _draft.add(timeRule(_rests.lines));
-        _rests.take(s => timeEnd(s));
+        TimeTail tail;
+        _draft.add(timeRule(_rests.lines, tail));
+        _rests.take(s => timeEnd(s, tail));
         _timeAhead = false;
         return Found.sure;
     }
 
-    // The rule of the time `lines` begin with, its kind the one most of them have
-    private string timeRule(const(const(char)[])[] lines) const
+    // The rule of the time `lines` begin with: its kind and its `tail` those most of them have
+    private string timeRule(const(const(char)[])[] lines, out TimeTail tail) const
     {
         import std.conv : to;
 
         size_t[TimeKind.max + 1] kinds;
+        size_t timed, halfDays;
         foreach (s; lines)
         {
             long ns;
             TimeKind kind;
             const(char)[] left = s;
-            if (readTime(left, _style, ns, kind))
-                ++kinds[kind];
+            if (!readTime(left, _style, TimeTail.any, ns, kind))
+                continue;
+            ++kinds[kind];
+            ++timed;
+            halfDays += timeEnd(s) != timeEnd(s, TimeTail(zone: true, year: true));
         }
         auto most = usualKind(_style);
         foreach (kind, n; kinds)
             if (n > kinds[most])
                 most = cast(TimeKind) kind;
-        return "{time:" ~ _style.to!string ~ (most == usualKind(_style) ? "" : ":" ~ timeKindName(most)) ~ "}";
+        const halfDay = halfDays * 2 > timed;
+        tail = TimeTail.of(_style, most, halfDay);
+        return "{time:" ~ _style.to!string ~ (most == usualKind(_style) ? "" : ":" ~ timeKindName(most))
+            ~ (halfDay ? ":12h" : "") ~ "}";
     }
 
     private Found tryLevel()
@@ -496,7 +504,8 @@ private struct Walk
         if (_timeAhead && whole(s => timeEnd(s)))
         {
             _timeAhead = false;
-            return timeRule(inside);
+            TimeTail tail;
+            return timeRule(inside, tail);
         }
         if (_timeAhead && inside.count!(s => timeEnd(s) > 0) >= _rests.need)
             return "";
@@ -936,6 +945,15 @@ unittest
 {
     check("{time:ymd:absolute} {rest}", ["2026-10-24T07:56:46Z a", "2026-10-24T07:56:47+02:00 on", "2026-10-24T07:56:48 (c)"]);
     check("[{time:month:local}] {rest}", ["[Oct 24 07:56:46 2026] a", "[Oct 24 07:56:47 2026] on", "[Oct 24 07:56:48 2026] (c)"]);
+}
+
+@("guessTemplate: what follows the time in most lines is of it, in a few of the message")
+unittest
+{
+    check("{time:mdy:12h} {rest}", ["10/24/2026 7:56:46 AM a", "10/24/2026 7:56:47 PM on", "10/24/2026 7:56:48 PM (c)"]);
+    check("{time:clock} {rest}", ["07:56:46 PM: suspend", "07:56:47 usb wakes", "07:56:48 done"]);
+    check("{time:month} {rest}", ["Oct 24 07:56:46 2048 bytes sent", "Oct 24 07:56:47 it is sent", "Oct 24 07:56:48 done"]);
+    check("{time:ymd} {rest}", ["2026-10-24 07:56:46 +10.0 deg", "2026-10-24 07:56:47 -11.5 deg", "2026-10-24 07:56:48 +9.1 deg now"]);
 }
 
 @("guessTemplate: a mark of UTF-8, no more columns than a record has fields")

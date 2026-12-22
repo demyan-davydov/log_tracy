@@ -271,6 +271,13 @@ interface Document
     //! one: an open that asks to detect the format is to detect it anew, not to take this document
     bool formatOutdone() const;
 
+    //! Whether this document is what an open that asks to detect the format would give: the one rule for the window and
+    //! the agents
+    final bool isAsDetected() const
+    {
+        return formatDetected && !formatOutdone;
+    }
+
     //! @brief What the bytes taken of a stream tell of its format, whatever format it is open
     //! in; DetectedFormat.init before the first of them and for a
     //! file (detected by its path: ui/detected_formats)
@@ -495,7 +502,8 @@ struct FormatReplaced
 }
 
 //! Enough lines came to a log whose format was detected by few of them (Document.formatTentative), and they tell another:
-//! `choice`, to open it anew by. Published once, for a log whose records are shown: the holder may leave it, the document
+//! `choice`, to open it anew by. Or lines came that tell the columns of a format chosen before there were any (custom text).
+//! Published once, for a log whose records are shown: the holder may leave it, the document
 //! goes on as it is (unlike ReopenWanted)
 struct BetterFormatFound
 {

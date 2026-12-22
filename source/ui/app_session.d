@@ -73,7 +73,7 @@ private struct Reopening
     FormatChoice told;
 }
 
-/// A document whose format, told by a few lines, more of them tell better (BetterFormatFound)
+/// A document whose format, told by a few lines or chosen before there were any, more of them tell better (BetterFormatFound)
 private struct BetterFormat
 {
     DocumentId docId;
@@ -298,7 +298,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, ChoiceOrigin.detected, Capture.kept);
+            fresh = openAnew(docId, choice, current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
         catch (Exception e)
         {
             writeln("Not shown by its columns: ", e.msg);
@@ -2242,7 +2242,7 @@ final class AppSession
                 return false;
             if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
                 return false;
-            return request.readBy(doc.formatChoice, doc.formatDetected && !doc.formatOutdone, saved);
+            return request.readBy(doc.formatChoice, doc.isAsDetected, saved);
         });
     }
 

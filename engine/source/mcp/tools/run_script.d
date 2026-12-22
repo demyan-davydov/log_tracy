@@ -138,7 +138,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
             "whileLoading": {"type": "array", "items": {"type": "integer"}}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
             "trimmed": {"type": "array", "items": {"type": "integer"}},
             "unaligned": {"type": "array", "items": {"type": "integer"}},
-            "counted": {"type": "boolean"}, "undecided": {"type": "boolean"},
+            "datesCounted": {"type": "boolean"}, "undecided": {"type": "boolean"},
             "error": {"type": "object", "properties": {"kind": {"type": "string"}, "message": {"type": "string"},
                 "where": {"type": "string"}, "hint": {"type": "string"}, "line": {"type": "integer"},
                 "column": {"type": "integer"}, "code": {"type": "string"}}},

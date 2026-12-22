@@ -24,7 +24,7 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
-import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, LinesToTell, linesToTell, takesDescriptions, withDescriptions;
+import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions;
 static import formats.registry;
 import domain.first_bytes : FirstBytes;
 import domain.format_recheck : FormatRecheck;
@@ -35,7 +35,7 @@ import domain.stream_report : StreamReport;
 import log_core.byte_source;
 import log_core.shared_source : SharedSource;
 import log_core.source_open : openByteSource;
-import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat;
+import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, LogFormat, LinesToTell;
 
 import utils.lock_guard;
 
@@ -668,10 +668,16 @@ class LogDocument : Document
         // Whether they were enough, or only confirmed what a log before had (a file emptied), the recheck tells
         if (step != FirstBytes.Step.wait && _told == Told.byNothing)
             recheckFormat();
-        if (step != FirstBytes.Step.told)
+        if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
         choice.descriptions = _formatChoice.descriptions;
+        // Records are shown, and may have anchors or be held by an agent: the holder may leave it as it is
+        if (step == FirstBytes.Step.toldByLines && choice != _formatChoice)
+        {
+            offer(choice);
+            return;
+        }
         // A format whose creation reads the head (FormatInfo.readsHead) is made anew by it: the
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
@@ -702,10 +708,16 @@ class LogDocument : Document
             break;
         case FormatRecheck.Step.better:
             _told = Told.outdone;
-            _offerRounds = 2; // this one publishes it, the next one delivers it
-            _events.publish(BetterFormatFound(choice));
+            offer(choice);
             break;
         }
+    }
+
+    // No pass starts till the holder answered
+    private void offer(FormatChoice choice)
+    {
+        _offerRounds = 2; // this one publishes it, the next one delivers it
+        _events.publish(BetterFormatFound(choice));
     }
 
     //! The file is to be opened anew by its holder (ReopenWanted): this document builds
@@ -3127,6 +3139,35 @@ unittest
         doc.dispatchEvents();
         assert(!news.better.length && !news.settled);
     }
+}
+
+@("LogDocument: custom text chosen for an empty file is offered its columns once it has the lines, chosen still")
+unittest
+{
+    import core.time : hours, msecs;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_slow.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("custom-text"));
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    auto news = new FormatNews(doc);
+    appendTo(path, columnsLine);
+    pollAfter(doc, 300.msecs);
+    pollAfter(doc, 1.hours);
+    waitIdle(doc);
+    assert(doc.messageCount == 1 && !news.better.length, "shown meanwhile");
+    appendTo(path, columnsLine.replicate(2));
+    pollAfter(doc, 300.msecs);
+    doc.dispatchEvents();
+    assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
+    assert(!doc.formatDetected && !doc.formatTentative, "chosen, as it was");
 }
 
 @("LogDocument: a slow stream is offered its columns once it has the lines, over the same capture")

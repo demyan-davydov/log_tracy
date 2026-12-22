@@ -711,7 +711,7 @@ final class InvestigationLogs
         _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
-                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id : doc.formatDetected);
+                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id : doc.isAsDetected);
             });
         }, cancelled);
         if (!id.isValid)
@@ -1356,6 +1356,40 @@ unittest
     const dlt = logs.open(path, "dlt", investigationA);
     assert(dlt.format.id == "dlt" && dlt.id != text.id, "picked as the window does: no other format stands in");
     assert(errorOf(() { logs.open(path, "nope", investigationA); }).canFind("can't open " ~ path));
+}
+
+@("InvestigationLogs.open: a log more lines tell a better format of is not taken as it is shown, but detected anew")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
+    import domain.log_document : LogDocument;
+    import std.array : replicate;
+    import std.file : append, rmdirRecurse, write;
+    import std.path : dirName;
+
+    enum line = "2026-01-01 10:00:00 INFO [net] a line\n";
+    const path = writeTextLog("outdone.log", 1);
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    write(path, line);
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = testLogs(store);
+    auto shown = new LogDocument(path); // a tab
+    const tab = store.add(shown, path);
+    append(path, line.replicate(40));
+    const deadline = MonoTime.currTime + 5.seconds;
+    while (!shown.formatOutdone && MonoTime.currTime < deadline)
+    {
+        store.dispatchEvents();
+        Thread.sleep(5.msecs);
+    }
+    assert(shown.formatOutdone && shown.formatChoice.id == "text");
+
+    const opened = logs.open(path, null, investigationA);
+    assert(opened.id != tab.docId && opened.format.id == "custom-text");
 }
 
 @("InvestigationLogs: a log read anew is said until an answer says it, with the generation of its document")

@@ -83,7 +83,7 @@ struct LogClock
 
     //! @returns true if its times lack their date or year, which is counted from the first record of the log: a time
     //!   written alike in another log may be of another day or year here
-    bool counted() const pure nothrow @nogc
+    bool datesCounted() const pure nothrow @nogc
     {
         return isCounted(reading);
     }

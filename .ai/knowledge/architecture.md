@@ -378,7 +378,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `time_operations` (`range`, `window`, `around`, `within` of windows, `precededBy` /
   `followedBy` / `notPrecededBy` / `notFollowedBy` with `Verdict` and the undecided flag
   marked, `y` read only in the windows of `x` (`inTimes`) when `x` is small for it
-  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, of its own only `counted` (days or years counted from each log's first record): it is
+  (`recordsAWindow`) and its log in order by the time summary, `clockOffsets` → `Caveated!Table` (the caveats of its operands, of its own only `datesCounted` (days or years counted from each log's first record): it is
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
@@ -1331,7 +1331,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   once enough came or after `detectWait`, again while no format reads them and they come, given up
   when the head is full, nothing more came for `detectWait`, or `detectLimit` (5 s) passed; passes wait for them unless a
   format was chosen; a format chosen the bytes don't show, another one does, stays as chosen, its
-  variant too), is opened anew: the document publishes
+  variant too; one whose columns the lines tell, custom text, waits for them however long and is offered as `BetterFormatFound`), is opened anew: the document publishes
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
   capture, above; the script's `onDocumentReopened`). First bytes that confirm the format of a log
@@ -1347,7 +1347,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, the
   source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
   No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
-  detects the format, and no guess is joined for a format remembered (`AppSession.documentReading`).
+  detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
   A guess makes the file forget the format it had, but is remembered with the anchors of a file, whose numbers are of its
   records: from the first to the last of them (`AppSession.rememberedChoice`, `rememberFormat`: only a tab changes it).
   `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)

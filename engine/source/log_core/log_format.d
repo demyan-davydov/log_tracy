@@ -58,6 +58,13 @@ unittest
     assert(columnKindName(ColumnKind.Time) == "time" && columnKindName(ColumnKind.Duration) == "duration");
 }
 
+//! @returns how ColumnInfo.lineStart writes the column `id` that is no text one (the time, the level): the one place of
+//!   it for who writes the start of a line and for the key of a layout (layoutKey). Kept by the settings: not to be changed
+string lineStartOf(string id) pure nothrow @safe
+{
+    return "{" ~ id ~ "}";
+}
+
 //! A column of the log table, as declared by a format. How it looks (its
 //! width) is up to the style of the table, by the id of the format and the
 //! column (resources/table.css).
@@ -356,6 +363,8 @@ struct FormatInfo
     // capture): a format created with no head decodes less, so a document opened empty is opened
     // anew once its first bytes confirm the choice (domain/log_document)
     bool readsHead;
+    // Reads any text, so that it fits a log says little of the log, the less the fewer lines there are (registry.linesToTell)
+    bool readsAnyText;
     // Each log tells its columns (TemplateDetector): no two logs need have the same ones, so nothing about them is
     // known by the id alone (column_layout.layoutKey, registry.formatColumns)
     bool columnsByLog;
@@ -435,6 +444,14 @@ interface FormatDetector
     const(int)[] variants() const pure nothrow;
 }
 
+//! Whether a log has the lines to detect its format again by
+enum LinesToTell
+{
+    tooFew, //!< not yet: too few to find columns by, or columns found already, which only `enough` lines tell better
+    early, //!< more may tell another one, but the log shows no columns and has lines to look for them: worth a try if no more come
+    enough, //!< more tell nothing new: lines enough, all the bytes detection looks at, or a format with signs of its own
+}
+
 //! A detector of a format whose columns are not known beforehand: the log tells them, as a template of its
 //! lines, kept in the choice so that the log is opened with the same columns again. Asked of a detector by a cast
 interface TemplateDetector : FormatDetector
@@ -446,6 +463,11 @@ interface TemplateDetector : FormatDetector
     //! @throws FormatException (unreadable) if `lineTemplate` is no template, or the whole lines of `head` are not
     //!   written so, or it is empty and `head` is not
     LogFormat createBy(string lineTemplate, const(ubyte)[] head) const;
+
+    //! @param columnsFound - the log is shown by a template already
+    //! @param head - all the lines there are, in UTF-8
+    //! @returns whether they are enough to tell a template by, or to try
+    LinesToTell linesToTell(bool columnsFound, const(ubyte)[] head) const;
 }
 
 @("formatChangeOf: the descriptions change the decoding only, the id, variant, encoding or template the records")

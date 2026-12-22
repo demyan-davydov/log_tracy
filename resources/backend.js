@@ -121,7 +121,7 @@ export const goToMcpFinding = id => parsed(xcall("goToMcpFinding", id), { refuse
 // ── Files and tabs ───────────────────────────────────────────────────────────
 
 // The recent files, the newest first: [{ path, name, dir, stream, fields (of a stream), exists,
-// opened, format, lastUsed, detected }]
+// opened, format (the one remembered), lastUsed, detected, unfit }]
 export const recentFiles = () => parsed(xcall("getRecentFiles"), []);
 // The paths of the serial ports of the machine now
 export const serialPorts = () => parsed(xcall("getSerialPorts"), []);
