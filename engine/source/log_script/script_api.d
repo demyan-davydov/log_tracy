@@ -53,7 +53,7 @@ import log_script.script_tables : distinctMethod, extractMethod, groupByMethod, 
 import log_script.script_times : aroundMethod, clockOffsetsMethod, followedByMethod, notFollowedByMethod,
     notPrecededByMethod, precededByMethod, timeWindowFunction, windowsAtMethod, windowsCountMethod, windowsSliceMethod,
     withinMethod;
-import log_script.script_logs : columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
+import log_script.script_logs : appColumnMethod, columnsMethod, firstRecordNumberMethod, growingMethod, JsLog, logCountMethod, logOf,
     idMethod, loadingMethod, logRecordsMethod, openLogByIdFunction, openLogFunction, waitLoadedMethod, waitRecordsMethod,
     logToJsonMethod, notOfLogMethod, recordsAtMethod, setLogMethod, setOnlyMethods, setTimeZoneMethod, timeKindMethod, timeZoneMethod;
 import log_script.script_attachments : AttachmentHost, attachmentsMethod, openAttachmentMethod;
@@ -204,7 +204,8 @@ package void install(ref Context context, ref ScriptRun run) @system
     log.method!logRecordsMethod("records").method!recordsAtMethod("recordsAt").method!idMethod("id")
         .method!logCountMethod("count")
         .method!growingMethod("growing").method!firstRecordNumberMethod("firstRecordNumber")
-        .method!columnsMethod("columns").method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
+        .method!columnsMethod("columns").method!appColumnMethod("appColumn")
+        .method!timeKindMethod("timeKind").method!setTimeZoneMethod("setTimeZone")
         .method!timeZoneMethod("timeZone").method!logToJsonMethod("toJSON")
         .method!loadingMethod("loading").method!waitLoadedMethod("waitLoaded")
         .method!waitRecordsMethod("waitRecords").method!attachmentsMethod("attachments")

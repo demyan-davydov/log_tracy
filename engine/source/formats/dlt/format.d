@@ -102,7 +102,7 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
         ColumnInfo("counter", "Cnt", ColumnKind.Integer, DltField.Counter, hint: "Message counter",
             shownByDefault: false),
         ColumnInfo("ecu", "Ecu", ColumnKind.Text, DltField.EcuId, hint: "ECU ID"),
-        ColumnInfo("app", "App", ColumnKind.Text, DltField.AppId, hint: "Application ID"),
+        ColumnInfo("app", "App", ColumnKind.Text, DltField.AppId, hint: "Application ID", isApp: true),
         ColumnInfo("ctx", "Ctx", ColumnKind.Text, DltField.CtxId, hint: "Context ID"),
         ColumnInfo("session", "sId", ColumnKind.Integer, DltField.SessionId, hint: "Session ID",
             shownByDefault: false),
@@ -1060,6 +1060,7 @@ unittest
 
     assert(new DltFormat().columns.map!(c => c.id).array == ["time", "timestamp", "counter",
         "ecu", "app", "ctx", "session", "type", "level", "msgid", "payload"]);
+    assert(appColumnId(new DltFormat().columns) == "app");
 }
 
 @("DltFormat.scanRecords: a length running past the end doesn't hide the records after it")

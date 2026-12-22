@@ -16,20 +16,29 @@ import quickjs_ng;
 package Value changesMethod(Context context, ref JsRecords self, scope Value[] args)
 {
     import log_algebra.changes : changes;
+    import log_core.log_format : appColumnId;
     import log_script.script_kinds : columnIdsOf;
 
     return guarded(context, "changes", (ref ScriptRun run) {
-        enum op = "changes", usage = `set.changes({per: "app"}): what started, stopped, `
-            ~ `changed of the messages of each app; silent, paused, restarted of the apps; {top: 10}`;
+        enum op = "changes", usage = `set.changes(): what started, stopped, changed of the messages `
+            ~ `of each app (log.appColumn()); silent, paused, restarted of the apps; {per: ["ecu", "app"]}: apart for `
+            ~ `each value of these columns, {per: null}: the whole log as one app; {top: 10}`;
         if (args.length > 1)
             throw badArgument(op, "it takes {per, top} alone", usage);
-        immutable(string)[] per;
+        // Of the log's own apps unless told: a model writes its first call before it knows the columns of the log, and
+        // over the whole log as one app what one app began or ended is lost among the records of the rest
+        // (docs/experiments/2026-12-22-record-number.md)
+        const app = appColumnId(run.host.logs.outline(self.node.log.log, op).columns);
+        immutable(string)[] per = app is null ? null : [app];
         size_t top = 10;
         if (args.length == 1)
         {
             optionsOf(args[0], "{per, top}", op, usage);
             auto columns = args[0]["per"];
-            per = columnIdsOf(run, self, columns, /* canBeNone */ true, op, usage);
+            if (columns.isNull)
+                per = null;
+            else if (!columns.isUndefined)
+                per = columnIdsOf(run, self, columns, /* canBeNone */ true, op, usage);
             auto most = args[0]["top"];
             if (!most.isUndefined)
                 top = position(most, op, "top", usage);
@@ -48,7 +57,7 @@ package Value oldChangesFunction(Context context, Value, scope Value[] args)
 {
     return guarded(context, "changes", (ref ScriptRun run) {
         throw badArgument("changes", "it is a method of a record set: set.changes(...)",
-            `log.records().changes({per: "app"})`);
+            `log.records().changes()`);
         return Value.init;
     });
 }
@@ -123,6 +132,11 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
     }
 
     auto o = context.newObject();
+    // what it was kept apart by, given or not: the ids of the columns, none for the whole set as one app
+    auto by = context.newArray();
+    foreach (i, id; per)
+        by[i] = context.make(id);
+    o["per"] = by;
     o["count"] = number(c.records); // records until 2026-12-20: records is a set everywhere else
     o["started"] = array!((ref const NewsRow r) => news(r, "appFirst", r.appFirst))(c.started);
     o["stopped"] = array!((ref const NewsRow r) => news(r, "appLast", r.appLast))(c.stopped);
@@ -342,12 +356,12 @@ unittest
         burstLog())) == 1);
 }
 
-@("changes: without per the whole set is one program: a burst is changed, no program is silent or restarted")
+@("changes: per null, the whole set is one program: a burst is changed, no program is silent or restarted")
 unittest
 {
     import log_script.script_run : numberOf;
 
-    enum ch = `const ch = openLogById(1).records().changes(); `;
+    enum ch = `const ch = openLogById(1).records().changes({per: null}); `;
     assert(numberOf(runOverNews(ch ~ `return ch.changed.some(r => r.template.includes("rpm low")) ? 1 : 0;`,
         burstLog())) == 1);
     assert(numberOf(runOverNews(ch ~ `return ch.silent.length + ch.paused.length + ch.restarted.length;`,
@@ -355,4 +369,19 @@ unittest
     assert(numberOf(runOverNews(ch ~ `return ch.count;`, burstLog())) == 2000);
     assert(numberOf(runOverNews(ch ~ `return [...ch.started, ...ch.stopped, ...ch.changed].some(r => "values" in r) ? 0 : 1;`,
         burstLog())) == 1, "no per: no values");
+    assert(numberOf(runOverNews(ch ~ `return ch.per.length;`, burstLog())) == 0);
+}
+
+@("changes: by default apart for each app of the log, the column log.appColumn() names, told in per")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum same = `const r = openLogById(1).records(), given = r.changes({per: "tag"}); `
+        ~ `const alike = (a, b) => JSON.stringify([a.per, a.started, a.stopped, a.changed, a.silent.length, a.paused.length]) `
+        ~ `=== JSON.stringify([b.per, b.started, b.stopped, b.changed, b.silent.length, b.paused.length]); `;
+    foreach (log; [newsLog(), quietLog()])
+        foreach (call; [`r.changes()`, `r.changes({top: 10})`, `r.changes({per: openLogById(1).appColumn()})`])
+            assert(numberOf(runOverNews(same ~ `return given.per.join() === "tag" && alike(` ~ call ~ `, given) ? 1 : 0;`,
+                log)) == 1, call);
 }

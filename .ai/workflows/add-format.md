@@ -30,6 +30,8 @@ Background: `.ai/knowledge/formats.md`.
    A short title (`sId`, `DLC`) gets its full name in `hint` (`"Session ID"`); a title that says it
    all leaves it empty.
    A column of little use to most users is hidden until the user shows it: `shownByDefault: false`.
+   The column of the app that wrote a record, if the format has one, is marked `isApp: true`: programs of MCP
+   take it by `log.appColumn()`, and `changes()` keeps apart by it.
 7. Variants: the detector reports the variant, `createFormat` must refuse a variant the format
    doesn't have; `formatColumns` gives the columns of all variants. A `create` that reads more of
    the head than the variant says (only to decode, never to split the records) sets

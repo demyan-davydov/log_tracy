@@ -85,12 +85,30 @@ struct ColumnInfo
     //! The id alone doesn't tell it: "c2" of another log is another column. "": the id does. Stable: compared
     //! as it is with the one kept by the filters of the settings and the files, and by the column layouts (layoutKey)
     string lineStart;
+    bool isApp; // names the app that wrote the record (an application of DLT, a tag of logcat): one column at most
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe
     {
         return kind >= ColumnKind.Text;
     }
+}
+
+//! @returns the id of the column of `columns` that names the app that wrote a record (ColumnInfo.isApp), null for none
+string appColumnId(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    foreach (ref column; columns)
+        if (column.isApp)
+            return column.id;
+    return null;
+}
+
+@("appColumnId: the column marked as the app, null for a log without one")
+unittest
+{
+    const columns = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("tag", "Tag", ColumnKind.Text, 0, isApp: true)];
+    assert(appColumnId(columns) == "tag");
+    assert(appColumnId(columns[0 .. 1]) is null);
 }
 
 //! Result of LogFormat.scanRecords()

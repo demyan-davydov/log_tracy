@@ -375,7 +375,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   A field read rebinds a table of sets like a set (`operations.rebound`, through
   `log_algebra/table.withSets`; `eachSet` walks the sets of the cells for `logsOf`).
   `script_changes`: `set.changes({per, top})` (the global `changes(set, …)`, its form until 2026-12-22, is a
-  refusal that names the method), one call of `log_algebra/changes` (what
+  refusal that names the method; `per` is `log.appColumn()` by default, the column a format marks
+  `ColumnInfo.isApp`, and null for the whole set as one app), one call of `log_algebra/changes` (what
   started, stopped, changed of the messages, silent, paused, restarted of the apps (the values of `per` under
   `row.values`): three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times

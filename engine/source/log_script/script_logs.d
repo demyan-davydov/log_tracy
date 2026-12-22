@@ -3,7 +3,7 @@
 //! the user, a log of an investigation); the host holds each for the investigation of the run (ScriptHost.openLog,
 //! openLogById). Its records are records() (or records(from, to): numbered [from, to); recordsAt(intervals): those of
 //! an array of pairs [from, to), as tab(id).selected() gives them), and its properties are its methods:
-//! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), timeKind (its files sent,
+//! id, count, growing, firstRecordNumber, columns (id, title, kind, time, values), appColumn, timeKind (its files sent,
 //! attachments and openAttachment, are script_attachments') and
 //! its zone: setTimeZone(minutes) gives the log the zone its times are written in (minutes east of
 //! UTC; null: as the log says), timeZone() reads it. The host notes it for the investigation of the run, which keeps it
@@ -276,6 +276,20 @@ package Value columnsMethod(Context context, ref JsLog self, scope Value[] args)
     });
 }
 
+// The id of the column that names the app that wrote a record ("app", "tag"), null for a log without one: what
+// changes() keeps apart by default
+package Value appColumnMethod(Context context, ref JsLog self, scope Value[] args)
+{
+    import log_algebra.caveats : Caveats;
+    import log_core.log_format : appColumnId;
+
+    return guarded(context, "appColumn", (ref ScriptRun run) {
+        noArguments(args, "appColumn");
+        const id = appColumnId(run.host.logs.outline(self.id, "appColumn").columns);
+        return id is null ? plainNull(context, run, Caveats.init) : context.make(id);
+    });
+}
+
 // How a log reads its time: absolute, local,
 // localnoyear, localnodate, sinceboot, none (a log of no time)
 package Value timeKindMethod(Context context, ref JsLog self, scope Value[] args)
@@ -314,7 +328,7 @@ package Value logToJsonMethod(Context context, ref JsLog self, scope Value[] arg
 {
     return guarded(context, "toJSON", (ref ScriptRun run) {
         throw badArgument("toJSON", "a log is not written out as JSON",
-            "write out its properties: id(), count(), growing(), firstRecordNumber(), columns(), timeKind(), loading()");
+            "write out its properties: id(), count(), growing(), firstRecordNumber(), columns(), appColumn(), timeKind(), loading()");
         return Value.init;
     });
 }
@@ -649,6 +663,7 @@ unittest
 @("columns: of a log: id, title, kind; the time of a time column")
 unittest
 {
+    assert(numberOf(run(`const l = openLogById(1), id = l.appColumn(); return id === "tag" && l.columns().some(c => c.id === id) ? 1 : 0;`)) == 1);
     const code = `const c = openLogById(1).columns(); const t = c.find(x => x.kind === "time");`
         ~ ` const tag = c.find(x => x.id === "tag");`
         ~ ` return [Array.isArray(c), tag !== undefined && tag.title.length > 0, t.time === "localnoyear",`
