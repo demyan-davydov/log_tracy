@@ -17,7 +17,7 @@ let a model at a log is tools that return lines (search, grep, read a range), an
 them to think: the context fills up, the bill grows, and the answer comes from the part of the log
 that fit. Log Tracy does it the other way round:
 
-- **One program a question.** The model writes a short JavaScript program (`run_script`), and Log
+- **Programs instead of lines.** The model writes a short JavaScript program (`run_script`), and Log
   Tracy runs it over the whole log on its own engine: finds, filters, counts, groups, relates
   records by time, joins several logs. Only the answer comes back: a few numbers, a small table,
   the records that matter. One call instead of a dozen round trips through the context.

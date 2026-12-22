@@ -10,6 +10,7 @@
 //! 150 a message, the words once, told before (newsBytes).
 module log_algebra.changes_news;
 
+import log_algebra.changes_beside : Beside;
 import log_algebra.changes_gathered : Gathered;
 import log_algebra.table : Cell;
 
@@ -18,12 +19,13 @@ struct NewsRow
 {
     immutable(Cell)[] who; //!< the values of the columns `per`, in their order (none without them)
     string level; //!< null for a set without levels
-    string template_;
+    string template_; //!< of all its messages: * in place of a word its similar ones differ in
     size_t count; //!< of its records, and of those of its similar ones
     uint first, last; //!< the numbers of its first and last records (of its similar ones too)
     size_t alike; //!< how many other messages of its program start (stop) with it
     size_t similar; //!< how many messages a word apart from it start (stop) with it, in this row
     uint appFirst, appLast; //!< the numbers of the first and last records of its app (what writes it: the values of per); programFirst and programLast until 2026-12-20, renamed: "program" was the program of JS too
+    Beside beside; //!< the records of its app at its start (stop), of the strongest rows alone (changes)
 }
 
 package:
@@ -153,6 +155,7 @@ NewsRow[] rows(ref const Gathered gathered, ref const Near near, const(Lead)[] l
                 // answering are as many answers as they gave
                 auto o = &out_[k].row;
                 ++o.similar;
+                o.template_ = sharedTemplate(o.template_, m.template_);
                 o.count += m.walked;
                 if (m.first < o.first)
                     o.first = m.first;
@@ -183,6 +186,29 @@ NewsRow[] rows(ref const Gathered gathered, ref const Near near, const(Lead)[] l
     foreach (ref o; out_)
         shown ~= o.row;
     return shown;
+}
+
+// The template of two messages of as many words: * in place of a word they differ in. A row named by one of its
+// messages alone was read as a change of that one (docs/experiments/2026-12-22-no-log-tracy.md)
+string sharedTemplate(string shared_, string other) pure
+{
+    import std.algorithm.iteration : splitter;
+
+    string starred;
+    size_t at; // of the word in shared_
+    size_t copied; // of shared_, up to it in starred
+    auto others = other.splitter(' ');
+    foreach (word; shared_.splitter(' '))
+    {
+        if (word != others.front && word != "*")
+        {
+            starred ~= shared_[copied .. at] ~ "*";
+            copied = at + word.length;
+        }
+        at += word.length + 1;
+        others.popFront();
+    }
+    return starred.length ? starred ~ shared_[copied .. $] : shared_;
 }
 
 // A row and the message at its head
@@ -696,6 +722,17 @@ unittest
     near.ofProgram[0] = SortedEdges(near.edge, [0, 1]);
     near.gatherKin();
     assert(near.around(0, End.stop).alike == 0);
+}
+
+@("changes, news: the template of a row is of all its messages, * where they differ")
+unittest
+{
+    assert(sharedTemplate("answer a.com A #", "answer b.com A #") == "answer * A #");
+    assert(sharedTemplate("answer * A #", "answer c.com A #") == "answer * A #");
+    assert(sharedTemplate("answer * A #", "answer a.com MX #") == "answer * * #", "each a word apart from the head");
+    assert(sharedTemplate(" up", "eth0 up") == "* up", "a word may be empty: two spaces");
+    const same = "link down";
+    assert(sharedTemplate(same, "link down") is same, "the same message at another level");
 }
 
 @("changes, news: a message at the very edge of a head's margin is in its row exactly when it is in its alike")

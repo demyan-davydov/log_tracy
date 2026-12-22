@@ -146,7 +146,8 @@ private ToolResult createInvestigation(Investigations investigations, Investigat
         resultLine(before.get));
     return notedResult(format!"Investigation %s created: %s"(name, made.goal), "",
         format!"\nRun programs in it: run_script with investigation %s; what a program keeps for the next is a field of it, investigation.<name>"(
-            name) ~ note ~ resultNote, data);
+            name) ~ "\nAt the end of the investigation you must call set_investigation_result, before you answer: what it came to, what you checked and what you did not"
+            ~ note ~ resultNote, data);
 }
 
 // The answer of list_investigations
@@ -713,6 +714,7 @@ unittest
         && made.text.canFind("run_script") && made.text.canFind("investigation.") && made.structured["name"].str == "boot"
         && made.structured["goal"].str == "why the ECU restarts" && made.structured["created"].str.length, made.text);
     assert(x.investigations.names == ["boot"]);
+    assert(made.text.canFind("set_investigation_result"), "how it ends");
     assert(errorOf({ x.call("create_investigation", `{"name": "boot", "goal": "another"}`); }).canFind("taken"));
     assert(errorOf({ x.call("create_investigation", `{"name": "net"}`); }).canFind("goal"));
 }
@@ -778,7 +780,7 @@ unittest
     assert(!made.text.canFind("went on"), "nothing went on yet: " ~ made.text);
     const closed = x.call("close_investigation", `{"name": "boot"}`);
     assert(closed.text.canFind("made again"), "no program ran: " ~ closed.text);
-    assert(!x.call("create_investigation", `{"name": "net", "goal": "g"}`).text.canFind("result"));
+    assert(!x.call("create_investigation", `{"name": "net", "goal": "g"}`).text.canFind("left a result"));
 }
 
 @("list_investigations: a result by its line; by a name the whole of it, of an investigation closed too")

@@ -3,6 +3,7 @@
 //! two-sample test of Kolmogorov and Smirnov; those of a program departing near the same place one row.
 module log_algebra.changes_changed;
 
+import log_algebra.changes_beside : Beside;
 import log_algebra.changes_gathered : Gathered;
 import log_algebra.table : Cell;
 
@@ -19,6 +20,7 @@ struct ChangedRow
     size_t alike; //!< how many other messages of its program depart the same way near `at`, in this row
     size_t echoes; //!< how many depart the other way near `at`: the rest of the program thinned by this one
     uint first, last; //!< the numbers of its first and last records
+    Beside beside; //!< the records of its app at `at`, of the strongest rows alone (changes)
 }
 
 package:

@@ -11,8 +11,8 @@ Applies to comments, `docs/` and `.ai/`.
   `docs/building.md`) is in English, one version only: two language versions drift apart.
   Older docs still in Russian (`docs/formats.md`, `docs/ui-guidelines.md`) are not
   translated unasked.
-- The story of a feature (`docs/stories/`, what and why), the experiments (`docs/experiments/`)
-  and `docs/backlog.md` are in Russian.
+- The story of a feature (`docs/stories/`, what and why), the experiments (`docs/experiments/`),
+  the reviews of published work (`docs/research/`) and `docs/backlog.md` are in Russian.
 
 ## Other Products
 
@@ -33,6 +33,9 @@ Applies to comments, `docs/` and `.ai/`.
   (date, model, versions, how to repeat it), the data, the result with its caveats, the
   decision. The story of a feature links to it instead of retelling the numbers. Reference
   numbers of the app itself stay in `docs/performance.md`.
+- What others published on a question of ours goes to `docs/research/<topic>.md` (Russian): the
+  findings with their sources, for and against, what was measured apart from what is only
+  advised, what was not read. Our decisions stay in the story that links to it.
 - A format or a variant added or planned: `docs/formats.md`.
 - An environment variable the program reads: the table "Environment variables for
   development" of `docs/building.md`. It is named for what it does, without the name of the

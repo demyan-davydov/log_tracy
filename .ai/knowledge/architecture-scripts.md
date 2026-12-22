@@ -246,7 +246,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   others near a message by sorted edges, its kin worked out once in groups of templates a word apart (one
   sorted array of a hole a word, a group a run of it, a large group by its sorted edges), no pair of all the
   messages nor of a group weighed; `willBuild` before, `stopIfCancelled` as it goes), `changes_changed`, `changes_quiet`
-  (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`.
+  (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`. The strongest rows of started,
+  stopped and changed get the records of their app beside the change (`changes_beside`, one more walk after the rules).
 - The API of a program keeps one shape and one name for one thing (`docs/stories/top-messages-pages.md`): a range of
   `from`/`to` excludes `to`, of `first`/`last` has both (`Span {from, to}`, `TimeInterval {first, last}` of D too);
   the number of a record is `number` (a record, a row of one, an answer; `firstRecordNumber`, `lastRecordNumber` of a file
@@ -378,7 +379,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   refusal that names the method; `per` is `log.appColumn()` by default, the column a format marks
   `ColumnInfo.isApp`, and null for the whole set as one app), one call of `log_algebra/changes` (what
   started, stopped, changed of the messages, silent, paused, restarted of the apps (the values of `per` under
-  `row.values`): three passes, the
+  `row.values`; `nearby` of the strongest rows, the texts of the records beside the change): three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
   2026-12-19, which keeps the forms of JS (`familiarForms`) alone: a table and a record set as arrays

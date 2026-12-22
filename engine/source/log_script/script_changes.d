@@ -6,9 +6,9 @@
 module log_script.script_changes;
 
 import log_algebra.caveats : Caveated, Caveats;
-import log_algebra.changes : Changes, ChangedRow, NewsRow, PausedRow, RestartedRow, SilentRow;
+import log_algebra.changes : Beside, Changes, ChangedRow, NewsRow, PausedRow, RestartedRow, SilentRow;
 import log_algebra.core_error : badArgument;
-import log_algebra.log_ref : LogRef;
+import log_algebra.computed_records : ComputedRecords;
 import log_algebra.table : Cell, NoValue;
 import log_script.script_api : force, guarded, JsRecords, optionsOf, plain, plainNull, position, ScriptRun, textOf;
 import quickjs_ng;
@@ -22,7 +22,7 @@ package Value changesMethod(Context context, ref JsRecords self, scope Value[] a
     return guarded(context, "changes", (ref ScriptRun run) {
         enum op = "changes", usage = `set.changes(): what started, stopped, changed of the messages `
             ~ `of each app (log.appColumn()); silent, paused, restarted of the apps; {per: ["ecu", "app"]}: apart for `
-            ~ `each value of these columns, {per: null}: the whole log as one app; {top: 10}`;
+            ~ `each value of these columns, {per: null}: the whole log as one app; {top: 5}`;
         if (args.length > 1)
             throw badArgument(op, "it takes {per, top} alone", usage);
         // Of the log's own apps unless told: a model writes its first call before it knows the columns of the log, and
@@ -30,7 +30,7 @@ package Value changesMethod(Context context, ref JsRecords self, scope Value[] a
         // (docs/experiments/2026-12-22-record-number.md)
         const app = appColumnId(run.host.logs.outline(self.node.log.log, op).columns);
         immutable(string)[] per = app is null ? null : [app];
-        size_t top = 10;
+        size_t top = 5;
         if (args.length == 1)
         {
             optionsOf(args[0], "{per, top}", op, usage);
@@ -46,7 +46,7 @@ package Value changesMethod(Context context, ref JsRecords self, scope Value[] a
                 throw badArgument(op, "top is 1 or more", usage);
         }
         const set = force(run, self.node, op);
-        return written(context, run, changes(run.host.logs, set, per, top), per, set.value.reading.log);
+        return written(context, run, changes(run.host.logs, set, per, top), per, set);
     });
 }
 
@@ -64,15 +64,17 @@ package Value oldChangesFunction(Context context, Value, scope Value[] args)
 
 private:
 
-// The object of `found`, the values of `per` by their ids, the records of `log`
+// The object of `found`, the values of `per` by their ids, the records of the log of `set`
 Value written(ref Context context, ref ScriptRun run, const Caveated!Changes found, immutable(string)[] per,
-    LogRef log)
+    const Caveated!ComputedRecords set)
 {
     import log_algebra.value : RecordRef;
     import log_script.script_kinds : JsRecord;
     import std.math : round;
 
     const c = found.value, caveats = found.caveats;
+    const log = set.value.reading.log;
+    const texts = textsBeside(run, c, set);
     Value number(double n) => plain(context, run, n, caveats);
     Value text(string s)
     {
@@ -112,6 +114,27 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
         return a;
     }
 
+    // the records of the app beside the change of a row, "<number> <text>" each; none of a row without them
+    void nearby(ref Value o, ref const Beside beside)
+    {
+        import std.conv : to;
+
+        if (beside.before.length + beside.after.length == 0)
+            return;
+        Value lines(const(uint)[] numbers)
+        {
+            auto a = context.newArray();
+            foreach (i, n; numbers)
+                a[i] = text(n.to!string ~ " " ~ texts.get(n, ""));
+            return a;
+        }
+
+        auto both = context.newObject();
+        both["before"] = lines(beside.before);
+        both["after"] = lines(beside.after);
+        o["nearby"] = both;
+    }
+
     // a row of started or stopped, with the edge of its program that makes it news (`edge`, its record `program`)
     Value news(ref const NewsRow r, string edge, uint program)
     {
@@ -128,6 +151,7 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
         o["first"] = number(r.first);
         o["last"] = number(r.last);
         o[edge] = number(program);
+        nearby(o, r.beside);
         return o;
     }
 
@@ -154,6 +178,7 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
             row["echoes"] = number(r.echoes);
         row["first"] = number(r.first);
         row["last"] = number(r.last);
+        nearby(row, r.beside);
         return row;
     })(c.changed);
     o["silent"] = array!((ref const SilentRow r) {
@@ -180,6 +205,66 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
         return row;
     })(c.restarted);
     return o;
+}
+
+// The texts of the records beside the changes of `c` by their numbers, read at once, each cut to `besideChars`
+string[uint] textsBeside(ref ScriptRun run, ref const Changes c, const Caveated!ComputedRecords set)
+{
+    import log_algebra.aggregates : materialize;
+    import log_algebra.cells : columnOfField, recordNumberField;
+    import log_algebra.numbers : RecordNumbers;
+    import log_core.column_lookup : firstPayloadColumn;
+    import std.algorithm.iteration : uniq;
+    import std.algorithm.searching : countUntil;
+    import std.algorithm.sorting : sort;
+    import std.array : array;
+    import std.sumtype : match;
+
+    uint[] numbers;
+    void add(ref const Beside b)
+    {
+        numbers ~= b.before;
+        numbers ~= b.after;
+    }
+
+    foreach (ref r; c.started)
+        add(r.beside);
+    foreach (ref r; c.stopped)
+        add(r.beside);
+    foreach (ref r; c.changed)
+        add(r.beside);
+    if (numbers.length == 0)
+        return null;
+    const sorted = numbers.sort.uniq.array;
+    const columns = run.host.logs.outline(set.value.reading.log.log, "changes").columns;
+    const id = columns[firstPayloadColumn(columns)].id; // there is one: changes reads the templates of it
+    const t = materialize(run.host.logs, Caveated!ComputedRecords(ComputedRecords(set.value.reading,
+        RecordNumbers.of(sorted)), set.caveats), [id], 0, sorted.length);
+    const numberAt = t.value.fields.countUntil!(f => f.name == recordNumberField);
+    const textAt = t.value.fields.countUntil!(f => columnOfField(f.name) == id);
+    string[uint] texts;
+    foreach (row; 0 .. t.value.rowCount)
+    {
+        const number = t.value.cell(row, numberAt).match!((long x) => cast(uint) x, (ref const _) => uint.max);
+        texts[number] = t.value.cell(row, textAt).match!((string s) => cutTo(s, besideChars), (ref const _) => "");
+    }
+    return texts;
+}
+
+// The characters of the text of a record beside a change: what it says, not a dump
+enum size_t besideChars = 160;
+
+// `text` of `most` characters at most, … at its end if it was cut
+string cutTo(string text, size_t most)
+{
+    import std.conv : to;
+    import std.range : take;
+    import std.utf : byDchar;
+
+    if (text.length <= most)
+        return text;
+    const cut = text.byDchar.take(most).to!string;
+    return cut.length < text.length ? cut ~ "…" : text;
 }
 
 version (unittest)
@@ -340,6 +425,10 @@ unittest
     enum ch = `const ch = openLogById(1).records().changes({per: "tag"}); const dns = ch.stopped.filter(r => r.values.tag === "Dns"); `;
     assert(numberOf(runOverNews(ch ~ `return dns.length;`)) == 1);
     assert(numberOf(runOverNews(ch ~ `return dns[0].similar;`)) == 3);
+    assert(numberOf(runOverNews(ch ~ `return dns[0].template.split(" ").filter(w => w === "*").length;`)) == 1,
+        "the host they differ in is *: the row is of them all, not of one");
+    assert(numberOf(runOverNews(ch ~ `return ch.stopped.concat(ch.started).some(r => !r.similar && r.template.includes("*")) ? 1 : 0;`))
+        == 0, "a message alone keeps its words");
     assert(numberOf(runOverNews(ch ~ `return dns[0].count;`)) == 112, "the replies of all four hosts, 28 each");
     assert(numberOf(runOverNews(ch ~ `return dns[0].appLast - dns[0].last;`)) > 1000,
         "the program writes on long after: its queries go on to the end");
@@ -385,4 +474,25 @@ unittest
         foreach (call; [`r.changes()`, `r.changes({top: 10})`, `r.changes({per: openLogById(1).appColumn()})`])
             assert(numberOf(runOverNews(same ~ `return given.per.join() === "tag" && alike(` ~ call ~ `, given) ? 1 : 0;`,
                 log)) == 1, call);
+}
+
+@("changes: the strongest rows show the records of their app beside the change, up to it and after it")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    enum ch = `const ch = openLogById(1).records().changes(); `;
+    // the replies of Dns stop, its queries go on
+    enum dns = ch ~ `const r = ch.stopped.find(r => r.values.tag === "Dns"), {before, after} = r.nearby; `;
+    assert(numberOf(runOverNews(dns ~ `return before.at(-1).startsWith(r.last + " resolved") ? 1 : 0;`)) == 1,
+        "the last of the message ends those before");
+    assert(numberOf(runOverNews(dns ~ `return after.length > 1 && after.every(t => / query id=/.test(t)) ? 1 : 0;`)) == 1,
+        "its app alone after, with no more of the message");
+    // the warning of Net starts
+    assert(numberOf(runOverNews(ch ~ `const r = ch.started.find(r => r.template.includes("timed out")); `
+        ~ `return r.nearby.after[0].startsWith(r.first + " request") && r.nearby.before.every(t => / (poll|tick) id=/.test(t)) ? 1 : 0;`))
+        == 1, "the first of the message begins those after");
+    // where a burst departs
+    assert(numberOf(runOverNews(ch ~ `const r = ch.changed.find(r => r.template.includes("rpm low")); `
+        ~ `return parseInt(r.nearby.before.at(-1)) <= r.at && parseInt(r.nearby.after[0]) > r.at ? 1 : 0;`, burstLog())) == 1);
 }

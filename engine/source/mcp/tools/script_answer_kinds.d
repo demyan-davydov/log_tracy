@@ -323,7 +323,8 @@ ToolResult tableAnswer(const imported!"log_algebra.table".Table table, in Answer
     return rows.answer(head, data, "rows", count, "read the rest with slice()");
 }
 
-// The rows of an answer of many: as many as its shape takes, within its budget of characters
+// The rows of an answer of many: as many as its shape takes, within its budget of characters (of the text or of the
+// data as JSON, the longer)
 private struct AnswerRows
 {
     import std.json : JSONValue;
@@ -348,11 +349,15 @@ private struct AnswerRows
     //!   later one if it fits the budget
     bool add(string line, JSONValue item)
     {
-        if (_shown > 0 && _used + line.length + 1 > _budget)
+        import mcp.call_size : characters, jsonCharacters;
+        import std.algorithm.comparison : max;
+
+        const size = max(characters(line), jsonCharacters(item)) + 1;
+        if (_shown > 0 && _used + size > _budget)
             return false;
         _text ~= "\n" ~ line;
         _items ~= item;
-        _used += line.length + 1;
+        _used += size;
         ++_shown;
         return true;
     }

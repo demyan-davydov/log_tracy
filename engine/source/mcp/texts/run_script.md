@@ -5,7 +5,7 @@ Sets of records are queried SQL-like, but this is not SQL; a loop over records i
 - RecordSet: what started, stopped, changed or went silent; filter, group, count, rare messages, histogram; a request with no answer, gaps in a periodic message, an open with no close, what is around a record
 - Table, Record, Spans, Windows: what these give
 
-A program is a function body ending with `return`: sets, records, times, tables, values, arrays or objects of these. One program a question. Synchronous. Return a set, not its array (its count, first records, intervals for add_finding).
+A program is a function body ending with `return`: sets, records, times, tables, values, arrays or objects of these. Synchronous. Return a set, not its array (its count, first records, intervals for add_finding).
 Conventions: [from, to); a position below 0 counts from the end; null: none; options last, as an object, (10) its default; a column (Col) is its id or col(id), its value r.values.app; a time is ms since 1970 UTC, a duration ms. A wrong argument throws BadArgument (e.where, e.hint).
 
 ```ts

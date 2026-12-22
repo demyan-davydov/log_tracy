@@ -36,6 +36,7 @@ import log_algebra.computed_records : ComputedRecords;
 import log_algebra.log_source : LogSources;
 import log_algebra.table : Cell;
 
+public import log_algebra.changes_beside : Beside;
 public import log_algebra.changes_changed : ChangedRow;
 public import log_algebra.changes_news : NewsRow;
 public import log_algebra.changes_quiet : PausedRow, RestartedRow, SilentRow;
@@ -60,6 +61,7 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     size_t top = 10)
 {
     import log_algebra.caveats : caveatsBy;
+    import log_algebra.changes_beside : BesideWalk;
     import log_algebra.changes_changed : changedRows;
     import log_algebra.changes_gathered : Gathered, Message, none, Process, Program;
     import log_algebra.changes_news : news, newsBytes;
@@ -68,6 +70,7 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     import log_algebra.grouping : compile, GroupMark, Grouping;
     import log_algebra.key : namedTwice;
     import log_algebra.log_source : GroupKeep, RecordGroup;
+    import std.algorithm.comparison : min;
     import std.algorithm.iteration : map;
     import std.algorithm.searching : any, canFind, maxElement;
 
@@ -93,11 +96,11 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     // (its first cells: the key of the program is a part of the key of the group); the program of each position
     immutable(uint)[] groupAt;
     size_t[] programOfGroup;
+    size_t[string] named; // the programs by their values of `per` (cellsKey)
     if (per.length)
     {
         const compiled = compile(Grouping.byColumns(byPid ? per ~ "pid" : per), columns, source.reading.clock, op);
         const groups = source.group(a.value, compiled, GroupKeep.records, op);
-        size_t[string] named;
         programOfGroup = new size_t[groups.groups.length];
         auto process = new size_t[groups.groups.length]; // its place among the processes of its program
         foreach (g, ref group; groups.groups)
@@ -202,10 +205,31 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     c.silent = q.silent;
     c.paused = q.paused;
     c.restarted = q.restarted;
+    // the strongest rows with the records of their app beside the change: one more walk over the positions
+    BesideWalk beside;
+    size_t programOf(const(Cell)[] who) => per.length ? named[cellsKey(who)] : 0;
+    foreach (ref r; c.started[0 .. min($, besideRows)])
+        beside.watch(programOf(r.who), r.first, &r.beside);
+    foreach (ref r; c.stopped[0 .. min($, besideRows)])
+        beside.watch(programOf(r.who), r.last + 1, &r.beside);
+    foreach (ref r; c.changed[0 .. min($, besideRows)])
+        beside.watch(programOf(r.who), r.at + 1, &r.beside);
+    auto shown = groups.numbers.cursor;
+    foreach (pos, g; groups.groupAt)
+    {
+        const number = shown.front;
+        shown.popFront();
+        if (g < GroupMark.undecoded && programAt(pos) != none)
+            beside.seen(programAt(pos), number);
+    }
     return Caveated!Changes(c, caveats);
 }
 
 private:
+
+// The rows of started, stopped and changed each shown with the records of their app beside them (Beside): the
+// others are counts alone, for the answer to stay short
+enum size_t besideRows = 3;
 
 // The values of the cells of `cells` as bytes they are told apart by: the key of a program among the groups by
 // program and process
