@@ -1990,6 +1990,20 @@ unittest
     assert(!again.isError && again.structured["count"].integer == 2, again.text);
 }
 
+@("run_script: a time within an object or an array is its ISO text, as a time of a program and of a table reads")
+unittest
+{
+    auto f = Fixture.make("times_within");
+    scope (exit)
+        f.close();
+    const answer = f.call(Fixture.program(
+        `const t = timeWindow(1762161591123, 1762161592123).at(0).from; return {t, list: [t], same: String(t)};`));
+    const parts = answer.structured["parts"];
+    enum iso = "2025-11-03T09:19:51.123+00:00";
+    assert(!answer.isError && parts["t"].str == iso && parts["list"][0].str == iso && parts["same"].str == iso, answer.text);
+    assert(answer.text.canFind("t: " ~ iso ~ "\n"), answer.text);
+}
+
 @("run_script: a structure answered with its sets and records written out, kept and read again")
 unittest
 {
