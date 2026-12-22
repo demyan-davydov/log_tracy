@@ -6,6 +6,7 @@
 module domain.index.time_sort;
 
 import core.exception : onOutOfMemoryError;
+import std.algorithm.comparison : min;
 
 import utils.big_memory : BigBuffer;
 
@@ -85,12 +86,13 @@ long effectiveTime(TimesOfRecords times, size_t record)
     return long.min;
 }
 
-//! @brief The first rank of `order` (sortByTime of the first order.length records of `times`) whose effective
-//! time is past `least`; order.length if none is: where records after it whose least effective time is
+//! @brief The first rank of the first `ranks` ones of `order`, by time (sortByTime), whose effective
+//! time is past `least`; `ranks` if none is: where other records whose least effective time is
 //! `least` start to come in (mergeAdded). A binary search, an effective time read at each step
-size_t firstMovedRank(ref const RecordOrder order, TimesOfRecords times, long least)
+size_t firstMovedRank(ref const RecordOrder order, size_t ranks, TimesOfRecords times, long least)
 {
-    size_t low = 0, high = order.length;
+    assert(ranks <= order.length);
+    size_t low = 0, high = ranks;
     while (low < high)
     {
         const middle = low + (high - low) / 2;
@@ -119,22 +121,24 @@ struct TailSpans
     }
 }
 
-//! @brief The records after `order` (sortByTime of its first order.length records of `times`), [order.length,
-//! times.length), merged into its tail by (effective time, record) as sortByTime orders them: into `tail` the
-//! spans from `rank` on, the first rank they go before (firstMovedRank of the least effective time among them),
-//! with the ranks before it the order of every record. The ranks of the order come as one run, a span whole while
+//! @brief The records [kept, times.length) merged into the tail of `order` by (effective time, record) as sortByTime
+//! orders them: those after it, and those of it from `kept` on, taken out of it first (their times changed since they
+//! were sorted). Its records before `kept` are by time. Into `tail` the
+//! spans from `rank` on, the first rank they go before (firstMovedRank of the least effective time among them) or are
+//! taken out of, with the ranks before it the order of every record. The ranks of the order come as one run, a span whole while
 //! it ends before the next record added; the records added by a heap of their runs, one at a time. Spans that
 //! continue each other come as one.
+//! @param kept - order.length: none of its records is taken out. The record at `kept` has a time, if it is of the order
 //! @param cancelled - asked every stopCheckRecords records: true stops it
 //! @param tail - empty; the spans. Memory not taken: an OutOfMemoryError
 //! @return false if cancelled
-bool mergeAdded(ref const RecordOrder order, TimesOfRecords times, scope bool delegate() cancelled, out size_t rank,
-    ref TailSpans tail)
+bool mergeAdded(ref const RecordOrder order, size_t kept, TimesOfRecords times, scope bool delegate() cancelled,
+    out size_t rank, ref TailSpans tail)
 {
-    assert(order.length < times.length && times.length <= uint.max, "records after the order");
+    assert(kept <= order.length && kept < times.length && times.length <= uint.max, "records after the order");
     assert(tail[].length == 0, "an empty tail");
     auto work = Work(cancelled, null);
-    const length = cast(uint) order.length, end = cast(uint) times.length;
+    const length = cast(uint) kept, end = cast(uint) times.length;
 
     // The runs of the records added: in a row, their effective times never going back. A run's first time is its
     // least
@@ -165,12 +169,17 @@ bool mergeAdded(ref const RecordOrder order, TimesOfRecords times, scope bool de
         heap.add(Run(runTime, start, end));
     }
     heap.build();
-    rank = firstMovedRank(order, times, least);
+    // The ranks before the first record taken out are by time
+    size_t byTime = order.length;
+    foreach (record; length .. cast(uint) order.length)
+        byTime = min(byTime, order.rankOf(record));
+    rank = firstMovedRank(order, byTime, times, least);
 
     // The ranks of the order from `rank` on: one run over their spans, its next record and the effective time of it
     BigBuffer!RecordSpan old;
-    order.recordSpansOf(rank, length, (RecordSpan span) {
-        old.append(span);
+    order.recordSpansOf(rank, order.length, (RecordSpan span) {
+        if (span.from < length)
+            old.append(RecordSpan(span.from, min(span.to, length)));
         return true;
     });
     size_t span; // of `old`
@@ -861,7 +870,7 @@ unittest
                     expected = rank;
                     break;
                 }
-            assert(firstMovedRank(order, timesOf(times), least) == expected);
+            assert(firstMovedRank(order, order.length, timesOf(times), least) == expected);
         }
     }
 }
@@ -906,11 +915,11 @@ unittest
                 least = e < least ? e : least;
             if (length == times.length)
                 continue; // none added
-            const moved = firstMovedRank(order, timesOf(times), least);
+            const moved = firstMovedRank(order, order.length, timesOf(times), least);
             {
                 TailSpans tail;
                 size_t rank;
-                assert(mergeAdded(order, timesOf(times), () => false, rank, tail));
+                assert(mergeAdded(order, order.length, timesOf(times), () => false, rank, tail));
                 assert(rank == moved, "from the first rank they go before");
                 uint[] merged;
                 foreach (r; 0 .. rank)
@@ -946,7 +955,7 @@ unittest
     });
     TailSpans tail;
     size_t rank;
-    assert(mergeAdded(order, counted, () => false, rank, tail) && rank == 0);
+    assert(mergeAdded(order, order.length, counted, () => false, rank, tail) && rank == 0);
     assert(tail[][0] == RecordSpan(n, n + 1), "the one added first");
     assert(reads < 100, "the spans after it: no time read of each");
 }
@@ -961,5 +970,5 @@ unittest
     orderOfFirst(times, times.length / 2, order);
     TailSpans tail;
     size_t rank;
-    assert(!mergeAdded(order, timesOf(times), () => true, rank, tail));
+    assert(!mergeAdded(order, order.length, timesOf(times), () => true, rank, tail));
 }

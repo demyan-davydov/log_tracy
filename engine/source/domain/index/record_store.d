@@ -920,6 +920,14 @@ struct Records
         return true;
     }
 
+    //! @returns the first record whose time (timeOf) may be another in Records taken later: its day isn't told yet; length
+    //!   if none
+    size_t timesDecided() const pure nothrow @nogc
+    {
+        const undecided = _periods.undecided;
+        return undecided < _length ? undecided : _length;
+    }
+
     // The day or year of the record `record`, ns: to add to its time as written
     private long addedTo(size_t record) const pure nothrow @nogc
     {

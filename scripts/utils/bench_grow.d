@@ -108,7 +108,7 @@ void run(string kind, size_t n, size_t batch, bool filtered, long jitter)
         }
         MergedTail tail;
         start = MonoTime.currTime;
-        enforce(mergeIntoTail(timesOf(records), views, () => false,
+        enforce(mergeIntoTail(timesOf(records), views, views.order.length, () => false,
             (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
                 foreach (r; from .. to)
                 {

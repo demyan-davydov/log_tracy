@@ -1,17 +1,47 @@
 //! The growth of an order sorted by time as records are added to the log: those that go on in time after its
 //! last rank (inOrderEnd, appended as they are), the rest merged into its tail with the ranks of the indexes of
 //! the views there (mergeIntoTail: MergedTail, put in by ViewIndexes.replaceOrderTail). A record added is told
-//! apart by its number: at or past the length of the order. Worked out off the holder's lock (LogIndex.growOrder).
+//! apart by its number: at or past the length of the order. The last records of an order may have been sorted by
+//! a time that changed since (a day not told yet, Records.timesDecided): SortedTimes tells them, merged anew. Worked out off the holder's lock (LogIndex.growOrder).
 module domain.index.order_growth;
 
 import core.exception : onOutOfMemoryError;
 
 import domain.index.order_tail : OrderTailPlan, planTail;
 import domain.index.record_order : RecordOrder, RecordSpan;
+import domain.index.record_store : Records;
 import domain.index.time_sort : effectiveTime, mergeAdded, TailSpans, TimesOfRecords;
 import domain.index.views : ViewIndexes;
 import utils.big_memory : BigBuffer;
 import utils.sorted_numbers : SortedNumbers;
+
+//! @brief What the records of a sorted order were sorted by that may change since: the time of the first one whose day
+//! wasn't told yet (Records.timesDecided). Those from it on are of one day, told together. SortedTimes.init: none
+struct SortedTimes
+{
+    private size_t _undecided = size_t.max; // the first record whose day wasn't told; size_t.max: none
+    private long _time; // of it, as sorted by
+
+    //! @param records - those sorted, all of them
+    this(Records records) nothrow @nogc
+    {
+        const undecided = records.timesDecided;
+        if (undecided < records.length && records.timeOf(undecided, _time))
+            _undecided = undecided;
+    }
+
+    //! @param records - those of now
+    //! @param length - the records of the order
+    //! @returns the records of the order whose times are as they were sorted by: those from it on are to be merged
+    //!   anew (mergeIntoTail); `length` if all are
+    size_t keptOf(Records records, size_t length) const nothrow @nogc
+    {
+        long time;
+        if (_undecided >= length || records.timeOf(_undecided, time) && time == _time)
+            return length;
+        return _undecided;
+    }
+}
 
 //! @brief The first record after `order` (sorted by time over the first order.length records of `times`)
 //! whose effective time goes back: below that of the last rank, or of a record after the order before it;
@@ -53,26 +83,27 @@ struct MergedTail
 alias BatchMatches = bool delegate(size_t from, size_t to, ref BigBuffer!uint filterRecords,
     ref BigBuffer!uint searchRecords);
 
-//! @brief Builds into `tail` the records added after the order of `views` (sorted) merged into its tail from the
+//! @brief Builds into `tail` the records from `kept` on, those added after the order of `views` (sorted) and those of
+//! it sorted by times that changed since (SortedTimes), merged into its tail from the
 //! first rank they go before (time_sort.mergeAdded), and the ranks of both indexes there: those of the
 //! records of the order moved by the records added before them, those of the records added `matches` found.
 //! Costs the records added, the ranks of the tail and their spans. Read off the lock: nothing changes `views`
 //! while it runs. Memory not taken: an OutOfMemoryError
-//! @param times - the records: those of the order and the ones added after it, at least one
+//! @param times - the records: those of the order and the ones added after it
+//! @param kept - the records of the order that stay as sorted: its length, if all do (time_sort.mergeAdded)
 //! @param cancelled - asked as it merges (mergeAdded), after `matches` and as it builds the tails of the indexes
 //!   (every `cancelChecks` ranks): true stops it
 //! @param tail - MergedTail.init
 //! @return false if cancelled: `tail` of no use
-bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, scope bool delegate() cancelled,
+bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, size_t kept, scope bool delegate() cancelled,
     scope BatchMatches matches, ref MergedTail tail)
 {
     const order = &views.order();
-    const length = order.length;
-    assert(views.sorted && length < times.length, "records added after a sorted order");
-    if (!mergeAdded(*order, times, cancelled, tail.rank, tail.spans))
+    assert(views.sorted && kept <= order.length && kept < times.length, "records to merge into a sorted order");
+    if (!mergeAdded(*order, kept, times, cancelled, tail.rank, tail.spans))
         return false;
     BigBuffer!uint filterRecords, searchRecords;
-    if (!matches(length, times.length, filterRecords, searchRecords) || cancelled())
+    if (!matches(kept, times.length, filterRecords, searchRecords) || cancelled())
         return false;
     if (!(*order).planTail(tail.rank, tail.spans[], tail.order))
         onOutOfMemoryError();
@@ -80,18 +111,46 @@ bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, scope bool
     {
         BigBuffer!uint old;
         views.filterRanksFrom(SortedNumbers.bucketStart(cast(uint) tail.rank), old);
-        if (cancelled() || !indexTail(old[], tail.spans[], length, tail.rank, filterRecords[], cancelled,
+        dropTakenOut(*order, kept, tail.rank, old);
+        if (cancelled() || !indexTail(old[], tail.spans[], kept, tail.rank, filterRecords[], cancelled,
                 tail.filter))
             return false;
     }
     BigBuffer!uint old;
     views.searchRanksFrom(SortedNumbers.bucketStart(cast(uint) tail.rank), old);
-    return !cancelled() && indexTail(old[], tail.spans[], length, tail.rank, searchRecords[], cancelled, tail.search);
+    dropTakenOut(*order, kept, tail.rank, old);
+    return !cancelled() && indexTail(old[], tail.spans[], kept, tail.rank, searchRecords[], cancelled, tail.search);
 }
 
 //! The ranks of a tail of an index built between two asks of `cancelled` (mergeIntoTail): a trial value (2026-12-16),
 //! the stride of the scans' checks (LogIndex.stopCheckRecords)
 enum size_t cancelChecks = 1 << 16;
+
+// Leaves in `ranks`, ranks of an index in `order` (ascending, some of them before `rank`), those of the records before
+// `kept`, as if the others were never in the order: each moved back by the records taken out before it. None of these
+// is before `rank`
+private void dropTakenOut(ref const RecordOrder order, size_t kept, size_t rank, ref BigBuffer!uint ranks)
+{
+    if (kept == order.length)
+        return;
+    auto all = ranks[];
+    size_t i;
+    while (i < all.length && all[i] < rank)
+        ++i;
+    size_t left = i; // of `ranks`
+    size_t at = rank, takenOut; // the rank gone over, the records taken out before it
+    order.recordSpansOf(rank, order.length, (RecordSpan span) {
+        const end = at + (span.to - span.from);
+        const keptEnd = span.from >= kept ? at : span.to > kept ? at + (kept - span.from) : end;
+        for (; i < all.length && all[i] < end; ++i)
+            if (all[i] < keptEnd)
+                all[left++] = cast(uint)(all[i] - takenOut);
+        takenOut += end - keptEnd;
+        at = end;
+        return true;
+    });
+    ranks.shrink(left);
+}
 
 // The tail of an index for SortedNumbers.replaceFrom(rank) into `into`, of `old`, its ranks from the start of the
 // bucket of `rank` on: those before `rank` as they are, then tailRanks. False if cancelled
@@ -286,7 +345,7 @@ unittest
         if (head < n)
         {
             MergedTail tail;
-            const merged = mergeIntoTail(timesOf(times), views, () => false,
+            const merged = mergeIntoTail(timesOf(times), views, views.order.length, () => false,
                 (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
                     foreach (record; from .. to)
                     {
@@ -330,7 +389,7 @@ unittest
     bool matched;
     size_t asked; // after the matches
     MergedTail tail;
-    const merged = mergeIntoTail(timesOf(times), views, () => matched && ++asked > 1,
+    const merged = mergeIntoTail(timesOf(times), views, views.order.length, () => matched && ++asked > 1,
         (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
             foreach (record; from .. to)
                 searchRecords.append(cast(uint) record);

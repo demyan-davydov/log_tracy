@@ -447,12 +447,15 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     with `Found.offsets` delivers places in the range, the search's turned into ranks by `mainRanksOf`). Records added
     while sorted (`recordsInOrder`: the length of the views, of what the filter covers; those past it are unshown)
     join the order in the first stage of each round of the pass of the views (`LogIndex.growOrder`): those that go on
-    in time at once (`order_growth.inOrderEnd`), the rest wait for a batch (`domain/batch_wait`: 65 536 records or
+    in time at once (`order_growth.inOrderEnd`), up to the first whose day isn't told yet (`Records.timesDecided`: times with no
+    date), the rest wait for a batch (`domain/batch_wait`: 65 536 records or
     a second, and 20 times as long as the last merge took, `LogIndex.lastMergeTime`: trial values; asked by the
     document while neither the filter nor the search of the user runs nor a table holds a press,
     `Document.holdMerges` by `AppSession.tableHolds`; after a hold the wait counts anew, `BatchWait.restart`, `LogIndex.markBatchDue`), merged off the lock
     (`mergeIntoTail`: the old tail from `firstMovedRank` and the batch, the filter and the search of the batch
-    scanned by `LogIndex.batchMatches`). Whatever costs is worked out off the lock, and only put in under it: the
+    scanned by `LogIndex.batchMatches`). A batch shows records of a day not told yet as known then; if their day turns out
+    another (`order_growth.SortedTimes`, kept by `LogIndex` with the order shown), the next batch takes them out of the order and
+    merges them anew (`kept` of `mergeIntoTail`), and nothing joins the order before it. Whatever costs is worked out off the lock, and only put in under it: the
     order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
     quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew; left of one span, the identity, its block freed with
     the plan off the lock) and
