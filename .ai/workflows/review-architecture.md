@@ -11,8 +11,8 @@ diff, say for each finding whether it is **local** (a move or a rename within th
 
 ## What to Read
 
-- `.ai/knowledge/architecture.md` (all of it: data flow, packages, script ↔ backend, threads,
-  the "start here" map), then the knowledge files of the areas touched
+- `.ai/knowledge/architecture.md` (the overview: data flow, packages, script ↔ backend, the
+  "start here" map), then the `architecture-*.md` and knowledge files of the areas touched
   (`.ai/knowledge/INDEX.md`).
 - The story of the feature (`docs/stories/<feature>.md`) and the commit messages, when there
   are: what was decided on purpose is not a finding unless it breaks a rule or a contract.
@@ -60,7 +60,7 @@ The repository has one way for each of these; a change that adds a parallel one 
    package can still do the job of another (the session formatting cells, a filter knowing the
    table). A module that grew a second responsibility its `//!` comment doesn't state is a
    finding.
-2. **Contracts kept** (`architecture.md`): the offset index's entries never move, the filter and
+2. **Contracts kept** (`architecture.md`, `architecture-indexing.md`): the offset index's entries never move, the filter and
    search indexes are read under the mutex or with no writer; `scanRecords` resumable,
    leaving an incomplete last record; script calls queued and sent after the document events;
    the debug channel known only to `main()`; settings written on idle and on exit. A change
@@ -77,8 +77,8 @@ The repository has one way for each of these; a change that adds a parallel one 
    more formats through the registry, Windows and Linux beside macOS (nothing macOS-only
    outside the platform modules and `platform.js`), logs of a gigabyte (nothing that assumes
    the whole log or all its records in memory).
-6. **The knowledge still tells the truth:** after the change, `.ai/knowledge/architecture.md`
-   and the knowledge file of the area describe what the code does (a moved responsibility, a
+6. **The knowledge still tells the truth:** after the change, `.ai/knowledge/architecture.md`,
+   its area file and the knowledge file of the area describe what the code does (a moved responsibility, a
    new extension point, a new contract). Whether the file was touched at all is the rules
    lens; whether what it says is now false is this one.
 

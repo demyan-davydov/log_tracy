@@ -32,12 +32,13 @@
   groups that keep the fast start of the JIT (`startsFast`: a first place of at most 2 units, or 4
   in a row of at most 5, MAX_DIFF_CHARS of PCRE2 10.49): three words in any case of other letters
   hold 6 units at every place and joined fell to a pass that stops at each of their first letters.
-  Expressions of no known start (`startUnits` gives none) are joined among themselves. Recheck the
+  At most two such groups (`mostGroups`): words that would need more are all joined into one
+  pass. Expressions of no known start (`startUnits` gives none) are joined among themselves. Recheck the
   rule when the engine is updated (`docs/experiments/2026-11-29-regex-join-start.md`). A text found as it is, a text chip or a
   substring of a rule (`Check.Contains`), is a `PlainText` of `utils/text_regex`: a literal of the
   engine, or a `TextPattern` for a text longer than the engine compiles (some 30 thousand units),
   which folds a few letters otherwise (`ſ` is no `s`, `İ` is an `i`); `PlainText` alone knows that
-  limit. So, short of that length, so in any case both fold letters as PCRE2 does (`ſ` is an `s`, `ς` a `σ`,
+  limit. So, short of that length, in any case both fold letters as PCRE2 does (`ſ` is an `s`, `ς` a `σ`,
   `İ` no `i`). On a payload a literal is about a third cheaper than `TextPattern`; a value of up to 16
   units (an AppId, a CtxId) is matched by code units without a call of the engine (`ByUnits`, 1–4 ns
   against 15): in its case a text without surrogates and U+FFFD, in any case an ASCII one, folding
@@ -130,8 +131,8 @@
 
 ## Rule Editor and Colors
 
-- The rule editor (`resources/rule-editor.htm`) has a row per column of the format
-  (`backend.columns(docId)`: all the columns, not the layout); the mapping of conditions to
+- The rule editor (`resources/rule-editor.htm`) has a row per column of the format it can edit (`editableColumns`: no times or durations;
+  taken from all the columns, `backend.columns(docId)`, not the layout); the mapping of conditions to
   rows is the Sciter-free `resources/rule-form.js`, tested by `tests/js`. The rows are shown
   grouped by how they are edited (`rowColumns`), the conditions of a rule keep the order of the
   columns (`editableColumns`).
@@ -157,8 +158,8 @@
 - What a chip finds is colored by its chip's color: `AppSession.searchColors` (kept per search by `SearchColors` in
   `DocumentUi`) maps `MatchRange.chip` to it for the search the document runs, so the matches of an old search keep their
   colors until the new search starts; the color is the `extra` of a match fragment (`DocumentColumns.matchesOf`).
-- `SearchFilter.matchRanges` gives what the chips found in the payload, `[[start, end, chip]]`
-  in UTF-16 units, by the same engine `matches` finds them with; `AppSession.matchesOf` computes nothing for a row the search didn't find.
+- `SearchFilter.matchRanges` writes what the chips found in the payload (`MatchRange`: start and end in UTF-16 units, chip)
+  into the caller's buffer, a table row shows at most `maxMatchRanges` of them, by the same engine `matches` finds them with; `AppSession.matchesOf` computes nothing for a row the search didn't find.
 - PCRE2 supports lookaheads `(?=…)`, `(?!…)` (and lookbehinds of a fixed length).
 - The search runs in parallel blocks like the filter (`utils/parallel_scan`); its results are
   the search index of the document.

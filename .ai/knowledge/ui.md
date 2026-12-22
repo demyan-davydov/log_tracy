@@ -74,7 +74,7 @@ behaviour: `.ai/knowledge/sciter.md`.
   open and closing as created, the closed ones of this start of the server greyed, and those the server forgot of
   which a result is left (`itemState`), the latest first, a bin removing one
   from the page only till it is closed or gets a result later, `closedOrConcludedAt`; the calls outside investigations if any; the findings pinned at its top and the
-  calls outside at its bottom, each with an icon at the right of its title (`icons/gem.svg`, `icons/bolt.svg`) and
+  calls outside at its bottom, each with an icon at the left of its title (`icons/gem.svg`, `icons/bolt.svg`) and
   parted by a line, only the investigations scrolled in
   `.mcp-items-scroll`, while `.mcp-items` keeps the focus and the arrows; an open investigation's row has its
   "Close Investigation", a cross, `canClose` (a closed one's "Remove from the list", a bin); `backend.closeMcpInvestigation`: its programs stop and the model
@@ -89,8 +89,9 @@ behaviour: `.ai/knowledge/sciter.md`.
   item; the findings are a numbered list copied as selected text, with nothing pressed but the links of their
   ranges: a selectable element keeps the click, so a link is pressed and released in the sinking phase
   (`linkClicked`, a drag selects text instead). The arrows move the selection of the list, scrolled to it. The line
-  under an investigation (`itemLine`) says till when a result of its task waits (`waitingTasks`, one pass of the
-  journal for the whole list), else the outcome of its result, if it is not of the past. The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
+  under an investigation (`itemLine`) says the first that applies: closing, a program runs, till when a result of its task waits
+(`waitingTasks`, one pass of the journal for the whole list), the outcome of its result (not one
+of the past), else who called last or why it was closed. The page hears the press in the sinking phase (`^mousedown`, `^mouseup`); the wheel past the
   limit of either part is eaten by a handler on the element itself (`geometry.wheelAtLimit`). The findings (`backend.mcpFindings`, the file of each is looked at) and the
   journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
   its result waits for the client, or that it was fetched or let go: `callText`) are asked again on a change only
@@ -225,14 +226,12 @@ behaviour: `.ai/knowledge/sciter.md`.
 
 ## Table Rows
 
-- A row is read from the document when the table draws it (`DocumentRows`: the message, the marks of found, anchored, its level and the
-  color of its rule), cell by cell by the columns; nothing of it is kept for the next frame.
+- A row is read from the document when the table draws it (`DocumentRows`: the message, the marks of found, anchored, its level and the id of its colored rule), cell by cell by the columns; nothing of it is kept for the next frame.
   - Found: the current search found the record (`DocumentItem.found`; an anchor the search doesn't match is listed in the results but not
     found); its background is `--bg-row-found` (rule 27 of `.ai/rules/ux.md`), its matches are in the chips' own colors (`.ai/knowledge/filters.md`, Search).
   - The rule id: see `.ai/knowledge/filters.md`.
   - A time cell shows the time by the kind of the record, not of the column. Hex cells are formatted by the backend.
   - The level colors the cells of columns with `ColumnInfo.byLevel` (an HTTP status shown as it is).
-  - The Index shows its thousands apart by the width of its own text.
   - A record of a file sent in the log (FLST, FLDA, FLFI, FLER) shows in the Payload the glyph of a file and a label (`transferLabel`
     of `ui/row_cells`: the marker of the record first: `FLST name, 113.9MB, <its date>`, `FLDA 3 / 116681, 1024B` (the unit next to the number), `FLFI end`, `FLER error -400`; not translated), not its text: the label is the
     cell's shown text (`Column.shownText`), the glyph is drawn by `PayloadColumn` in the band its `textInsets` leave, selected and

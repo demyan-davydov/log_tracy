@@ -22,9 +22,17 @@ Use this file to choose the next context file. Do not load every file by default
 ## Primary Context
 
 - Architecture: `.ai/knowledge/architecture.md`
-  - Data flow from bytes to the table, the script ↔ backend bridge, settings, threads and
-    indexes, the packages. Read before a change that crosses packages or the script/backend
-    boundary, and for a design review.
+  - The overview: data flow from bytes to the table, the packages, the script ↔ backend bridge,
+    settings, where to look. Read before a change that crosses packages or the script/backend
+    boundary, and for a design review; of the four below, only those of the areas touched.
+- The log table (`ptable`, `ptable_text`, `ui/log_table`, `ui/log_table_behavior`, `ui/sciter_table`,
+  `ui/table_script`, `resources/log-table-*.js`): `.ai/knowledge/architecture-table.md`
+- Record sets and programs (`log_algebra`, `log_script`): `.ai/knowledge/architecture-scripts.md`
+- The MCP server (`mcp`, `ui/mcp_window`, `ui/mcp_control`, `ui/full_speed`,
+  `resources/mcp-*.js`): `.ai/knowledge/architecture-mcp.md`
+- Indexing, threads, streams, reload, archives, files sent in a log (`domain`, the sources of
+  `log_core`, `utils/archive`, `ui/attachment_job`, `ui/archive_listings`):
+  `.ai/knowledge/architecture-indexing.md`
 - Formats and records: `.ai/knowledge/formats.md`
   - Formats, detection, `LogMessage`, adding a format.
 - Filters and search: `.ai/knowledge/filters.md`

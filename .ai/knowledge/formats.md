@@ -4,8 +4,8 @@
 
 - The formats supported now and the ones planned: `docs/formats.md`. Keep it up to date when
   a format or a variant is added.
-- `formats/registry.detectFormat` asks every `FormatDetector` for a score on the first 64 KB
-  and picks the best (in UTF-8: see Text Formats for UTF-16).
+- `formats/registry.detectFormat` asks the `FormatDetector`s in turn for a score on the first 64 KB
+  (the columns of custom text are not guessed once a format knows the lines) and picks the best (in UTF-8: see Text Formats for UTF-16).
 - Plain text is the low-score fallback; data no detector accepts is refused.
 - Custom text (`formats/custom_text/format`) stands between: over plain text, under every format that knows
   its lines. Its columns are not known beforehand: a template of the lines (`line_template`: its language and
@@ -17,15 +17,16 @@
   (`{time:ymd:absolute}`): a Time column has one kind. So is what follows the time after a space (`line_time.TimeTail`: a zone, AM/PM
   `:12h`, a year), read only if most lines have it: else it is of the message; and `:comma`, a comma after the seconds that begins the next
   cell, not a fraction. Plain text and columns told by few lines are a guess, told
-  again as more come (`registry.linesToTell`, which asks the `TemplateDetector`s; `architecture.md`, `BetterFormatFound`). A time of day alone is `TimeKind.LocalNoDate`:
+  again as more come (`registry.linesToTell`, which asks the `TemplateDetector`s; `architecture-indexing.md`, `BetterFormatFound`). A time of day alone is `TimeKind.LocalNoDate`:
   the format tells it as written, the store adds its day, and its year to a date with no year (`domain/index/counted_periods`).
 - A `.dlt` extension alone only decides for binary data.
 - A format picked by hand (Open as) is made by `formats/registry.choiceFor(id, path, data)`:
   the variant its detector reads in the data (its first variant when it reads none) and the
   UTF-16 encoding when the data is that and the format is a text one. Unlike a saved choice,
   it is never detected again if it fails (`LogDocument`, `ChoiceOrigin.picked`).
-- What detection would pick for a file is `registry.detectedFormatId(path, head)` (pure, of the
-  bytes): the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
+- What a file's head tells for "Open as" is `registry.detectedFormatOf(path, head)` (pure, of the
+  bytes): the id detection would pick (`detectedFormatId`) and the formats that can't open the
+  file (`unfit`); the pages that mark it (the lists of "Open as") ask `ui/detected_formats`, which reads
   the head of a regular file once while its size and time of change stay.
 - A recent file remembers the format it was opened with (`FormatChoice`: `FormatInfo.id`, the
   variant, the text encoding, the template of the lines (custom text) and the file of descriptions; the descriptions are taken apart
@@ -66,8 +67,8 @@
 - A format with a Time column is a `TimedFormat` (`log_core/log_format`): `timeOf` tells the
   time of a record found by `scanRecords` without decoding it, exactly what `decode` puts into
   `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
-  summary is asked for, in parallel, a stage of its own (`.ai/knowledge/architecture.md`,
-  Indexing and Threads): keep it cheap. A joined message (`PartedFormat`) has the time of its
+  summary is asked for, in parallel, a stage of its own (`.ai/knowledge/architecture-indexing.md`):
+  keep it cheap. A joined message (`PartedFormat`) has the time of its
   first part. A format without a Time column may be one too (every text format is): it is
   asked nothing. There is no fallback
   through `decode`: the contract test of `formats/registry` takes a sample of every detector
@@ -121,7 +122,7 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   under it, no line break at its end), `PartJoiner.piecesGoOn` on the joiner's (the next counter, the
   same level, `maxPieceGap`, the room left), `RecordPart.piece` carries it between them
   (`docs/stories/cut-pieces.md`). The joining itself is the
-  index's (`.ai/knowledge/architecture.md`, Indexing and Threads).
+  index's (`.ai/knowledge/architecture-indexing.md`).
 - A file sent in the log (the file transfer of DLT: FLST, FLDA, FLFI, FLER, verbose
   log messages whose first and last arguments are the marker) is told by
   `formats/dlt/file_transfer` (`dltTransferOf`); `DltFormat` is a `TransferringFormat`
@@ -141,7 +142,7 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   the chain, an MTIN out of the range of its type, as some loggers send, goes on but counts for
   nothing). One whole message is enough: a stream document detects by its first bytes, and again
   while they come and no format reads them (a first message cut; `domain/first_bytes`,
-  `architecture.md`). A format chosen for a source with no byte yet gets its variant by the first
+  `architecture-indexing.md`). A format chosen for a source with no byte yet gets its variant by the first
   ones (`choiceFor(..., reads)`): another variant opens it anew. A chain of two or more messages up to the end of the head wins over a
   storage header found after "garbage" (one in a payload: a DLT file sent in the log). Text
   never fits (no zero byte).

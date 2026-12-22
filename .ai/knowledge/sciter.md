@@ -1,7 +1,7 @@
 # Sciter Behaviour and Traps
 
-What was found the hard way, mostly on Sciter 6.0.3.12 (scapp) and 6.0.5.5 (the app's
-library, `libs/SCITER_VERSION`). Check a surprising behaviour here before blaming our code; add what
+What was found the hard way, on the versions each note names, mostly 6.0.3.12 (scapp) and
+6.0.5.5 (the app's library now: `libs/SCITER_VERSION`). Check a surprising behaviour here before blaming our code; add what
 you find. When a behaviour differs between scapp and the app, the app wins: check it there.
 
 The Sciter.JS SDK (docs in `docs/md`, samples in `samples.sciter/`, e.g. `tooltips++`,
@@ -16,9 +16,9 @@ agent can't drive it. In scapp a plain
 
 Merged into `master` on 2026-11-26 (merge `75c196e3`; the branch `sciter-6.0.5.6` removed):
 `fee363c7` the libraries and the canvas graphics call, `073c8bf3` the popups kept above their
-windows. Open after it: Windows and Linux not checked; the reports to the author of Sciter not
-sent (the popups: `docs/experiments/2026-11-26-sciter-popups-behind.md`; `GET_CANVAS_GRAPHICS`
-not handled: no report written in the repository). The popup workaround (a module `popup_order`)
+windows. Open after it: Windows and Linux not checked; `GET_CANVAS_GRAPHICS` not handled: no report
+written in the repository. The popups were reported (`docs/experiments/2026-11-26-sciter-popups-behind.md`)
+and fixed in 6.0.5.7 (Popups below). The popup workaround (a module `popup_order`)
 was removed with the move to 6.0.5.7.
 
 ## Native Side
@@ -38,7 +38,7 @@ was removed with the move to 6.0.5.7.
   stall with them (`docs/backlog.md`).
 - Nothing thrown in D may unwind through the frames of Sciter (or of Cocoa): every `extern (C)`
   function they call is `nothrow` and runs its body through `guardCallback`
-  (`utils/foreign_callback`). An `Exception` is logged and the callback answers its fallback, an
+  (`utils/foreign_callback`); a receiver that only copies a string is just `nothrow`. An `Exception` is logged and the callback answers its fallback, an
   `Error` is fatal (`utils/fatal`: logged, the process aborts). A failed xcall is an event left unhandled: the script's `xcall`
   throws "TypeError: unknown name '<name>'", as for a name the window doesn't know (6.0.5.5,
   macOS); the cause is in the log. The rule itself is in `.ai/knowledge/architecture.md`
@@ -247,8 +247,7 @@ was removed with the move to 6.0.5.7.
 - **Don't replace the element under the mouse in a mouse handler, and read what it needs of
   `evt` first.** A press in a log table that dropped the text selected re-rendered the row
   (`patch`), removing `evt.target`, then read `evt.clientX`: a segfault on a null pointer in
-  `qjs::event_client_x` went together with it (seen in a crash report, not reproduced). The
-  table now unpaints a dropped selection in place (`_unpaintTextSelection`).
+  `qjs::event_client_x` went together with it (seen in a crash report, not reproduced). (Seen in the old table of the DOM, removed with the painted one.)
 - A `click` may come with `evt.target` null (6.0.5.5, macOS, seen once in a user's log, not
   reproduced again): a failed open of a recent file had drawn the list again inside its click,
   the next click on the list got no target, and the clicks after it seemed lost. A delegated
@@ -316,7 +315,7 @@ was removed with the move to 6.0.5.7.
   the look of the log tables comes from the main table of the document shown (`lookSource`, resources/log-table-look.js).
 - While the window is resized by its edge (macOS, 6.0.5.5, 2026-11-18), `sizechange` comes once the resize ends: an
   element a script places by it lags behind. An element anchored by CSS to the edges of a positioned container
-  (`position: absolute; left: 0; top: 0; right: 0; bottom: 0`) follows at once (resources/log-table.js).
+  (`position: absolute; left: 0; top: 0; right: 0; bottom: 0`) follows at once.
 - The wheel and the trackpad on macOS (6.0.5.5, 2026-11-15):
   - A mouse wheel comes as `wheel` in pixels (deltaMode 0), accelerated by the system: 12,
     112, 461, … up to ~1000 px an event every ~15 ms while it spins, single ones of 20 000
@@ -365,8 +364,7 @@ was removed with the move to 6.0.5.7.
 - **6.0.5.7** (macOS, 2026-12-02): the first 6.0.5.7 put every popup (a list, a menu, a tooltip, `element.popup()`) at
   the floating level (CGWindow layer 3), **below a modal dialog** (layer 8), so the list of a `<select>` in a dialog opened
   behind it, and a popup shown and closed often crashed (`-[ContentView updateLayer]` on a NULL window). A rebuilt macOS
-  library of the same version (from the author, 2026-12-03, kept in `libs/macosx`; the other systems are the stock
-  6.0.5.7) fixed both: lists open over dialogs, the tooltips don't crash (the user's check). The workaround
+  library of the same version (from the author, 2026-12-03) fixed both: lists open over dialogs, the tooltips don't crash (the user's check). The workaround
   `popup_order` is removed. Letters: `docs/experiments/2026-12-02-sciter-6057-popups.md`, `...-tooltips.md`.
 - 6.0.5.6, macOS (2026-11-28): a dialog of `Window.this.modal` was no child window and AppKit ran no modal session for
   it: the main window clicked or dragged covered the dialog, the main window got the mouse under it, and `terminate:`
@@ -412,16 +410,7 @@ was removed with the move to 6.0.5.7.
   the fix has to keep it on top without the child link. Looking at it: CGWindowListCopyWindowInfo
   (the windows of a pid, also off-screen ones) and lldb over `[[NSApplication sharedApplication] windows]`;
   the frame of a window in lldb needs a struct of four doubles declared in the same expression.
-- Linux (6.0.5.5, 2026-11-22, Ubuntu 24.04 x86-64 and arm64, Wayland and X11): once a dialog of
-  `Window.this.modal` closes, its parent gets no input (it still repaints and relayouts), each
-  input logs `gtk_widget_get_visible: assertion 'GTK_IS_WIDGET'`, and the process segfaults soon;
-  on arm64 without OpenGL a change of the DOM right after `modal` returns crashes it at once
-  (`gtk_gl_area_make_current` on the dead dialog). The same in the SDK's bare `usciter` with an
-  empty dialog; a non-modal `new Window({ type: Window.DIALOG_WINDOW })` closes cleanly. Every
-  dialog of the app (`platform.showModal`) hits it. Reported to the author, who says it is fixed
-  for the next build (no date given); not worked around. On the next update of Sciter, check it
-  on Linux first: open a dialog, close it, click in the main window.
-  Harmless noise in the same setup: `gtk_widget_set_can_focus` failed on creating any window,
+- Linux (6.0.5.5, Ubuntu 24.04), harmless noise: `gtk_widget_set_can_focus` failed on creating any window,
   `gtk_window_present` failed on closing a popup, `GtkPopover` children left on closing the window.
 - Linux (6.0.5.6, arm64, seen by the user 2026-11-26): pasting into an input text copied in the
   same window hangs the app; that text pastes into a terminal, and text of another program pastes

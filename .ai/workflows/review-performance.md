@@ -5,7 +5,7 @@ of a gigabyte (tens of millions of records), and safe across the threads that ru
 
 ## What to Read
 
-- `.ai/knowledge/architecture.md` (Indexing and Threads), `.ai/rules/ui.md` (its Red Flags),
+- `.ai/knowledge/architecture-indexing.md` and the `architecture-*.md` of the areas touched, `.ai/rules/ui.md` (its Red Flags),
   `.ai/rules/d.md`, `docs/performance.md` (the measurements to compare with).
 - The changed code and every caller of it: who calls it from which thread, and how often.
 

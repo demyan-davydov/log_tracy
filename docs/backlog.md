@@ -996,7 +996,7 @@ UI-поток.
   «брошен», и брошенный результат закрывает сам поток. Само открытие (`FileSource` +
   `createFormat`/`detectFormat` с откатом, сейчас в конструкторе `LogDocument`) — чистая функция
   домена `openLog(path, choice) → {source, format, choice}`, тестируемая синхронно. Записать
-  в `.ai/knowledge/architecture.md` как единственное исключение из «фоновая работа — проход
+  в `.ai/knowledge/architecture-indexing.md` как единственное исключение из «фоновая работа — проход
   `BackgroundSlot`».
 - **Результат забирается опросом.** `LogDocument.dispatchEvents` на UI-потоке смотрит атомарное
   состояние открывателя (как сейчас `sourceLost`), а не получает событие из чужого потока;
@@ -1058,8 +1058,8 @@ UI-поток.
 druntime вместе, несколько шагов, а не одна ветка.
 
 ### Знания, которые изменятся
-`.ai/knowledge/architecture.md` («Indexing and Threads»: фоновая работа только проходами;
-«Settings and Lifetime»: `destroy` отменяет и джойнит; строка `LogDocument` в Data Flow),
+`.ai/knowledge/architecture-indexing.md` (фоновая работа только проходами), `architecture.md`
+(«Settings and Lifetime»: `destroy` отменяет и джойнит; строка `LogDocument` в Data Flow),
 `.ai/knowledge/ui.md` (статус открытия), комментарий «Initial state» у `Loading` в
 `ui/main_view_fsm`, комментарий к `DocumentFactory`, точки расширения в
 `.ai/workflows/review-architecture.md`.
@@ -1267,7 +1267,7 @@ Windows») пустой поток при старте направляется 
     в общем `/tmp`;
   - открыть файл — значит запустить то, что в логе: исполняемые (`.sh`, `.command`, `.bat`, `.exe`,
     `.app`, `.desktop`) не открывать (вопрос пользователю), решение — чистой функцией с тестами;
-  - `.ai/knowledge/architecture.md`: временная папка рядом со спулом.
+  - `.ai/knowledge/architecture-indexing.md`: временная папка рядом со спулом.
 - **FLIF** (сведения о файле без данных) не разбирается: в логах пользователя не встречался.
 - **Конец сохранения, когда вкладок нет**, не показывается: только строка в журнале приложения
   (решение пользователя, 2026-11-30). Показать негде — стартовый экран без документа.
