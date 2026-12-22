@@ -325,13 +325,28 @@ final class ScrollBar
     }
 }
 
+version (unittest)
+{
+    /// The time between two frames of `tickFrames`: a quarter of the widening
+    enum double quarterMs = wideningMs / 4;
+
+    /// Frames of the host for `ticked` (a `ScrollBar`, or what ticks one), `quarterMs` apart, after `now`, which is moved on to the last of
+    /// them. By default enough for a bar to go all the way, wide or thin: the first after a change only starts the clock, then four quarters
+    /// and one to spare
+    void tickFrames(Ticked)(Ticked ticked, ref double now, size_t frames = 6)
+    {
+        foreach (_; 0 .. frames)
+            ticked.tick(now += quarterMs);
+    }
+}
+
 @("ScrollThumb: the thumb is as long as the part in view, at least the least, and stands by the fraction")
 unittest
 {
     ScrollThumb bar;
     const top = bar.thumb(ScrollMetrics(0, 0.01), 200);
-    assert(top.visible && top.top == 0 && top.size == 24, "1% of 200 is 2: the least");
-    assert(bar.thumb(ScrollMetrics(1, 0.01), 200).top == 200 - 24, "the end: at the bottom");
+    assert(top.visible && top.top == 0 && top.size == bar.minSize, "1% of 200 is 2: the least");
+    assert(bar.thumb(ScrollMetrics(1, 0.01), 200).top == 200 - bar.minSize, "the end: at the bottom");
     assert(bar.thumb(ScrollMetrics(0.5, 0.25), 200) == Thumb(true, 75, 50));
     assert(bar.thumb(ScrollMetrics(0.5, 0.2501), 200).size - 50 < 0.1, "a part in view a little larger: a thumb a little longer, no step");
     assert(!bar.thumb(ScrollMetrics(0, 1), 200).visible, "all in view: no thumb");
@@ -343,12 +358,14 @@ unittest
     ScrollThumb bar;
     const metrics = ScrollMetrics(0, 0.01);
     const track = 200.0;
-    assert(bar.press(metrics, track, 10) == 0 && bar.dragging);
-    assert(bar.drag(metrics, track, 98) == 0.5, "88 of 176");
+    const run = track - bar.minSize; // how far the thumb of the least size goes
+    const grab = bar.minSize / 4; // on the thumb, off its middle
+    assert(bar.press(metrics, track, grab) == 0 && bar.dragging);
+    assert(bar.drag(metrics, track, grab + run / 2) == 0.5, "held where it was pressed: half of its way");
     assert(bar.drag(metrics, track, 500) == 1 && bar.drag(metrics, track, -50) == 0, "past the track: the ends");
     bar.release();
     assert(!bar.dragging && isNaN(bar.drag(metrics, track, 110)), "NaN after release");
-    assert(bar.press(metrics, track, 100) == 0.5, "the thumb's middle at 100: its top at 88 of 176");
+    assert(bar.press(metrics, track, track / 2) == 0.5, "beside it: the thumb's middle goes there");
 }
 
 @("ScrollThumb: the thumb keeps its size from the press to the release while what is in view changes")
@@ -393,22 +410,23 @@ unittest
     const strip = Rect(0, 0, 12, 200);
     bar.paint(null, strip, strip);
     assert(look.wide == 0, "thin at rest");
+    double now = 0;
     bar.hover(true);
     assert(frames == 1, "the host is asked for frames");
-    bar.tick(0);
-    assert(bar.tick(150) && paints > 0, "on its way: painted again, more frames");
+    bar.tick(now); // the first frame only starts the clock
+    assert(bar.tick(now += quarterMs) && paints > 0, "on its way: painted again, more frames");
     bar.paint(null, strip, strip);
     assert(look.wide > 0 && look.wide < 1);
-    bar.tick(250);
-    assert(!bar.tick(350), "there in its time");
+    tickFrames(bar, now, 3); // the other three quarters
+    assert(!bar.tick(now += quarterMs), "there in its time");
     bar.paint(null, strip, strip);
     assert(look.wide == 1, "wide");
     bar.mouseDown(5, strip); // the thumb is taken
     bar.hover(false); // the mouse left the strip while dragging
-    assert(!bar.tick(500) && !bar.tick(600), "held: stays wide");
+    assert(!bar.tick(now += quarterMs) && !bar.tick(now += quarterMs), "held: stays wide");
     bar.mouseUp();
-    bar.tick(700);
-    assert(bar.tick(800), "released away from it: narrows");
+    bar.tick(now += quarterMs);
+    assert(bar.tick(now += quarterMs), "released away from it: narrows");
 }
 
 @("ScrollBar: a bar that goes (nothing to scroll, turned off) under the mouse forgets it: it comes back thin")
@@ -431,8 +449,7 @@ unittest
     void widen(double from)
     {
         bar.hover(true);
-        foreach (i; 0 .. 5)
-            bar.tick(from + 100 * i);
+        tickFrames(bar, from); // all the way
     }
 
     bar.update(ScrollMetrics(0, 0.1));
@@ -523,20 +540,18 @@ unittest
     bar.events.needFrame = () {};
     bar.update(ScrollMetrics(1, 0.1));
     const strip = Rect(0, 0, 12, 200);
+    double now = 0;
     bar.pinned = true;
-    foreach (now; [0.0, 100, 200, 300])
-        bar.tick(now);
+    tickFrames(bar, now);
     bar.paint(null, strip, strip);
     assert(look.wide == 1, "pinned: wide without the mouse");
     bar.hover(true);
     bar.hover(false);
-    foreach (now; [400.0, 500, 600, 700])
-        bar.tick(now);
+    tickFrames(bar, now);
     bar.paint(null, strip, strip);
     assert(look.wide == 1, "the mouse came and went: still wide");
     bar.pinned = false;
-    foreach (now; [800.0, 900, 1000, 1100])
-        bar.tick(now);
+    tickFrames(bar, now);
     bar.paint(null, strip, strip);
     assert(look.wide == 0, "not pinned: thin");
 }

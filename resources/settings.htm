@@ -580,7 +580,7 @@
         // The switch says what it does as the draft has it; under it only what's wrong: a server on
         // that isn't running, or the sessions that end once a switch off is saved
         function renderMcpState() {
-            // a verb: what the switch does (ux.md, 56)
+            // a verb: what the switch does (ux.md, 66)
             $("#mcp-enabled-text").textContent = mcpDraft.enabled ? tr("Turn Off") : tr("Turn On");
             const note = noteOf(mcpSaved.state, mcpDraft.enabled);
             $("#mcp-state").textContent = note.kind === "failed" ? tr("Not running: {error}", { error: note.error })

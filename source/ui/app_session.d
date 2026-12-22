@@ -2680,6 +2680,7 @@ unittest
 @("AppSession: the label of the bottom panel in the menu follows what the script tells")
 unittest
 {
+    import std.algorithm.searching : startsWith;
     import std.json : parseJSON;
     import ui.app_menu : MenuCommand;
 
@@ -2693,12 +2694,19 @@ unittest
         return null;
     }
 
-    assert(label() == "Hide Bottom Panel", "shown until told");
+    string native()
+    {
+        return f.session.menuBar(MenuPlatform.mac)[2].items[0].label;
+    }
+
+    const shown = label();
+    assert(shown.startsWith("Hide") && native() == shown);
     f.session.setBottomPanelShown(false);
-    assert(label() == "Show Bottom Panel");
-    assert(f.session.menuBar(MenuPlatform.mac)[2].items[0].label == "Show Bottom Panel", "the native menu too");
+    const collapsed = label();
+    assert(collapsed.startsWith("Show"));
+    assert(native() == collapsed, "the native menu too");
     f.session.setBottomPanelShown(true);
-    assert(label() == "Hide Bottom Panel");
+    assert(label() == shown && native() == shown, "shown until told, and shown again once told");
 }
 
 version (unittest)
@@ -5037,22 +5045,25 @@ unittest
     assert(parseJSON(f.session.languagesJson()).array.length == 0, "none until told where they are");
     assert(f.session.useLanguage("ru") is null);
 
-    const text = `{"locale": "ru", "name": "Русский", "messages": {"File": "Файл", "Open File...": "Открыть файл..."}}`;
+    // the catalog translates two texts of the menu, as they are in english now
+    const file = f.session.menuBar(MenuPlatform.mac)[1].label;
+    f.session.showMenu(windowMenu(MenuPlatform.windows, ""));
+    const openFile = parseJSON(f.session.menuJson())["menus"][0]["label"].str;
+    const text = `{"locale": "ru", "name": "Русский", "messages": {"` ~ file ~ `": "Файл", "` ~ openFile ~ `": "Открыть файл..."}}`;
     f.session.useTranslations([CatalogFile("ru.json", text)]);
     const languages = parseJSON(f.session.languagesJson());
     assert(languages.array.length == 1 && languages[0]["locale"].str == "ru");
 
-    assert(f.session.menuBar(MenuPlatform.mac)[1].label == "File");
+    assert(f.session.menuBar(MenuPlatform.mac)[1].label == file, "not used yet");
     assert(f.session.useLanguage("ru-RU") == text, "the catalog for the script");
     assert(f.session.menuBar(MenuPlatform.mac)[1].label == "Файл");
-    f.session.showMenu(windowMenu(MenuPlatform.windows, ""));
     assert(parseJSON(f.session.menuJson())["menus"][0]["label"].str == "Открыть файл...");
 
     assert(f.session.useLanguage("x-pseudo") is null, "the script makes the pseudo catalog itself");
-    assert(f.session.menuBar(MenuPlatform.mac)[1].label == "File", "the menu stays english");
+    assert(f.session.menuBar(MenuPlatform.mac)[1].label == file, "the menu stays english");
 
     assert(f.session.useLanguage("de") is null);
-    assert(f.session.menuBar(MenuPlatform.mac)[1].label == "File", "no catalog: english");
+    assert(f.session.menuBar(MenuPlatform.mac)[1].label == file, "no catalog: english");
 }
 
 @("AppSession: the errors for the user are in the language used: of opening, of a retry, of the views")

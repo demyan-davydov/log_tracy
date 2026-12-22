@@ -129,9 +129,6 @@ test("JSON arguments are sent as text", () => {
         ["addFilterRule", 3, 1, `{"name":"r"}`]);
 });
 
-test("the columns of the tables come as text, to tell a change", () => {
-});
-
 test("a message of the backend is \"\" when there is none", () => {
     assert.equal(callOf(() => backend.newFilterSet(3), undefined).value, "");
     assert.equal(callOf(() => backend.retryDocument(3), "gone").value, "gone");

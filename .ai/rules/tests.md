@@ -51,6 +51,28 @@ Applies to every fix and feature, D and script alike.
 - No new test for a look (a color, a shadow, sizes, spacing, a small visual fix) unless the user
   asks for one: change the code, adjust the tests the change breaks, and let the user look.
   Behaviour other code relies on (geometry, hit areas, data) is tested first as usual.
+- A test checks a contract, not what the code happens to do now. A contract is what a caller or
+  the user relies on: a doc comment, a data format, a requirement of `ux.md`. Ask: if this
+  changed, would someone who relies on it be broken? The expected value comes from the
+  contract, never copied from a run.
+  - A format, a protocol, JSON keys, names of calls: the exact value is the contract.
+  - A look (size, pad, colour, duration, threshold, wording): the contract is a relation
+    (nothing overlaps, contents fit, the hit area matches what is drawn, edges line up, order,
+    different states read differently). Expected values come from the named constants or from
+    comparing two measured things, never a literal worked out from them. Numbers the test
+    itself feeds in are fine.
+  - A value picked by eye is no contract, also when the user named it ("make the padding of a
+    cell 2 pt"): any other would break nothing. It is one only when the user requires it (this
+    element is 20 px high, by design): such a value is written in `ux.md` with its number, and
+    a test may assert it. By default a value is picked by eye; when the user's words suggest
+    more, ask.
+- A relation still has to fail when it breaks: a comparison true whatever the code does (a
+  thing with itself, "differs" where one side may be missing) is no test.
+- Of `ux.md` test the behaviour it names: what is shown and what is hidden, what an action
+  does, which state says what. Not how a thing looks (an alignment, a font, a
+  colour), unless `ux.md` requires that very value.
+- The painted table (`ptable`, `ptable_text`, `ui/log_table`): its geometry is a contract other code
+  relies on, keep its tests strict about the relation.
 - The logic lives where it can be tested: Sciter-free D modules (`ui/app_session`,
   `ui/filter_commands`, the state machines) and Sciter-free script modules under `tests/js`.
 - Keep tests deterministic: control clocks, randomness and external effects.

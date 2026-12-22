@@ -321,19 +321,24 @@ unittest
 @("scaledTextLook: every font is as large as its size times the scale")
 unittest
 {
+    import std.math : isClose;
+
     const look = scaledTextLook(1.25);
-    assert(look.fonts.length == logFonts.length && look.fonts[LogFont.payload].sizePt == 12.5 && look.fonts[LogFont.level].sizePt == 10);
-    assert(look.fonts[LogFont.level].family == logFonts[LogFont.level].family);
+    assert(look.fonts.length == logFonts.length);
+    foreach (i, spec; logFonts)
+        assert(isClose(look.fonts[i].sizePt, spec.sizePt * 1.25) && look.fonts[i].family == spec.family);
 }
 
-@("scaledTextLook: the Payload is in the body font, or in the monospace one of the other columns at 10pt, scaled as the others")
+@("scaledTextLook: the Payload is in the body font, or in the monospace one of the other columns, scaled as the others")
 unittest
 {
+    import std.math : isClose;
+
     const plain = scaledTextLook(1);
     assert(plain.fonts[LogFont.payload].family == bodyFamily && !plain.fonts[LogFont.payload].monospace);
     const mono = scaledTextLook(1.25, true);
     assert(mono.fonts[LogFont.payload].family == mono.fonts[LogFont.aux].family && mono.fonts[LogFont.payload].monospace);
-    assert(mono.fonts[LogFont.payload].sizePt == 12.5 && !mono.fonts[LogFont.payload].bold);
+    assert(isClose(mono.fonts[LogFont.payload].sizePt, monospacePayloadFont.sizePt * 1.25) && !mono.fonts[LogFont.payload].bold);
     assert(mono.fonts[LogFont.level] == scaledTextLook(1.25).fonts[LogFont.level], "the levels are as they were");
 }
 
@@ -350,13 +355,15 @@ unittest
 unittest
 {
     import ptable.lookchange : LookChange;
+    import std.math : isClose;
 
     auto look = defaultLogLook();
     LookChange[] seen;
     look.subscribe((const LookChange c) { seen ~= c; });
     applyLookJson(look, `{"scale": 1.5, "monospacePayload": true}`);
     assert(seen == [LookChange.metrics] && look.text.fonts[LogFont.payload].monospace);
-    assert(look.text.fonts[LogFont.payload].sizePt == 15 && look.text.fonts[LogFont.level].sizePt == 12);
+    assert(isClose(look.text.fonts[LogFont.payload].sizePt, logFonts[LogFont.payload].sizePt * 1.5)
+        && isClose(look.text.fonts[LogFont.level].sizePt, logFonts[LogFont.level].sizePt * 1.5));
     applyLookJson(look, `{"scale": 1.5, "monospacePayload": true}`);
     applyLookJson(look, `{"monospacePayload": false}`);
     assert(seen.length == 1 && look.text.fonts[LogFont.payload].monospace, "the same: nothing; no scale: the fonts stay");
@@ -398,6 +405,7 @@ unittest
 {
     import ptable.lookchange : LookChange;
     import ui.log_table.log_look : defaultLogLook;
+    import std.math : isClose;
 
     auto look = defaultLogLook();
     LookChange[] seen;
@@ -407,7 +415,8 @@ unittest
     applyLookJson(look, `{"row": "#000000"}`);
     assert(seen.length == 1, "the same color: no change");
     applyLookJson(look, `{"scale": 1.5}`);
-    assert(seen == [LookChange.colors, LookChange.metrics] && look.text.fonts[LogFont.payload].sizePt == 15);
+    assert(seen == [LookChange.colors, LookChange.metrics]
+        && isClose(look.text.fonts[LogFont.payload].sizePt, logFonts[LogFont.payload].sizePt * 1.5));
     applyLookJson(look, `{"scale": 1.5}`);
     applyLookJson(look, "not json");
     assert(seen.length == 2, "the same size and a wrong text: nothing");
@@ -417,17 +426,17 @@ unittest
 unittest
 {
     import ui.log_table.log_look : defaultLogLook;
-
-    import ui.log_table.log_look : defaultLogLook;
+    import std.math : isClose;
 
     auto look = defaultLogLook();
+    const size = logFonts[LogFont.payload].sizePt;
     applyLookJson(look, `{"scale": 100000}`);
-    assert(look.text.fonts[LogFont.payload].sizePt == 10 * maxScale);
+    assert(isClose(look.text.fonts[LogFont.payload].sizePt, size * maxScale));
     applyLookJson(look, `{"scale": 0.0001}`);
-    assert(look.text.fonts[LogFont.payload].sizePt == 10 * minScale);
+    assert(isClose(look.text.fonts[LogFont.payload].sizePt, size * minScale));
 }
 
-@("applyLookJson: the spacing of the groups changes the metrics once, the same one nothing; a pad is held from 0 to 40")
+@("applyLookJson: the spacing of the groups changes the metrics once, the same one nothing; a pad is held from 0 to maxSpacing")
 unittest
 {
     import ptable.lookchange : LookChange;
@@ -441,9 +450,9 @@ unittest
     applyLookJson(look, `{"spacing": {"groupPadTop": 10}}`);
     assert(seen.length == 1, "the same: nothing");
     applyLookJson(look, `{"spacing": {"groupPadTop": 500, "groupPadBottom": -3}}`);
-    assert(look.spacing.groupPadTop == 40 && look.spacing.groupPadBottom == 0, "held to the limits");
+    assert(look.spacing.groupPadTop == maxSpacing && look.spacing.groupPadBottom == 0, "held to the limits");
     applyLookJson(look, `{"spacing": {"groupPadTop": "a lot"}}`);
-    assert(look.spacing.groupPadTop == 40, "no number: as it was");
+    assert(look.spacing.groupPadTop == maxSpacing, "no number: as it was");
     applyLookJson(look, `{"spacing": {"rowsMarginTop": 2, "rowsMarginBottom": 6}}`);
     assert(look.spacing.rowsMarginTop == 2 && look.spacing.rowsMarginBottom == 6, "the margins around the rows");
 }

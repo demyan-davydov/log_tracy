@@ -483,7 +483,7 @@ unittest
     column.style.cell.valign = Valign.middle;
     const data = CellData("ab"w); // 20 wide, a line of 14, 1 above and under it
     const cell = CellInput(0, 0, &data);
-    const area = Rect(100, 100, 60, 60), cut = Rect(130, 130, 30, 30); // the left and the top of the cell are not seen
+    const area = Rect(100, 100, 60, 60), cut = Rect(120, 130, 40, 30); // the left and the top of the cell are not seen
     Rect where(Rect view)
     {
         Rect r;
@@ -494,12 +494,12 @@ unittest
     assert(where(area) == Rect(120, 123, 20, 14) && where(cut) == Rect(120, 123, 20, 14), "not kept in view: where it is");
     column.style.cell.keepInViewX = true;
     assert(where(area) == Rect(120, 123, 20, 14), "seen whole: where it is");
-    assert(where(cut) == Rect(135, 123, 20, 14), "across only: the middle of the part seen, the same height");
+    assert(where(cut) == Rect(130, 123, 20, 14), "across only: the middle of the part seen, the same height");
     column.style.cell.keepInViewY = true;
-    assert(where(cut) == Rect(135, 138, 20, 14), "both");
-    assert(column.hitTest(cell, area, cut, 145, 140) == 1, "between the two glyphs where they are drawn");
+    assert(where(cut) == Rect(130, 138, 20, 14), "both");
+    assert(column.hitTest(cell, area, cut, 140, 140) == 1, "between the two glyphs where they are drawn");
     column.style.cell.halign = Halign.left;
-    assert(where(cut) == Rect(133, 138, 20, 14), "the left one stays at the left of the part seen");
+    assert(where(cut) == Rect(120 + TextCell.sidePad, 138, 20, 14), "the left one stays at the left of the part seen");
 }
 
 @("TextCell: a paragraph the host wraps is kept in view by all of its lines, not as one")
@@ -542,10 +542,10 @@ unittest
     column.layout(cell, 60, arena); // 3 lines: a paragraph of the host
     auto canvas = new Top;
     DrawState state;
-    state.area = Rect(100, 100, 60, 60); // the room 101..159, the paragraph 42 high
+    state.area = Rect(100, 100, 60, 60); // the paragraph 42 high
     state.clip = Rect(100, 130, 60, 30); // the top of the cell is not seen
     column.draw(canvas, cell, state);
-    assert(canvas.top == 159 - 42, "it stops at the bottom padding with all of its lines in the cell");
+    assert(canvas.top == state.area.bottom - TextCell.linePad - 42, "it stops at the bottom padding with all of its lines in the cell");
 }
 
 @("TextCell: a line is drawn by its words and its gaps, each at the widths of those before it; a tab as a space")
@@ -622,7 +622,7 @@ unittest
 
     Texts drawn(bool flex, wstring text, Rect clip)
     {
-        auto column = new TestText(ColumnDef("text", "Text", 24, flex)); // a glyph 10 wide, the text 3 from each side
+        auto column = new TestText(ColumnDef("text", "Text", 24, flex)); // a glyph 10 wide, the text `sidePad` from each side
         column.style.wrap = false;
         const data = CellData(text);
         const cell = CellInput(0, 0, &data);
@@ -641,8 +641,9 @@ unittest
     const whole = Rect(0, 0, 60, 20);
     const long_ = "a"w.replicate(maxMeasuredChars + 1); // wider than measured: its column may be narrower than it
     auto cut = drawn(true, long_, whole);
-    assert(cut.texts == [long_[0 .. maxRun], "…"w] && cut.xs == [3, 47], "the line, then the ellipsis at the right padding");
-    assert(cut.clips == [Rect(0, 0, 47, 20)], "the line stops where the ellipsis begins");
+    const ellipsisX = 60 - TextCell.sidePad - 10; // where the ellipsis begins: one glyph (10 wide) that ends at the right padding
+    assert(cut.texts == [long_[0 .. maxRun], "…"w] && cut.xs == [TextCell.sidePad, ellipsisX], "the line, then the ellipsis at the right padding");
+    assert(cut.clips == [Rect(0, 0, ellipsisX, 20)], "the line stops where the ellipsis begins");
     assert(drawn(true, long_, Rect(0, 0, 30, 20)).texts == [long_[0 .. maxRun]], "the right side not seen: no ellipsis");
     assert(drawn(true, "abcdefghij"w, whole).texts == ["abcdefghij"w],
         "a line measured whole: its column is as wide as it (here it is not), it is not walked to its end for the ellipsis");
@@ -761,25 +762,28 @@ unittest
     import ptable_text.columnstyle : Valign;
     import ptable_text.testing : TestText;
 
-    auto column = new TestText(ColumnDef("a", "Title", 0)); // a title of 50 from 3
+    auto column = new TestText(ColumnDef("a", "Title", 0)); // a title of 50 past the left padding
+    enum pad = TextCell.sidePad, gap = TextCell.noteGap;
     column.measureHeader();
     const area = Rect(100, 0, 200, 40), note = Measured(60, 60, 20);
     Rect at;
-    assert(column.placeHeaderNote(area, area, 0, note, at) && at == Rect(300 - 3 - 60, 10, 60, 20));
+    assert(column.placeHeaderNote(area, area, 0, note, at) && at == Rect(300 - pad - 60, 10, 60, 20));
     column.style.header.valign = Valign.top;
     assert(column.placeHeaderNote(area, area, 0, note, at) && at.y == 0);
     column.style.header.valign = Valign.bottom;
     assert(column.placeHeaderNote(area, area, 0, note, at) && at.y == 20);
 
-    // from the end of the title (153) and a gap of 12 to the padding at the right (297): 132 of room
-    assert(column.placeHeaderNote(area, area, 0, Measured(132, 132, 20), at));
-    assert(!column.placeHeaderNote(area, area, 0, Measured(133, 133, 20), at));
+    // the room is from the end of the title and the gap to the padding at the right
+    const room = (300 - pad) - (100 + pad + 50 + gap);
+    assert(column.placeHeaderNote(area, area, 0, Measured(room, room, 20), at));
+    assert(!column.placeHeaderNote(area, area, 0, Measured(room + 1, room + 1, 20), at));
     // only the part of the cell that is seen counts
-    assert(column.placeHeaderNote(area, Rect(100, 0, 150, 40), 0, note, at) && at.right == 247, "the room right of it kept");
-    assert(!column.placeHeaderNote(area, Rect(240, 0, 60, 40), 0, note, at));
-    // a head stuck over the title, longer than it, ends at 200: the note 12 past it
-    assert(column.placeHeaderNote(area, area, 200, Measured(85, 85, 20), at));
-    assert(!column.placeHeaderNote(area, area, 200, Measured(86, 86, 20), at));
+    assert(column.placeHeaderNote(area, Rect(100, 0, 150, 40), 0, note, at) && at.right == 250 - pad, "the room right of it kept");
+    assert(!column.placeHeaderNote(area, Rect(250, 0, 50, 40), 0, note, at));
+    // a head stuck over the title, longer than it, ends at 200: the note the gap past it
+    const past = (300 - pad) - (200 + gap);
+    assert(column.placeHeaderNote(area, area, 200, Measured(past, past, 20), at));
+    assert(!column.placeHeaderNote(area, area, 200, Measured(past + 1, past + 1, 20), at));
 }
 
 @("TextCell.textInsets: the text of a cell stands inside its insets: measured, laid out, hit and selected in the room they leave")

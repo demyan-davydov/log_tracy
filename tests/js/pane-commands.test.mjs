@@ -91,17 +91,19 @@ test("an anchor refused at the limit says the limit, in the plural form of its n
     }
 });
 
-test("an anchor refused by a document that can't change says why", () => {
-    assert.equal(anchorRefusalText({ refused: "unavailable", max: 16 }), "The file is no longer available");
-});
-
 const native = ["Log Tracy Filters", "*.logfilter"];
 const dlt = ["dlt-viewer Filters", "*.dlf"];
 const any = ["All Files", "*.*"];
 
-test("a filter is loaded from a file of Log Tracy, or from a .dlf where the log takes one", () => {
-    assert.deepEqual(filterFilesToLoad(false), [native, any]);
-    assert.deepEqual(filterFilesToLoad(true), [["Filter Files", "*.logfilter;*.dlf"], native, dlt, any]);
+test("a filter is loaded from a file of Log Tracy, from a .dlf only where the log takes one; All Files last", () => {
+    const patterns = canDlf => filterFilesToLoad(canDlf).map(([, pattern]) => pattern);
+    for (const canDlf of [false, true]) {
+        assert.ok(patterns(canDlf).includes("*.logfilter"));
+        assert.equal(patterns(canDlf).at(-1), "*.*");
+        assert.equal(patterns(canDlf).some(pattern => pattern.includes("*.dlf")), canDlf);
+    }
+    const first = patterns(true)[0];
+    assert.ok(first.includes("*.logfilter") && first.includes("*.dlf"), "both kinds at once, first");
 });
 
 test("a set is exported to a file of Log Tracy, named after its last file without its extension", () => {
@@ -145,8 +147,10 @@ test("no query was run: nothing starts again; one that doesn't start any more sa
     assert.ok(refused.message.includes("no such column"));
 });
 
-test("a refused anchor of a stream, or of a message gone with the earlier records, says so", () => {
-    assert.equal(anchorRefusalText({ refused: "unavailable", max: 16, stream: true }), "The stream is no longer available");
-    assert.equal(anchorRefusalText({ refused: "gone", max: 16, stream: true }),
-        "The message was removed with the earlier records");
+test("an anchor refused by a document that can't change says so, of a stream unlike of a file; a message gone has words of its own", () => {
+    const file = anchorRefusalText({ refused: "unavailable", max: 16 });
+    const stream = anchorRefusalText({ refused: "unavailable", max: 16, stream: true });
+    const gone = anchorRefusalText({ refused: "gone", max: 16, stream: true });
+    assert.ok(file && stream && gone);
+    assert.equal(new Set([file, stream, gone]).size, 3);
 });

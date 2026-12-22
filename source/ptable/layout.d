@@ -602,9 +602,10 @@ unittest
     assert(p.columns[0].x == 12 && p.columns[1].x == 62 && p.columns[2].x == 12 + 300 - 50);
 }
 
-@("ColumnDef: a column made without the constructor has the least width of 24 too")
+@("ColumnDef: a column made without the constructor has the least width of one the constructor makes by default")
 unittest
 {
     ColumnDef plain;
-    assert(plain.minWidth == 24 && ColumnDef("a", "A").minWidth == 24 && ColumnDef("a", "A", 40).minWidth == 40);
+    assert(plain.minWidth > 0 && plain.minWidth == ColumnDef("a", "A").minWidth);
+    assert(ColumnDef("a", "A", 40).minWidth == 40);
 }

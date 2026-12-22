@@ -379,6 +379,7 @@ unittest
         }
     }
 
+    // the track of the bar as painted; asserts on the way that it lies along the body, over its right edge
     Rect trackOf(Painter painter, SideMargins sides)
     {
         auto host = new ColumnHost;
@@ -387,11 +388,12 @@ unittest
         auto scrolled = new ScrolledTable(new Table(new NumbersModel(1000), host, portsOf(painter)), new ScrollBar(tracks));
         scrolled.resize(410, 121);
         scrolled.paint(new RecordingCanvas);
-        return tracks.tracks[$ - 1];
+        const body = scrolled.table.bodyArea, track = tracks.tracks[$ - 1], width = scrolled.bar.width;
+        assert(track == Rect(410 - width, body.y, width, body.h), "under the header, all of the body, over its right edge");
+        return track;
     }
 
     const plain = trackOf(new Painter, SideMargins.init);
-    assert(plain == Rect(400, 21, 10, 100), "under the header, all of the body, over its right edge");
     assert(trackOf(new Spaced, SideMargins(20, 10)) == plain, "the margins are room of the rows, not of the bar");
 }
 
@@ -404,10 +406,11 @@ unittest
     scrolled.resize(210, 121);
     auto canvas = new RecordingCanvas;
     scrolled.paint(canvas);
-    assert(!scrolled.onBar(100, 118) && table.rowsArea.h == 100, "the columns fit (the flex one takes the rest): no bar");
-    layout.setWidth("text", 400); // 24 + 400 wide in 210: they do not fit
+    const height = table.rowsArea.h;
+    assert(!scrolled.onBar(100, 118), "the columns fit (the flex one takes the rest): no bar");
+    layout.setWidth("text", 400); // wider than the table: they do not fit
     scrolled.paint(canvas);
-    assert(table.rowsArea.h == 100 && scrolled.onBar(100, 118) && !scrolled.onBar(100, 50), "the bar lies over the rows' bottom");
+    assert(table.rowsArea.h == height && scrolled.onBar(100, 118) && !scrolled.onBar(100, 50), "the bar lies over the rows' bottom");
     assert(scrolled.across.dragging == false);
     // a press at the middle of the strip jumps the columns about to the middle
     assert(scrolled.mouseDown(100, 118) && scrolled.across.dragging && layout.scrollX > 50);
@@ -416,7 +419,7 @@ unittest
     assert(!scrolled.across.dragging && layout.scrollX > 100, "dragged on");
     layout.setWidth("text", 100); // fit again
     scrolled.paint(canvas);
-    assert(!scrolled.onBar(100, 118) && table.rowsArea.h == 100, "the bar went");
+    assert(!scrolled.onBar(100, 118) && table.rowsArea.h == height, "the bar went");
 }
 
 @("ScrolledTable: neither bar runs under the other: the corner where they meet takes a press and does nothing")
@@ -441,8 +444,10 @@ unittest
     layout.setWidth("text", 400); // the columns do not fit
     auto canvas = new RecordingCanvas;
     scrolled.paint(canvas);
-    assert(down.tracks[$ - 1] == Rect(200, 21, 10, 90) && below.tracks[$ - 1] == Rect(0, 111, 200, 10), "each ends where the other begins");
-    assert(scrolled.onBar(205, 118), "the corner (x 200..210, y 111..121) is the bars'");
+    const body = table.bodyArea, right = down.tracks[$ - 1], bottom = below.tracks[$ - 1];
+    assert(right.bottom == bottom.y && bottom.right == right.x, "each ends where the other begins");
+    assert(right.y == body.y && right.right == 210 && bottom.x == 0 && bottom.bottom == body.bottom, "along the edges of the body");
+    assert(scrolled.onBar(205, 118), "the corner is the bars'");
     table.select(3);
     const selected = table.selected;
     assert(scrolled.mouseDown(205, 118) && table.selected == selected, "a press in the corner is taken and the table is left alone");
@@ -496,7 +501,7 @@ unittest
 @("ScrolledTable: the mouse over a bar asks the host for frames, and its tick widens the bar")
 unittest
 {
-    import ptable.scrollbar : ScrollBarPainter;
+    import ptable.scrollbar : ScrollBarPainter, quarterMs, tickFrames;
 
     static class Wide : ScrollBarPainter
     {
@@ -516,9 +521,10 @@ unittest
     scrolled.paint(canvas);
     scrolled.mouseOver(405, 21 + 50);
     assert(frames > 0, "a frame is asked for");
-    foreach (now; [0.0, 100])
-        assert(scrolled.tick(now), "on its way");
-    assert(!scrolled.tick(200), "there in its time");
+    double now = 0;
+    assert(scrolled.tick(now) && scrolled.tick(now += quarterMs), "on its way"); // the first frame only starts the clock
+    tickFrames(scrolled, now, 3); // the other three quarters
+    assert(!scrolled.tick(now += quarterMs), "there in its time");
     scrolled.paint(canvas);
     assert(look.wide == 1);
 }
@@ -526,6 +532,8 @@ unittest
 @("ScrolledTable: a bar widening or narrowing repaints its strip only, not the table")
 unittest
 {
+    import ptable.scrollbar : tickFrames;
+
     auto scrolled = new ScrolledTable(new Table(new NumbersModel(1000), new ColumnHost, portsOf(new Painter)), new ScrollBar);
     int whole;
     Rect[] areas;
@@ -534,17 +542,18 @@ unittest
     scrolled.events.invalidate = () { ++whole; };
     scrolled.events.invalidateArea = (Rect area) { areas ~= area; };
     scrolled.mouseOver(405, 21 + 50);
-    foreach (now; [0.0, 100, 200, 300])
-        scrolled.tick(now);
+    double now = 0;
+    tickFrames(scrolled, now);
     assert(whole == 0 && areas.length > 0, "the strip is painted again");
+    const body = scrolled.table.bodyArea, width = scrolled.bar.width;
     foreach (area; areas)
-        assert(area == Rect(400, 21, 10, 100), "the strip of the bar");
+        assert(area == Rect(410 - width, body.y, width, body.h), "the strip of the bar");
 }
 
 @("ScrolledTable: a drag of the table's own over the strip (a selection reaching the edge) does not widen the bar")
 unittest
 {
-    import ptable.scrollbar : ScrollBarPainter;
+    import ptable.scrollbar : ScrollBarPainter, tickFrames;
 
     static class Wide : ScrollBarPainter
     {
@@ -563,14 +572,13 @@ unittest
     assert(scrolled.mouseDown(100, 21 + 3)); // a press on the rows
     scrolled.mouseOver(405, 21 + 50);
     scrolled.mouseMove(405, 21 + 50);
-    foreach (now; [0.0, 100, 200, 300])
-        scrolled.tick(now);
+    double now = 0;
+    tickFrames(scrolled, now);
     scrolled.paint(canvas);
     assert(look.wide == 0, "thin while the rows are dragged over");
     scrolled.mouseUp(405, 21 + 50);
     scrolled.mouseOver(405, 21 + 51);
-    foreach (now; [400.0, 500, 600, 700])
-        scrolled.tick(now);
+    tickFrames(scrolled, now);
     scrolled.paint(canvas);
     assert(look.wide == 1, "released: the mouse over the strip widens it");
 }
@@ -578,7 +586,7 @@ unittest
 @("ScrolledTable: a drag of the table's own cancelled by a reset of the rows lets the bar widen again, with no release ever coming")
 unittest
 {
-    import ptable.scrollbar : ScrollBarPainter;
+    import ptable.scrollbar : ScrollBarPainter, tickFrames;
 
     static class Wide : ScrollBarPainter
     {
@@ -598,8 +606,8 @@ unittest
     scrolled.mouseDown(100, 21 + 3); // a press on the rows, then the rows are other ones: the press is cancelled, the release is lost
     table.forgetPicks();
     scrolled.mouseOver(405, 21 + 50);
-    foreach (now; [0.0, 100, 200, 300])
-        scrolled.tick(now);
+    double now = 0;
+    tickFrames(scrolled, now);
     scrolled.paint(canvas);
     assert(look.wide == 1, "the mouse over the strip widens it");
 }
@@ -668,7 +676,9 @@ unittest
     scrolled.resize(410, 121);
     auto canvas = new RecordingCanvas;
     scrolled.paint(canvas);
-    assert(look.badge == Rect(400, 111, 10, 10) && look.track == Rect(400, 21, 10, 90), "a square at the bottom of the strip, the track above it");
+    const body = table.bodyArea, side = scrolled.bar.width;
+    assert(look.badge == Rect(410 - side, body.bottom - side, side, side), "a square at the bottom of the strip");
+    assert(look.track == Rect(look.badge.x, body.y, side, look.badge.y - body.y), "the track above it");
     assert(!look.on && !table.isFollowingEnd && scrolled.onBar(405, 115));
     table.select(3);
     assert(scrolled.mouseDown(405, 115) && scrolled.mouseUp(405, 115) && table.selected == 3, "the press is the badge's, not the rows'");
@@ -683,7 +693,7 @@ unittest
 @("ScrolledTable: with all the rows in view the badge is there without the bar: a press turns following on, the rows that come are followed")
 unittest
 {
-    import ptable.scrollbar : ScrollBarPainter;
+    import ptable.scrollbar : ScrollBarPainter, tickFrames;
 
     static class Look : ScrollBarPainter
     {
@@ -713,7 +723,8 @@ unittest
     auto canvas = new RecordingCanvas;
     scrolled.paint(canvas);
     assert(!scrolled.bar.shown && !look.bar, "all the rows fit: no bar");
-    assert(look.badge == Rect(400, 111, 10, 10) && !look.on && scrolled.onBar(405, 115), "the badge is there, off");
+    const body = table.bodyArea, side = scrolled.bar.width;
+    assert(look.badge == Rect(410 - side, body.bottom - side, side, side) && !look.on && scrolled.onBar(405, 115), "the badge is there, off");
     assert(!scrolled.onBar(405, 50), "the strip above it is the rows'");
     scrolled.mouseOver(405, 115);
     scrolled.paint(canvas);
@@ -739,8 +750,8 @@ unittest
     scrolled.paint(canvas);
     assert(table.isFollowingEnd && table.lastVisible.row == 1003, "the rows grew: the table went on to their end");
     assert(scrolled.bar.shown && scrolled.bar.pinned, "the bar came, pinned to the badge");
-    scrolled.tick(20_000);
-    scrolled.tick(30_000);
+    double now = 20_000;
+    tickFrames(scrolled, now);
     scrolled.paint(canvas);
     assert(look.wide == 1, "and wide away from the mouse, as a pinned bar is");
 }

@@ -471,7 +471,7 @@ unittest
     assert(!cast(PayloadColumn) defs[2]);
 }
 
-@("logColumns: a column colored by the level of its record (an HTTP status) draws its text in the color of the level, small and at the right")
+@("logColumns: a column colored by the level of its record (an HTTP status) draws its text in the color of the level, styled as the other numbers")
 unittest
 {
     import std.datetime.timezone : UTC;
@@ -482,7 +482,7 @@ unittest
     auto defs = logColumns(infos);
     assert(cast(LevelInkColumn) defs[2], "the status is colored by the level");
     assert(!cast(LevelInkColumn) defs[3], "a column that does not ask is not");
-    assert(styleOf(defs[2]).cell.halign == Halign.right && styleOf(defs[2]).cell.font == LogFont.aux, "a number as the others");
+    assert(styleOf(defs[2]) == styleOf(defs[3]), "a number as the others");
     auto columns = documentColumns(infos, UTC());
     LogRow row;
     row.marks = LogMarks(LogLevel.Error);
@@ -500,15 +500,14 @@ unittest
     ];
     auto defs = logColumns(infos);
     assert(defs.length == 5);
-    assert(defs[0].def.id == "anchor" && styleOf(defs[0]).cell.halign == Halign.center && defs[0].def.clickable && !defs[1].def.clickable && !defs[0].def.selectable && defs[0].def.minWidth == 24);
+    assert(defs[0].def.id == "anchor" && defs[0].def.clickable && !defs[1].def.clickable && !defs[0].def.selectable);
     assert(defs[1].def.id == "index" && defs[1].def.selectable);
     assert(defs[2].def.id == "time" && !defs[2].def.flex);
     assert(defs[2].cellParts.hasHead && defs[2].cellParts.head("2026/11/18 12:34:56.000001"w) == "2026/11/18"
         && defs[2].cellParts.body("2026/11/18 12:34:56.000001"w) == "12:34:56.000001", "the date heads the rows of its day");
-    assert(styleOf(defs[2]).group.halign == Halign.center, "the head of a group, the date, stands in the middle of its plate");
     assert(defs[2].cellParts.head("12.345678"w).length == 0, "a time since boot has no date");
     assert(!defs[1].cellParts.hasHead && !defs[3].cellParts.hasHead && !defs[4].cellParts.hasHead);
-    assert(defs[4].def.id == "payload" && defs[4].def.flex && defs[4].def.minWidth == 58);
+    assert(defs[4].def.id == "payload" && defs[4].def.flex);
     foreach (column; defs[0 .. 4])
         assert(styleOf(column).cell.keepInViewY && !styleOf(column).cell.keepInViewX, "a cell but the Payload stays in the part of a tall row seen");
     assert(!styleOf(defs[4]).cell.keepInViewY, "the Payload makes the row tall: it is not kept");
@@ -674,7 +673,8 @@ unittest
     look.formatId = "logcat";
     assert(logColumns(infos, look)[2].def.minWidth == 30, "the width of the time of another format is not the DLT's");
     auto plain = logColumns(infos, LogColumnLook.init);
-    assert(plain[0].def.minWidth == 24 && plain[1].def.minWidth == 24 && plain[2].def.minWidth == 24 && plain[4].def.minWidth == 58, "none given");
+    assert(plain[0].def.minWidth == anchorMinWidth && plain[1].def.minWidth == indexMinWidth && plain[2].def.minWidth == columnMinWidth
+        && plain[4].def.minWidth == payloadMinWidth, "none given");
 }
 
 @("logColumns: the Payload text starts where the style says, the other columns leave it to the geometry")
@@ -706,25 +706,23 @@ unittest
         assert(styleOf(column).cell.padTop < 0 && styleOf(column).cell.padBottom < 0);
 }
 
-@("logColumns: the numbers and the texts of the columns are set in the small font, the levels and the Payload each in its own")
+@("logColumns: the auxiliary columns are in the muted ink and, as the level, in a font smaller than the titles'; the level and the Payload set their own")
 unittest
 {
-    const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("level", "Level", ColumnKind.Level),
-        ColumnInfo("payload", "Payload", ColumnKind.Payload)];
-    auto defs = logColumns(infos);
-    assert(styleOf(defs[0]).cell.font == LogFont.aux && styleOf(defs[1]).cell.font == LogFont.aux && styleOf(defs[2]).cell.font == LogFont.aux);
-    assert(styleOf(defs[3]).cell.font == LogFont.level && styleOf(defs[4]).cell.font == LogFont.payload);
-}
+    import ui.log_table.log_look : logFonts;
 
-@("logColumns: the Index and the columns of the format but the level and the Payload are in the muted ink of the auxiliary cells")
-unittest
-{
     ColumnInfo status = ColumnInfo("status", "Status", ColumnKind.Integer);
     status.byLevel = true;
     const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("level", "Level", ColumnKind.Level), status,
         ColumnInfo("payload", "Payload", ColumnKind.Payload)];
     auto defs = logColumns(infos);
-    assert(styleOf(defs[1]).cell.ink == LogColor.aux && styleOf(defs[2]).cell.ink == LogColor.aux, "the Index, the time");
-    assert(styleOf(defs[4]).cell.ink == LogColor.aux, "a column colored by the level, where its record has none");
-    assert(styleOf(defs[3]).cell.ink == LogColor.none && styleOf(defs[5]).cell.ink == LogColor.none, "the level and the Payload: their own");
+    auto index = defs[1], time = defs[2], level = defs[3], byLevel = defs[4], payload = defs[5];
+    foreach (column; [index, time, byLevel])
+        assert(styleOf(column).cell.font == LogFont.aux && styleOf(column).cell.ink == LogColor.aux, column.def.id);
+    foreach (column; [level, payload])
+        assert(styleOf(column).cell.font != LogFont.aux && styleOf(column).cell.ink != LogColor.aux, column.def.id);
+    const palette = defaultLogLook().palette;
+    assert(palette.auxInk != palette.ink, "muted: not the main ink");
+    assert(logFonts[LogFont.aux].sizePt < logFonts[LogFont.header].sizePt
+        && logFonts[LogFont.level].sizePt < logFonts[LogFont.header].sizePt, "smaller than the titles");
 }

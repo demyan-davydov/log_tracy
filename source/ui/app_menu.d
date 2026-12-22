@@ -366,16 +366,36 @@ unittest
     }
 }
 
-@("Open Stream: on every platform right after Open File, with three dots and no shortcut")
+@("Open Stream: on every platform right after Open File, with no shortcut")
 unittest
 {
     foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
     {
         auto bar = appMenu(platform);
         auto stream = find(bar, MenuCommand.openStream);
-        assert(stream !is null && stream.label == "Open Stream..." && stream.shortcut.isNone);
+        assert(stream !is null && stream.shortcut.isNone);
         auto holder = platform == MenuPlatform.mac ? bar[1].items : bar;
         assert(holder[0].id == MenuCommand.openFile && holder[1].id == MenuCommand.openStream);
+    }
+}
+
+@("appMenu: a command that opens a dialog ends in three dots, one that acts at once has none")
+unittest
+{
+    import std.algorithm.searching : endsWith;
+
+    static bool dotted(string label)
+    {
+        return label.endsWith("...") || label.endsWith("…");
+    }
+
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+    {
+        auto bar = appMenu(platform);
+        foreach (id; [MenuCommand.openFile, MenuCommand.openStream, MenuCommand.settings, MenuCommand.goToMessage])
+            assert(dotted(find(bar, id).label), "opens a dialog: " ~ id);
+        foreach (id; [MenuCommand.find, MenuCommand.bottomPanel, MenuCommand.quit])
+            assert(!dotted(find(bar, id).label), "acts at once: " ~ id);
     }
 }
 
@@ -402,21 +422,23 @@ unittest
 @("the shortcuts of Find, Go to Message, the bottom panel; its label follows the state")
 unittest
 {
+    import std.algorithm.searching : startsWith;
+
     foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
     {
         auto bar = appMenu(platform);
         assert(find(bar, MenuCommand.find).shortcut == primary("F"));
         assert(find(bar, MenuCommand.goToMessage).shortcut == primary("G"));
         assert(find(bar, MenuCommand.bottomPanel).shortcut == primary("J"));
-        assert(find(bar, MenuCommand.bottomPanel).label == "Hide Bottom Panel", "shown: hides it");
-        assert(find(appMenu(platform, MenuState(false)), MenuCommand.bottomPanel).label == "Show Bottom Panel",
-            "collapsed: shows it");
+        assert(find(bar, MenuCommand.bottomPanel).label.startsWith("Hide"), "shown: hides it");
+        assert(find(appMenu(platform, MenuState(false)), MenuCommand.bottomPanel).label.startsWith("Show"), "collapsed: shows it");
     }
 }
 
 @("windowMenuJson: the label of the bottom panel by the state")
 unittest
 {
+    import std.algorithm.searching : startsWith;
     import std.json : JSONValue, parseJSON;
 
     string bottomPanelLabel(JSONValue json)
@@ -428,9 +450,11 @@ unittest
     }
 
     const menu = windowMenu(MenuPlatform.windows, "");
-    assert(bottomPanelLabel(parseJSON(windowMenuJson(menu, delegate(string text) => text))) == "Hide Bottom Panel");
-    assert(bottomPanelLabel(parseJSON(windowMenuJson(menu, delegate(string text) => text, MenuState(false))))
-        == "Show Bottom Panel");
+    const shown = bottomPanelLabel(parseJSON(windowMenuJson(menu, delegate(string text) => text)));
+    const collapsed = bottomPanelLabel(parseJSON(windowMenuJson(menu, delegate(string text) => text, MenuState(false))));
+    assert(shown == find(appMenu(MenuPlatform.windows), MenuCommand.bottomPanel).label);
+    assert(collapsed == find(appMenu(MenuPlatform.windows, MenuState(false)), MenuCommand.bottomPanel).label);
+    assert(shown.startsWith("Hide") && collapsed.startsWith("Show"));
 }
 
 @("macOS: the application menu holds Settings and Quit, Window holds Minimize")
@@ -464,21 +488,26 @@ unittest
     }
 }
 
-@("About: first in the application menu of macOS, after Settings before the way out elsewhere; no shortcut")
+@("About: first in the application menu of macOS, after Settings before the way out elsewhere; no shortcut, no three dots, no name of the application")
 unittest
 {
+    import std.algorithm.searching : canFind, countUntil, endsWith;
+
     auto mac = appMenu(MenuPlatform.mac)[0].items;
     assert(mac[0].id == MenuCommand.about && mac[1].kind == MenuItemKind.separator, "first, apart");
     foreach (platform; [MenuPlatform.windows, MenuPlatform.linux])
     {
         auto list = appMenu(platform);
-        assert(list[$ - 4].id == MenuCommand.settings && list[$ - 3].id == MenuCommand.about);
-        assert(list[$ - 2].kind == MenuItemKind.separator && list[$ - 1].id == MenuCommand.quit);
+        const settings = list.countUntil!(item => item.id == MenuCommand.settings);
+        assert(settings >= 0 && list[settings + 1].id == MenuCommand.about, "next to Settings");
+        assert(list[$ - 1].id == MenuCommand.quit, "before the way out");
     }
     foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
     {
         auto about = find(appMenu(platform), MenuCommand.about);
-        assert(about !is null && about.label == "About" && about.shortcut.isNone);
+        assert(about !is null && about.shortcut.isNone);
+        const appName = appMenu(MenuPlatform.mac)[0].label;
+        assert(!about.label.canFind(appName) && !about.label.endsWith("...") && !about.label.endsWith("…"), about.label);
     }
 }
 
@@ -613,26 +642,42 @@ unittest
     assert(mac[0]["items"][0]["shortcut"]["text"].str == "⇧⌘S");
 }
 
-@("appMenu: the labels are translated")
+@("appMenu: the labels are translated, the name of the application is not")
 unittest
 {
-    string russian(string text) pure @safe
+    const english = appMenu(MenuPlatform.windows);
+    const quitLabel = english[$ - 1].label; // the one text of the catalog here
+    string translateQuitOnly(string text) pure @safe
     {
-        switch (text)
+        return text == quitLabel ? "Выход" : text;
+    }
+
+    const list = appMenu(MenuPlatform.windows, &translateQuitOnly);
+    assert(list[$ - 1].label == "Выход");
+    assert(list[0].label == english[0].label, "a text not translated stays as it is");
+
+    string bracketAll(string text) pure @safe
+    {
+        return "<" ~ text ~ ">";
+    }
+
+    static void assertAllBracketed(const(MenuItem)[] translated, const(MenuItem)[] plain)
+    {
+        assert(translated.length == plain.length);
+        foreach (i, ref item; translated)
         {
-        case "File": return "Файл";
-        case "Exit": return "Выход";
-        case "Open File...": return "Открыть файл...";
-        default: return text;
+            if (item.kind != MenuItemKind.separator)
+            {
+                // the application menu is named as the application: no text to translate
+                const expected = item.role == MenuRole.app ? plain[i].label : "<" ~ plain[i].label ~ ">";
+                assert(item.label == expected, item.label);
+            }
+            assertAllBracketed(item.items, plain[i].items);
         }
     }
 
-    auto list = appMenu(MenuPlatform.windows, &russian);
-    assert(list[0].label == "Открыть файл...");
-    assert(list[$ - 1].label == "Выход");
-    assert(find(list, MenuCommand.settings).label == "Settings...", "a text not translated stays english");
-    assert(appMenu(MenuPlatform.mac, &russian)[1].label == "Файл");
-    assert(appMenu(MenuPlatform.mac, &russian)[0].label == "Log Tracy", "the name of the application is no text to translate");
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+        assertAllBracketed(appMenu(platform, &bracketAll), appMenu(platform));
 }
 
 @("windowMenuJson: the menu translated")
@@ -646,8 +691,10 @@ unittest
         return text.toUpper;
     }
 
-    const json = parseJSON(windowMenuJson(windowMenu(MenuPlatform.windows, ""), &upper));
-    assert(json["menus"][0]["label"].str == "OPEN FILE...");
+    const menu = windowMenu(MenuPlatform.windows, "");
+    const json = parseJSON(windowMenuJson(menu, &upper));
+    const english = parseJSON(windowMenuJson(menu, delegate(string text) => text));
+    assert(json["menus"][0]["label"].str == upper(english["menus"][0]["label"].str));
 }
 
 @("windowMenuJson: the platform whose conventions the script draws the menu by")

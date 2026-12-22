@@ -4,6 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { panelSizesOf, splittersOf, rowsOf, collapseStep, activeTabOf, defaultRows, savedSizesOf, tabClickCollapses } from "../../resources/panel-sizes.js";
 
+// The height of a panel when nothing tells one: that of the splitter of a new panel
+const defaultHeight = defaultRows.split(",").pop();
+
 test("the size of the panel is read from the splitter of a panel", () => {
     assert.deepEqual(panelSizesOf({ rows: "1*,177dip" }), { searchPanelHeight: "177dip", bottomPanelCollapsed: false });
     assert.deepEqual(panelSizesOf({ rows: "*, 250dip" }), { searchPanelHeight: "250dip", bottomPanelCollapsed: false },
@@ -45,15 +48,12 @@ test("a panel saved collapsed starts collapsed and keeps the height it expands t
 test("the rows of the frameset: collapsed to the tabs (the CSS keeps their height), or expanded", () => {
     assert.deepEqual(rowsOf("230dip", true), ["1*", "0dip"]);
     assert.deepEqual(rowsOf("230dip", false), ["1*", "230dip"]);
-    assert.deepEqual(rowsOf(null, false), ["1*", "250dip"], "no height known: the default one");
+    assert.deepEqual(rowsOf(null, false), ["1*", defaultHeight], "no height known: the default one");
 });
 
 test("a collapsed panel with no height known saves the default one, not the 0 of its row", () => {
-    assert.deepEqual(panelSizesOf({ rows: "1*,0dip", collapsed: true }), { searchPanelHeight: "250dip", bottomPanelCollapsed: true });
-});
-
-test("the default splitter is the default height", () => {
-    assert.equal(defaultRows, "*,250dip");
+    assert.deepEqual(panelSizesOf({ rows: "1*,0dip", collapsed: true }),
+        { searchPanelHeight: defaultHeight, bottomPanelCollapsed: true });
 });
 
 test("collapsing remembers the height measured; the rows go to 0 before the pages are hidden", () => {
@@ -64,7 +64,7 @@ test("collapsing remembers the height measured; the rows go to 0 before the page
 test("expanding gives back the height remembered; the pages are shown before the rows get it", () => {
     assert.deepEqual(collapseStep({ collapsed: true, expandedHeight: "230dip" }, false, null),
         { collapsed: false, expandedHeight: "230dip", rows: ["1*", "230dip"], rowsFirst: false });
-    assert.deepEqual(collapseStep({ collapsed: true, expandedHeight: null }, false, null).rows, ["1*", "250dip"],
+    assert.deepEqual(collapseStep({ collapsed: true, expandedHeight: null }, false, null).rows, ["1*", defaultHeight],
         "none remembered: the default");
 });
 

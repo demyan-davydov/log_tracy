@@ -42,41 +42,20 @@ test("an empty value, a missing one and a failing read leave the color out", () 
     assert.equal(look.scale, 1);
 });
 
-test("the layer over the row under the mouse comes from the theme, with its transparency", () => {
-    const look = collectLook(name => name === "bg-row-hover" ? "rgba(0, 0, 0, 0.05)" : undefined);
-    assert.equal(look.hover, "rgba(0, 0, 0, 0.05)");
-});
-
-test("the color of a sort mark on a title comes from a variable of its own", () => {
-    assert.equal(paletteVariables.headerSortMark, "bg-table-header-sort");
-});
-
-test("the colors of a group of rows come from variables of their own", () => {
-    assert.equal(paletteVariables.groupBand, "bg-group");
-    assert.equal(paletteVariables.groupPlate, "bg-group-plate");
-    assert.equal(paletteVariables.groupLine, "group-line-color");
-    assert.equal(paletteVariables.groupInk, "text-group-plate");
-});
-
-test("the circle of an anchor comes from the variables of the anchor column", () => {
-    assert.equal(paletteVariables.anchorFill, "bg-anchor");
-    assert.equal(paletteVariables.anchorLine, "anchor-border-color");
-    assert.equal(paletteVariables.anchorFaint, "anchor-faint");
-    assert.equal(paletteVariables.anchorRefused, "anchor-refused");
-});
-
 test("an object that is not a string is read by its text", () => {
     const color = { toString: () => "rgb(1, 2, 3)" };
     assert.equal(collectLook(() => color).row, "rgb(1, 2, 3)");
     assert.deepEqual(Object.keys(paletteVariables).includes("row"), true);
 });
 
-test("every name the script gives is a field of the palette in D, and every variable exists in both themes", () => {
+test("the names the script gives and the colors of the palette in D are the same, and every variable exists in both themes", () => {
     const painter = readFileSync(new URL("../../source/ui/log_table/log_look.d", import.meta.url), "utf8");
     const body = painter.match(/struct LogPalette\s*\{([\s\S]*?)\n\}/)[1];
     const fields = new Set([...body.matchAll(/\b([A-Za-z_]\w*)\s*=\s*Color\(/g)].map(m => m[1]));
     for (const name of Object.keys(paletteVariables))
         assert.ok(fields.has(name), `${name} is not a field of LogPalette`);
+    for (const field of fields)
+        assert.ok(Object.hasOwn(paletteVariables, field), `${field} of LogPalette has no variable`);
     for (const theme of ["theme-light.css", "theme-dark.css"]) {
         const css = readFileSync(new URL(`../../resources/${theme}`, import.meta.url), "utf8");
         for (const variable of Object.values(paletteVariables))

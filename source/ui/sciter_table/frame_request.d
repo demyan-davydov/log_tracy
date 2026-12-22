@@ -45,11 +45,12 @@ unittest
     FrameRequest request;
     const start = MonoTime.currTime;
     assert(request.ask(start), "the first goes through");
-    assert(!request.ask(start + 100.msecs), "one is on its way");
-    assert(request.ask(start + 300.msecs), "it was lost: asked again");
+    assert(!request.ask(start + frameWait / 2), "one is on its way");
+    const lost = start + frameWait + 1.msecs;
+    assert(request.ask(lost), "it was lost: asked again");
     request.arrived();
-    assert(request.ask(start + 310.msecs), "the frame came: the next one is free");
-    assert(!request.ask(start + 320.msecs));
+    assert(request.ask(lost + 1.msecs), "the frame came: the next one is free");
+    assert(!request.ask(lost + 2.msecs));
 }
 
 @("FrameRequest: a frame that goes on is on its way, an ask waits for it as for a request, the last frame frees the next")
@@ -58,11 +59,13 @@ unittest
     FrameRequest request;
     const start = MonoTime.currTime;
     assert(request.ask(start));
-    request.goesOn(start + 16.msecs);
-    assert(!request.ask(start + 20.msecs), "the next frame comes by itself: a mouse move asks nothing more");
-    request.goesOn(start + 32.msecs);
-    assert(!request.ask(start + 270.msecs), "the wait counts from the last frame");
-    assert(request.ask(start + 300.msecs), "frames that stopped coming are asked for again");
+    const first = start + frameWait / 4, last = start + frameWait / 2;
+    request.goesOn(first);
+    assert(!request.ask(first + 1.msecs), "the next frame comes by itself: a mouse move asks nothing more");
+    request.goesOn(last);
+    assert(!request.ask(first + frameWait + 1.msecs), "the wait counts from the last frame");
+    const again = last + frameWait + 1.msecs;
+    assert(request.ask(again), "frames that stopped coming are asked for again");
     request.arrived();
-    assert(request.ask(start + 310.msecs), "the last frame came: the next ask goes through");
+    assert(request.ask(again + 1.msecs), "the last frame came: the next ask goes through");
 }

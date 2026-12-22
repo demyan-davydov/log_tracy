@@ -27,6 +27,9 @@ private string[string] samplesOf(ref const(LogMessage!wchar) msg, const(ColumnIn
     return samples;
 }
 
+// The most characters a sample is shown with
+private enum longestSample = 16;
+
 // A long value would stretch the strip of the columns
 private string shortened(const(wchar)[] text)
 {
@@ -34,10 +37,9 @@ private string shortened(const(wchar)[] text)
     import std.range : take, walkLength;
     import std.utf : byDchar;
 
-    enum longest = 16;
-    if (text.byDchar.take(longest + 1).walkLength <= longest)
+    if (text.byDchar.take(longestSample + 1).walkLength <= longestSample)
         return text.byDchar.to!string;
-    return text.byDchar.take(longest - 1).to!string ~ "…";
+    return text.byDchar.take(longestSample - 1).to!string ~ "…";
 }
 
 @("columnSamples: the values of the columns the log tells, a long one cut, none of a line without them")
@@ -46,6 +48,9 @@ unittest
     import formats.custom_text.format : customTextFormatInfo;
     import formats.registry : createFormat;
     import log_core.log_format : FormatChoice;
+    import std.algorithm.searching : endsWith, startsWith;
+    import std.array : replicate;
+    import std.range : walkLength;
 
     auto choice = FormatChoice(customTextFormatInfo.id);
     choice.lineTemplate = "{time:ymd} [{word}] {level} {word}: {rest}";
@@ -58,7 +63,9 @@ unittest
     }
 
     assert(of("2026-10-24 07:56:01 [main] INFO net: up") == ["c2": "main", "c4": "net"]);
-    assert(of("2026-10-24 07:56:01 [aVeryLongNameOfThread] INFO net: up")["c2"] == "aVeryLongNameOf…");
+    const name = "name".replicate(longestSample / 2); // longer than a sample may be
+    const cut = of("2026-10-24 07:56:01 [" ~ name ~ "] INFO net: up")["c2"];
+    assert(cut.walkLength == longestSample && cut.endsWith("…") && name.startsWith(cut[0 .. $ - "…".length]), cut);
     assert(of("a banner").length == 0);
     assert(columnSamples(Records.init, format.columns).length == 0, "nothing read yet");
 }

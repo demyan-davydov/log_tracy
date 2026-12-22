@@ -29,6 +29,43 @@ version (unittest)
         double width(FontId font, const(wchar)[] text) { return text.length * 10.0; }
         int wrappedLines(FontId font, const(wchar)[] text, double width) { return 2; }
     }
+
+    // glyphs of 7 and a line of 12 (ascent 9) in the font of the titles, of 6 and 14 in the others
+    final class TitleMeasurer : TextMeasurer
+    {
+        FontMetrics metrics(FontId font) { return font == LogFont.header ? FontMetrics(9, 3, 12) : FontMetrics(11, 3, 14); }
+        double width(FontId font, const(wchar)[] text) { return text.length * (font == LogFont.header ? 7.0 : 6.0); }
+        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+    }
+
+    // a canvas that keeps what is filled and the texts drawn, with the place, the font and the color of the last one
+    final class Placed : Canvas
+    {
+        Color[] fills;
+        wstring[] texts;
+        FontId font;
+        double x = 0, baseline = 0;
+        Color ink;
+
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
+        {
+            texts ~= text.idup;
+            this.font = font;
+            this.x = x;
+            this.baseline = baseline;
+            ink = color;
+        }
+
+        void fillRect(Rect area, Color color) { fills ~= color; }
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
+    }
 }
 
 // The legs of the corner of a sort mark, in dips
@@ -185,9 +222,15 @@ unittest
     {
         auto text = new TextColumn(ColumnDef("t", "T", 24, true), null, new FakeMeasurer);
         text.style.wrap = wrap;
-        TableColumn[] columns = [new TextColumn(ColumnDef("n", "N"), null, new FakeMeasurer), text];
-        foreach (column; columns)
+        auto number = new TextColumn(ColumnDef("n", "N"), null, new FakeMeasurer);
+        foreach (column; [number, text])
+        {
+            column.style.cell.padLeft = column.style.cell.padRight = 3;
+            column.style.cell.padTop = 2;
+            column.style.cell.padBottom = 3;
             column.lookChanged();
+        }
+        TableColumn[] columns = [number, text];
         RowSpec spec;
         spec.columns = columns;
         spec.flexDef = 1;
@@ -200,7 +243,7 @@ unittest
         made.data.kind = ItemKind.real_;
         made.data.cells = [CellData("1"w), CellData("aaaabbbb cc\nd"w)];
         rows.wrap(made, arena);
-        assert(made.height == (wrap ? 4 : 1) * 14 + 2, "the lines it wraps into or one line, the room around them");
+        assert(made.height == (wrap ? 4 : 1) * 14 + 2 + 3, "the lines it wraps into or one line, the room of the style around them");
         arena.release();
     }
 }
@@ -279,6 +322,7 @@ unittest
     auto def = ColumnDef("t", "T", 24, true);
     auto column = new TextColumn(def, null, new FakeMeasurer);
     column.style.cell.padLeft = 5;
+    column.style.cell.padRight = 3;
     column.style.cell.padTop = 2;
     column.style.cell.valign = Valign.top; // the first line at 2, its baseline 11 under it (`FakeMeasurer`: a line of 14)
     column.style.cell.ink = LogColor.error; // the text in red, a paragraph in the theme's ink
@@ -310,6 +354,7 @@ unittest
     auto host = new Paragraphs;
     column = new TextColumn(def, null, host); // the host wraps: the column asks it when it lays a cell out
     column.style.cell.padLeft = 5;
+    column.style.cell.padRight = 3;
     column.style.cell.padTop = 2;
     column.style.cell.valign = Valign.top;
     column.lookChanged();
@@ -352,6 +397,7 @@ unittest
     auto def = ColumnDef("t", "T", 24, true);
     auto column = new TextColumn(def, new LogLook(defaultLogLook().text, palette), new FakeMeasurer);
     column.style.cell.padLeft = 5;
+    column.style.cell.padRight = 3;
     column.style.cell.padTop = 2;
     column.style.cell.valign = Valign.top;
     column.lookChanged();
@@ -573,11 +619,9 @@ unittest
 {
     import ptable_text.columnstyle : Halign;
     import ptable.model : CellData;
-    import ptable.painter : CellContext;
     import ptable.ports : FontId;
     import ptable_text.measurer : FontMetrics;
     import ui.log_table.log_look : LogFont, defaultLogLook;
-    import ui.log_table.painter : LogPainter;
 
     static final class Ruler : TextMeasurer
     {
@@ -587,7 +631,6 @@ unittest
     }
 
     auto measurer = new Ruler;
-    auto painter = new LogPainter;
     const data = CellData("12345"w);
     foreach (halign; [Halign.left, Halign.right, Halign.center])
         foreach (font; [cast(FontId) LogFont.level, cast(FontId) LogFont.aux])
@@ -600,15 +643,16 @@ unittest
             column.lookChanged();
             const cell = CellInput(0, 0, &data);
             const measured = column.measure(cell, 100, true);
-            assert(measured.maxWidth == 5 + 5 * (font == LogFont.aux ? 5.0 : 6.0) + 3, "the text and the paddings: what the table measured");
+            assert(measured.maxWidth == 5 + 5 * (font == LogFont.aux ? 5.0 : 6.0) + TextCell.sidePad,
+                "the text and the paddings: what the table measured");
             assert(measured.minWidth == measured.maxWidth, "one line: it does not break");
-            assert(measured.height == (font == LogFont.aux ? 12 : 14) + 2, "a line and the room of 1 above and under it");
+            assert(measured.height == (font == LogFont.aux ? 12 : 14) + 2 * TextCell.linePad, "a line and the room above and under it");
         }
     auto column = new TextColumn(ColumnDef("n", "N"), defaultLogLook(), measurer);
     column.style.cell.padTop = 4;
     column.lookChanged();
     const cell = CellInput(0, 0, &data);
-    assert(column.measure(cell, 100, true).height == 14 + 4 + 1, "the room above is the style's");
+    assert(column.measure(cell, 100, true).height == 14 + 4 + TextCell.linePad, "the room above is the style's");
     assert(column.measure(cell, 100, false).maxWidth == 0, "no widths asked: none measured");
 }
 
@@ -632,9 +676,9 @@ unittest
     column.lookChanged();
     const short_ = CellData("12345"w), long_ = CellData("123456789012345"w);
     const shortCell = CellInput(0, 0, &short_), longCell = CellInput(0, 0, &long_);
-    assert(column.measure(shortCell, 100, true).maxWidth == 5 + 60 + 3, "a short text: the least width and the paddings");
-    assert(column.measure(longCell, 100, true).maxWidth == 5 + 15 * 6.0 + 3, "a longer text than the least width: the text");
-    assert(column.measureHeader().maxWidth == 5 + 60 + 3, "a short title: the least width and the paddings of the header");
+    assert(column.measure(shortCell, 100, true).maxWidth == 5 + 60 + TextCell.sidePad, "a short text: the least width and the paddings");
+    assert(column.measure(longCell, 100, true).maxWidth == 5 + 15 * 6.0 + TextCell.sidePad, "a longer text than the least width: the text");
+    assert(column.measureHeader().maxWidth == 5 + 60 + TextCell.sidePad, "a short title: the least width and the paddings of the header");
 }
 
 @("TextColumn.leastWidth: the least width of the content and the wider paddings of a cell and of the title")
@@ -646,78 +690,51 @@ unittest
     column.style.cell.padLeft = 5;
     column.style.header.padLeft = 8;
     column.lookChanged();
-    assert(column.leastWidth == 8 + 60 + 3, "the paddings of the title are wider: 8 left and the 3 of the table right");
+    assert(column.leastWidth == 8 + 60 + TextCell.sidePad, "the paddings of the title are wider: 8 left and the column's own right");
 }
 
-@("TextColumn: a title stands where the painter and the table placed it, by the header style of the column, and measures what they measured")
+@("TextColumn: a title is placed by the header style of the column, centered in its height, and measures its text and paddings")
 unittest
 {
-    import ptable.column : HeaderState;
-    import ptable_text.columnstyle : Halign, alignedX;
-    import ptable.model : CellData;
-    import ptable.painter : CellContext;
-    import ptable.ports : Color, FontId;
-    import ptable_text.measurer : FontMetrics;
-    import ui.log_table.log_look : LogColor, LogFont, defaultLogLook;
-    import ui.log_table.painter : LogPainter;
-    import std.format : format;
+    import ptable_text.columnstyle : Halign;
+    import ui.log_table.log_look : LogColor;
+    import std.math : abs;
 
-    static final class Ruler : TextMeasurer
-    {
-        FontMetrics metrics(FontId font) { return font == LogFont.header ? FontMetrics(9, 3, 12) : FontMetrics(11, 3, 14); }
-        double width(FontId font, const(wchar)[] text) { return text.length * (font == LogFont.header ? 7.0 : 6.0); }
-        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
-    }
-
-    static final class Noted : Canvas
-    {
-        string[] calls;
-        void fillRect(Rect area, Color color) { calls ~= format("fill %s", color); }
-        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
-        {
-            calls ~= format("%s f%s %s,%s %s", text, font, x, baseline, color);
-        }
-        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
-        void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
-        void fillPolygon(const(double)[] xy, Color color) {}
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
-        void pushClip(Rect area) {}
-        void popClip() {}
-        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
-    }
-
-    auto measurer = new Ruler;
+    auto measurer = new TitleMeasurer;
     auto look = defaultLogLook();
-    const palette = look.palette;
-    Color ink = palette.ink, found = palette.found, error = palette.error; // mutable copies: they format without "const"
     const area = Rect(40, 0, 90, 24);
+    const width = measurer.width(LogFont.header, "Time"w);
+    const line = measurer.metrics(LogFont.header);
     HeaderState none;
     foreach (halign; [Halign.inherit, Halign.center, Halign.right])
     {
-        auto def = ColumnDef("time", "Time");
-        auto column = new TextColumn(def, look, measurer);
+        auto column = new TextColumn(ColumnDef("time", "Time"), look, measurer);
         column.style.header.halign = halign;
         column.style.header.padLeft = 5;
+        column.style.header.padRight = 7;
         column.lookChanged();
-        auto canvas = new Noted;
+        auto canvas = new Placed;
         column.drawHeader(canvas, area, none);
-        const x = alignedX(halign, area.x, area.w, 4 * 7.0, 5, 3); // the painter's `textX` in the header font
-        const baseline = round((area.h - 12) / 2.0 + 9); // centered by the font of the title
-        assert(canvas.calls == [format("Time f%s %s,%s %s", cast(FontId) LogFont.header, x, baseline, ink)], canvas.calls[0]);
+        if (halign == Halign.inherit)
+            assert(canvas.x == area.x + 5, "at the left, its padding in");
+        else if (halign == Halign.center)
+            assert(abs(canvas.x + width / 2 - (area.x + area.w / 2)) <= 1, "in the middle");
+        else
+            assert(canvas.x + width == area.right - 7, "at the right, its padding in");
+        const middle = canvas.baseline - line.ascent + line.lineHeight / 2; // of the line of the title
+        assert(abs(middle - (area.y + area.h / 2)) <= 1, "centered in the height of the header");
+        assert(canvas.texts == ["Time"w] && canvas.font == LogFont.header && canvas.ink == look.palette.ink && canvas.fills.length == 0);
         const measured = column.measureHeader();
-        assert(measured.maxWidth == 5 + 4 * 7.0 + 3, "the title in the header font and its paddings: what the table measured");
-        assert(measured.height == 12 + 2 * (1 + 2), "the line of the title and the room of the header: what the table made of the fonts");
+        assert(measured.maxWidth == 5 + width + 7, "the title in its font and its paddings");
+        assert(measured.height == line.lineHeight + 2 * TextCell.titlePad, "the line of the title and the room of the header");
     }
-    auto def = ColumnDef("time", "Time");
-    auto column = new TextColumn(def, look, measurer);
+    auto column = new TextColumn(ColumnDef("time", "Time"), look, measurer);
     column.style.header.back = LogColor.found;
     column.style.header.ink = LogColor.error;
     column.lookChanged();
-    auto canvas = new Noted;
+    auto canvas = new Placed;
     column.drawHeader(canvas, area, none);
-    assert(canvas.calls.length == 2 && canvas.calls[0] == format("fill %s", found) && canvas.calls[1][$ - format("%s", error).length .. $]
-        == format("%s", error), "the back and the ink of the style");
+    assert(canvas.fills == [look.palette.found] && canvas.ink == look.palette.error, "the back and the ink of the style");
 }
 
 @("TextColumn.drawOverTitle: the sort mark is a corner at the top right of the title's part seen, inside it; nothing while sorting, nothing unmarked")
@@ -779,68 +796,47 @@ unittest
     assert(nobody.polygons.length == 0, "no marks given: nothing");
 }
 
-@("TextColumn: the head of a group stands where the table placed it, by the group style of the column, in the ink of the groups, and measures what the table measured")
+@("TextColumn: the head of a group is placed by the group style of the column, centered in its plate, in the ink of the groups, and measures its text and paddings")
 unittest
 {
-    import ptable.column : GroupInput;
-    import ptable_text.columnstyle : Halign, alignedX;
-    import ptable.ports : Color, FontId;
-    import ptable_text.measurer : FontMetrics;
-    import ui.log_table.log_look : LogColor, LogFont, defaultLogLook;
-    import std.format : format;
+    import ptable_text.columnstyle : Halign;
+    import ui.log_table.log_look : LogColor;
+    import std.math : abs;
 
-    static final class Ruler : TextMeasurer
-    {
-        FontMetrics metrics(FontId font) { return font == LogFont.header ? FontMetrics(9, 3, 12) : FontMetrics(11, 3, 14); }
-        double width(FontId font, const(wchar)[] text) { return text.length * (font == LogFont.header ? 7.0 : 6.0); }
-        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
-    }
-
-    static final class Noted : Canvas
-    {
-        string[] calls;
-        void fillRect(Rect area, Color color) { calls ~= format("fill %s", color); }
-        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
-        {
-            calls ~= format("%s f%s %s,%s %s", text, font, x, baseline, color);
-        }
-        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
-        void fillRoundRect(Rect area, double radius, Color color) { fillRect(area, color); }
-        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
-        void fillPolygon(const(double)[] xy, Color color) {}
-        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
-        void pushClip(Rect area) {}
-        void popClip() {}
-        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
-    }
-
-    auto measurer = new Ruler;
+    auto measurer = new TitleMeasurer;
     auto look = defaultLogLook();
-    Color ink = look.palette.groupInk, error = look.palette.error, found = look.palette.found; // mutable: they format without "const"
     const plate = Rect(40, 60, 90, 24);
     const head = GroupInput("2026/11/18"w);
+    const width = measurer.width(LogFont.header, head.head);
+    const line = measurer.metrics(LogFont.header);
     foreach (halign; [Halign.inherit, Halign.center, Halign.right])
     {
-        auto def = ColumnDef("time", "Time");
-        auto column = new TextColumn(def, look, measurer);
+        auto column = new TextColumn(ColumnDef("time", "Time"), look, measurer);
         column.style.group.halign = halign;
+        column.style.group.padLeft = 5;
+        column.style.group.padRight = 7;
         column.lookChanged();
-        auto canvas = new Noted;
+        auto canvas = new Placed;
         column.drawGroup(canvas, head, plate);
-        const x = alignedX(halign, plate.x, plate.w, 10 * 7.0, 3, 3); // the table's `groupTextX`, in the header font
-        const baseline = plate.y + round((plate.h - 12) / 2.0 + 9); // centered by the font of the head
-        assert(canvas.calls == [format("2026/11/18 f%s %s,%s %s", cast(FontId) LogFont.header, x, baseline, ink)], canvas.calls[0]);
+        if (halign == Halign.inherit)
+            assert(canvas.x == plate.x + 5, "at the left, its padding in");
+        else if (halign == Halign.center)
+            assert(abs(canvas.x + width / 2 - (plate.x + plate.w / 2)) <= 1, "in the middle");
+        else
+            assert(canvas.x + width == plate.right - 7, "at the right, its padding in");
+        const middle = canvas.baseline - line.ascent + line.lineHeight / 2; // of the line of the head
+        assert(abs(middle - (plate.y + plate.h / 2)) <= 1, "centered in the plate");
+        assert(canvas.texts == ["2026/11/18"w] && canvas.font == LogFont.header && canvas.ink == look.palette.groupInk
+            && canvas.fills.length == 0);
         const measured = column.measureGroup(head);
-        assert(measured.maxWidth == 10 * 7.0 + 2 * 3, "the head in the header font and the paddings of the table: what a head grew its column to");
-        assert(measured.height == 12 + 2 * (1 + 2), "as high as a title of its font");
+        assert(measured.maxWidth == 5 + width + 7, "the head in its font and its paddings: what a head grew its column to");
+        assert(measured.height == line.lineHeight + 2 * TextCell.titlePad, "as high as a title of its font");
     }
-    auto def = ColumnDef("time", "Time");
-    auto column = new TextColumn(def, look, measurer);
+    auto column = new TextColumn(ColumnDef("time", "Time"), look, measurer);
     column.style.group.back = LogColor.found;
     column.style.group.ink = LogColor.error;
     column.lookChanged();
-    auto canvas = new Noted;
+    auto canvas = new Placed;
     column.drawGroup(canvas, head, plate);
-    assert(canvas.calls.length == 2 && canvas.calls[0] == format("fill %s", found) && canvas.calls[1][$ - format("%s", error).length .. $]
-        == format("%s", error), "the back and the ink of the style");
+    assert(canvas.fills == [look.palette.found] && canvas.ink == look.palette.error, "the back and the ink of the style");
 }

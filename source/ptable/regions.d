@@ -172,9 +172,9 @@ unittest
 {
     TableGeometry g;
     const r = regionsOf(400, 121, g);
-    assert(r.header == Rect(0, 0, 400, 21));
-    assert(r.body == Rect(0, 21, 400, 100));
-    assert(r.rows == Rect(0, 21, 400, 100));
+    assert(r.header == Rect(0, 0, 400, g.headerHeight));
+    assert(r.body == Rect(0, r.header.bottom, 400, 121 - r.header.bottom));
+    assert(r.rows == r.body);
     assert(r.footer.h == 0);
 }
 

@@ -3,12 +3,6 @@
 //! Sciter; the heights come in as delegates.
 module ptable.rowlayout;
 
-/// The height of a row of `lines` lines: `line` px a line, `pad` above and below
-double rowHeight(size_t lines, double line, double pad) pure nothrow @nogc @safe
-{
-    return lines * line + 2 * pad;
-}
-
 /// The position of a view of rows: the row `first` shifted up by `offset` px
 struct ViewState
 {
@@ -122,13 +116,6 @@ version (unittest)
             return height;
         };
     }
-}
-
-@("rowHeight: lines of `line` px with a pad above and below")
-unittest
-{
-    assert(rowHeight(3, 14, 1) == 44);
-    assert(rowHeight(1, 14, 1) == 16);
 }
 
 @("screenRows: the rows from the first one, the last one cut by the bottom")

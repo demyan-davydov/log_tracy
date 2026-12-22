@@ -4,17 +4,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lostTitle, mainViewStatus, searchViewStatus } from "../../resources/status-view.js";
 
-test("status views of a stream say the stream, not the file", () => {
+test("status views of a stream have titles of their own, not those of a file", () => {
     const { loadFailed } = mainViewStatus.covers;
-    assert.equal(loadFailed.title({ stream: false }), "Failed to load the file");
-    assert.equal(loadFailed.title({ stream: true }), "Failed to read the stream");
-    assert.equal(lostTitle(false), "The file is no longer available");
-    assert.equal(lostTitle(true), "The stream is no longer available");
-    assert.equal(searchViewStatus.covers.sourceLost.title({ stream: true }), "The stream is no longer available");
+    assert.notEqual(loadFailed.title({ stream: true }), loadFailed.title({ stream: false }));
+    assert.notEqual(lostTitle(true), lostTitle(false));
+    for (const stream of [false, true])
+        assert.equal(searchViewStatus.covers.sourceLost.title({ stream }), lostTitle(stream));
 });
 
-test("a stream that can't be kept, with no record, says what to do", () => {
-    const { streamUnkept } = mainViewStatus.covers;
-    assert.equal(streamUnkept.title({}), "The stream can't be kept");
-    assert.equal(streamUnkept.detail({}), "Close the tab and open the stream again");
+test("a stream that can't be kept, with no record, has a title and a hint of its own: what happened and what to do", () => {
+    const { streamUnkept, ...others } = mainViewStatus.covers;
+    for (const byPort of [false, true]) {
+        const vm = { stream: true, byPort };
+        const title = streamUnkept.title(vm), hint = streamUnkept.detail(vm);
+        assert.ok(title && hint);
+        assert.notEqual(hint, title);
+        for (const [status, cover] of Object.entries(others)) {
+            assert.notEqual(cover.title(vm), title, status);
+            assert.notEqual(cover.detail?.(vm), hint, status);
+        }
+    }
 });

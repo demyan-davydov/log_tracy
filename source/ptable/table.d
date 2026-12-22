@@ -2880,6 +2880,8 @@ unittest
 @("Table: a slow release or a host that gives no frames does not coast")
 unittest
 {
+    import ptable.inertia : leastFlingSpeed;
+
     auto f = make(1000, 400, 121);
     f.table.paint(f.canvas);
     foreach (i; 1 .. 11)
@@ -2887,8 +2889,9 @@ unittest
     assert(!f.table.panEnd(160), "no frames: no coast");
 
     f.table.events.needFrame = () {};
+    const slow = leastFlingSpeed / 2 * 16 / 1000; // the pixels of a move in 16 ms at half the least speed that coasts
     foreach (i; 1 .. 11)
-        f.table.pan(0.5, 1000 + i * 16.0);
+        f.table.pan(slow, 1000 + i * 16.0);
     assert(!f.table.panEnd(1160), "too slow");
 
 }
@@ -3367,23 +3370,27 @@ unittest
     assert(f.table.firstVisible == CellPosition(8, 0, -8, 0), "far off above: row 10 at 24");
 }
 
-@("Table.reveal: with the time of the host a far row jumps to two windows from its place, on the side it comes from, and glides the rest")
+@("Table.reveal: with the time of the host a far row jumps to the approach's lead of windows from its place, on the side it comes from, and glides the rest")
 unittest
 {
+    import std.math : abs;
+
     auto f = make(1000, 100, 121); // the window is 100 high, the rows 16
     f.table.revealMargin = 24;
     f.table.events.needFrame = () {};
     f.table.paint(f.canvas);
+    const lead = Table.approach.lead * f.table.rowsArea.h;
+    const landsBelow = f.table.rowsArea.h - f.table.revealMargin - f.table.rowHeight(0); // where a row from below lands, the margin under it
     double now = 1000;
     f.table.reveal(500, now);
     f.table.paint(f.canvas);
-    assert(f.table.firstVisible == CellPosition(483, 0, -12, 0), "row 500 at 260: its place 60 and two windows under it");
+    assert(abs(topByHeights(f.table, 500) - (landsBelow + lead)) < 1e-4, "row 500 starts the lead under its place");
     while (f.table.tick(now += 16)) {}
     f.table.paint(f.canvas);
     assert(near(f.table.firstVisible, CellPosition(496, 0, -4, 0)), "landed: row 500 at 60, the margin under it");
     f.table.reveal(10, now += 16);
     f.table.paint(f.canvas);
-    assert(f.table.firstVisible == CellPosition(21, 0, 0, 0), "row 10 at -176: its place 24 and two windows over it");
+    assert(abs(topByHeights(f.table, 10) - (f.table.revealMargin - lead)) < 1e-4, "row 10 starts the lead over its place, the margin over it");
     while (f.table.tick(now += 16)) {}
     f.table.paint(f.canvas);
     assert(near(f.table.firstVisible, CellPosition(8, 0, -8, 0)), "landed: row 10 at 24, the margin over it");
@@ -3700,6 +3707,8 @@ unittest
 @("Table: a key that picks a hidden row shows at once as much of it as the approach peeks, at most half of it, and the rows glide the rest")
 unittest
 {
+    import std.math : abs;
+
     auto glides = make(1000, 100, 121), jumps = make(1000, 100, 121); // the window is 100 high, the rows 16
     foreach (f; [glides, jumps])
     {
@@ -3710,10 +3719,12 @@ unittest
         f.table.select(6);
     }
     glides.table.events.needFrame = () {};
+    const window = glides.table.rowsArea.h, row = glides.table.rowHeight(0);
+    const shown = min(Table.approach.peek, row / 2);
     double now = 1000;
     glides.table.key(Key.down, Pick.replace, now);
     glides.table.paint(glides.canvas);
-    assert(glides.table.firstVisible == CellPosition(1, 0, -4, 0), "row 7 at 92: 8 of it in view at once");
+    assert(abs(topByHeights(glides.table, 7) - (window - shown)) < 1e-4, "row 7 peeks in at the bottom at once");
     while (glides.table.tick(now += 16)) {}
     glides.table.paint(glides.canvas);
     jumps.table.key(Key.down);
@@ -3730,34 +3741,39 @@ unittest
     up.table.select(10);
     up.table.key(Key.up, Pick.replace, now += 16);
     up.table.paint(up.canvas);
-    assert(up.table.firstVisible == CellPosition(9, 0, -8, 0), "row 9 at -8: half of it in view at once");
+    assert(abs(topByHeights(up.table, 9) - (shown - row)) < 1e-4, "row 9 peeks in at the top at once, by as much");
     while (up.table.tick(now += 16)) {}
     up.table.paint(up.canvas);
     assert(near(up.table.firstVisible, CellPosition(7, 0, -8, 0)), "landed: row 9 at 24, the margin over it");
 }
 
-@("Table: a key that picks a hidden tall row shows the 20 the approach peeks at once, not half of it")
+@("Table: a key that picks a hidden tall row shows as much of it as the approach peeks at once, not half of it")
 unittest
 {
-    class Tall : Painter // rows of 16 and a line of 68 above each but the first: 84 high, the first 16
+    import std.math : abs;
+
+    enum peek = Table.approach.peek;
+    enum row = 16.0, line = 4 * peek; // a line so high above a row that the peek is far less than half of the row
+    enum window = 2 * row + line; // rows 0 and 1, row 2 just under them
+    class Tall : Painter // rows of 16 and the line above each but the first
     {
         override TableGeometry geometry()
         {
             auto g = super.geometry();
-            g.rowBorder = 68;
+            g.rowBorder = line;
             return g;
         }
     }
 
     auto table = new Table(new NumbersModel(100), new ColumnHost(new ColumnLayout), portsOf(new Tall));
-    table.resize(400, 121); // the window is 100 high: rows 0 and 1, row 2 just under it
+    table.resize(400, TableGeometry.init.headerHeight + window);
     table.events.needFrame = () {};
     auto canvas = new RecordingCanvas;
     table.paint(canvas);
     table.select(1);
     table.key(Key.down, Pick.replace, 1000);
     table.paint(canvas);
-    assert(table.firstVisible == CellPosition(1, 0, -4, 0), "row 2 at 80: 20 of it in view at once (row 0 gone, 4 of row 1 above)");
+    assert(abs(topByHeights(table, 2) - (window - peek)) < 1e-4, "row 2 peeks in by the peek at once");
 }
 
 @("Table: the row the keys move from is painted as focused, picked or not, and only that one")
@@ -3841,6 +3857,19 @@ version (unittest)
         import std.math : abs;
 
         return a.row == b.row && a.column == b.column && abs(a.dy - b.dy) < 1e-4 && abs(a.dx - b.dx) < 1e-4;
+    }
+
+    // where the top of the row `row` stands from the top of the window, by the first row in sight and the heights between; the table is to
+    // be painted first: `firstVisible` is as the last paint left it
+    private double topByHeights(Table table, size_t row)
+    {
+        const first = table.firstVisible;
+        double top = first.dy;
+        foreach (i; first.row .. row)
+            top += table.rowHeight(i);
+        foreach (i; row .. first.row)
+            top -= table.rowHeight(i);
+        return top;
     }
 }
 
@@ -4250,9 +4279,11 @@ unittest
     assert(f.table.firstVisible.row == 0 && f.table.firstVisible.column == 1, "a pinned column has no place to scroll to: the columns stay");
 }
 
-@("Table.scrollToPosition: with the time of the host the rows glide to a place near, far off they jump to two windows from it and glide the rest")
+@("Table.scrollToPosition: with the time of the host the rows glide to a place near, far off they jump to the approach's lead of windows from it and glide the rest")
 unittest
 {
+    import std.math : abs;
+
     auto f = make(1000, 100, 121);
     f.table.events.needFrame = () {};
     f.table.paint(f.canvas);
@@ -4265,7 +4296,8 @@ unittest
     assert(near(f.table.firstVisible, CellPosition(3, 0, 0, 0)), "landed where it was told");
     f.table.scrollToPosition(CellPosition(700, 0, 20, 0), now += 16);
     f.table.paint(f.canvas);
-    assert(f.table.firstVisible == CellPosition(686, 0, -4, 0), "far off: row 700 jumped to 220, two windows under its place; the glide is left");
+    assert(abs(topByHeights(f.table, 700) - (20 + Table.approach.lead * f.table.rowsArea.h)) < 1e-4,
+        "far off: row 700 jumped to the lead under its place; the glide is left");
     while (f.table.tick(now += 16)) {}
     f.table.paint(f.canvas);
     assert(near(f.table.firstVisible, CellPosition(698, 0, -12, 0)), "landed: row 700 is 20 from the top");

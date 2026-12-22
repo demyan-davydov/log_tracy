@@ -292,7 +292,7 @@ unittest
     import ptable.model : CellData;
     import ptable.ports : LineStyle;
     import ptable_text.testing : FakeMeasurer;
-    import ui.log_table.log_look : defaultLogLook;
+    import ui.log_table.log_look : defaultLogLook, LogPalette;
     import ui.log_table.marks : LogMarks, packMarks, TransferGlyph;
 
     static final class Drawn : Canvas
@@ -320,7 +320,9 @@ unittest
     }
 
     auto ruler = new FakeMeasurer;
-    auto column = new PayloadColumn(ColumnDef("payload", "Payload", 24, true), defaultLogLook(), ruler);
+    LogPalette palette;
+    palette.transferGlyph = Color(1, 2, 3);
+    auto column = new PayloadColumn(ColumnDef("payload", "Payload", 24, true), new LogLook(defaultLogLook().text, palette), ruler);
     column.lookChanged();
     DrawState state;
     state.area = state.clip = Rect(0, 0, 500, 20);
@@ -339,11 +341,14 @@ unittest
 
     const file = CellData("end"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.file)));
     const ended = drawn(file);
-    assert(ended.texts == ["end"w, "\U0001F5CE"w] && ended.fonts == [FontId(LogFont.payload), FontId(LogFont.transfer)], "the label, then its glyph");
-    assert(ended.xs[1] == x0 && ended.xs[0] > x0 + 20, "the glyph in the band where the text would start, the label after it");
-    assert(ended.inks[1] == defaultLogLook.palette.transferGlyph && ended.inks[1] != ended.inks[0], "in its own color, not the text's");
-    const packet = CellData("FLDA 3, 1024B"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.packet)));
-    assert(drawn(packet).texts[$ - 1] == "\U0001F5CB"w, "a packet has a glyph of its own");
+    assert(ended.texts.length == 2 && ended.texts[0] == "end"w
+        && ended.fonts == [FontId(LogFont.payload), FontId(LogFont.transfer)], "the label, then its glyph");
+    assert(ended.xs[1] == x0 && ended.xs[0] >= x0 + ruler.width(LogFont.transfer, ended.texts[1]),
+        "the glyph in the band where the text would start, the label after it, clear of it");
+    assert(ended.inks[1] == palette.transferGlyph && ended.inks[0] != palette.transferGlyph, "in its own color, not the text's");
+    const packet = CellData("end"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.packet)));
+    const sent = drawn(packet);
+    assert(sent.texts.length == 2 && sent.fonts == ended.fonts && sent.texts[1] != ended.texts[1], "a packet has a glyph of its own");
 
     const cell = CellInput(0, 0, &file);
     Rect where;

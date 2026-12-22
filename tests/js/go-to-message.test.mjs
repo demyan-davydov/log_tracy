@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jumpRemembered, liveJumps, messageIndexOf, rangeText, rememberJump } from "../../resources/go-to-message.js";
+import { jumpRemembered, liveJumps, maxJumps, messageIndexOf, rangeText, rememberJump } from "../../resources/go-to-message.js";
 import { groupDigits } from "../../resources/file-info.js";
 
 test("a message index typed: a number of the log's messages", () => {
@@ -44,11 +44,12 @@ test("the jumps that can be gone to: none gone with the head of the log, none pa
     assert.deepEqual(history, [1], "a new list");
 });
 
-test("the history of jumps: the newest first, no repeats, five at most", () => {
+test("the history of jumps: the newest first, no repeats, maxJumps at most", () => {
     assert.deepEqual(rememberJump([], 7), [7]);
     assert.deepEqual(rememberJump([7, 3], 12), [12, 7, 3]);
     assert.deepEqual(rememberJump([12, 7, 3], 3), [3, 12, 7], "gone to again: moves to the front");
-    assert.deepEqual(rememberJump([5, 4, 3, 2, 1], 6), [6, 5, 4, 3, 2], "the oldest drops out");
+    const full = Array.from({ length: maxJumps }, (_, i) => i);
+    assert.deepEqual(rememberJump(full, maxJumps), [maxJumps, ...full.slice(0, -1)], "the oldest drops out");
     const history = [1];
     rememberJump(history, 2);
     assert.deepEqual(history, [1], "a new list, the old one stays");

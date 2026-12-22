@@ -218,8 +218,8 @@ unittest
 @("isDrag")
 unittest
 {
-    assert(!isDrag(10, 10, 11, 11));
-    assert(isDrag(10, 10, 13, 10));
+    assert(!isDrag(0, 0, dragThreshold / 2, dragThreshold / 2), "a tremble under the threshold, aslant");
+    assert(isDrag(0, 0, dragThreshold, 0));
 }
 
 @("rangeText: offsets are in what a cell shows; the whole of it gives the full text when asked, a part of it never")

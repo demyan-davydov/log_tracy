@@ -14,6 +14,12 @@ version (unittest)
     import ptable.memory : Arena;
     import ptable.model;
 
+    /// The height of a row of `lines` lines: `line` px a line, `pad` above and below
+    double rowHeight(size_t lines, double line, double pad) pure nothrow @nogc @safe
+    {
+        return lines * line + 2 * pad;
+    }
+
     /// A column of fixed boxes for the tests of the package, which knows nothing of text: a cell is `glyph` dips wide for each unit of its text
     /// between `pad` dips on both sides and `line` + 2 high (the room 1 above and under it), its title and group head likewise but 3 above and
     /// under; it never breaks a cell into lines; a caret is a unit of the text, a part is one rectangle, it draws nothing

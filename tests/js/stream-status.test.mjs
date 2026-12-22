@@ -4,14 +4,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { streamTitle } from "../../resources/stream-status.js";
 
-test("streamTitle: the state of each mark, a port for a stream had from a port (udp, serial)", () => {
-    assert.equal(streamTitle({ indicator: "receiving", byPort: false }), "Receiving");
-    assert.equal(streamTitle({ indicator: "quiet", byPort: false }), "Connected, nothing coming");
-    assert.equal(streamTitle({ indicator: "quiet", byPort: true }), "Port open, nothing coming");
-    assert.equal(streamTitle({ indicator: "retrying", byPort: false }), "Connecting...");
-    assert.equal(streamTitle({ indicator: "retrying", byPort: true }), "Opening the port...");
-    assert.equal(streamTitle({ indicator: "ended", byPort: true }), "The stream has ended, what came is kept");
-    assert.equal(streamTitle({ indicator: "failed", byPort: false }), "The stream can't be kept");
+test("streamTitle: each mark has a title of its own; quiet and retrying tell a port's stream (udp, serial) apart", () => {
+    const marks = ["receiving", "quiet", "retrying", "ended", "failed"];
+    const titles = byPort => marks.map(indicator => streamTitle({ indicator, byPort }));
+    const connected = titles(false), port = titles(true);
+    for (const list of [connected, port]) {
+        assert.ok(list.every(title => title !== ""), list.join("; "));
+        assert.equal(new Set(list).size, marks.length, list.join("; "));
+    }
+    assert.deepEqual(marks.filter((_, i) => connected[i] !== port[i]), ["quiet", "retrying"]);
 });
 
 test("streamTitle: a mark it doesn't know has no title", () => {

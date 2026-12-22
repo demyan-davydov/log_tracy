@@ -10,10 +10,11 @@ version (unittest)
     import ptable.model : CellData, ItemKind, ModelListener, NumbersModel, RowData, TableModel;
     import ptable.painter : TableGeometry;
     import ptable.rowcache : RowCache, maxFitWidth;
-    import ptable.rowlayout : rowHeight;
+    import ptable.testing : rowHeight;
     import ptable_text.columnstyle : ColumnStyle;
     import ptable_text.measurer : FontMetrics, TextMeasurer;
-    import ptable_text.testing : withText;
+    import ptable_text.testing : FakeMeasurer, withText;
+    import ptable_text.textcell : TextCell;
     import ptable_text.wrap : maxMeasuredChars;
     import ptable.ports : FontId;
 
@@ -47,14 +48,15 @@ unittest
     ColumnDef[] defs = [ColumnDef("n", "N"), ColumnDef("text", "Text", 24, true)];
     auto styles = new ColumnStyle[defs.length];
     TableGeometry geometry;
+    const line = new FakeMeasurer().line; // what `withText` measures by
     cache.configure(withText(defs, null, styles), 1, geometry);
     cache.setFlexWidth(40);
-    assert(cache.entry(2).height > rowHeight(1, 14, 1), "it wraps by default: a row of lines");
+    assert(cache.entry(2).height > rowHeight(1, line, TextCell.linePad), "it wraps by default: a row of lines");
     styles[1].wrap = false;
     cache.configure(withText(defs, null, styles), 1, geometry);
     cache.setFlexWidth(40);
     const e = cache.entry(2);
-    assert(e.height == rowHeight(1, 14, 1));
+    assert(e.height == rowHeight(1, line, TextCell.linePad));
 }
 
 @("RowCache: a flex column that does not wrap needs its longest first line and keeps its rows when it grows")
@@ -77,10 +79,10 @@ unittest
     cache.configure(withText(defs, null, styles), 1, geometry);
     cache.setFlexWidth(50);
     needs[] = 0;
-    cache.needs(*cache.entry(5), needs); // "row 5": 5 glyphs of 10 and the padding 3 + 3 (the line between the columns is not a part of it)
-    assert(needs[1] == 5 * 10 + 6);
+    cache.needs(*cache.entry(5), needs); // "row 5": 5 glyphs of 10 and the padding of both sides (the line between the columns is not a part of it)
+    assert(needs[1] == 5 * 10 + 2 * TextCell.sidePad);
     cache.needs(*cache.entry(1234), needs); // "row 1234": 8 glyphs
-    assert(needs[1] == 8 * 10 + 6, "the longest text seen");
+    assert(needs[1] == 8 * 10 + 2 * TextCell.sidePad, "the longest text seen");
     const fetched = cache.fetches;
     cache.setFlexWidth(200); // the width the flex column has changed (it grew)
     cache.entry(1234);
@@ -102,9 +104,10 @@ unittest
     TableGeometry geometry;
     cache.configure(withText(defs, null, styles), 1, geometry);
     cache.setFlexWidth(400);
-    assert(cache.entry(1).height == 40 + 2, "the least height is of the content, the paddings (1 above, 1 under) come on top");
+    assert(cache.entry(1).height == 40 + 2 * TextCell.linePad, "the least height is of the content, the paddings above and under come on top");
     cache.setWanted([false, true]);
-    assert(cache.entry(1).height == 16, "the column is not shown: it asks for nothing");
+    assert(cache.entry(1).height == new FakeMeasurer().line + 2 * TextCell.linePad,
+        "the column is not shown: it asks for nothing, the row is the one line of text of the other");
 }
 
 @("RowCache: a row not read yet is guessed as high as the wanted columns make an empty row")
@@ -122,9 +125,9 @@ unittest
     styles[1].cell.font = 20;
     TableGeometry geometry;
     cache.configure(withText(defs, measurer, styles), 1, geometry);
-    assert(cache.fallbackHeight == 30 + 2, "the taller column");
+    assert(cache.fallbackHeight == 30 + 2 * TextCell.linePad, "the taller column");
     cache.setWanted([false, true]);
-    assert(cache.fallbackHeight == 20 + 2, "a hidden column makes no part of it");
+    assert(cache.fallbackHeight == 20 + 2 * TextCell.linePad, "a hidden column makes no part of it");
 }
 
 @("RowCache: a row is as high as its tallest cell by the fonts of the columns, the flex cell's lines by its own line")
@@ -143,16 +146,17 @@ unittest
     TableGeometry geometry;
     cache.configure(withText(defs, measurer, styles), 1, geometry);
     cache.setFlexWidth(400);
-    assert(cache.entry(1).height == 30 + 2 * 1, "the other cell is the tallest");
+    assert(cache.entry(1).height == 30 + 2 * TextCell.linePad, "the other cell is the tallest");
     styles[0].cell.font = 10;
     cache.configure(withText(defs, measurer, styles), 1, geometry);
     cache.setFlexWidth(400);
-    assert(cache.entry(1).height == 20 + 2 * 1, "the flex cell is");
-    styles[0].cell.padTop = 4;
+    assert(cache.entry(1).height == 20 + 2 * TextCell.linePad, "the flex cell is");
+    const padTop = TextCell.linePad + 3;
+    styles[0].cell.padTop = padTop;
     styles[0].cell.font = 20;
     cache.configure(withText(defs, measurer, styles), 1, geometry);
     cache.setFlexWidth(400);
-    assert(cache.entry(1).height == 20 + 4 + 1, "the room above a cell is its own: 3 more than the flex cell's");
+    assert(cache.entry(1).height == 20 + padTop + TextCell.linePad, "the room above a cell is its own: 3 more than the flex cell's");
 }
 
 @("RowCache: a very long line of the flex column that does not wrap is measured by its first part and the rest is estimated")
@@ -202,7 +206,7 @@ unittest
     needs[] = 0;
     cache.needs(*cache.entry(0), needs);
     assert(measurer.longest <= maxMeasuredChars, "no more than that is measured");
-    assert(needs[0] == 6 + 10_000 * 10 + 1 || needs[0] == maxFitWidth, "estimated by the part: 10 per character, or the cap");
+    assert(needs[0] == 2 * TextCell.sidePad + 10_000 * 10 + 1 || needs[0] == maxFitWidth, "estimated by the part: 10 per character, or the cap");
 }
 
 @("Table: the style of the flex column says whether it wraps; a change of it with a restyle makes the rows one line, the place kept")
@@ -214,6 +218,7 @@ unittest
     import ptable.table : Table;
     import ptable.testing : portsOf;
     import ptable_text.testing : styleOf;
+    import std.math : ceil;
 
     static final class Switch : NumbersModel
     {
@@ -235,11 +240,13 @@ unittest
     table.scrollTo(300);
     table.paint(canvas);
     const wrapped = table.stats.rowsOnScreen;
-    assert(table.position.first == 300 && wrapped < 7, "the rows are taller than a line");
+    const line = new FakeMeasurer().line + 2 * TextCell.linePad; // a row of one line
+    const rowsOfOneLine = cast(size_t) ceil(table.rowsArea.h / line); // as many of them as show in the window
+    assert(table.position.first == 300 && wrapped < rowsOfOneLine && table.rowHeight(300) > line, "the rows are taller than a line");
     model.wrap = false;
     table.restyle(LookChange.metrics);
     table.paint(canvas);
-    assert(table.stats.rowsOnScreen == 7, "one line each: 100 / 16 rounded up");
+    assert(table.rowHeight(300) == line && table.stats.rowsOnScreen == rowsOfOneLine, "one line each");
     assert(table.position.first == 300, "the place is kept");
 }
 

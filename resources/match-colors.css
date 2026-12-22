@@ -2,8 +2,10 @@
    shown in it. Pale, so the text of the theme reads well on each (light theme:
    pastels under dark text, dark theme: muted tones under light text). Defined
    as --match-color-N in theme-light.css and theme-dark.css; there are
-   matchColorCount of them (match-colors.js): change all three together, the
-   test tests/js/match-colors.test.mjs checks they agree. */
+   matchColorCount of them (match-colors.js). The log table paints with a copy
+   of its own (the light colors and the count, source/ui/log_table/log_look.d):
+   change all four together, the test tests/js/match-colors.test.mjs checks
+   they agree. */
 .match-color-0 { background-color: var(--match-color-0); }
 .match-color-1 { background-color: var(--match-color-1); }
 .match-color-2 { background-color: var(--match-color-2); }

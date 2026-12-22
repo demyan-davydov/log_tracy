@@ -84,7 +84,7 @@ unittest
     TableFonts fonts;
     fonts.restyle(new Painter);
     fonts.load();
-    assert(fonts.geometry.headerHeight == 21, "the default of the painter");
+    assert(fonts.geometry.headerHeight == (new Painter).geometry.headerHeight, "the painter's own");
     fonts.restyle(new Painter);
     assert(!fonts.loaded, "a restyle: the geometry is to be made again");
 }
@@ -125,5 +125,6 @@ unittest
 
     fonts.restyle(new Painter);
     fonts.load();
-    assert(!fonts.fitHeader(30 + 2 * 3) && fonts.geometry.headerHeight == 21, "the painter's own header height stays");
+    const own = (new Painter).geometry.headerHeight;
+    assert(!fonts.fitHeader(own + 15) && fonts.geometry.headerHeight == own, "the painter's own header height stays");
 }

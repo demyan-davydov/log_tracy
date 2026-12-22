@@ -90,19 +90,20 @@ struct TableSpace
 @("TableSpace: the fonts are read and the regions made once, again only after a resize or a restyle")
 unittest
 {
+    const header = (new Painter).geometry.headerHeight;
     TableSpace space;
     space.restyle(new Painter);
     bool widthChanged;
     assert(space.resize(400, 200, widthChanged) && widthChanged);
     auto first = space.refresh();
     assert(first.fontsLoaded && first.regionsMade);
-    assert(space.regions.rows.w == 400 && space.regions.header.h == 21);
+    assert(space.regions.rows.w == 400 && space.regions.header.h == header);
     const again = space.refresh();
     assert(!again.fontsLoaded && !again.regionsMade, "nothing changed");
     assert(!space.resize(400, 200, widthChanged) && !widthChanged, "the same size");
     assert(space.resize(400, 300, widthChanged) && !widthChanged, "the height only");
     const afterResize = space.refresh();
-    assert(!afterResize.fontsLoaded && afterResize.regionsMade && space.regions.rows.h == 300 - 21);
+    assert(!afterResize.fontsLoaded && afterResize.regionsMade && space.regions.rows.h == 300 - header);
     space.restyle(new Painter);
     const afterRestyle = space.refresh();
     assert(afterRestyle.fontsLoaded && afterRestyle.regionsMade);

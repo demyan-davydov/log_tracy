@@ -24,13 +24,16 @@ test("a | in a name (a translation) would shift the pairs: it is no |", () => {
     assert.equal(fileFilter([["Logs | traces", "*.log"]]), "Logs / traces (*.log)|*.log");
 });
 
-test("the dialog that opens a log: the types of logs elsewhere, no filter on macOS (any file)", () => {
+test("the dialog that opens a log: the first type takes all the others offer, All Files is last; no filter on macOS (any file)", () => {
     assert.equal(logFileFilter(true), "", "its panel takes the patterns for the only extensions allowed: no .bin, no .gz");
-    const other = logFileFilter(false);
-    const archives = "*.zip;*.gz;*.tgz;*.tar;*.001;*.z01";
-    assert.ok(other.startsWith(`Log Files (*.dlt;*.log;*.txt;*.pcap;*.pcapng;${archives})|`
-        + `*.dlt;*.log;*.txt;*.pcap;*.pcapng;${archives}|`),
-        "the captures and the logs in archives too, of volumes too (the first: any opens them all)");
-    assert.ok(other.includes(`|Archives (${archives})|${archives}|`));
-    assert.ok(other.endsWith("All Files (*.*)|*.*"));
+    const patterns = logFileFilter(false).split("|").filter((_, i) => i % 2 === 1);
+    assert.equal(patterns.at(-1), allFiles()[1]);
+    const first = patterns[0].split(";");
+    const others = patterns.slice(1, -1).flatMap(pattern => pattern.split(";"));
+    assert.ok(others.length > 0);
+    assert.deepEqual(others.filter(pattern => !first.includes(pattern)), []);
+    const kinds = { "a log": "*.dlt", "a capture": "*.pcap", "an archive": "*.zip", "a compressed log": "*.gz",
+        "a first volume": "*.001" };
+    for (const [kind, pattern] of Object.entries(kinds))
+        assert.ok(first.includes(pattern), `${kind}: ${pattern}`);
 });

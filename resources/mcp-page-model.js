@@ -225,7 +225,7 @@ export function resultView(item, findings) {
 // The characters of the calls (backend totals.characters: what the model wrote and read) to one token, the same for
 // every model: an estimate of the tokens MCP gave the model, not of all it spent (a trial value; docs/stories/mcp.md,
 // «Время и токены расследования»)
-const charactersPerToken = 3.5;
+export const charactersPerToken = 3.5;
 
 // The estimate `n` of tokens shortly: the number up to a thousand, "4.2K" below ten thousands, "42K", from a million
 // "1.3M"; ".0" left out

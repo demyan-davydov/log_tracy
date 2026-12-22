@@ -99,7 +99,8 @@ unittest
 unittest
 {
     assert(DragScroll.rateFor(0) == 0);
-    assert(DragScroll.rateFor(10) == 120 + 240 && DragScroll.rateFor(-10) == -(120 + 240));
-    assert(DragScroll.rateFor(1000) == 2400 && DragScroll.rateFor(-1000) == -2400, "the limit");
+    assert(DragScroll.rateFor(10) > 0 && DragScroll.rateFor(-10) == -DragScroll.rateFor(10), "up as down");
     assert(DragScroll.rateFor(50) > DragScroll.rateFor(10));
+    const limit = DragScroll.rateFor(100_000);
+    assert(limit >= DragScroll.rateFor(50) && DragScroll.rateFor(1_000_000) == limit && DragScroll.rateFor(-1_000_000) == -limit, "the limit");
 }

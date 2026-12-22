@@ -6,10 +6,19 @@ How the interface behaves and looks: the requirements the user stated or confirm
 since the tab strip redesign (2026-11-04). Visual standards (spacing scale, radii, typography)
 are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
+An entry holds what an agent can't read from the code and would undo unknowing: behaviour,
+relations ("free of the bottom", "more muted than"), a rejected variant with its reason, a
+decision of the user, on looks too. Not values picked by eye, even ones the user
+named while tuning, nor the names of the variables and constants that hold them: they live in
+the code and drift apart from a copy. A value the user requires as such (by design, not to be
+changed without them) is written with its number and says it is required. Names of shared classes and
+modules stay: without them an agent makes its own.
+
 ## Keeping This File
 
 - A requirement the user states that is general for the project (not a one-off fix) is added
-  here in the same change, and the user is told in one line what was added.
+  here in the same change, and the user is told in one line what was added. It is written
+  without values, unless the user requires one (Scope).
 - Before acting on a new requirement, check it against this file. If it contradicts an entry,
   ask the user at once which one wins, then update the file.
 - General rules are defaults; an element with a special role can have its own rule, stated by
@@ -75,7 +84,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     bolt: monochrome, of the theme; user, 2026-12-17, as the mockup); only the
     investigations between them scroll (user, 2026-12-14). The item selected has the one look of an
     item selected in a list of a page, as a section of Settings and a file of File Info: a pale accent
-    ground (`--bg-item-selected`), its text and icons in their own colors. It is not named
+    ground, its text and icons in their own colors. It is not named
     again on the right: an investigation's detail begins with its head on a plate, as a call's,
     its text selectable: the goal, the line of its times, then "Logs:" and the names of the files
     of its logs in the font of the times, each its path in its title; no section of logs (user,
@@ -132,12 +141,12 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     and are as high as each other: one line height, the same padding and border above and below,
     no height in dip of their own, so the height follows the font on every platform and at every
     font size (the search field, the segmented controls, the command of MCP and its Copy button,
-    the number of threads too: 29 at the font of the window, measured 2026-12-17). A button is flat,
+    the number of threads too). A button is flat,
     in the colors of the theme, not the engine's gradient. The style is shared (`style.css`:
     `button`, `input[type=text]`, `select`); a page sets only a width and the mark of a wrong
     value. A button with a look of its own (a round icon, a link, a switch) sets it itself.
 61. **One color of links.** Every link (`.text-link`, the plates of the jump history) has one
-    color of its own in each theme (`--text-link`), bright enough to read on the dark grounds;
+    color of its own in each theme, bright enough to read on the dark grounds;
     not the color of a border or of the accent of a button.
 
 ## Direct Manipulation
@@ -214,30 +223,24 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     rows" (off by default) makes every row one line high, Payload not wrapped and not cut: it
     runs on to the right and the table scrolls sideways (chosen over an ellipsis). Settings →
     Table → "Monospace font for the payload" (off by default) sets Payload in the family of the
-    levels at 10pt, scaled by the font size, at once. The levels are always monospace, as large
-    as the other columns, in a font of thicker strokes than their thin one. Its
-    label has no negation and is all the setting shows: the word "Monospace" set in that
-    font, no sample plate, no hint. The one
-    exception: a line wider than the widest column (`maxFitWidth`, 100 000 px; a record of 64 KB
-    can be ~4 times wider) is cut and ends in `…` at the right side of its cell; selecting,
-    copying and searching still take the whole record.
-    The values of the auxiliary columns matter less than the Payload: they are in a smaller font
-    (8pt) than the titles of the header (10pt) on purpose, and in a muted ink (`--aux-text`), on a
-    selected row too; the Payload is in the main ink, the levels in their own colors. Every title of the header is
-    centered and every value is at the right of its cell, except the Payload: its title and its
-    text are at the left. The value of every cell stands in the middle of its row's height (a row
-    scrolled half out of sight: rule 74).
+    levels, at once; the levels are monospace with it off too. Its label has no negation and is
+    all the setting shows: the word "Monospace" set in that font, no sample plate, no hint. The
+    one exception: a line wider than the widest column (`maxFitWidth`) is cut and ends in `…`;
+    selecting, copying and searching still take the whole record.
+    The values of the auxiliary columns matter less than the Payload: they are smaller than the
+    titles of the header and more muted than the Payload on purpose,
+    on a selected row too; the levels keep their own colors.
 27. **Rule colors mark, they don't paint.** A record matching a filter rule with a color is not
     painted whole, and no cell of it is filled. Its anchor cell has a bar of the color at its left
-    edge: 3 dips wide at the default font size, wider with the font (2 dips at least), as high as
-    the row but a dip free at its bottom, inside the frame of the current row. A selected row has
+    edge: wider with the font, as high as the row but free at its bottom, inside the frame of the
+    current row. A selected row has
     it too; the row keeps its own background (the row's, the selection). An anchor is a glyph
-    in `--anchor-ink` on a disc in `--bg-anchor` (dark in the light theme, light in the dark one),
-    over the bar.
+    on a disc that stands out against the theme (dark in the light theme, light in the dark
+    one), over the bar.
     The rows are not striped: every row has one background, the found ones theirs. With the colors
     of the rules and of the search the stripes only made the table motley; the rows stand apart
-    only by the room above and under the text of every cell (`--row-pad-top`, `--row-pad-bottom`:
-    a dip more under than above): no line between two rows and no room for one.
+    only by the room above and under the text of every cell, a bit more under than above: no line
+    between two rows and no room for one.
     A row the search found, in both tables, has a background a bit darker than a row
     (lighter in the dark theme), slightly warm in the light theme: the only warm ground of the
     table, its header and the surroundings are a neutral grey; in the dark theme a teal (a dark sand
@@ -245,7 +248,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     contrast (no layer over it), the selection stays above it, its matches are in the colors
     of their chips.
     The row under the mouse is marked, in the table the mouse is over, a selected or a found one
-    too: a translucent layer over its background (`--bg-row-hover`), darkening in the light theme,
+    too: a translucent layer over its background, darkening in the light theme,
     lightening in the dark one, at once (no fade); the text and the badges keep their colors.
     The level cell keeps the color of its level on a selected row too, and a Fatal one its
     badge (a rounded plate behind the text).
@@ -268,10 +271,10 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the row context menu offers "Copy" while text is selected (with its key: Cmd+C), "Copy
     Cell" and "Copy Row" (a
     right click on a row not picked picks it, on one picked keeps the rows; the text stays).
-    Selected text is painted over the match colors (`--bg-text-selected`), and a cell whose text is
+    Selected text is painted over the match colors, and a cell whose text is
     selected is all in the main ink (a level, an auxiliary value): their own colors are pale on the
-    selection; a Fatal keeps the white of its badge. The selected rows of a table without the keyboard focus are grey
-    (`--row-selected-inactive`).
+    selection; a Fatal keeps the white of its badge. The selected rows of a table without the
+    keyboard focus are grey.
 30. **A table follows its end only when the user asks.** A badge "A" stands under the vertical scroll
     bar (in the corner where the bars meet when both are there); while all the rows are in view there
     is no bar, only the A at the bottom right, so following can be turned on before the rows need the
@@ -295,19 +298,16 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 31. **Queries apply only on explicit commit.** Editing a query and its modes (text, Regex,
     Ignore case) doesn't change the results; only Enter or the Search button commits it. While
     the controls differ from the committed query, the panel shows it (tinted toolbar
-    `--bg-search-pending` and a stronger tint of the field itself
-    `--bg-input-search-pending` with its border `--border-input-search-pending`, tints of the
-    accent: the query and the results are out of step, not an error, and yellow read as half an
+    and a stronger tint of the field itself and of its border, tints of the accent: the query and
+    the results are out of step, not an error, and yellow read as half an
     error (user, 2026-12-17); the Search button becomes primary, and the field shows the
-    Enter symbol instead of the faint check of a matching query: icons of `.chip-editor`'s
-    `foreground-image`, filled shapes, as Sciter draws no strokes there; the right padding of
-    the field keeps the chips from going under them). The draft (with its error) and
+    Enter symbol instead of the faint check of a matching query, the chips never going under
+    either). The draft (with its error) and
     the committed query belong to the document: each tab shows its own.
 32. **Match colors: one shared set of pale colors.** 16 pale colors on which the theme's text
     reads well (light: pastels under dark text; dark: muted tones of the same hues under light
-    text), called "match colors", kept as constants (`--match-color-0…15` in both themes,
-    classes `match-color-N` in `resources/match-colors.css`, `matchColorCount` in
-    `match-colors.js`; a test checks all three agree). Search chips and their matches use them.
+    text), called "match colors" (`resources/match-colors.css`). Search chips and their matches
+    use them.
     Regex chips are in a monospace font.
 48. **The search field has a context menu.** A right click in it offers Cut, Copy, Paste and
     Select All, doing what their keys do: Cut and Copy take the chips selected or the text
@@ -413,9 +413,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
 
 42. **Tabs below the pages.** The panel under the main table is a set of pages with a tab strip
     at its bottom (IDE-like; the active tab merges with its page above). No title header inside
-    a page when its tab already names it. The strip under the tabs stays grey (`--bg-bottom-tabs`).
-    Every page and its active tab have one color, that of the results table of Search
-    (`--bg-table`): no color of its own per page (a colored page each was tried and dropped as
+    a page when its tab already names it. The strip under the tabs stays grey.
+    Every page and its active tab have one color, that of the results table of Search:
+    no color of its own per page (a colored page each was tried and dropped as
     gaudy). Inactive tabs stay on the grey of the strip.
     Tabs of the current document (data source) are on the left, in this order: "Search",
     "Filters", "File Info"; tabs of the whole application are on the right: "MCP Server".
@@ -426,10 +426,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     collapses the panel too (user, 2026-12-17). Collapsed, no tab is active and the splitter is gone; a click on a
     tab or Find expands the panel with that page. The state and the height are kept for every
     document and over a restart.
-    The "Filters" tab has a dot after its name while some rule works on the log (an enabled,
-    applied rule of an enabled set, markers too), so a filtered log is seen with another page
-    open; the dot grows in and out, the tab keeps its width. The "MCP Server" tab has the same
-    dot while the MCP server runs; both dots mean a state, never "something new".
+    Three tabs have a dot under their name: "Search" while a query is run (however many it
+    found), "Filters" while some rule works on the log (an enabled, applied rule of an enabled
+    set, markers too), so a filtered log is seen with another page open, "MCP Server" while the
+    MCP server runs. The dot is always there, pale while off, in the accent with a glow while
+    on, and the tab keeps its width. A dot means a state, never "something new".
 43. **File Info.** The page is a list on the left and what is selected on the right, for every
     log (user, 2026-12-15). The first item of the list is "Summary", one line, pinned at its top; after a
     gap the caption "Files (N)" (smaller, grey, bold as the header of the recent files; no highlight, no
@@ -480,7 +481,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     scrolling down: rules that don't fit the height go on in the next column to the right,
     and the columns follow the height of the panel both ways; the row of them scrolls
     sideways, its scroll bar over the rows. The head of a set stands over its columns, on a
-    grey plate (`--bg-plate`) that tells it from the rules: the
+    grey plate that tells it from the rules: the
     rules start on one line in every column, the columns that go on with a set too (they
     have no head of their own). The rows of a column are as wide as its widest one, a name
     whole, never cut (rule 11); a line from the heads to the bottom between two sets. A double-click on a set's name edits it in place (Enter
@@ -553,7 +554,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
 56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:
     a green triangle (play) while bytes come, kept a while after the last ones so that a stream
-    sending in bursts doesn't flicker (2 s, a trial value to look at: `StreamReport.receivingHold`); a green dot when connected (a port open) and nothing
+    sending in bursts doesn't flicker; a green dot when connected (a port open) and nothing
     comes; a yellow dot while the connection (the port) is tried again; a grey square (stop)
     when the stream has ended, what came kept; a red square when what comes can't be kept or
     seen (its spool can't be written, its source can't be read, a pass over what came failed). Its `title` says the state only
@@ -569,9 +570,12 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     the related ones.
 62. **Text sizes in points, by meaning.** A size of text is in points, not in em: em is for a
     space or a size that follows the text around it (a key in a line of a title). Every
-    size is a variable of `style.css`: `--font-app-name` 15pt (About), `--font-title` 13pt
-    (the subheadings of the MCP page too), `--font-body` 10pt (the text, the controls, the menus),
-    `--font-small` 9pt, `--font-tiny` 8pt (user, 2026-12-22). The text smaller than the body's
+    size is a variable of `style.css`, one of a short list: the name of the app (About), a
+    title (the subheadings of the MCP page too), the body (the text, the controls, the menus),
+    small, tiny. Two hard requirements of the user: the list stays short, so that sizes and
+    their variety don't spread, and it is not changed at random: no size of its own for one case,
+    no step added or value moved in passing, only on purpose, as a change of the scale. The
+    sizes themselves are picked by eye. The text smaller than the body's
     takes its variable mostly through a shared class of what the text is: `.hint` (what a
     setting or a field does, an empty state), `.error-note` (what is wrong, under a field or a
     rule), `.details` (the size, format, date, folder of a file), `.flag-mark` (the `.*` and `Aa`
@@ -587,8 +591,9 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     in the middle of work) stays on the page.
 65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
     stay few (two to four: threads, priority, a client), show them all as radio buttons in one
-    row, not a drop-down list: every choice is seen at once and takes one click; the choices 16 dip
-    apart, so a circle doesn't read as part of the label before it. A choice that
+    row, not a drop-down list: every choice is seen at once and takes one click; the choices far
+    enough
+    apart that a circle doesn't read as part of the label before it. A choice that
     switches what is shown below it (the command of a client) is a row of toggle buttons
     joined into one group, the checked one in the primary color. Every such choice is one segmented
     control in that look (`.segmented`, style.css): the clients of MCP, the order of the date, the
@@ -609,15 +614,15 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     it in another format lets no log an AI session holds go (user, 2026-12-07).
 68. **The calls of the MCP journal are read whole.** A call's arguments and the name of an investigation
     wrap onto as many lines as they need, never cut by the layout (an exception to rule 10;
-    the text of the arguments is the backend's short one: a long value cut at 60 characters,
-    the line at 160); the time, the tool and how the call ended stay on its first line. The
+    the text of the arguments is the backend's short one, long values and
+    a long line cut); the time, the tool and how the call ended stay on its first line. The
     code a call ran (the script of run_script) is shown under its row, with the lines and
-    indents the model wrote, not folded, up to `maxCode` (16 KB), past it cut with "…". Each
+    indents the model wrote, not folded, past the journal's limit cut with "…". Each
     call with its code is on a card of its own, so the calls are told apart (user, 2026-12-14):
     an edge, rounded corners, its row on a light grey ground, the code under it on the ground
     of the page past a line (user, 2026-12-17, as the mockup). A
-    failed call's error is under its row, on lines of its own, wrapped, whole: the journal keeps
-    it with its lines (up to 4 KB, `maxError`), never cut, in the monospace font: the caret under
+    failed call's error is under its row, on lines of its own, wrapped, not cut by the layout: the
+    journal keeps it with its lines, cut only past its limit, in the monospace font: the caret under
     the column it points at is set by spaces (user, 2026-12-17, as the mockup, in
     place of one line after the arguments of 2026-12-12). Right after its tool every call shows how it stands as a
     small plate of a word, an icon and a color on a pale ground of it: Running (a triangle, the

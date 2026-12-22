@@ -66,17 +66,19 @@ test("the stack of what was thrown has no frames of the wrapper", () => {
     assert.ok(!lines.some(line => /^\s*at debugEval /.test(line)), lines.join("\n"));
 });
 
-test("an element is a summary: tag, id, class, text cut, box in the window", () => {
+test("an element is a summary: tag, id, class, box in the window, a long text cut with an ellipsis", () => {
     globalThis.Element = Element;
     try {
-        globalThis.probe = new Element("DIV", { id: "x", className: "a b", innerText: `  ${"t".repeat(300)} ` });
+        const text = "t".repeat(10_000);
+        globalThis.probe = new Element("DIV", { id: "x", className: "a b", innerText: `  ${text} ` });
         const { value: result } = answer("probe");
-        assert.deepEqual(Object.keys(result), ["tag", "id", "class", "text", "box"]);
         assert.equal(result.tag, "div");
+        assert.equal(result.id, "x");
         assert.equal(result.class, "a b");
         assert.deepEqual(result.box, [1, 2, 3, 4]);
-        assert.equal(result.text.length, 201); // 200 characters and the ellipsis
+        assert.ok(result.text.length > 1 && result.text.length < text.length, `${result.text.length} characters`);
         assert.ok(result.text.endsWith("…"));
+        assert.ok(text.startsWith(result.text.slice(0, -1)), "the start of the text, without the spaces around");
         assert.deepEqual(answer("[new Element('SPAN')]"), { value: [{ tag: "span", box: [1, 2, 3, 4] }] });
     } finally {
         delete globalThis.Element;
@@ -84,13 +86,16 @@ test("an element is a summary: tag, id, class, text cut, box in the window", () 
     }
 });
 
-test("a cycle and a deep value are cut, a long list is cut", () => {
+test("a cycle and a deep value are cut, a long list is cut and tells how many are left out", () => {
     assert.deepEqual(answer("const o = { n: 1 }; o.self = o; o"), { value: { n: 1, self: "[circular]" } });
-    assert.deepEqual(answer("({ a: { b: { c: { d: { e: 1 } } } } })"),
-        { value: { a: { b: { c: { d: "[object]" } } } } });
-    const { value: result } = answer("Array.from({ length: 150 }, (_, i) => i)");
-    assert.equal(result.length, 101);
-    assert.equal(result[100], "… 50 more");
+    const deep = JSON.stringify(answer("let v = 'bottom'; for (let i = 0; i < 100; i++) v = { v }; v").value);
+    assert.ok(deep.includes("[object]") && !deep.includes("bottom"), deep);
+    const length = 10_000;
+    const { value: list } = answer(`Array.from({ length: ${length} }, (_, i) => i)`);
+    const shown = list.length - 1;
+    assert.ok(shown > 0 && shown < length, `${shown} shown`);
+    assert.deepEqual(list.slice(0, shown), Array.from({ length: shown }, (_, i) => i));
+    assert.ok(list[shown].includes(String(length - shown)), list[shown]);
 });
 
 test("the same object twice is not a cycle", () => {

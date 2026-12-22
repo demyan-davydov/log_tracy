@@ -28,16 +28,18 @@ void eachDash(Rect area, scope void delegate(Rect dash) nothrow @safe put) nothr
     }
 }
 
-@("eachDash: dashes of 3 and gaps of 3 on a grid from 0, cut at the ends; along the longer side; nothing for an empty area")
+@("eachDash: dashes and gaps on a grid from 0, cut at the ends; along the longer side; nothing for an empty area")
 @safe unittest
 {
+    enum period = dashLength + dashGap;
     Rect[] dashes;
     void put(Rect r) nothrow @safe { dashes ~= r; }
-    eachDash(Rect(1, 10, 13, 1), &put);
-    assert(dashes == [Rect(1, 10, 2, 1), Rect(6, 10, 3, 1), Rect(12, 10, 2, 1)], "from 1 to 14: the grid's dashes at 0, 6, 12, the first and the last cut");
+    eachDash(Rect(1, 10, 2 * period, 1), &put);
+    assert(dashes == [Rect(1, 10, dashLength - 1, 1), Rect(period, 10, dashLength, 1), Rect(2 * period, 10, 1, 1)],
+        "from 1 to a pixel into the third dash of the grid: the first and the last cut");
     dashes = null;
-    eachDash(Rect(5, 0, 2, 9), &put);
-    assert(dashes == [Rect(5, 0, 2, 3), Rect(5, 6, 2, 3)], "a vertical line: down");
+    eachDash(Rect(5, 0, 2, period + dashLength), &put);
+    assert(dashes == [Rect(5, 0, 2, dashLength), Rect(5, period, 2, dashLength)], "a vertical line: down");
     dashes = null;
     eachDash(Rect(0, 0, 0, 1), &put);
     assert(dashes.length == 0);

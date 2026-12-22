@@ -2,7 +2,6 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { droppedText, durationText, fileSummary, groupDigits, sizeText, timeRangeText } from "../../resources/file-info.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -55,14 +54,16 @@ test("what went stays apart from the count while it loads or after a failed load
     assert.equal(failed.dropped, "· 5 000 000 earlier records removed");
 });
 
-test("in russian: what went agrees with its count by the catalog", () => {
-    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+test("in another language what went takes the plural form of its count, digits grouped", () => {
+    setCatalog({ locale: "ru", messages: {
+        "{count} earlier record removed": { one: "one {count}", few: "few {count}", many: "many {count}" },
+        "earlier records removed": "some",
+    } });
     try {
-        assert.equal(droppedText({ ...trimmed, firstRecord: 1 }), "1 ранняя запись удалена");
-        assert.equal(droppedText({ ...trimmed, firstRecord: 3 }), "3 ранние записи удалены");
-        assert.equal(droppedText({ ...trimmed, firstRecord: 21 }), "21 ранняя запись удалена");
-        assert.equal(droppedText(trimmed), "5 000 000 ранних записей удалено");
-        assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "ранние записи удалены");
+        assert.equal(droppedText({ ...trimmed, firstRecord: 21 }), "one 21");
+        assert.equal(droppedText({ ...trimmed, firstRecord: 3 }), "few 3");
+        assert.equal(droppedText(trimmed), `many ${groupDigits(trimmed.firstRecord)}`);
+        assert.equal(droppedText({ ...trimmed, openedTrimmed: true }), "some");
     } finally {
         setCatalog(null);
     }

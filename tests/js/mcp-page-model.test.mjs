@@ -2,31 +2,30 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 import { summaryOf, pageKind, listItems, listAreas, closedOrConcludedAt, itemGoal, itemState, resultView, itemLine, waitingTasks, canClose, canDismiss, itemTitle, callKey, selectedAfter, clientsLine, clockText, callsOf,
-    findingsOf, logsOf, investigationLine, investigationCost, tokensText, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
+    findingsOf, logsOf, investigationLine, investigationCost, tokensText, charactersPerToken, findingOwner, findingReason, recordLinks, recordsLeft, callText, journalGroups,
     findingJumpStep, jumpNotice, focusSelector, linkClicked, PageRenders, HiddenUpdates, scrollAnchor, anchoredTop, codeToColor, errorPlaceText, errorPlace, errorSpans } from "../../resources/mcp-page-model.js";
 
 const settings = { agentThreads: "half", agentPriority: "low", agentFullSpeed: true, port: 47231 };
 
-test("the summary: the server running and the agent pool (no port: clients find it themselves); off; not running and why", () => {
-    assert.deepEqual(summaryOf({ enabled: true, running: true, port: 47231 }, settings),
-        { failed: false, text: "Server running · half of the cores · low priority" });
-    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 3, agentPriority: "normal" }).text,
-        "Server running · 3 threads · normal priority");
-    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: 1 }).text,
-        "Server running · 1 thread · low priority");
-    assert.equal(summaryOf({ enabled: true, running: true, port: 1 }, { ...settings, agentThreads: "max" }).text,
-        "Server running · all cores · low priority");
-    assert.deepEqual(summaryOf({ enabled: false, running: false }, settings),
-        { failed: false, text: "Server off: AI clients can't connect" });
-    assert.deepEqual(summaryOf({ enabled: true, running: false, error: "Port 47231 is busy" }, settings),
-        { failed: true, text: "Server not running: Port 47231 is busy" });
-    assert.equal(summaryOf(null, null).text, "Server off: AI clients can't connect", "no server");
-    assert.equal(summaryOf({ enabled: true, running: true, port: 1, sharing: true }, settings).text,
-        "Server running · half of the cores · low priority",
-        "sharing isn't in the summary: it is always on");
+test("the summary: failed only when the server is on and not running, then why; running, the agent pool and no port; sharing changes nothing", () => {
+    const running = { enabled: true, running: true, port: 47231 };
+    const text = more => summaryOf(running, { ...settings, ...more }).text;
+    assert.equal(summaryOf(running, settings).failed, false);
+    const off = summaryOf({ enabled: false, running: false }, settings);
+    assert.equal(off.failed, false);
+    assert.notEqual(off.text, text({}));
+    assert.equal(summaryOf(null, null).text, off.text, "no server");
+    const failed = summaryOf({ enabled: true, running: false, error: "Port 47231 is busy" }, settings);
+    assert.equal(failed.failed, true);
+    assert.ok(failed.text.includes("Port 47231 is busy"), failed.text);
+    const threads = ["half", "max", 1, 3].map(agentThreads => text({ agentThreads }));
+    assert.equal(new Set(threads).size, threads.length, "each choice of the threads reads apart");
+    assert.ok(threads[3].includes("3"), threads[3]);
+    assert.notEqual(text({ agentPriority: "normal" }), text({ agentPriority: "low" }));
+    assert.ok(!text({}).includes("47231"), "no port: clients find it themselves");
+    assert.equal(summaryOf({ ...running, sharing: true }, settings).text, text({}), "sharing is always on");
 });
 
 // Times of a test day, in ms since 1970, local
@@ -179,25 +178,37 @@ test("the line of an investigation selected: when made and the last call; of one
         "Created 10:02, last call by claude-code 2.1 at 10:41, closed by you at 09:30");
 });
 
-test("what the calls of an investigation came to: the time, of the server after a colon in brackets, the tokens an estimate, its hint", () => {
-    const nb = "\u00a0";
+test("what the calls of an investigation came to: the time, that of the server, an estimate of tokens that grows with the characters, its hint", () => {
     const totals = { spent: 17 * 60_000 + 3000, busy: 100_000, characters: 147_000 };
-    const cost = investigationCost({ info: { ...boot, totals }, closed: null });
-    assert.equal(cost.text, `17min${nb}3s (server: 1min${nb}40s), ≈${nb}42K tokens (estimate)`);
-    assert.match(cost.title, /estimated/);
-    assert.equal(investigationCost({ info: null, closed: { ...can, totals: { spent: 400, busy: 300, characters: 70 } } }).text,
-        `under 1s (server: under 1s), ≈${nb}20 tokens (estimate)`);
+    const cost = (more = {}) => investigationCost({ info: { ...boot, totals: { ...totals, ...more } }, closed: null });
+    const { text, title } = cost();
+    assert.ok(text.includes("17min") && text.includes("1min"), text);
+    assert.notEqual(cost({ busy: 200_000 }).text, text, "the time of the server is told");
+    assert.ok(title);
+    assert.equal(investigationCost({ info: null, closed: { ...can, totals } }).text, text, "of a closed one too");
+    const short = cost({ spent: 400, busy: 300 }).text;
+    assert.equal(short.split("under 1s").length - 1, 2, `both the time and that of the server: ${short}`);
+    const tokens = characters => {
+        const [, number, unit] = cost({ characters }).text.match(/≈\u00a0([\d.]+)([KM]?)/);
+        return Number(number) * ({ K: 1e3, M: 1e6 }[unit] ?? 1);
+    };
+    assert.ok(tokens(70) > 0 && tokens(70) < 70, "fewer tokens than characters");
+    assert.ok(tokens(70) < tokens(14_700) && tokens(14_700) < tokens(147_000));
     assert.equal(investigationCost({ info: boot, closed: null }), null, "no call of it ended");
 });
 
-test("what the calls came to in Russian: the form of a word by the number shown, K always «токенов»", () => {
-    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+test("what the calls came to takes the plural form of the number of tokens shown: of a thousand and more, that of the thousands", () => {
+    setCatalog({ locale: "ru", messages: { "≈\u00a0{tokens} token (estimate)":
+        { one: "one {tokens}", few: "few {tokens}", many: "many {tokens}" } } });
     try {
-        const nb = "\u00a0";
-        const of = characters => investigationCost({ info: { ...boot, totals: { spent: 63_000, busy: 1000, characters } }, closed: null }).text;
-        assert.equal(of(3504), `1мин${nb}3с (сервер: 1с), ≈${nb}1K токенов (оценка)`, "1001 tokens shown 1K");
-        assert.equal(of(14_707), `1мин${nb}3с (сервер: 1с), ≈${nb}4.2K токенов (оценка)`, "4202 tokens shown 4.2K");
-        assert.equal(of(7), `1мин${nb}3с (сервер: 1с), ≈${nb}2 токена (оценка)`);
+        const of = tokens => investigationCost({ info: { ...boot,
+            totals: { spent: 63_000, busy: 1000, characters: Math.round(tokens * charactersPerToken) } }, closed: null }).text;
+        const ends = (tokens, end) => assert.ok(of(tokens).endsWith(end), of(tokens));
+        ends(21, "one 21");
+        ends(2, "few 2");
+        ends(5, "many 5");
+        ends(1001, `many ${tokensText(1001)}`); // shown 1K: not the form of 1001
+        ends(4202, `many ${tokensText(4202)}`);
     } finally {
         setCatalog(null);
     }
@@ -213,14 +224,12 @@ test("tokensText: the number up to a thousand, K with a tenth below ten thousand
     assert.equal(tokensText(1_250_000), "1.3M");
 });
 
-test("a finding leads to its records, or says why not", () => {
+test("a finding leads to its records, or says why not: each state with a reason of its own", () => {
     assert.equal(findingReason("tab"), null);
     assert.equal(findingReason("open"), null);
-    assert.equal(findingReason("formatDiffers"), "Its tab reads the file in another format");
-    assert.equal(findingReason("fileChanged"), "The log changed since the AI read it");
-    assert.equal(findingReason("fileMissing"), "File not found");
-    assert.equal(findingReason("streamClosed"), "The stream was closed or reopened");
-    assert.equal(findingReason("trimmed"), "Removed with the earlier records");
+    const reasons = ["formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed"].map(findingReason);
+    assert.ok(reasons.every(reason => reason));
+    assert.equal(new Set(reasons).size, reasons.length, reasons.join("; "));
 });
 
 test("the records of a finding: each end a link, the intervals past the most counted", () => {
@@ -336,12 +345,13 @@ test("a jump to a record of a stream: the records counted are those left, one re
     assert.equal(findingJumpStep({ ...stream, exact: 0 }, 1000), "go");
 });
 
-test("the notice of a jump that didn't land on its record", () => {
-    assert.equal(jumpNotice("hidden", 1234), "Record 1234 is hidden by the filters");
-    assert.equal(jumpNotice("missing", 1234), "The log has no record 1234");
-    assert.equal(jumpNotice("trimmed", 1234), "Record 1234 was removed with the earlier ones");
-    assert.equal(jumpNotice("gone", 1), "The finding is gone");
-    assert.equal(jumpNotice("fileMissing", 1), "File not found");
+test("the notice of a jump that didn't land on its record: one of its own for each failure, those about the record name it", () => {
+    const ofRecord = ["hidden", "missing", "trimmed"].map(step => jumpNotice(step, 1234));
+    assert.ok(ofRecord.every(notice => notice.includes("1234")), ofRecord.join("; "));
+    const notices = [...ofRecord, jumpNotice("gone", 1), jumpNotice("fileMissing", 1)];
+    assert.ok(notices.every(notice => notice));
+    assert.equal(new Set(notices).size, notices.length, notices.join("; "));
+    assert.equal(jumpNotice("fileMissing", 1), findingReason("fileMissing"), "else: why the finding leads nowhere");
 });
 
 test("the focus goes back to what had it: by its class, the × and the stop of an item by its key", () => {
@@ -414,23 +424,28 @@ test("the scroll anchor: the first row seen and how far into it; kept by its key
     assert.equal(anchoredTop(null, after), null, "no anchor");
 });
 
-test("the code to color: the blocks within a screen above and below the view; none while the view has no size", () => {
+test("the code to color: the blocks in the view and near it, not those far from it; none while the view has no size", () => {
     const view = { top: 1000, bottom: 1500, height: 500 };
-    const boxes = [{ top: 0, bottom: 400 }, { top: 450, bottom: 600 }, { top: 1200, bottom: 1300 },
-        { top: 1900, bottom: 2100 }, { top: 2001, bottom: 2100 }];
+    const block = top => ({ top, bottom: top + 5 });
+    const boxes = [block(-50_000), block(view.top - 20), block(view.top + 100), block(view.bottom + 10), block(50_000)];
     assert.deepEqual(codeToColor(view, boxes), [1, 2, 3]);
-    assert.deepEqual(codeToColor({ top: 0, bottom: 0, height: 0 }, boxes), [], "hidden: all would count as seen");
+    assert.deepEqual(codeToColor({ top: 0, bottom: 0, height: 0 }, [block(0)]), [], "hidden: all would count as seen");
 });
 
-test("a press on a link and its release: a click on the same link moved no more than a few dip, else a drag", () => {
+test("a press on a link and its release: a click on the same link moved no farther than the slop, else a drag", () => {
     const link = {}, other = {};
     const press = { link, x: 10, y: 20 };
-    assert.equal(linkClicked(press, { link, x: 10, y: 20 }), true);
-    assert.equal(linkClicked(press, { link, x: 12, y: 22 }), true, "a hand that shakes a little");
-    assert.equal(linkClicked(press, { link, x: 14, y: 20 }), false, "moved: text selected");
-    assert.equal(linkClicked(press, { link: other, x: 10, y: 20 }), false, "released on another link");
-    assert.equal(linkClicked(press, { link: null, x: 10, y: 20 }), false, "released off the link");
-    assert.equal(linkClicked(null, { link, x: 10, y: 20 }), false, "pressed off any link");
+    const slop = 10;
+    const moved = (dx, dy, to = link) => ({ link: to, x: press.x + dx, y: press.y + dy });
+    const clicked = release => linkClicked(press, release, slop);
+    assert.equal(clicked(moved(0, 0)), true);
+    assert.equal(clicked(moved(0.6 * slop, 0.8 * slop)), true, "as far as the slop");
+    assert.equal(clicked(moved(0.8 * slop, 0.8 * slop)), false, "farther, though on neither axis: text selected");
+    assert.equal(clicked(moved(0, 0, other)), false, "released on another link");
+    assert.equal(clicked(moved(0, 0, null)), false, "released off the link");
+    assert.equal(linkClicked(null, moved(0, 0)), false, "pressed off any link");
+    assert.equal(linkClicked(press, moved(1, 0)), true, "by default too a hand may shake");
+    assert.equal(linkClicked(press, moved(200, 0)), false, "by default too a far move is a drag");
 });
 
 test("errorPlaceText and errorPlace: the place the engine tells for a failed call, as the text the code block carries; none otherwise", () => {

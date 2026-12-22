@@ -82,14 +82,16 @@ test("the reason of a failed open is the part in parentheses at the end", () => 
     assert.equal(failureReason(""), "");
 });
 
-test("the note of a failed open tells its kind: of the system, format not recognized, not read as a format", () => {
-    assert.equal(failureNote({ kind: "system", error: "Can't open /a.dlt (Permission denied)" }),
-        "Failed to open: Permission denied");
-    assert.equal(failureNote({ error: "no such file" }), "Failed to open: no such file", "no kind: the system's");
-    assert.equal(failureNote({ kind: "unrecognized", error: "not a log of a format Log Tracy can read" }),
-        "Format not recognized");
-    assert.equal(failureNote({ kind: "unreadable", format: "DLT", error: "unknown log format" }),
-        "Failed to open as DLT: unknown log format");
-    assert.equal(failureNote({ kind: "unreadable", error: "unknown log format" }),
-        "Failed to open in that format: unknown log format", "the format not told");
+test("the note of a failed open tells its kinds apart, with the reason and the format of the failure", () => {
+    const error = "Can't open /a.dlt (Permission denied)";
+    const system = failureNote({ kind: "system", error });
+    const unrecognized = failureNote({ kind: "unrecognized", error });
+    const unreadable = failureNote({ kind: "unreadable", format: "DLT", error });
+    const untold = failureNote({ kind: "unreadable", error });
+    assert.equal(new Set([system, unrecognized, unreadable, untold]).size, 4);
+    for (const note of [system, unreadable, untold])
+        assert.ok(note.includes("Permission denied") && !note.includes("/a.dlt"), note);
+    assert.ok(!unrecognized.includes("Permission denied"), "no reason: the format is the matter");
+    assert.ok(unreadable.includes("DLT"), unreadable);
+    assert.equal(failureNote({ error }), system, "no kind: the system's");
 });

@@ -362,13 +362,15 @@ unittest
     motion.wheel(1000, t, 500);
     while (motion.active && t < 10_000)
         moved += motion.tick(t += 16).pixels;
-    assert(t < 1600, "a short glide");
+    assert(t < 1000 + 10 * wheelShape.timeMs, "a short glide");
     assert(moved > 500 && moved <= 120 + 500 + 1e-9, "what was left and the new pixels, the way left within the limit");
 }
 
 @("ScrollMotion: the wheel is not counted while the fingers move the rows; once they are quiet or left slowly it is")
 unittest
 {
+    import ptable.inertia : leastFlingSpeed;
+
     auto motion = new ScrollMotion;
     foreach (i; 1 .. 11)
         motion.pan(16, i * 16.0);
@@ -377,7 +379,7 @@ unittest
 
     auto slow = new ScrollMotion;
     foreach (i; 1 .. 11)
-        slow.pan(0.5, i * 16.0);
+        slow.pan(leastFlingSpeed / 2 * 16 / 1000, i * 16.0); // half the least speed that coasts
     assert(!slow.release(170));
     assert(slow.wheel(10, 175, 500), "left slowly: the wheel at once");
 
@@ -404,9 +406,10 @@ unittest
     assert(!motion.wheel(-1100, 290, 500), "the old spin");
     assert(motion.tick(286).pixels > 0 && motion.tick(302).pixels > 0, "the coast goes on");
 
-    assert(motion.wheel(-30, 700, 500), "the wheel stopped and spins again: a new input");
+    const again = 290 + 2 * wheelQuietMs;
+    assert(motion.wheel(-30, again, 500), "the wheel stopped and spins again: a new input");
     double moved = 0;
-    for (double t = 716; motion.active && t < 5000; t += 16)
+    for (double t = again + 16; motion.active && t < again + 5000; t += 16)
         moved += motion.tick(t).pixels;
     assert(isClose(moved, -30), "the coast is over, the step of the wheel glides");
 }
@@ -421,9 +424,10 @@ unittest
     motion.pan(0, 110); // ... a touch of the trackpad, the fingers do not move
     assert(!motion.active, "the glide stops at the touch");
     assert(!motion.release(120), "nothing to coast from");
-    for (double t = 130; t < 1500; t += 16)
+    double t = 130;
+    for (; t < 1500; t += 16)
         assert(!motion.wheel(-900, t, 500), "the old spin goes on in the wheel, the rows stay");
-    assert(motion.wheel(-30, 2000, 500), "the wheel was quiet: a new spin counts");
+    assert(motion.wheel(-30, t + 2 * wheelQuietMs, 500), "the wheel was quiet: a new spin counts");
 }
 
 @("ScrollMotion: a step of the wheel in the way of a coast adds to it, no shorter than it was")
@@ -431,7 +435,7 @@ unittest
 {
     import std.math : isClose;
 
-    double coastAll(double step)
+    double coastAll(double step, double screen)
     {
         auto motion = new ScrollMotion;
         foreach (i; 1 .. 11)
@@ -441,15 +445,17 @@ unittest
         for (; t < 400; t += 16)
             moved += motion.tick(t).pixels;
         if (step != 0)
-            assert(motion.wheel(step, t, 100), "the coast takes the step");
+            assert(motion.wheel(step, t, screen), "the coast takes the step");
         for (; motion.active && t < 10_000; t += 16)
             moved += motion.tick(t).pixels;
         return moved;
     }
 
-    const plain = coastAll(0);
-    assert(isClose(coastAll(50), plain + 50), "the step is added to the way left");
-    assert(coastAll(5000) >= plain, "a limit lower than the way left does not cut it");
+    const plain = coastAll(0, 0); // the coast alone: no step of the wheel (0), so no screen for its limit (0)
+    // a screen as high as the whole coast: no limit is near
+    assert(isClose(coastAll(50, plain), plain + 50), "the step is added to the way left");
+    // a screen of a pixel: the limit is far under the way left
+    assert(coastAll(5000, 1) >= plain, "a limit lower than the way left does not cut it");
 }
 
 @("ScrollMotion: a pan takes over from the wheel's glide")

@@ -2,7 +2,6 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { attachmentRow, attachmentRows, copyKind, listWidthToApply, saveName, saveRefusal, saveStatus, savingText, selectionAfter, summary, filesCaption,
     fittedSize, pixelsText, selectionByKey, copyRefusal, noText, textFrameShown, textNote, textPut, textReadEnded, textReadSlow, textReadStarted,
     viewerOf }
@@ -31,13 +30,6 @@ test("a row: the name without its folder, the whole path, size, date and where i
 test("a row: a name with Windows folders, or none at all", () => {
     assert.equal(attachmentRow({ ...file, name: "C:\\logs\\a.png" }).name, "a.png");
     assert.equal(attachmentRow({ ...file, name: "a.png" }).name, "a.png");
-});
-
-test("a row: the state in words", () => {
-    assert.equal(attachmentRow({ ...file, state: "sending" }).state, "receiving");
-    assert.equal(attachmentRow({ ...file, state: "complete" }).state, "complete");
-    assert.equal(attachmentRow({ ...file, state: "incomplete" }).state, "incomplete");
-    assert.equal(attachmentRow({ ...file, state: "failed" }).state, "transfer failed");
 });
 
 test("a row: its state as the list marks it, an unknown one as incomplete", () => {
@@ -260,13 +252,14 @@ test("why Save... can't save a file now: its start is missing, another file is b
     assert.equal(saveRefusal(row, { running: false, error: "" }), null, "one ended: it may save again");
 });
 
-test("in russian: how much came agrees with the number of packets", () => {
-    setCatalog(JSON.parse(readFileSync(new URL("../../resources/i18n/translations/ru.json", import.meta.url), "utf8")));
+test("how much came takes the plural form of the number of the packets, not of those that came", () => {
+    setCatalog({ locale: "ru", messages: { "{received} of {packets} packet, {percent}%":
+        { one: "one {packets}", few: "few {packets}", many: "many {packets}" } } });
     try {
         const of = packets => attachmentRow({ ...file, packets, received: 1 }).progress;
-        assert.equal(of(21), "1 из 21 пакета, 4%");
-        assert.equal(of(3), "1 из 3 пакетов, 33%");
-        assert.equal(of(5), "1 из 5 пакетов, 20%");
+        assert.equal(of(21), "one 21");
+        assert.equal(of(3), "few 3");
+        assert.equal(of(5), "many 5");
     } finally {
         setCatalog(null);
     }

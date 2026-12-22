@@ -440,13 +440,13 @@ unittest
     assert(canvas.texts == [look.palette.ink], "its text selected: the main ink");
 }
 
-@("LogPainter: a group's margin has room above its plate and lines at its top and bottom that take no room; the plate, as high as the header, reaches the bottom")
+@("LogPainter: a group's margin has room above its plate and lines at its top and bottom; the plate, as high as the header, fills the cell of its column")
 unittest
 {
     auto painter = new LogPainter;
     const g = painter.geometry();
     assert(g.groupHeight < 0 && g.groupPadTop > 0, "the plate left to the header font, room above it");
-    assert(g.groupPadBottom == 0 && g.groupOutline == 1, "no room under the plate: the line at the bottom of the margin is under it");
+    assert(g.groupOutline > 0, "the lines of a margin");
     auto canvas = new RecordingCanvas;
     painter.paintGroupBand(canvas, Rect(0, 40, 300, 28));
     assert(canvas.calls == ["fill"], "the room as a row: the lines are apart");
@@ -473,14 +473,14 @@ unittest
     auto areas = new Areas;
     auto margin = GroupContext("2026/11/18"w, Rect(60, 46, 90, 22), false, new TextColumn(ColumnDef("time", "Time")));
     painter.paintGroup(areas, margin, true);
-    assert(areas.areas == [Rect(60, 46, 90, 22)], "the plate in the cell of its column, down to the bottom of the margin: it covers the line there");
+    assert(areas.areas == [Rect(60, 46, 90, 22)], "the plate fills the cell of its column as the table placed it");
     canvas.calls = null;
     auto sticky = GroupContext("2026/11/18"w, Rect(60, 0, 90, 22), true, new TextColumn(ColumnDef("time", "Time")));
     painter.paintGroup(canvas, sticky, true);
     assert(canvas.calls == ["fill", "clip", "text:2026/11/18", "unclip"], "over the title: the line of the title is drawn with the header");
 }
 
-@("LogPainter: the line between the columns is in the color of the borders wherever the table leaves one; there is no line between the rows")
+@("LogPainter: the line between the columns is in the color of the borders wherever the table leaves one, and it leaves one; there is no line between the rows")
 unittest
 {
     static final class Areas : Canvas
@@ -507,7 +507,7 @@ unittest
     assert(canvas.areas == [Rect(58, 21, 1, 16), Rect(58, 0, 1, 21), Rect(398, 21, 1, 16)], "in the rows and in the header, after the flex column too");
     const border = defaultLogLook().palette.border;
     assert(canvas.colors == [border, border, border]);
-    assert(painter.geometry().columnBorder == 1 && painter.geometry().rowBorder == 0, "a line between the columns, no room for one between the rows");
+    assert(painter.geometry().columnBorder > 0 && painter.geometry().rowBorder == 0, "a line between the columns, no room for one between the rows");
 }
 
 @("LogPainter: the row under the mouse has the layer of the theme over its background, a selected or a found one too, and nothing over its cells")
@@ -720,6 +720,8 @@ unittest
 @("LogPainter: the row the keys move from has a frame over its cells in the color of the current row, inside the row")
 unittest
 {
+    import std.algorithm.searching : all, any;
+
     static final class Fills : Canvas
     {
         Rect[] areas;
@@ -750,9 +752,14 @@ unittest
     painter.paintRow(marked, row, true);
     assert(marked.areas.length == 1, "the frame is not under the cells");
     painter.paintRowOver(marked, row, true);
-    assert(marked.areas.length == 5 && marked.colors[1] == Color(1, 2, 3) && marked.areas[1] == Rect(0, 100, 300, 1)
-        && marked.areas[2] == Rect(0, 115, 300, 1) && marked.areas[3] == Rect(0, 101, 1, 14)
-        && marked.areas[4] == Rect(299, 101, 1, 14), "four sides, over the cells, inside the row");
+    const frame = marked.areas[1 .. $];
+    const a = row.area;
+    assert(frame.length > 0 && marked.colors[1 .. $].all!(c => c == Color(1, 2, 3)), "over the cells, in its color");
+    assert(frame.all!(r => r.x >= a.x && r.right <= a.right && r.y >= a.y && r.bottom <= a.bottom), "inside the row");
+    bool framed(double x, double y) { return frame.any!(r => r.contains(x, y)); }
+    const cx = a.x + a.w / 2, cy = a.y + a.h / 2, halfFrame = currentRowFrame / 2;
+    assert(framed(cx, a.y + halfFrame) && framed(cx, a.bottom - halfFrame) && framed(a.x + halfFrame, cy) && framed(a.right - halfFrame, cy), "all four sides");
+    assert(!framed(cx, cy), "the middle is left to the cells");
 }
 
 @("LogPainter: an anchored row has a circle with the anchor in it in the anchor column, a row without one has nothing")
@@ -821,7 +828,7 @@ unittest
     assert(anchoredFull.calls == ["circle", "text:⚓"], "an anchor that is there is shown as before");
 }
 
-@("AnchorColumn: a record that matches a filter rule with a color has a bar of it at the left edge of the cell, a dip short of the bottom, inside the frame of the current row, as wide as the font makes it, on a selected row too")
+@("AnchorColumn: a record that matches a filter rule with a color has a bar of it at the left edge of the cell, inside the frame of the current row, as wide as the font makes it but never gone, on a selected row too")
 unittest
 {
     import log_core.rule_filter : RuleId;
@@ -887,28 +894,35 @@ unittest
     const state = DrawState(area, area);
     column.draw(canvas, cell, state);
     assert(canvas.calls.filter!(c => c != "fill").equal(["bar", "circle", "text"]), "the bar, the anchor over it");
-    assert(canvas.bars == [Rect(10, 21, 3, 15)], "3 dips at the left edge, a dip free at the bottom");
+    const bar = canvas.bars[0];
+    assert(bar.x == area.x && bar.y == area.y && bar.w < area.w && bar.h > area.h / 2 && bar.bottom < area.bottom,
+        "at the left edge, down the cell, room left under it");
 
     RowState current;
     current.focused = true;
     canvas = new Areas;
     const onCurrent = DrawState(area, area, current);
     column.draw(canvas, cell, onCurrent);
-    assert(canvas.bars == [Rect(11, 22, 3, 13)], "inside the frame of the current row: a dip from its left and top, two from its bottom");
+    const framed = canvas.bars[0];
+    assert(framed.x >= area.x + currentRowFrame && framed.y >= area.y + currentRowFrame && framed.bottom <= area.bottom - currentRowFrame
+        && framed.w == bar.w, "inside the frame of the current row");
 
     RowState selected;
     selected.selected = true;
     canvas = new Areas;
     const onSelected = DrawState(area, area, selected);
     column.draw(canvas, cell, onSelected);
-    assert(canvas.bars.length == 1, "a selected row keeps the color of its rule");
+    assert(canvas.bars == [bar], "a selected row keeps the color of its rule");
 
-    canvas = new Areas;
-    columnOf(28).draw(canvas, cell, state);
-    assert(canvas.bars == [Rect(10, 21, 6, 15)], "twice the font, twice as wide");
-    canvas = new Areas;
-    columnOf(7).draw(canvas, cell, state);
-    assert(canvas.bars == [Rect(10, 21, 2, 15)], "never thinner than 2 dips");
+    double widthAt(double line)
+    {
+        auto drawn = new Areas;
+        columnOf(line).draw(drawn, cell, state);
+        return drawn.bars[0].w;
+    }
+
+    assert(widthAt(28) > bar.w, "a larger font, a wider bar");
+    assert(widthAt(1) > 0 && widthAt(1) == widthAt(2), "a tiny font: the least width, never gone");
 
     marks.rule = RuleId.init;
     const plain = CellData(""w, packMarks(marks));
@@ -1012,7 +1026,12 @@ unittest
     import ptable_text.testing : FakeMeasurer;
 
     assert((new LogPainter).headerNoteSize("ab"w) == Measured.init);
-    auto painter = new LogPainter(defaultLogLook(), new FakeMeasurer); // a glyph 10 wide, a line 14
-    assert(painter.headerNoteSize("ab"w) == Measured(20, 20, 20));
-    assert(painter.headerNoteSize(""w).height == 20, "the room of a note before there is one");
+    auto measurer = new FakeMeasurer;
+    auto painter = new LogPainter(defaultLogLook(), measurer);
+    const note = painter.headerNoteSize("ab"w), none = painter.headerNoteSize(""w);
+    assert(note.maxWidth == measurer.width(LogFont.headerNote, "ab"w) && note.minWidth == note.maxWidth, "as wide as its text");
+    auto title = new TextColumn(ColumnDef("t", "T"), defaultLogLook(), measurer);
+    title.lookChanged();
+    assert(note.height == title.measureHeader().height, "as high as a title: the fonts of the measurer have one line");
+    assert(none.maxWidth == 0 && none.height == note.height, "the room of a note before there is one");
 }

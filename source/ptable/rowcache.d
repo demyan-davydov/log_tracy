@@ -27,7 +27,7 @@ import std.experimental.allocator : RCIAllocator;
 version (unittest)
 {
     import ptable.model : Fragment;
-    import ptable.rowlayout : rowHeight;
+    import ptable.testing : rowHeight;
 
     import std.algorithm.comparison : max;
 }
