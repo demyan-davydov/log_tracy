@@ -384,6 +384,15 @@ test("scoreReport: an interval that starts at a record of a problem points at it
     assert.deepEqual([s.found, s.broad, s.alarms], [[], 1, 1], "one that only holds such a record doesn't");
 });
 
+test("scoreReport: a long interval that starts at the end of many records of a problem is about something else", () => {
+    const answer = { records: 10000, entries: [{ id: "s", kind: "problem", runs: [[1000, 3000]] }] };
+    const score = (...records) => scoreReport({ hasProblems: true, problems: [{ records }], harmless: [] }, answer);
+    let s = score([2999, 9000]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "one record of two thousand");
+    s = score([1000, 9000]);
+    assert.deepEqual([s.found, s.broad], [["s"], 0], "from its first record on");
+});
+
 test("versionLine: a run on another version of its log than the answers are for is told, and one that kept no version", () => {
     assert.equal(versionLine("aa", "aa"), "");
     assert.match(versionLine("aa", "bb"), /ANOTHER VERSION/);

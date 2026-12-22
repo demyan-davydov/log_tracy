@@ -180,7 +180,8 @@ export function marksVerdict(answer, data) {
 /// answer are wider than a problem: not counted). The intervals of each named thing are taken as a set (sorted,
 /// joined, the backward ones dropped). Entries by their ids, in the order of the answer:
 /// - found: a problem whose records the agent named as a problem: mostly its records, or a fair part of them; or an
-///   interval that starts at one of them, however long (of a silence the answer marks the last record before it); or
+///   interval that starts at one of them and holds a quarter of the ones in a row there, however long (of a silence the
+///   answer marks the last record before it); or
 ///   records mostly between its first and last records (its span, three quarters of the log at most: one over all
 ///   the log has no span to aim at) holding twice what chance gives there of its records (an answer marks some of
 ///   a problem's records, not all);
@@ -217,8 +218,10 @@ export function scoreReport(report, answer) {
     const aimed = (intervals, runs, both) => inSpan(intervals, runs)
         && both > 2 * size(intervals) * size(runs) / size(span(runs));
     // an interval that starts at a record of an entry points at it, however far it runs ("no more of it from here on")
-    // and whatever is named beside: of a silence an answer may mark no more than the last record before it
-    const startsAt = (intervals, runs) => intervals.some(([a]) => runs.some(([c, d]) => a >= c && a < d));
+    // and whatever is named beside: of a silence an answer may mark no more than the last record before it. It holds a
+    // fair part of the records marked there: one that begins as many of them end is about something else
+    const startsAt = (intervals, runs) => intervals.some(([a, b]) => runs.some(([c, d]) => a >= c && a < d
+        && (Math.min(b, d) - a) * 4 >= d - c));
     const meets = (intervals, runs) => {
         const both = common(intervals, runs);
         return both > 0 && (startsAt(intervals, runs) || both * 2 >= size(intervals) || both * 4 >= size(runs)
