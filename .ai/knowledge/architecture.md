@@ -66,7 +66,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
   array, big blocks on pages of their own that go back to the system once freed (`utils/big_memory`), a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
   in buckets of a sorted array or a bitmap (`utils/sorted_numbers`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
-  (`utils/event_bus/`), parallel scan, single instance, `tr_text`, regular expressions and texts
+  (`utils/event_bus/`), parallel scan, single instance, `tr_text`, a text equal to a word in any case of ASCII (`utils/ascii_text`), regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
   uses PCRE2; no `std.regex` outside unittests),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
