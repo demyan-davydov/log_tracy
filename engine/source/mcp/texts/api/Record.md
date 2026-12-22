@@ -1,5 +1,5 @@
 interface Record {
-  record: number  // its number in the log
+  number: number  // its number in the log, from 0
   values: {[column: string]: any}  // by the ids of the columns: r.values.payload
-  row: {record: number, values: object}
+  row: {number: number, values: object}
 }

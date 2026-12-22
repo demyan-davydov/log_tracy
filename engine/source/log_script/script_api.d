@@ -17,6 +17,7 @@ module log_script.script_api;
 import core.time : Duration;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.cells : recordNumberField;
 import log_algebra.clock : LogClock;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument, CoreError;
@@ -213,7 +214,7 @@ package void install(ref Context context, ref ScriptRun run) @system
     run.classes.moment = context.defineClass!JsMoment("Time").method!valueOfMethod("valueOf")
         .method!timeToJsonMethod("toJSON").method!timeToJsonMethod("toString").build();
     run.classes.record = context.defineClass!JsRecord("Record").method!recordToJsonMethod("toJSON")
-        .property!recordNumberProperty("record").property!recordValuesProperty("values").build();
+        .property!recordNumberProperty(recordNumberField).property!recordValuesProperty("values").build();
     run.classes.windows = context.defineClass!JsWindows("TimeWindows").method!windowsCountMethod("count")
         .method!windowsAtMethod("at").method!windowsSliceMethod("slice").method!(refusedToJsonMethod!JsWindows)("toJSON")
         .build();
@@ -1208,7 +1209,7 @@ unittest
     assert(errorOf(run(`return openLogById(1).records().groupBy("tag").first;`)).message.canFind("array of rows"));
     assert(numberOf(run(`const s = openLogById(1).records(), r = s.at(0), t = s.groupBy("tag");
         const fine = s.then === undefined && r.then === undefined && t.then === undefined && s.length === 4
-            && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.record === 0 && t.at(0).count === 2;
+            && typeof s.hasOwnProperty === "function" && String(r).length > 0 && r.number === 0 && t.at(0).count === 2;
         return fine ? 1 : 0;`)) == 1, "what they have, what any object has, and then of an awaited value");
 }
 

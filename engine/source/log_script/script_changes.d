@@ -303,9 +303,9 @@ unittest
     assert(numberOf(runOverNews(ch ~ `const s = ch.silent; return s.length === 1 && s[0].values.tag === "Cam" && typeof s[0].last === "number" ? 1 : 0;`,
         quietLog())) == 1);
     assert(numberOf(runOverNews(ch ~ `return ch.paused.length === 1 && ch.paused[0].values.tag === "Wifi" `
-        ~ `&& ch.paused[0].resumedAt.record === 1402 ? 1 : 0;`, quietLog())) == 1);
+        ~ `&& ch.paused[0].resumedAt.number === 1402 ? 1 : 0;`, quietLog())) == 1);
     assert(numberOf(runOverNews(ch ~ `const r = ch.restarted; return r.length === 1 && r[0].values.tag === "Audio" `
-        ~ `&& r[0].wasPid === 1234 && r[0].pid === 5678 && r[0].firstOfNew.record === 1003 ? 1 : 0;`, quietLog())) == 1);
+        ~ `&& r[0].wasPid === 1234 && r[0].pid === 5678 && r[0].firstOfNew.number === 1003 ? 1 : 0;`, quietLog())) == 1);
 }
 
 @("changes: messages of a program a word apart (four hosts) stopping together are one message, shown once")

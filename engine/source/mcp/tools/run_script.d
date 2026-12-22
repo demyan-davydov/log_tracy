@@ -131,7 +131,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
             "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
             "records": {"type": "array", "items": {"type": "object"}}, "shown": {"type": "integer"},
             "more": {"type": "integer"}, "value": {"type": "number"},
-            "record": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
+            "number": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
             "ms": {"type": "number"}, "fields": {"type": "array", "items": {"type": "object"}},
             "rows": {"type": "array", "items": {"type": "object"}},
             "ranges": {"type": "array", "items": {"type": "object"}}, "computedTo": {"type": "integer"},
@@ -1796,14 +1796,14 @@ unittest
     const record = f.call(Fixture.program(`return investigation.seventh = openLogById(` ~ id ~ `).records().at(7);`));
     assert(!record.isError && record.text.startsWith("Record #7 of log " ~ id) && record.text.canFind("line 7 of the test log")
         && record.text.canFind(`Saved in investigation "t": seventh`), record.text);
-    assert(f.call(Fixture.program(`return investigation.seventh;`)).structured["record"].integer == 7);
+    assert(f.call(Fixture.program(`return investigation.seventh;`)).structured["number"].integer == 7);
 
     const table = f.call(Fixture.program(`return investigation.rows = openLogById(` ~ id ~ `).records().slice(10, 15).select();`,
         `"limit": 2`));
-    assert(!table.isError && table.text.startsWith("Table of 5 rows: record") && table.structured["shown"].integer == 2
+    assert(!table.isError && table.text.startsWith("Table of 5 rows: number") && table.structured["shown"].integer == 2
         && table.text.canFind(`investigation.rows.slice(2, 4)`), table.text);
     const page = f.call(Fixture.program(`return investigation.rows.slice(2, 4);`));
-    assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["record"].integer == 12, page.text);
+    assert(page.structured["count"].integer == 2 && page.structured["rows"][0]["number"].integer == 12, page.text);
 
     const ratio = f.call(Fixture.program(`return investigation.ratio = openLogById(` ~ id ~ `).count() / 8;`));
     assert(ratio.text.startsWith("12.5") && f.call(Fixture.program(`return investigation.ratio * 2;`)).text == "25", ratio.text);
@@ -2066,15 +2066,15 @@ unittest
     assert(!listed.isError, listed.text);
     const text = valueLine(listed);
     assert(text == `[{"id":0,"name":"logs/a.tar.lz4","date":"Mon Nov  3 10:19:51 2025","size":7,"packets":3,`
-        ~ `"received":3,"inTurn":3,"state":"complete","record":1,"lastRecord":6,"serial":7,"kind":"LZ4 archive"},`
-        ~ `{"id":1,"received":1,"inTurn":0,"state":"incomplete","record":7,"lastRecord":7,"serial":9},`
+        ~ `"received":3,"inTurn":3,"state":"complete","firstRecordNumber":1,"lastRecordNumber":6,"serial":7,"kind":"LZ4 archive"},`
+        ~ `{"id":1,"received":1,"inTurn":0,"state":"incomplete","firstRecordNumber":7,"lastRecordNumber":7,"serial":9},`
         ~ `{"id":2,"name":"empty","date":"today","size":0,"packets":0,"received":0,"inTurn":0,"state":"complete",`
-        ~ `"record":8,"lastRecord":9,"serial":8},`
+        ~ `"firstRecordNumber":8,"lastRecordNumber":9,"serial":8},`
         ~ `{"id":3,"name":"part.bin","date":"today","size":9,"packets":3,"received":2,"inTurn":2,"state":"incomplete",`
-        ~ `"record":10,"lastRecord":12,"serial":6}]`, text);
+        ~ `"firstRecordNumber":10,"lastRecordNumber":12,"serial":6}]`, text);
 
     const records = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `), a = log.attachments()[0]; `
-        ~ `return log.recordsAt([[a.record, a.lastRecord + 1]]).count();`));
+        ~ `return log.recordsAt([[a.firstRecordNumber, a.lastRecordNumber + 1]]).count();`));
     assert(!records.isError && valueLine(records) == "6", "its start, its packets, a record between, its end: "
         ~ records.text);
 

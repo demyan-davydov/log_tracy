@@ -175,7 +175,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `version (unittest)`, for the tests alone: what the trees of `node_scan` are held to),
   `cells` (`columnFields`, `columnCells`: the values of the columns of a record as cells,
   `values.<id>` a field (`columnFieldPrefix`; a row of a program and of an answer has them under `values`, as a
-  record: `columnOfField`), typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
+  record: `columnOfField`; a row of one record, of `select` or `extract`, has its number under `number`: `recordNumberField`), typed by the kind of the column (a time since boot a duration), times on the axis by the clock, read back
   from the bytes of a key, `keyCells`: `column_key` is the one writer of values as shown), `grouping`
   (`Grouping`: by columns, a group of an expression (a `Key` in one role) or the template of the
   text with the columns of a sender `per`, checked when made; `compile` → `CompiledGrouping`:
@@ -249,6 +249,9 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   (silent, paused, restarted); `significance` and `pace` once, in `changes_gathered`.
 - The API of a program keeps one shape and one name for one thing (`docs/stories/top-messages-pages.md`): a range of
   `from`/`to` excludes `to`, of `first`/`last` has both (`Span {from, to}`, `TimeInterval {first, last}` of D too);
+  the number of a record is `number` (a record, a row of one, an answer; `firstRecordNumber`, `lastRecordNumber` of a file
+  sent); its old name `record` is an error of a record and of a row of `select`, `extract` or `r.row` (undefined of a copy
+  of a row and of a file);
   intervals of records are pairs `[from, to)` as arrays (answers, `add_finding`, `recordsAt`, `tab(id).selected()`); the values
   of columns are under `values` (a record, a row of a table, an answer); a duration is named so (`durationMs`,
   `timeoutMs`) and given in milliseconds, in a condition too; an old name stays only as a form models write (`neq`,
@@ -380,7 +383,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   (for...of, spread, `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `forEach`, `flatMap`,
   `length`, `toArray()`, a new array each time; a table's `rows` built once and kept on it, a change of that
   array its own), a record's values kept once read (`r.values`) and its row
-  (`r.row`), a time with the methods of a string over its text, and a property a set, a record or a table
+  (`r.row`), a row of one record an error for the old name of its number (`record`), a time with the methods of a string over its text, and a property a set, a record or a table
   lacks an error saying what it has, the nearest names it has, the value that has the name and the column of a
   record of that id (a `Proxy` under their prototypes; `then` stays undefined); `at(-1)` and
   `slice(from, to)` counted from the end below 0 are the engine's own (`script_api`), as an array's. Where an

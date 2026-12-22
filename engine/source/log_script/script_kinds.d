@@ -15,6 +15,7 @@
 module log_script.script_kinds;
 
 import log_algebra.caveats : Caveated, Caveats;
+import log_algebra.cells : recordNumberField;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.core_error : badArgument;
 import log_algebra.key : Key;
@@ -324,10 +325,10 @@ package Value timeToJsonMethod(Context context, ref JsMoment self, scope Value[]
     });
 }
 
-// r.record of a record (set.at(k)): its number in its log, as an answer shows it
+// r.number of a record (set.at(k)): its number in its log, as an answer shows it
 package Value recordNumberProperty(Context context, ref JsRecord self)
 {
-    return guarded(context, "record", (ref ScriptRun run) => plain(context, run, cast(double) self.record.value.record,
+    return guarded(context, recordNumberField, (ref ScriptRun run) => plain(context, run, cast(double) self.record.value.record,
         self.record.caveats));
 }
 
@@ -343,12 +344,12 @@ package Value valuesOfRows(ref Context context, ref ScriptRun run, const Caveate
 
     const n = set.value.numbers.length;
     const t = materialize(run.host.logs, set, null, 0, n);
-    const recordField = t.value.fields.countUntil!(f => f.name == "record");
+    const numberField = t.value.fields.countUntil!(f => f.name == recordNumberField);
     auto rows = context.newArray();
     size_t k = 0;
     foreach (row; 0 .. t.value.rowCount)
     {
-        const number = t.value.cell(row, recordField).match!((long x) => cast(ulong) x, (ref const _) => ulong.max);
+        const number = t.value.cell(row, numberField).match!((long x) => cast(ulong) x, (ref const _) => ulong.max);
         while (k < n && set.value.numbers.at(k) < number) // the records without a row: not decoded
             rows[k++] = context.newObject();
         if (k == n)
@@ -410,7 +411,7 @@ package Value recordToJsonMethod(Context context, ref JsRecord self, scope Value
         run.tally.caveats = run.tally.caveats.join(self.record.caveats);
         auto written = context.newObject();
         written["log"] = context.make(cast(double) self.record.value.log.log.toInt);
-        written["record"] = context.make(cast(double) self.record.value.record);
+        written[recordNumberField] = context.make(cast(double) self.record.value.record);
         return written;
     });
 }
@@ -709,7 +710,7 @@ unittest
 unittest
 {
     const record = errorOf(run(`throw new Error(JSON.stringify(openLogById(1).records().at(1)));`));
-    assert(record.message == `Error: {"log":1,"record":1}`, record.message);
+    assert(record.message == `Error: {"log":1,"number":1}`, record.message);
 }
 
 @("toJSON: windows, spans or a table is a wrong argument (a set is its count, first and last)")
@@ -787,10 +788,27 @@ unittest
 unittest
 {
     enum one = `const r = openLogById(1).records().at(1);`;
-    assert(numberOf(run(one ~ `return r.record;`)) == 1);
-    assert(numberOf(run(one ~ `return r.values.tag === "Net" && r.row.values.tag === "Net" && r.row.record === 1 ? 1 : 0;`)) == 1);
+    assert(numberOf(run(one ~ `return r.number;`)) == 1);
+    assert(numberOf(run(one ~ `return r.values.tag === "Net" && r.row.values.tag === "Net" && r.row.number === 1 ? 1 : 0;`)) == 1);
     assert(numberOf(run(one ~ `return Object.keys(r.values).includes("payload") ? 1 : 0;`)) == 1, "the ids of the columns");
     assert(numberOf(run(one ~ `return typeof r.values.time === "string" ? 0 : 1;`)) == 1, "a time an object of time");
+}
+
+@("record: the old name of a record's number is an error that says the new one, of a record and of a row")
+unittest
+{
+    enum all = `const s = openLogById(1).records();`;
+    foreach (code; [`return s.at(1).record;`, `return s.at(1).row.record;`, `return s.select(["tag"]).at(1).record;`,
+            `return s.select(["tag"]).map(r => r.record.number);`, `return s.extract(re("id=(\\d+)"), 1).rows[0].record;`])
+    {
+        const error = errorOf(run(all ~ code));
+        assert(error.message.canFind(".number"), code ~ ": " ~ error.message);
+    }
+    assert(numberOf(run(all ~ `const r = s.select(["tag"]).at(1);
+        return Object.keys(r).join() === "number,values" && !JSON.stringify(r).includes("record") ? 1 : 0;`)) == 1,
+        "the old name is not a field of a row");
+    assert(numberOf(run(all ~ `return s.groupBy("tag").at(0).record === undefined ? 1 : 0;`)) == 1,
+        "a row of no record has none");
 }
 
 @("a time: its text the ISO of an answer, and the methods of a string on it, as a model reads a time; arithmetic stays")
@@ -810,7 +828,7 @@ unittest
     import std.sumtype : match;
 
     const table = tableOf(run(`return openLogById(1).records().slice(1, 3).select(["tag", "level"]);`));
-    assert(table.fields == [Field("record", CellType.integer), Field("values.tag", CellType.text),
+    assert(table.fields == [Field("number", CellType.integer), Field("values.tag", CellType.text),
         Field("values.level", CellType.text)]);
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)
         && table.cell(1, 1).match!((string s) => s == "Disk", _ => false));
@@ -830,7 +848,7 @@ unittest
     import std.sumtype : match;
 
     const table = tableOf(run(`return openLogById(3).records().select(["time"]);`));
-    assert(table.fields == [Field("record", CellType.integer), Field("values.time", CellType.duration)]);
+    assert(table.fields == [Field("number", CellType.integer), Field("values.time", CellType.duration)]);
     assert(table.cell(1, 1).match!((long ns) => ns == 2_250_000_000, _ => false));
 }
 

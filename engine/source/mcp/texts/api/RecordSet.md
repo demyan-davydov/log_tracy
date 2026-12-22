@@ -26,8 +26,8 @@ interface RecordSet {  // aggregates
   groupBy(key: Col | Col[]): Table<{values, count, records: RecordSet, first, last}>  // a row a value of the columns ("app", ["ecu", "app"]); no key: a last row
   groupBy(re: Regex, group: number | string, o?: {column?: Col}): Table<{value, count, records: RecordSet, first, last}>  // a row a value of the group: groupBy(re("user=(\\w+)"), 1)
   distinct(key: Col | Col[] | Regex, group?: number | string, o?: {column?: Col}): Table  // as groupBy, rows without records
-  select(columns?: Col[]): Table<{record, values}>  // a row a record and the values of these columns (all if none); {{tableRows}} records at most: slice() more
-  extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{record, value}>  // a row a record the group is found in; {{tableRows}} at most
+  select(columns?: Col[]): Table<{number: number, values}>  // a row a record: its number in the log and the values of these columns (all if none); {{tableRows}} records at most: slice() more
+  extract(re: Regex, group: number | string, o?: {column?: Col}): Table<{number: number, value}>  // a row a record the group is found in; {{tableRows}} at most
 }
 interface RecordSet {  // time
   firstTimeUtc(): Time | null  // of the first record with a time; null for a log with a time since boot alone

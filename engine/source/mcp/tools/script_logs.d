@@ -330,7 +330,7 @@ final class ScriptLogs : TabHost, AttachmentHost
                 AttachedFile file = {id: a.id, name: a.name, date: a.date,
                     sizeKnown: a.started, size: a.size,
                     packets: a.packets, received: a.received, inTurn: a.inTurn, state: a.state.to!string,
-                    record: a.record, lastRecord: a.lastRecord, hasSerial: a.hasSerial, serial: a.serial,
+                    firstRecordNumber: a.record, lastRecordNumber: a.lastRecord, hasSerial: a.hasSerial, serial: a.serial,
                     error: a.error, osError: a.osError, kind: kind.kind, logFormat: kind.logFormat};
                 files[from + k] = file;
             }

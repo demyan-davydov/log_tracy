@@ -266,7 +266,7 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
 }
 
 //! @returns a row a record of `a` the group number `group` of `re` is found in (in the column
-//!   `column`; none: the text of the record), by number: `record`, `value`
+//!   `column`; none: the text of the record), by number: its number (recordNumberField), `value`
 //! @throws CoreException: badArgument for a group `re` hasn't, a column not there or of no
 //!   text; logClosed; cancelled
 Caveated!Table extract(LogSources logs, const Caveated!ComputedRecords a, PortableRegex re, size_t group,
@@ -298,13 +298,14 @@ Caveated!Table extract(LogSources logs, const Caveated!ComputedRecords a, const 
 private Caveated!Table extracted(LogSources logs, const Caveated!ComputedRecords a, const Grouping byValue)
 {
     import log_algebra.grouping : compile;
+    import log_algebra.cells : recordNumberField;
     import log_algebra.table : Cell, CellType, Field, TableBuilder;
 
     enum op = "extract";
     auto source = logs.of(a.value.reading.log.log, op);
     const compiled = compile(byValue, source.columns, source.reading.clock, op);
     const groups = source.group(a.value, compiled, GroupKeep.records, op);
-    static immutable fields = [Field("record", CellType.integer), Field("value", CellType.text)];
+    static immutable fields = [Field(recordNumberField, CellType.integer), Field("value", CellType.text)];
     auto builder = TableBuilder(fields);
     auto record = groups.numbers.cursor; // the record of each position, beside its group
     foreach (g; groups.groupAt) // in the order of their numbers; a row not copied by the builder
@@ -406,13 +407,13 @@ Caveated!MomentExtent timeExtent(LogSources logs, const Caveated!ComputedRecords
 }
 
 //! @returns a row a record of `a` from its position `offset`, `count` of them at most (by count, as sliceByCount):
-//!   `record`, then the values of the columns `columns` (none: all of them), `values.<id>` each
+//!   its number (recordNumberField), then the values of the columns `columns` (none: all of them), `values.<id>` each
 //!   (log_algebra/cells); a record that can't be decoded, or is gone, has no row
 //! @throws CoreException: badArgument for a column not there or named twice; logClosed; cancelled
 Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] columns,
     size_t offset, size_t count)
 {
-    import log_algebra.cells : columnCells, columnFields;
+    import log_algebra.cells : columnCells, columnFields, recordNumberField;
     import log_algebra.core_error : badArgument;
     import log_algebra.key : namedTwice;
     import log_algebra.operations : sliceByCount;
@@ -438,7 +439,7 @@ Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, im
         chosen = all;
     const clock = source.reading.clock;
     const page = sliceByCount(a, offset, count);
-    auto builder = TableBuilder(([Field("record", CellType.integer)] ~ columnFields(chosen)).idup);
+    auto builder = TableBuilder(([Field(recordNumberField, CellType.integer)] ~ columnFields(chosen)).idup);
     foreach (ref row; source.rowsOf(page.value, (ref const(LogMessage!wchar) msg) => columnCells(msg, chosen, clock),
             op))
         builder.addRow([immutable Cell(long(row.record))] ~ row.cells);
@@ -842,8 +843,8 @@ unittest
     auto t = TestEvaluation([one: storeOf(new TestSource("fail code=17\nok\nfail code=3\ncode=17 again\n"))]);
     const re = PortableRegex.parse(`code=(?<code>\d+)`);
     const table = extract(t.evaluation, all(t.evaluation, one), re, 1).value;
-    assert(fieldNames(table) == ["record", "value"]);
-    assert(column(table, "record") == ["0", "2", "3"] && column(table, "value") == ["17", "3", "17"]);
+    assert(fieldNames(table) == ["number", "value"]);
+    assert(column(table, "number") == ["0", "2", "3"] && column(table, "value") == ["17", "3", "17"]);
     assert(column(extract(t.evaluation, all(t.evaluation, one), re, "code").value, "value") == ["17", "3", "17"]);
 }
 
@@ -953,12 +954,12 @@ unittest
     auto a = all(t.evaluation, one);
     a.caveats = Caveats(null, true);
     const page = materialize(t.evaluation, a, ["channel", "time"], 1, 2);
-    assert(fieldNames(page.value) == ["record", "values.channel", "values.time"]);
-    assert(column(page.value, "record") == ["1", "2"] && column(page.value, "values.channel") == ["can0", "can1"]);
+    assert(fieldNames(page.value) == ["number", "values.channel", "values.time"]);
+    assert(column(page.value, "number") == ["1", "2"] && column(page.value, "values.channel") == ["can0", "can1"]);
     assert(column(page.value, "values.time") == ["102000000000", "103000000000"], "on the common axis");
     assert(page.caveats == a.caveats);
     const whole = materialize(t.evaluation, a, null, 0, 10).value;
-    assert(whole.rowCount == 4 && fieldNames(whole)[0] == "record" && whole.fields.length > 2);
+    assert(whole.rowCount == 4 && fieldNames(whole)[0] == "number" && whole.fields.length > 2);
     assert(errorOf(materialize(t.evaluation, a, ["nope"], 0, 1)) == CoreErrorKind.badArgument);
     assert(errorOf(materialize(t.evaluation, a, ["channel", "channel"], 0, 1)) == CoreErrorKind.badArgument);
 }
