@@ -29,7 +29,7 @@ struct AnswerShape
 {
     size_t rows = 20; //!< of a record set, at most
     size_t maxChars = 300; //!< of a text value of a row
-    size_t budget = answerBudget; //!< characters of the rows of an answer
+    size_t budget = answerBudget; //!< characters of an answer, of its text or its data as JSON, the longer
     immutable(TimeZone) zone; //!< of its times
 }
 
@@ -37,7 +37,7 @@ struct AnswerShape
 //!   the clock the run read a log by (that of its evaluation: the answer is written before it is
 //!   closed); a set's rows stop once the run's `stop` is requested, its log closed or the ring of a
 //!   stream needs their room: then the answer is that error. A structure is written to any depth within
-//!   one budget of characters: past it a set shows no rows, past twice it no more items are listed
+//!   one budget of characters: past rowsBudget of it a set shows no rows, past all of it no more items are listed
 ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope ClockOf clockOf, in AnswerShape shape,
     ScriptStop stop)
 {
@@ -50,7 +50,8 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         answer = leafAnswer(result.value, logs, clockOf, shape, stop);
         break;
     case ScriptResult.Kind.text:
-        const text = cutText(result.text, shape.budget);
+        size_t shown;
+        const text = cutToJson(result.text, shape.budget, shown);
         answer = ToolResult(text, JSONValue(["kind": "text", "text": text]));
         if (text != result.text)
         {
@@ -58,8 +59,7 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
             import std.format : format;
 
             answer.structured["truncated"] = true;
-            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(
-                shape.budget));
+            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(shown));
         }
         break;
     case ScriptResult.Kind.flag:
@@ -346,6 +346,22 @@ package string cutText(string text, size_t chars)
     import std.utf : count, toUTFindex;
 
     return text.count <= chars ? text : text[0 .. text.toUTFindex(chars)] ~ "…";
+}
+
+// `text` cut to `budget` characters at most as it is written in JSON, its escapes counted; `shown` are its own
+// characters left
+private string cutToJson(string text, size_t budget, out size_t shown)
+{
+    import mcp.call_size : jsonCharacters;
+
+    shown = budget;
+    auto cut = cutText(text, shown);
+    for (size_t size = jsonCharacters(JSONValue(cut)); size > budget && shown > 0; size = jsonCharacters(JSONValue(cut)))
+    {
+        shown = shown * budget / size; // fewer each time: size is more than budget
+        cut = cutText(text, shown);
+    }
+    return cut;
 }
 
 // Says each caveat of a value in the notes of `result` and in its data
@@ -766,6 +782,7 @@ unittest
 unittest
 {
     import log_script.script_result : ScriptResult;
+    import std.algorithm.searching : any;
     import std.array : replicate;
 
     auto f = ToolFixture.make("script_answer_budget");
@@ -786,7 +803,9 @@ unittest
     foreach (level; 0 .. 97)
         deep = ScriptResult.arrayOf([deep]);
     const nested = answerOf(deep, 10_000);
-    assert(nested.text.length < 30_000 && nested.structured["truncated"].boolean, nested.text.length.to!string);
+    assert(nested.text.length < 11_000 && nested.structured["truncated"].boolean, nested.text.length.to!string);
+    assert(nested.structured["notes"].array.any!(note => note.str.canFind("read it in parts")),
+        "a client may give the model the data alone");
 
     const name = "k".replicate(100_000);
     const named = answerOf(ScriptResult.objectOf([name, name ~ "2"], [numberAt(1), numberAt(2)]));
@@ -798,6 +817,54 @@ unittest
     const alone = answerOf(ScriptResult.of("x".replicate(100_000)));
     assert(alone.structured["truncated"].boolean && alone.text.canFind("slice("), "how to read the rest");
     assert("truncated" !in answerOf(ScriptResult.of("x")).structured.object);
+}
+
+@("valueAnswer: the budget is of the whole answer as JSON, the longer of its two forms")
+unittest
+{
+    import log_script.script_result : ScriptResult;
+    import std.array : replicate;
+
+    auto f = ToolFixture.make("script_answer_json_budget");
+    scope (exit)
+        f.close();
+    const id = f.open("a.logcat", cast(const(ubyte)[]) logcat);
+    auto logs = runOf(f, id);
+    scope (exit)
+        logs.close();
+    enum budget = 4000, around = 400; // the kind, the marks and the notes of an answer
+    auto answerOf(ScriptResult result) => valueAnswer(result, logs, clocksOf(logs), shape(20, budget), stopNever);
+    void fits(in ToolResult answer, string what)
+    {
+        const size = answer.structured.toString.length;
+        assert(size < budget + around && size > budget / 2 && answer.structured["truncated"].boolean,
+            what ~ ": " ~ size.to!string);
+    }
+
+    // Quotes: twice as long in JSON as in the string
+    fits(answerOf(ScriptResult.of(`"`.replicate(budget))), "a string");
+    ScriptResult[] strings, sets;
+    foreach (i; 0 .. 200)
+    {
+        strings ~= ScriptResult.of(`"`.replicate(100));
+        sets ~= ScriptResult.of(setOf(logs, id, [0, 1, 2, 3]));
+    }
+    fits(answerOf(ScriptResult.arrayOf(strings)), "strings");
+    const ofSets = answerOf(ScriptResult.arrayOf(sets));
+    fits(ofSets, "sets");
+    const parts = ofSets.structured["parts"].array;
+    assert(parts[0]["shown"].integer == 4 && parts[$ - 1]["shown"].integer == 0 && parts[$ - 1]["count"].integer == 4,
+        "the rows leave room for sets told by their count: " ~ ofSets.text);
+
+    ScriptResult[] empty;
+    foreach (i; 0 .. 5000)
+        empty ~= ScriptResult.arrayOf([]);
+    fits(answerOf(ScriptResult.arrayOf(empty)), "empty lists");
+
+    // A list none of whose items fits is left out: an empty one would say there are none
+    const after = answerOf(ScriptResult.objectOf(["many", "late"], [ScriptResult.arrayOf(strings),
+        ScriptResult.arrayOf(strings)]));
+    assert("many" in after.structured["parts"].object && "late" !in after.structured["parts"].object, after.text);
 }
 
 @("valueAnswer: a number with a fraction")

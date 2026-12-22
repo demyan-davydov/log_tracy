@@ -2122,11 +2122,11 @@ unittest
     assert(!again.isError && again.structured["parts"][0].integer == 1 && again.structured["parts"][1].str == "x", again.text);
 }
 
-@("run_script: past the budget of an answer sets show no rows, past twice it no more items are listed")
+@("run_script: an answer stops at its budget: the last sets show no rows, no more items are listed")
 unittest
 {
     auto f = Fixture.make("structure_budget");
-    f.settings.budget = 200;
+    f.settings.budget = 2000;
     scope (exit)
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[])("(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n"))
@@ -2136,8 +2136,8 @@ unittest
     assert(!answer.isError, answer.text);
     const parts = answer.structured["parts"].array;
     assert(parts[0]["shown"].integer > 0 && parts[1]["shown"].integer == 0, "past the budget: no rows: " ~ answer.text);
-    assert(answer.structured["truncated"].boolean && parts.length < 10
-        && answer.text.canFind("more not shown") && answer.text.length < 2000, answer.text);
+    assert(answer.structured["truncated"].boolean && parts.length < 20
+        && answer.text.canFind("more not shown") && answer.structured["parts"].toString.length < 2100, answer.text);
 }
 
 @("run_script: the blocks of a log answered as spans, kept by name, read again by a later program")

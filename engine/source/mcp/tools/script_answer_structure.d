@@ -1,6 +1,6 @@
 //! The answer of an array or an object a program returned (mcp/tools/script_answer valueAnswer): its text an outline, a
 //! line a value and the rows of a set under it, its data the same structure with the data of each value, written to
-//! any depth within one budget of characters.
+//! any depth within one budget of characters, each value counted by the longer of the two.
 module mcp.tools.script_answer_structure;
 
 import log_script.script_result : ScriptResult;
@@ -12,24 +12,41 @@ import mcp.tools.script_logs : ScriptLogs;
 import mcp.session : ToolResult;
 import std.conv : to;
 
+// The characters of an answer of `budget` the rows of its sets may take: the rest is for the sets after them, told by
+// their count, first and last records
+private size_t rowsBudget(size_t budget) pure nothrow @safe @nogc
+{
+    return budget - budget / 4;
+}
+
 // The answer of an array or an object: its text an outline, a line a leaf and the rows of a set under
 // it; its data `parts`, the same structure with the data of each value
 package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs logs, scope ClockOf clockOf,
     in AnswerShape shape, ScriptStop stop)
 {
+    import mcp.call_size : characters, jsonCharacters;
+    import mcp.session : addNote;
+    import std.algorithm.comparison : max;
     import std.algorithm.searching : count;
     import std.array : replace;
     import std.format : format;
     import std.string : representation;
-    import std.json : JSONValue;
+    import std.json : JSONType, JSONValue;
 
-    size_t used; // characters written, their indentation included
+    size_t used; // characters written: of each value those of its text, indentation included, or of its JSON, the more
+    bool any; // a value is written: the first is whatever its size
+    bool full; // the next value did not fit: nothing is written after it
     bool cut; // some are summaries or left out
     ToolResult failed;
 
     static bool container(const ScriptResult node)
     {
         return node.kind == ScriptResult.Kind.array || node.kind == ScriptResult.Kind.object;
+    }
+
+    static bool isEmpty(const JSONValue list)
+    {
+        return list.type == JSONType.object ? list.object.length == 0 : list.array.length == 0;
     }
 
     bool leaf(const ScriptResult node, out string text, out JSONValue data)
@@ -81,7 +98,8 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             if (plain)
                 break;
             AnswerShape left = shape;
-            left.budget = used < shape.budget ? shape.budget - used : 0;
+            const forRows = rowsBudget(shape.budget);
+            left.budget = used < forRows ? forRows - used : 0;
             if (left.budget == 0)
             {
                 left.rows = 0;
@@ -103,7 +121,6 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
         case ScriptResult.Kind.packedObject:
             assert(false, "only a field kept is packed, never what a program returns");
         }
-        used += text.length + 1;
         return true;
     }
 
@@ -118,15 +135,11 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
             data = JSONValue(JSONValue[].init);
         if (node.items.length == 0)
             text = object ? "{}" : "[]";
+        size_t written;
         foreach (i, ref item; node.items)
         {
-            if (used >= 2 * shape.budget)
-            {
-                text ~= format!"%s… %,d more not shown"(i ? "
-" : "", node.items.length - i);
-                cut = true;
+            if (full)
                 break;
-            }
             string name;
             if (object)
             {
@@ -139,14 +152,38 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
                 }
             }
             const head = object ? name ~ ":" : "-";
-            used += 2 * depth + head.length + 1;
+            const headText = 2 * depth + characters(head) + 1;
+            const headJson = (object ? jsonCharacters(JSONValue(name)) + 1 : 0) + 1; // the name, a colon, a comma
             string below;
             JSONValue value;
-            if (container(item) ? !write(item, depth + 1, below, value) : !leaf(item, below, value))
-                return false;
-            if (!container(item))
-                // The rows of a set, indented here; by bytes: a string of the program may not be UTF-8
-                used += 2 * (depth + 1) * below.representation.count('\n');
+            if (container(item))
+            {
+                const before = used;
+                used += max(headText, headJson + 2); // and its brackets
+                full = any && used > shape.budget;
+                if (!full && !write(item, depth + 1, below, value))
+                    return false;
+                // None of its items fits: left out whole, an empty list would say there are none
+                if (full && (value.type == JSONType.null_ || (item.items.length && isEmpty(value))))
+                {
+                    used = before;
+                    break;
+                }
+                any = true;
+            }
+            else
+            {
+                if (!leaf(item, below, value))
+                    return false;
+                // The rows of a set are indented here; by bytes: a string of the program may not be UTF-8
+                const size = max(headText + characters(below) + 1 + 2 * (depth + 1) * below.representation.count('\n'),
+                    headJson + jsonCharacters(value));
+                full = any && used + size > shape.budget;
+                if (full)
+                    break;
+                used += size;
+                any = true;
+            }
             const under = container(item) && item.items.length;
             text ~= (i ? "
 " : "") ~ head ~ (under ? "
@@ -157,6 +194,12 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
                 data.object[name] = value;
             else
                 data.array ~= value;
+            ++written;
+        }
+        if (written < node.items.length)
+        {
+            text ~= format!"%s… %,d more not shown"(written ? "\n" : "", node.items.length - written);
+            cut = true;
         }
         return true;
     }
@@ -168,10 +211,9 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
     JSONValue data = ["kind": JSONValue(result.kind == ScriptResult.Kind.object ? "object" : "array"),
         "parts": parts];
     if (cut)
-    {
         data["truncated"] = true;
-        text ~= "
-Not all is shown: return less, or keep it in a field (investigation.x = ...) and read it in parts";
-    }
-    return ToolResult(text, data);
+    auto answer = ToolResult(text, data);
+    if (cut)
+        addNote(answer, "Not all is shown: return less, or keep it in a field (investigation.x = ...) and read it in parts");
+    return answer;
 }

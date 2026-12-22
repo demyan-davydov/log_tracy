@@ -85,7 +85,8 @@ log of an archive (`architecture-indexing.md`, Archives).
   them with the fields, without the versions of the fields read when it wrote none) and
   `mcp/tools/script_answer`
   (what was returned or the error as text and data, a structure as an outline and `parts`, within
-  one budget of characters, the caveats as notes once; written before the evaluation is closed: a
+  one budget of characters (`answerBudget`, of the text or of the data as JSON, the longer: Claude Code gives the
+  model the JSON, and one past 50,000 characters it writes to a file), the caveats as notes once; written before the evaluation is closed: a
   set is read from the leases; the records each log was computed over, `ScriptLogs.mark`); what the programs of a server keep between calls
   (of every client) are its investigations, `mcp/investigations` (`Investigations`: an investigation of a question, its name, goal and zones;
   a run holds it from `begin`, after its admission, to `end`, out of the queue of the scans; closed, its name is free

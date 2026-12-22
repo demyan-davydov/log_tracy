@@ -11,7 +11,14 @@ size_t argumentCharacters(const JSONValue arguments)
 {
     import std.json : JSONType;
 
-    return arguments.type == JSONType.null_ ? 0 : characters(arguments.toString);
+    return arguments.type == JSONType.null_ ? 0 : jsonCharacters(arguments);
+}
+
+//! @returns the characters of `value` written as JSON, null too: what a client that gives the model the data of an
+//!   answer (structuredContent; Claude Code) shows of it
+size_t jsonCharacters(const JSONValue value)
+{
+    return characters(value.toString);
 }
 
 //! @returns the characters of the texts of the content of `result` (of tools/call), what the model reads; 0 for a
@@ -35,9 +42,9 @@ size_t resultCharacters(const JSONValue result)
     return count;
 }
 
-// The characters of `text`: its bytes that start one in UTF-8. Not decoded, so a text not UTF-8 is counted too (a
-// byte that is no character as one), never refused: the observer of a call that counts it must not throw
-private size_t characters(const(char)[] text) pure nothrow @nogc
+//! @returns the characters of `text`: its bytes that start one in UTF-8. Not decoded, so a text not UTF-8 is counted
+//!   too (a byte that is no character as one), never refused: the observer of a call that counts it must not throw
+size_t characters(const(char)[] text) pure nothrow @nogc
 {
     size_t count;
     foreach (c; text)

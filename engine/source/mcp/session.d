@@ -81,9 +81,9 @@ struct ToolResult
     bool isError; // the call failed: `text` says why and what to do
 }
 
-//! The most characters of the rows of one answer (the records of a program, the findings):
-//! clients cut a larger one (Claude Code at about 25 thousand tokens), and the same goes again
-//! as data
+//! The most characters of one answer (of a program, the findings). Claude Code gives the model the data of an answer
+//! as JSON, and one past 50,000 characters it writes to a file instead: the rest up to there is for the notes and marks
+//! added to an answer
 enum size_t answerBudget = 40_000;
 
 //! @returns the answer of a tool whose text is `head`, then `rows` (the lines that show the
