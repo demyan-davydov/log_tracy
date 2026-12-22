@@ -14,10 +14,13 @@ export function dFiles(dir, skip = () => false) {
 }
 
 // The modules a D file imports, wherever the import stands: `import a.b, c.d : x;`, `static import`,
-// `import x = a.b;`, `private import`, `version (unittest) import`
+// `import x = a.b;`, `private import`, `version (unittest) import`, then those of `imported!"a.b"`
 export function importsOf(text) {
-    return [...withoutComments(text, "d").matchAll(/\bimport\s+([\w.\s,=:]+?);/g)]
+    const code = withoutComments(text, "d");
+    const declared = [...code.matchAll(/\bimport\s+([\w.\s,=:]+?);/g)]
         .flatMap((match) => match[1].split(":")[0].split(","))
         .map((part) => part.trim().replace(/^\w+\s*=\s*/, ""))
         .filter((name) => /^[\w.]+$/.test(name));
+    const inline = [...code.matchAll(/\bimported!\s*\(?\s*"([\w.]+)"/g)].map((match) => match[1]);
+    return [...declared, ...inline];
 }

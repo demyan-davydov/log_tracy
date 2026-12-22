@@ -415,6 +415,8 @@ test("the notices of the licenses are in the repository, with every library and 
         const notice = sections.find((section) => section.name === name || section.name === `${name}-d`);
         assert.ok(notice, `no notice of the package ${name}`);
         assert.match(notice.text, /^Copyright /m, name);
+        const version = versions[name].split("+")[0];
+        assert.ok(notice.text.startsWith(`${notice.name} ${version} `), `the notice of ${name} is not of ${version}`);
     }
     // the C libraries the packages compile in
     for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "QuickJS-NG", "SIL OPEN FONT LICENSE"])

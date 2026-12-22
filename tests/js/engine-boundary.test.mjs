@@ -27,10 +27,11 @@ function offenders(from, forbidden) {
         .map((name) => `${relative(root, file).split(sep).join("/")}: ${name}`));
 }
 
-test("the imports of a D file: lists, static, renamed and private imports, wherever they stand", () => {
+test("the imports of a D file: lists, static, renamed, private and imported! ones, wherever they stand", () => {
     const text = `import a.b, c.d : x, y;\nstatic import e;\nimport f = g.h;\n// import i.j;\nimport k.l : m = n;\n`
-        + `    public import o;\nversion (unittest) import p.q;\n    private import r;\nstatic if (s) { import t; }`;
-    assert.deepEqual(importsOf(text), ["a.b", "c.d", "e", "g.h", "k.l", "o", "p.q", "r", "t"]);
+        + `    public import o;\nversion (unittest) import p.q;\n    private import r;\nstatic if (s) { import t; }\n`
+        + `alias A = imported!"u.v".W;\nvoid f(imported!("x").Y y); // imported!"z"\n`;
+    assert.deepEqual(importsOf(text), ["a.b", "c.d", "e", "g.h", "k.l", "o", "p.q", "r", "t", "u.v", "x"]);
 });
 
 test("the engine imports nothing of the program", () => {
