@@ -1,47 +1,19 @@
 //! The growth of an order sorted by time as records are added to the log: those that go on in time after its
 //! last rank (inOrderEnd, appended as they are), the rest merged into its tail with the ranks of the indexes of
-//! the views there (mergeIntoTail: MergedTail, put in by ViewIndexes.replaceOrderTail). A record added is told
-//! apart by its number: at or past the length of the order. The last records of an order may have been sorted by
-//! a time that changed since (a day not told yet, Records.timesDecided): SortedTimes tells them, merged anew. Worked out off the holder's lock (LogIndex.growOrder).
+//! the views there (mergeIntoTail: MergedTail, put in by ViewIndexes.replaceOrderTail). The records to
+//! merge are told apart by their numbers: those from `kept` on. It is the length of the order, or less when its last records
+//! were sorted by a time that changed since (a day not told then, SortedTimes): those are taken out and merged anew with the
+//! ones added. Worked out off the holder's lock (LogIndex.growOrder).
 module domain.index.order_growth;
 
 import core.exception : onOutOfMemoryError;
 
 import domain.index.order_tail : OrderTailPlan, planTail;
 import domain.index.record_order : RecordOrder, RecordSpan;
-import domain.index.record_store : Records;
-import domain.index.time_sort : effectiveTime, mergeAdded, TailSpans, TimesOfRecords;
+import domain.index.time_sort : effectiveTime, mergeAdded, SortedTimes, TailSpans, TimesOfRecords;
 import domain.index.views : ViewIndexes;
 import utils.big_memory : BigBuffer;
 import utils.sorted_numbers : SortedNumbers;
-
-//! @brief What the records of a sorted order were sorted by that may change since: the time of the first one whose day
-//! wasn't told yet (Records.timesDecided). Those from it on are of one day, told together. SortedTimes.init: none
-struct SortedTimes
-{
-    private size_t _undecided = size_t.max; // the first record whose day wasn't told; size_t.max: none
-    private long _time; // of it, as sorted by
-
-    //! @param records - those sorted, all of them
-    this(Records records) nothrow @nogc
-    {
-        const undecided = records.timesDecided;
-        if (undecided < records.length && records.timeOf(undecided, _time))
-            _undecided = undecided;
-    }
-
-    //! @param records - those of now
-    //! @param length - the records of the order
-    //! @returns the records of the order whose times are as they were sorted by: those from it on are to be merged
-    //!   anew (mergeIntoTail); `length` if all are
-    size_t keptOf(Records records, size_t length) const nothrow @nogc
-    {
-        long time;
-        if (_undecided >= length || records.timeOf(_undecided, time) && time == _time)
-            return length;
-        return _undecided;
-    }
-}
 
 //! @brief The first record after `order` (sorted by time over the first order.length records of `times`)
 //! whose effective time goes back: below that of the last rank, or of a record after the order before it;
@@ -75,6 +47,7 @@ struct MergedTail
     //! `rank` as they were
     SortedNumbers filter;
     SortedNumbers search; //!< likewise of the search index
+    SortedTimes times; //!< what the order is sorted by with them that may change
 }
 
 //! @brief Appends to `filterRecords` the records [from, to) the filter of the main view shows (if it is filtered
@@ -91,11 +64,11 @@ alias BatchMatches = bool delegate(size_t from, size_t to, ref BigBuffer!uint fi
 //! while it runs. Memory not taken: an OutOfMemoryError
 //! @param times - the records: those of the order and the ones added after it
 //! @param kept - the records of the order that stay as sorted: its length, if all do (time_sort.mergeAdded)
-//! @param cancelled - asked as it merges (mergeAdded), after `matches` and as it builds the tails of the indexes
-//!   (every `cancelChecks` ranks): true stops it
+//! @param cancelled - asked as it merges (mergeAdded), after `matches`, as it plans the order (planTail) and builds the tails of the indexes
+//!   (every `cancelChecks` ranks): true stops it, and stays true
 //! @param tail - MergedTail.init
 //! @return false if cancelled: `tail` of no use
-bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, size_t kept, scope bool delegate() cancelled,
+bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, size_t kept, scope bool delegate() nothrow @nogc cancelled,
     scope BatchMatches matches, ref MergedTail tail)
 {
     const order = &views.order();
@@ -105,8 +78,13 @@ bool mergeIntoTail(TimesOfRecords times, ref const ViewIndexes views, size_t kep
     BigBuffer!uint filterRecords, searchRecords;
     if (!matches(kept, times.length, filterRecords, searchRecords) || cancelled())
         return false;
-    if (!(*order).planTail(tail.rank, tail.spans[], tail.order))
+    if (!(*order).planTail(tail.rank, tail.spans[], tail.order, cancelled))
+    {
+        if (cancelled())
+            return false;
         onOutOfMemoryError();
+    }
+    tail.times = SortedTimes(times);
     if (views.mainFiltered)
     {
         BigBuffer!uint old;
@@ -153,26 +131,26 @@ private void dropTakenOut(ref const RecordOrder order, size_t kept, size_t rank,
 }
 
 // The tail of an index for SortedNumbers.replaceFrom(rank) into `into`, of `old`, its ranks from the start of the
-// bucket of `rank` on: those before `rank` as they are, then tailRanks. False if cancelled
-private bool indexTail(const(uint)[] old, const(RecordSpan)[] spans, size_t length, size_t rank,
-    const(uint)[] addedRecords, scope bool delegate() cancelled, ref SortedNumbers into)
+// bucket of `rank` on without those of the records taken out (dropTakenOut): those before `rank` as they are, then tailRanks. False if cancelled
+private bool indexTail(const(uint)[] old, const(RecordSpan)[] spans, size_t kept, size_t rank,
+    const(uint)[] addedRecords, scope bool delegate() nothrow @nogc cancelled, ref SortedNumbers into)
 {
     size_t before;
     while (before < old.length && old[before] < rank)
         ++before;
     BigBuffer!uint ranks;
-    if (!tailRanks(spans, length, rank, old[before .. $], addedRecords, cancelled, ranks))
+    if (!tailRanks(spans, kept, rank, old[before .. $], addedRecords, cancelled, ranks))
         return false;
     if (!into.append(old[0 .. before]) || !into.append(ranks[]))
         onOutOfMemoryError();
     return true;
 }
 
-// Appends to `into` the ranks of an index in the new tail `spans` from `rank` on of an order of `length` records,
-// ascending: of `oldRanks` (the index's ranks from `rank` on before) moved by the records added before them, and of
-// `addedRecords` (records added the index holds, ascending). False if cancelled (asked every cancelChecks ranks)
-private bool tailRanks(const(RecordSpan)[] spans, size_t length, size_t rank, const(uint)[] oldRanks,
-    const(uint)[] addedRecords, scope bool delegate() cancelled, ref BigBuffer!uint into)
+// Appends to `into` the ranks of an index in the new tail `spans` from `rank` on of an order that keeps its records
+// before `kept`, ascending: of `oldRanks` (those of the kept ones from `rank` on, as dropTakenOut left them) moved by the
+// records merged before them, and of `addedRecords` (the records from `kept` on the index holds, ascending). False if cancelled (asked every cancelChecks ranks)
+private bool tailRanks(const(RecordSpan)[] spans, size_t kept, size_t rank, const(uint)[] oldRanks,
+    const(uint)[] addedRecords, scope bool delegate() nothrow @nogc cancelled, ref BigBuffer!uint into)
 {
     size_t work; // ranks and spans gone over since the last ask
     bool stops()
@@ -192,9 +170,9 @@ private bool tailRanks(const(RecordSpan)[] spans, size_t length, size_t rank, co
     foreach (span; spans)
     {
         size_t from = span.from;
-        if (from < length)
+        if (from < kept)
         {
-            const end = span.to < length ? span.to : length;
+            const end = span.to < kept ? span.to : kept;
             const count = end - from;
             for (; i < oldRanks.length && oldRanks[i] < oldRank + count; ++i)
             {
@@ -298,6 +276,70 @@ unittest
     assert(inOrderEnd(timesOf(backFirst), swapped) == 2);
 }
 
+@("SortedTimes: the records from the one in doubt on are to be merged anew once its time is another; none else")
+unittest
+{
+    static immutable long[] before = [30, 40, 20, 900, 910], later = [30, 40, 20, 100, 110, 50];
+    auto sorted = timesOf(before);
+    sorted.decided = 3;
+    const times = SortedTimes(sorted);
+    assert(times.keptOf(timesOf(before), 5) == 5, "the same time");
+    assert(times.keptOf(timesOf(later), 5) == 3, "another");
+    assert(times.keptOf(timesOf(later), 3) == 3, "not of the order");
+    assert(SortedTimes(timesOf(before)).keptOf(timesOf(later), 5) == 5, "none in doubt");
+    assert(SortedTimes.init.keptOf(timesOf(later), 5) == 5);
+}
+
+@("mergeIntoTail: records of the order whose times changed are taken out of it and merged anew, in both indexes")
+unittest
+{
+    import std.format : format;
+    import std.random : Random, uniform;
+
+    auto rnd = Random(8);
+    size_t takenOut;
+    foreach (round; 0 .. 300)
+    {
+        // The records from `kept` on were sorted a day later than they are
+        enum long day = 1000;
+        const n = uniform(3, 60, rnd);
+        const length = uniform(2, n, rnd), kept = uniform(0, length, rnd);
+        long[] times;
+        foreach (i; 0 .. n)
+            times ~= i != kept && uniform(0, 6, rnd) == 0 ? 0 : 100 + i + uniform(-9, 10, rnd);
+        auto before = times[0 .. length].dup;
+        foreach (ref time; before[kept .. $])
+            time = time ? time + day : 0;
+        const filtered = uniform(0, 2, rnd) == 1;
+        const filterMod = uniform(1, 4, rnd), searchMod = uniform(1, 4, rnd);
+        bool inFilter(size_t record) => record % filterMod == 0;
+        bool inSearch(size_t record) => record % searchMod == 0;
+
+        ViewIndexes views, expected;
+        sortedViews(before, length, filtered, &inFilter, &inSearch, views);
+        if (!views.sorted)
+            continue;
+        MergedTail tail;
+        assert(mergeIntoTail(timesOf(times), views, kept, () => false,
+            (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) {
+                foreach (record; from .. to)
+                {
+                    if (inFilter(record))
+                        filterRecords.append(cast(uint) record);
+                    if ((!filtered || inFilter(record)) && inSearch(record))
+                        searchRecords.append(cast(uint) record);
+                }
+                return true;
+            }, tail));
+        assert(views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search, tail.times));
+        sortedViews(times, n, filtered, &inFilter, &inSearch, expected);
+        assert(viewRows(views, n) == viewRows(expected, n), format("round %s, %s of %s kept, %s in all: %s, not %s",
+            round, kept, length, n, viewRows(views, n), viewRows(expected, n)));
+        ++takenOut;
+    }
+    assert(takenOut > 100);
+}
+
 @("mergeIntoTail: the views of an order grown by records that go back in time are those sorted from scratch")
 unittest
 {
@@ -357,7 +399,7 @@ unittest
                     return true;
                 }, tail);
             assert(merged);
-            assert(views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search));
+            assert(views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search, tail.times));
         }
         ViewIndexes expected;
         sortedViews(times, n, filtered, &inFilter, &inSearch, expected);

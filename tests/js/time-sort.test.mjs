@@ -119,6 +119,20 @@ test("a change done before the delay shows no strip; one asked again is watched 
     watch.stop(3); // never watched: nothing
 });
 
+test("the end of a change cancelled leaves the strip of the one asked right after it", () => {
+    const states = { 1: state({ asked: "byTime", phase: "waitsForPass" }) }; // the second one, while the first winds up
+    const { watch, shown, timers } = watchOf(states);
+    watch.watch(1);
+    states[1] = state({ asked: "byTime", phase: "runs", done: 0.1 });
+    watch.ended(1); // the first one, cancelled
+    timers.fire();
+    assert.deepEqual(shown.at(-1), [1, { text: "Sorting by time... 10%", share: 0.1, waiting: false }]);
+    states[1] = state({ shown: "byTime", asked: "byTime" });
+    watch.ended(1);
+    assert.deepEqual(shown.at(-1), [1, null]);
+    assert.equal(timers.pending.size, 0);
+});
+
 test("a change that could not be done is told why; one shown or cancelled says nothing", () => {
     assert.ok(orderEndMessage("noTimes"));
     assert.equal(orderEndMessage("shown"), null);

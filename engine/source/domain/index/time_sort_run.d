@@ -10,7 +10,7 @@ import core.exception : onOutOfMemoryError;
 
 import domain.index.block_loop : ScanProgress;
 import domain.index.record_store : Records;
-import domain.index.time_sort : sortByTime, TimesOfRecords, TimeSortEnd;
+import domain.index.time_sort : sortByTime, SortedTimes, TimesOfRecords, TimeSortEnd;
 import domain.index.views : OrderedIndexes, ViewIndexes;
 
 //! The order the views show the records in
@@ -119,7 +119,7 @@ struct OrderRun
     //! @return true if `next` is to be shown (ViewIndexes.exchange)
     bool build(Records records, ref const ViewIndexes views, ref OrderedIndexes next)
     {
-        bool cancelled() => records.givesUp(() => atomicLoad(_cancelled));
+        bool cancelled() nothrow @nogc => atomicLoad(_cancelled) || records.givenUp;
         _end = orderViews(atomicLoad(_wanted), timesOfRecords(records), views, &cancelled, _progress, next);
         const shown = _end == OrderChangeEnd.shown;
         _rowsMoved = shown && !(views.rowsInFileOrder && next.rowsInFileOrder);
@@ -134,20 +134,21 @@ struct OrderRun
 TimesOfRecords timesOfRecords(Records records)
 {
     return TimesOfRecords(records.length, records.timeBlocks,
-        (size_t record, out long ns) => records.timeOf(record, ns));
+        (size_t record, out long ns) => records.timeOf(record, ns), records.timesDecided);
 }
 
 //! @brief Builds into `next` the order `order` and the indexes of `views` in its ranks: what
 //! ViewIndexes.exchange takes. Read off the lock: nothing changes `views` while it runs.
 //! @param times - the records to sort (timesOfRecords): those of the indexes of `views`, and maybe more
-//! @param cancelled - asked as the sort goes (sortByTime), before the translation and after it: true stops it
+//! @param cancelled - asked as the sort goes (sortByTime), before the translation, as it goes and after it: true stops it, and
+//!   stays true
 //! @param progress - counts the records the sort goes through (sortByTime); null: none
 //! @param next - OrderedIndexes.init; left of no use unless the end is `shown`
 //! @return `shown` once `next` is built (the order of the file too); `inOrder` for records sorted in the order of
 //!   the file (nothing is translated: the views stay as they are); else why not. Memory not taken: an
 //!   `OutOfMemoryError` (the app ends, utils/fatal)
 OrderChangeEnd orderViews(ViewOrder order, TimesOfRecords times, ref const ViewIndexes views,
-    scope bool delegate() cancelled, ScanProgress progress, ref OrderedIndexes next)
+    scope bool delegate() nothrow @nogc cancelled, ScanProgress progress, ref OrderedIndexes next)
 {
     if (order == ViewOrder.byTime)
     {
@@ -161,9 +162,11 @@ OrderChangeEnd orderViews(ViewOrder order, TimesOfRecords times, ref const ViewI
         }
     }
     next.sorted = order == ViewOrder.byTime;
+    if (next.sorted)
+        next.times = SortedTimes(times);
     if (cancelled())
         return OrderChangeEnd.cancelled;
-    if (!views.translateInto(next))
+    if (!views.translateInto(next, cancelled) && !cancelled())
         onOutOfMemoryError(); // off the lock: `next` is read by no one yet
     return cancelled() ? OrderChangeEnd.cancelled : OrderChangeEnd.shown; // told while it translated: not shown
 }
@@ -268,6 +271,35 @@ unittest
     size_t asked;
     // Asked before the translation (false) and after it (true): as if told while it ran
     assert(orderViews(ViewOrder.file, ofRecords, views, () => asked++ > 0, null, next) == OrderChangeEnd.cancelled);
+}
+
+@("orderViews: a cancel told as the order is built or the indexes translated stops it there, not at their end")
+unittest
+{
+    import domain.index.time_summary : TimeBlocks;
+
+    static immutable long[] times = [50, 40, 30, 20, 10, 5];
+    auto ofRecords = TimesOfRecords(times.length, TimeBlocks.init, (size_t record, out long ns) {
+        ns = times[record];
+        return true;
+    });
+    ViewIndexes views;
+    filteredViews(views);
+    size_t asks;
+    {
+        OrderedIndexes next;
+        assert(orderViews(ViewOrder.byTime, ofRecords, views, () { ++asks; return false; }, null, next)
+            == OrderChangeEnd.shown);
+    }
+    assert(asks > 6, "asked by its steps too");
+    foreach (stopAt; 1 .. asks + 1)
+    {
+        size_t asked;
+        OrderedIndexes next;
+        assert(orderViews(ViewOrder.byTime, ofRecords, views, () => ++asked >= stopAt, null, next)
+            == OrderChangeEnd.cancelled);
+        assert(asked <= stopAt + 2, "no step goes on after it");
+    }
 }
 
 @("OrderRun: a change that ends otherwise than shown (an empty log) is asked for no more; done starts at 0")

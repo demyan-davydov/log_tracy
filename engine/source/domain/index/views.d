@@ -28,6 +28,7 @@ import domain.index.filter_index : FilterIndex;
 import domain.index.order_tail : applyTail, OrderTailPlan;
 import domain.index.record_order : RankSpan, RecordOrder, RecordSpan;
 import domain.index.search_index : SearchIndex;
+import domain.index.time_sort : SortedTimes, TimesOfRecords;
 import utils.big_memory : BigBuffer;
 import utils.sorted_numbers : SortedNumbers;
 
@@ -39,6 +40,7 @@ struct OrderedIndexes
     bool sorted; //!< the views show the records by `order`, else in the order of the file
     FilterIndex filter; //!< the ranks the main view shows when it is filtered
     SearchIndex search; //!< the ranks the search view shows
+    SortedTimes times; //!< what `order` was sorted by that may change
 
     //! The rows show the records in the order of the file, as ViewIndexes.rowsInFileOrder
     bool rowsInFileOrder() const pure nothrow @nogc
@@ -57,6 +59,7 @@ struct ViewIndexes
     // table reads them one after another
     private SortedNumbers.Cursor _mainCursor, _searchCursor;
     private RecordOrder _order; // of the records shown when sorted, by which the ranks are
+    private SortedTimes _sortedTimes; // what _order was sorted by that may change: changed with it only
     private bool _sorted; // the views show the records by _order, else in the order of the file (rank = record)
     private RecordOrder.Cursor _mainOrderCursor, _searchOrderCursor; // where each view read the order last
 
@@ -300,10 +303,17 @@ struct ViewIndexes
     }
 
     //! How many of `records` records the order holds: all of them in the order of the file, those of the order
-    //! when sorted (records added since that go back in time wait for a batch: LogIndex.markBatchDue)
+    //! when sorted (the others wait for a batch: LogIndex.Unshown)
     size_t recordsInOrder(size_t records) const pure nothrow @nogc
     {
         return _sorted ? _order.length : records;
+    }
+
+    //! @brief How many records of the order are where their times of now (`times`) put them: those from it on were sorted by a
+    //! day that turned out another (SortedTimes.keptOf), to be merged anew; all of them if none. Sorted only
+    size_t recordsKept(TimesOfRecords times) const nothrow @nogc
+    {
+        return _sortedTimes.keptOf(times, _order.length);
     }
 
     //! The order the views show the records in when sorted (rank → record)
@@ -373,11 +383,11 @@ struct ViewIndexes
     //! @brief Replaces the ranks of the order from `rank` on by the tail worked out off the lock (`order`:
     //! order_tail.planTail) and those of both indexes from the bucket of `rank` on by `filterTail` and `searchTail`
     //! (SortedNumbers.replaceFrom: their buckets taken): the filter index only while the main view is filtered.
-    //! Costs the spans of the tail and the buckets, no rank. The cursors of both views start anew. Sorted only
+    //! `times`: what the order is sorted by now (SortedTimes). Costs the spans of the tail and the buckets, no rank. The cursors of both views start anew. Sorted only
     //! @return false if the directory of an index can't grow: the indexes maybe replaced, the order not (fatal for
     //!   the caller: utils/fatal)
     bool replaceOrderTail(size_t rank, ref OrderTailPlan order, ref SortedNumbers filterTail,
-        ref SortedNumbers searchTail) nothrow @nogc
+        ref SortedNumbers searchTail, SortedTimes times) nothrow @nogc
     {
         assert(_sorted, "the order of the file grows by itself");
         assert(rank <= uint.max);
@@ -385,6 +395,7 @@ struct ViewIndexes
             || !_searchIndex.replaceFrom(cast(uint) rank, searchTail))
             return false;
         _order.applyTail(order);
+        _sortedTimes = times;
         _mainCursor = _searchCursor = SortedNumbers.Cursor.init;
         _mainOrderCursor = _searchOrderCursor = RecordOrder.Cursor.init;
         return true;
@@ -392,11 +403,14 @@ struct ViewIndexes
 
     //! @brief Fills `next.filter` and `next.search` with the ranks in `next.order` (`next.sorted`) of the records
     //! the filter index and the search index hold. Read off the holder's lock while nothing changes the indexes.
-    //! The records they hold are in `next.order` (< its length) when it is sorted. @return false if memory
-    //! can't be taken
-    bool translateInto(ref OrderedIndexes next) const nothrow @nogc
+    //! The records they hold are in `next.order` (< its length) when it is sorted.
+    //! @param stops - asked as it goes (RecordOrder.ranksOf): true gives up; null: never
+    //! @return false if memory can't be taken, or given up
+    bool translateInto(ref OrderedIndexes next, scope bool delegate() nothrow @nogc stops = null) const nothrow
+        @nogc
     {
-        return translateIndex(_filterIndex, next, next.filter) && translateIndex(_searchIndex, next, next.search);
+        return translateIndex(_filterIndex, next, next.filter, stops)
+            && translateIndex(_searchIndex, next, next.search, stops);
     }
 
     //! @brief Takes the order and the indexes of `next`, giving back its own in it: the cursors of both views
@@ -408,6 +422,7 @@ struct ViewIndexes
         assert(!next.sorted || _firstRecord == 0, "the records of a trimmed log aren't sorted");
         swap(_order, next.order);
         swap(_sorted, next.sorted);
+        swap(_sortedTimes, next.times);
         swap(_filterIndex, next.filter);
         swap(_searchIndex, next.search);
         _mainCursor = _searchCursor = SortedNumbers.Cursor.init;
@@ -632,16 +647,16 @@ struct ViewIndexes
     }
 
     // Fills `into` with the ranks in `next` of the records `index` (of this order) holds
-    private bool translateIndex(ref const SortedNumbers index, ref const OrderedIndexes next, ref SortedNumbers into)
-        const nothrow @nogc
+    private bool translateIndex(ref const SortedNumbers index, ref const OrderedIndexes next, ref SortedNumbers into,
+        scope bool delegate() nothrow @nogc stops) const nothrow @nogc
     {
         static immutable RecordOrder fileOrder; // identity: a copy
         if (!_sorted)
-            return (next.sorted ? next.order : fileOrder).ranksOf(index, into);
+            return (next.sorted ? next.order : fileOrder).ranksOf(index, into, stops);
         if (!next.sorted)
-            return _order.recordsOf(index, into);
+            return _order.recordsOf(index, into, stops);
         SortedNumbers records;
-        return _order.recordsOf(index, records) && next.order.ranksOf(records, into);
+        return _order.recordsOf(index, records, stops) && next.order.ranksOf(records, into, stops);
     }
 }
 

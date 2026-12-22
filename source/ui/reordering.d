@@ -7,8 +7,9 @@ module ui.reordering;
 enum Reorder : ubyte
 {
     none, /// it is not: another content
-    sameRows, /// the same rows in another order (a sort by time): a table keeps the row it showed first
-    tailMerged, /// the rows there were and more, those from `Reordering.from` on replaced (records merged into a
+    sameRows, /// the same rows in another order (a sort by time, or back to the order of the file), and maybe more of a log
+    /// that grows: a table keeps the row it showed first
+    tailMerged, /// the rows there were and more (a table told of fewer takes them for a new list), those from `Reordering.from` on replaced (records merged into a
     /// sorted log as it grew): a table keeps its scroll, and what is picked if it is all above `from`
 }
 

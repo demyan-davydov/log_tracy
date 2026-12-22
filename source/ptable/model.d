@@ -85,7 +85,7 @@ struct ModelChange
         /// the items before `last` went from the top (`first` is 0); the others are the same items, `last` lower now. What the
         /// table keeps of them (the place of the window, the rows picked, the text selected, the press) goes with them
         headGone,
-        /// the same items in another order: as many, each with the id it had (`RowData.id`), `indexOf` answers by the new order
+        /// the same items in another order, maybe with more come among them: each with the id it had (`RowData.id`), `indexOf` answers by the new order
         /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
@@ -182,10 +182,11 @@ version (unittest)
             return rowId >= base && rowId - base < count;
         }
 
-        /// The items show the numbers of `numbers` (as many as there are items): tells the table they were reordered
+        /// The items show the numbers of `numbers` (as many as there are items, or more): tells the table they were reordered
         void reorder(ulong[] numbers)
         {
             order = numbers;
+            count = numbers.length;
             tell(ModelChange(ModelChange.Kind.reordered));
         }
 

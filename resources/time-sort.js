@@ -58,7 +58,7 @@ export function orderStrip(state) {
 
 // The changes of the order the window watches, one for a document: a change still under way after orderStripDelay
 // shows its strip (show(docId, strip)) and polls its state (state(docId): backend.orderState) every orderPollPeriod
-// until it ends, hidden then (show(docId, null)); one done sooner shows none. stop: it ended (onOrderChangeEnded)
+// until it ends, hidden then (show(docId, null)); one done sooner shows none. ended: one ended (onOrderChangeEnded)
 export class OrderWatch {
     constructor({ state, show, timers = globalThis }) {
         this.state = state;
@@ -79,7 +79,13 @@ export class OrderWatch {
         }, orderStripDelay);
     }
 
-    // The change of `docId` ended: its strip hidden now, not polled any more
+    // A change of `docId` ended: no more to watch, unless another one is under way already (asked right after a Cancel,
+    // while the first one wound up)
+    ended(docId) {
+        if (!orderChanging(this.state(docId))) this.stop(docId);
+    }
+
+    // `docId` is watched no more: its strip hidden now, not polled any more
     stop(docId) {
         const watched = this.watched.get(docId);
         if (!watched) return;

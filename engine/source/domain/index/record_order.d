@@ -62,8 +62,11 @@ struct RecordOrder
 
     //! @brief Makes this the order of `spans`, in the order they are shown, which together hold every
     //! record [0, n) once. Spans that continue each other become one; spans in the order of the file, the
-    //! identity. @return false if memory can't be taken; unchanged then
-    bool build(const(RecordSpan)[] spans) nothrow @nogc
+    //! identity.
+    //! @param stops - asked between its long steps: true gives up; null: never. Once true it stays so: the caller tells by it
+    //!   why false
+    //! @return false if memory can't be taken, or given up; unchanged then
+    bool build(const(RecordSpan)[] spans, scope bool delegate() nothrow @nogc stops = null) nothrow @nogc
     {
         size_t records, kept;
         foreach (i, span; spans)
@@ -102,7 +105,11 @@ struct RecordOrder
         }
         foreach (uint i; 0 .. cast(uint) kept)
             byFirst[i] = i;
-        radixSort!((uint i) => from[i])(byFirst[0 .. kept], scratch[0 .. kept]);
+        if (!radixSort!((uint i) => from[i])(byFirst[0 .. kept], scratch[0 .. kept], stops))
+        {
+            bigFree(from, 3 * bytes);
+            return false;
+        }
         release();
         _length = records;
         _from = from;
@@ -293,8 +300,10 @@ struct RecordOrder
     //! of the order of the file made one of this order. `ranks` is left as it was if memory can't be taken.
     //! @param records - record numbers, each < length
     //! @param ranks - empty, or every rank it holds below those of `records`
-    //! @return false if memory can't be taken
-    bool ranksOf(ref const SortedNumbers records, ref SortedNumbers ranks) const nothrow @nogc
+    //! @param stops - asked every stopCheckNumbers of them, as of build
+    //! @return false if memory can't be taken, or given up
+    bool ranksOf(ref const SortedNumbers records, ref SortedNumbers ranks,
+        scope bool delegate() nothrow @nogc stops = null) const nothrow @nogc
     {
         // The spans by first record, stepped through as the records ascend
         size_t j;
@@ -302,12 +311,13 @@ struct RecordOrder
             while (j + 1 < _spans && _from[_byFirst[j + 1]] <= record)
                 ++j;
             return rankIn(_byFirst[j], record);
-        });
+        }, stops);
     }
 
     //! @brief Appends to `records` the records at the ranks `ranks` holds, ascending: the index of a filter
     //! of this order made one of the order of the file. As ranksOf, the other way
-    bool recordsOf(ref const SortedNumbers ranks, ref SortedNumbers records) const nothrow @nogc
+    bool recordsOf(ref const SortedNumbers ranks, ref SortedNumbers records,
+        scope bool delegate() nothrow @nogc stops = null) const nothrow @nogc
     {
         // The spans in the order, stepped through as the ranks ascend
         size_t s;
@@ -315,15 +325,18 @@ struct RecordOrder
             while (_rankEnd[s] <= rank)
                 ++s;
             return recordIn(s, rank);
-        });
+        }, stops);
     }
 
     // Appends to `into` the numbers `map` makes of those of `numbers`, given ascending, sorted: in
     // one append, so that `into` stays as it was if memory can't be taken. Sorts them by a bitmap of
-    // the length bits when it is smaller than a second array of them, else by radixSort
+    // the length bits when it is smaller than a second array of them, else by radixSort. False if memory can't be taken, or
+    // `stops` came true
     private bool translate(ref const SortedNumbers numbers, ref SortedNumbers into,
-        scope uint delegate(uint) pure nothrow @nogc map) const nothrow @nogc
+        scope uint delegate(uint) pure nothrow @nogc map, scope bool delegate() nothrow @nogc stops) const nothrow @nogc
     {
+        bool stopsAt(size_t i) { return i % stopCheckNumbers == 0 && stops !is null && stops(); }
+
         const count = numbers.length - numbers.first;
         if (count == 0)
             return true;
@@ -336,7 +349,11 @@ struct RecordOrder
         if (isIdentity)
         {
             foreach (i; 0 .. count)
+            {
+                if (stopsAt(i))
+                    return false;
                 mapped[i] = numbers.at(numbers.first + i, cursor);
+            }
             return into.append(mapped[0 .. count]);
         }
         const words = (_length + 63) / 64;
@@ -349,6 +366,8 @@ struct RecordOrder
                 bigFree(bits, words * ulong.sizeof);
             foreach (i; 0 .. count)
             {
+                if (stopsAt(i))
+                    return false;
                 const n = map(numbers.at(numbers.first + i, cursor));
                 bits[n / 64] |= 1UL << (n % 64);
             }
@@ -370,11 +389,20 @@ struct RecordOrder
             scope (exit)
                 bigFree(scratch, count * uint.sizeof);
             foreach (i; 0 .. count)
+            {
+                if (stopsAt(i))
+                    return false;
                 mapped[i] = map(numbers.at(numbers.first + i, cursor));
-            radixSort(mapped[0 .. count], scratch[0 .. count]);
+            }
+            if (!radixSort(mapped[0 .. count], scratch[0 .. count], stops))
+                return false;
         }
         return into.append(mapped[0 .. count]);
     }
+
+    // The numbers translated between two asks of `stops` (translate): the stride of the scans' checks
+    // (block_loop.stopCheckRecords)
+    private enum size_t stopCheckNumbers = 1 << 16;
 
     // The first rank of the span at place s of the order
     private size_t rankStart(size_t s) const pure nothrow @nogc
@@ -440,6 +468,28 @@ version (unittest)
         foreach (i; numbers.first .. numbers.length)
             r ~= numbers[i];
         return r;
+    }
+}
+
+@("RecordOrder: a build and a translation asked to stop give up at each ask, what they build left as it was")
+unittest
+{
+    RecordOrder order;
+    const spans = [RecordSpan(4, 6), RecordSpan(0, 2), RecordSpan(2, 4)];
+    size_t asked;
+    assert(!order.build(spans, () => ++asked > 0) && order.length == 0 && order.isIdentity);
+    assert(order.build(spans, () => false));
+    SortedNumbers records, ranks;
+    fill(records, [0, 3, 4]);
+    size_t asks;
+    assert(order.ranksOf(records, ranks, () { ++asks; return false; }) && contents(ranks) == [0, 2, 5]);
+    foreach (stopAt; 1 .. asks + 1)
+    {
+        asked = 0;
+        SortedNumbers into;
+        assert(!order.ranksOf(records, into, () => ++asked >= stopAt) && into.length == 0);
+        asked = 0;
+        assert(!order.recordsOf(ranks, into, () => ++asked >= stopAt) && into.length == 0);
     }
 }
 

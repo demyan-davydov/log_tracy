@@ -115,7 +115,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
   jump selects the range: `record`..`last` (`goToMcpFinding` gives the document alone). A jump waits in `script.js` (`pendingJump`) until its
   first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
-  else the range would be cut where the load or the filter is), dropped when another
+  else the range would be cut where the load or the filter is; a record a sorted log doesn't show yet waits too,
+  `unshown` of `backend.viewCounts`), dropped when another
   panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the
   first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects the rows of the records of
   the range the table shows (`LogTableView.pickRecords`: `LogTable.pickRecords`, `DocumentRows.rowRunsOf`,
@@ -245,8 +246,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   `reordering` (`ui/reordering`: `Reorder.sameRows`, or `tailMerged` of records merged into a sorted log as it grew, with the first
   position replaced; `ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
   `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
-  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows from the same
-  first (more rows only of `tailMerged`, told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
+  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows or more from the same
+  first (more: records that waited for a batch come with the order of the file; `tailMerged` is told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
   `Table.replaceTail` keeps the window where it was, a scroll under way goes on, and all that is picked if none of it is at
   that row or below, else the current row alone; a table that captures the mouse, a press or a drag, holds the merges of
   its document till it lets go, and they wait anew after it: `LogTable.captured` (`PressHold`) → `AppSession.tableHolds`,
@@ -362,7 +363,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   waits leaves the table as it was, the filter sets put back whole to it (`DocumentFilters.restoreShown`: boxes, rules,
   sets; their names and files as they are now), nothing filtered anew (sets changed back so drop it too), a search
   asked with it still waits; a Cancel of a search that waits keeps the search before, its results and its query in
-  the bar in its colors (`cancelSearchView` gives its chips, `pane-commands.js` `keptSearch`), no status; the items of the order are off while a change runs or
+  the bar in its colors (`cancelSearchView` gives its chips, `pane-commands.js` `keptSearch`), no status, or the status of one stopped before
+  with its query to run again (`Document.stoppedSearch`); the items of the order are off while a change runs or
   waits, the strip's text as their tooltip, and both off for records that go by time already (`unavailable`
   "alreadyByTime": the time summary tells it, both items checked, the text of the `inOrder` notice as their
   tooltip; a checked item is off (`checked` of `orderMenuItems`, `.menu-check` of `main-menu.css`); a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits

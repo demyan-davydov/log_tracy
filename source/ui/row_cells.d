@@ -164,7 +164,7 @@ struct TimeRangeTexts
     long ms; /// the milliseconds between them as written: what the reader counts from the texts
 }
 
-/// The texts of `range` (domain.time_search.timeRangeOf) in `zone` and the order `order`: a moment to
+/// The texts of `range` (domain.time_search.timeFactsOf) in `zone` and the order `order`: a moment to
 /// the second, a time since the boot with its fraction
 TimeRangeTexts timeRangeTexts(in TimeRange range, immutable TimeZone zone, DateOrder order)
 {

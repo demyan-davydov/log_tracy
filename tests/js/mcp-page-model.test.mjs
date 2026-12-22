@@ -320,6 +320,10 @@ test("a jump to a record: goes to its row, waits for the load and the filter, th
     assert.equal(findingJumpStep(view("filtering", { records: 100 }), 7), "wait", "not filtered yet");
     assert.equal(findingJumpStep(view("ready", { records: 100 }), 7), "hidden");
     assert.equal(findingJumpStep(view("ready", { records: 5 }), 7), "missing");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 93 }), 7), "wait",
+        "a sorted log that grows: loaded, its rows come with the next batch");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 92 }), 7), "hidden", "in the order: the filters hide it");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 100 }), 100), "missing");
     assert.equal(findingJumpStep(view("ready", { exact: 1, tableShown: false }), 7), "wait", "its table not shown yet");
     assert.equal(findingJumpStep(view("filtering", { tableShown: false }), 7), "wait");
     for (const status of ["loadFailed", "filterCancelled", "filterFailed", "sourceLost"])

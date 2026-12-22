@@ -5,12 +5,17 @@ module utils.radix_sort;
 //! Four passes of a byte each over the keys at most (a pass in which every key has the same byte is skipped).
 //! @param key - the uint key of an item, cheap: it is read once a pass
 //! @param scratch - as long as `items`, its contents left undefined
-void radixSort(alias key = (uint item) => item)(uint[] items, uint[] scratch) pure nothrow @nogc
+//! @param stops - asked before each pass: true gives up; null: never
+//! @return false if given up: `items` of no use
+bool radixSort(alias key = (uint item) => item)(uint[] items, uint[] scratch,
+    scope bool delegate() nothrow @nogc stops = null) nothrow @nogc
 {
     assert(scratch.length == items.length, "the scratch as long as the items");
     uint[] from = items, to = scratch;
     foreach (shift; [0, 8, 16, 24])
     {
+        if (stops !is null && stops())
+            return false;
         size_t[256] counts;
         foreach (item; from)
             ++counts[key(item) >> shift & 0xFF];
@@ -31,6 +36,7 @@ void radixSort(alias key = (uint item) => item)(uint[] items, uint[] scratch) pu
     }
     if (from.ptr !is items.ptr)
         items[] = from[];
+    return true;
 }
 
 @("radixSort: numbers come out as std.algorithm.sort orders them")
@@ -50,6 +56,16 @@ unittest
         radixSort(items, new uint[length]);
         assert(items == expected, "sorted");
     }
+}
+
+@("radixSort: asked to stop before a pass, it gives up")
+unittest
+{
+    uint[] items = [0x30201, 0x10203, 0x20102];
+    size_t asked;
+    assert(!radixSort(items, new uint[items.length], () => ++asked == 2));
+    assert(asked == 2);
+    assert(radixSort(items, new uint[items.length], () => false));
 }
 
 @("radixSort: numbers of a narrow range, all of one byte in most places, are sorted")

@@ -89,7 +89,8 @@ interface SearchViewSink
 /// Requests of the search view to its document
 interface SearchViewCommands
 {
-    /// Cancels the running search. Returns: true if it was asked to stop
+    /// Cancels the search that runs, or drops the one that waits for the sort (Document.requestCancel). Returns: false if there was
+    /// none
     bool cancelSearch();
 }
 

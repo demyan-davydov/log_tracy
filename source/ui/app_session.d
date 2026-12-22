@@ -1293,10 +1293,18 @@ final class AppSession
         }
     }
 
+    // The search whose query the bar shows for the view: the one its results are of, or one stopped (Document.stoppedSearch)
+    private static auto searchInBar(Document document)
+    {
+        const search = document.searchFilter;
+        return search is null ? document.stoppedSearch : search;
+    }
+
     /// Cancel pressed in the search view of the document: its machine decides what it means.
     /// Returns: a search that waited for the sort dropped, the query of the search kept, whose results the view shows:
     /// its chips with their colors as the script sends them (`[]` for none), for the bar to take back; "" if nothing
-    /// was dropped (a search stopped keeps the query it ran by)
+    /// was dropped (a search stopped keeps the query it ran by). The search kept may be one stopped before, whose view
+    /// offers to run it again
     string cancelSearchView(DocumentId docId)
     {
         import log_core.search_filter : SearchFilter;
@@ -1305,7 +1313,7 @@ final class AppSession
         auto ui = _documentUis.get(docId, null);
         if (ui is null || ui.pressSearchCancel() != Document.CancelOutcome.dropped)
             return "";
-        const kept = _documents.doc(docId).searchFilter;
+        const kept = searchInBar(_documents.doc(docId));
         auto search = cast(const(SearchFilter)) kept;
         auto chips = chipsToJson(search is null ? null : search.chips);
         const colors = ui.searchColors.of(kept);
@@ -1336,7 +1344,7 @@ final class AppSession
             auto doc = _documents.doc(docId);
             doc.applySearchFilter(filter); // null clears the search
             if (auto ui = _documentUis.get(docId, null))
-                ui.searchColors.told(filter, query.colors, doc.searchFilter); // the search that runs keeps its own till the new starts
+                ui.searchColors.told(filter, query.colors, searchInBar(doc)); // the search that runs keeps its own till the new starts
             // the history of the file, remembered as its filters are (the
             // latest query again changes nothing)
             if (filter !is null)
@@ -1393,7 +1401,8 @@ final class AppSession
             "filtered": JSONValue(counts.filtered),
             "shown": JSONValue(counts.shown),
             "searched": JSONValue(document.searchFilter !is null),
-            "found": JSONValue(counts.found)
+            "found": JSONValue(counts.found),
+            "unshown": JSONValue(counts.unshown)
         ]).toString();
     }
 
@@ -1488,9 +1497,9 @@ final class AppSession
         return document;
     }
 
-    /// The press of tableHolds on the document `docId` is let go (Document.releaseMerges): of the document it held (`held`,
-    /// null: none). If it is gone meanwhile (its tab closed, or another opened anew in its place, which held nothing),
-    /// nothing is asked: it is destroyed
+    /// The press of tableHolds on the document `docId` is let go (Document.releaseMerges). `held` is what tableHolds gave
+    /// (null: none), maybe destroyed by now (its tab closed, or another opened anew in its place, which held nothing): it is
+    /// only compared with the document `docId` is now, and asked nothing unless it is that one
     void tableLetsGo(DocumentId docId, Document held)
     {
         if (held !is null && held is _documents.doc(docId))
@@ -1526,7 +1535,7 @@ final class AppSession
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
     {
         import domain.document : OrderUnavailable;
-        import domain.time_search : TimeFacts, timeFactsOf, TimeOrder;
+        import domain.time_search : FactsBy, TimeFacts, timeFactsOf, TimeOrder;
         import ui.row_cells : timeRangeTexts;
 
         if (!sourcePathOf(docId).length)
@@ -1537,7 +1546,8 @@ final class AppSession
             auto lease = document.leaseRecords();
             // By the blocks alone while the log loads: each step of the load asks again (updateFileInfo)
             const lost = document.sourceLost;
-            if (!timeFactsOf(lease.records, lost || !document.state.loaded, lost, facts))
+            const by = lost ? FactsBy.allBlocks : document.state.loaded ? FactsBy.records : FactsBy.blocksSoFar;
+            if (!timeFactsOf(lease.records, by, facts))
                 return "null";
         }
         const texts = timeRangeTexts(facts.range, zone, order);
@@ -2468,7 +2478,7 @@ final class AppSession
     /// What the tab of the document `docId`, gone (closed, or showing another document), had of it
     /// goes: its UI side, its hold (the last holder closes the document), its tables (the window
     /// told). On a document that lives on (another holder holds it) what the tab filtered and
-    /// searched goes, with its indexes: nobody watches it. Not cancelled (Document.requestCancel
+    /// searched goes, with its indexes, and its order by time: nobody watches it. Not cancelled (Document.requestCancel
     /// leaves a filter that runs with the load), but asked for no filter and no search. A document
     /// whose source is lost or whose load failed ignores it: its indexes stay till it is let go
     private void letTabGo(DocumentId docId)
@@ -2479,7 +2489,10 @@ final class AppSession
         _loadStarted.remove(docId);
         releaseTabHold(docId);
         if (_documents.isOpen(docId))
+        {
             _documents.doc(docId).filterAnew(null, null);
+            _documents.doc(docId).showFileOrder(); // a sort that runs is cancelled so
+        }
         _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
     }
@@ -2657,8 +2670,10 @@ version (unittest)
         void applySearchFilter(LogFilter!wchar filter)
         {
             searches ~= filter;
-            if (!searchWaits)
-                current = filter;
+            if (searchWaits)
+                return;
+            current = filter;
+            stopped = null;
         }
         LogFilter!wchar[] filteredAnew; // what filterAnew was asked, in order: the search goes with it
         bool rebuildsAnew; // what filterAnew answers: the main view is built anew
@@ -2671,6 +2686,8 @@ version (unittest)
         }
         // As LogDocument's: the search asked last (unless it waits), none once it is stopped
         const(LogFilter!wchar) searchFilter() { return current; }
+        LogFilter!wchar stopped; // what stoppedSearch() tells: the one requestCancel stopped
+        const(LogFilter!wchar) stoppedSearch() { return stopped; }
         ViewCounts counts; // what viewCounts() tells
         ViewCounts viewCounts() { return counts; }
         // What setAnchor answers and anchorsFull tells after it
@@ -2694,7 +2711,10 @@ version (unittest)
         CancelOutcome requestCancel(Operation operation)
         {
             if (cancelled != CancelOutcome.dropped)
+            {
+                stopped = current;
                 current = null;
+            }
             return cancelled;
         }
         bool waitingFilter; // a filter waits for the sort: dropWaitingFilter drops it
@@ -3991,6 +4011,23 @@ unittest
     f.store.release(agent);
 }
 
+@("AppSession: a document an agent holds goes back to the order of the file once its tab is closed")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+    const id = f.session.openFile(path).docId;
+    held.sortState.shown = ViewOrder.byTime;
+    held.orderCalls = null;
+    f.session.closeDocument(id);
+    assert(held.orderCalls == ["showFileOrder"], "nobody watches it sorted");
+}
+
 @("AppSession: a document joined by a tab is searched no more, filtered as the file was, its anchors the file's")
 unittest
 {
@@ -4402,10 +4439,11 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     auto doc = f.docOf(testPath("/logs/a.log"));
-    doc.counts = ViewCounts(90, 20, 7, false);
+    doc.counts = ViewCounts(90, 20, 7, false, 3);
 
     auto counts = parseJSON(f.session.viewCountsJson(id));
-    assert(counts["total"].integer == 90 && counts["shown"].integer == 20 && counts["found"].integer == 7);
+    assert(counts["total"].integer == 90 && counts["shown"].integer == 20 && counts["found"].integer == 7
+        && counts["unshown"].integer == 3);
     assert(!counts["filtered"].boolean && !counts["searched"].boolean);
 
     doc.counts.filtered = true;
@@ -5403,6 +5441,17 @@ unittest
     f.session.dispatchEvents();
     doc.cancelled = Document.CancelOutcome.stopped;
     assert(f.session.cancelSearchView(id) == "", "a search stopped keeps the query it ran by");
+
+    // Another one asked while a sort runs, dropped: the view says again that the one before was cancelled
+    doc.bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "d", "isRegex": false, "matchCase": false}]`) == "");
+    doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    const stopped = parseJSON(f.session.cancelSearchView(id));
+    assert(stopped.array.length == 1 && stopped[0]["text"].str == "a" && stopped[0]["color"].integer == 3,
+        "its query to run again: " ~ stopped.toString);
 }
 
 @("AppSession: boxes back to those of the view while a filter waits for the sort drop it, nothing filtered")

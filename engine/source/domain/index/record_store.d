@@ -883,7 +883,13 @@ struct Records
     //! short is delivered, nor a record of a lost file read as zeros
     bool givesUp(scope bool delegate() cancelled) const
     {
-        return cancelled() || lost || closing || yields;
+        return cancelled() || givenUp;
+    }
+
+    //! The records are lost, closing or asked for: what givesUp adds to a cancel. Once true it stays true
+    bool givenUp() const nothrow @nogc
+    {
+        return lost || closing || yields;
     }
 
     //! The offset of the record `record` < length in the data of the source

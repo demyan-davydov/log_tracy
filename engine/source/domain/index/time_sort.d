@@ -1,7 +1,8 @@
 //! sortByTime: the order of a log's records by their time (RecordOrder), stable: the runs of records
 //! whose times never go back found first, by the blocks of the time summary where they are in order,
-//! then merged by a heap. mergeAdded: the records added after an order merged with its tail from the
-//! first rank they go before (firstMovedRank), as sortByTime would order them all. Memory not taken is an
+//! then merged by a heap. mergeAdded: the records added after an order, and those of it whose times
+//! changed since (SortedTimes), merged with its tail from the first rank they go before (firstMovedRank), as sortByTime
+//! would order them all. Memory not taken is an
 //! `OutOfMemoryError`: the app ends (utils/fatal).
 module domain.index.time_sort;
 
@@ -21,6 +22,41 @@ struct TimesOfRecords
     TimeBlocks blocks; //!< the time summary of their first ones, of the column timeOf reads; none: every time is read
     //! The time of a record in the column sorted by, false if none: read from one thread, the sort's
     bool delegate(size_t record, out long ns) nothrow @nogc timeOf;
+    //! The first record whose time may be another in records taken later (Records.timesDecided: its day isn't told yet), those
+    //! after it too; `length` or past it: none
+    size_t decided = size_t.max;
+}
+
+//! @brief What the records of an order were sorted by that may change since: the time of the first one that may
+//! (TimesOfRecords.decided). Those from it on are of one day, told together. It goes with its order (OrderedIndexes,
+//! ViewIndexes). SortedTimes.init: none
+struct SortedTimes
+{
+    private size_t _undecided = size_t.max; // the first record whose day wasn't told; size_t.max: none
+    private long _time; // of it, as sorted by
+
+    //! @param times - of the records sorted, all of them. The first one that may change has a time: it is by its step
+    //!   back that its day is in doubt (domain/index/clock_days)
+    this(TimesOfRecords times) nothrow @nogc
+    {
+        if (times.decided >= times.length)
+            return;
+        const timed = times.timeOf(times.decided, _time);
+        assert(timed, "a day in doubt is of a time");
+        _undecided = times.decided;
+    }
+
+    //! @param times - of the records of now
+    //! @param length - the records of the order
+    //! @returns the records of the order whose times are as they were sorted by: those from it on are to be merged
+    //!   anew (order_growth.mergeIntoTail); `length` if all are
+    size_t keptOf(TimesOfRecords times, size_t length) const nothrow @nogc
+    {
+        long time;
+        if (_undecided >= length || times.timeOf(_undecided, time) && time == _time)
+            return length;
+        return _undecided;
+    }
 }
 
 //! How sortByTime ended
@@ -38,11 +74,12 @@ enum TimeSortEnd
 //! not of the GC and are let go however it ends. Records lost on the way read as no time: the order is of
 //! no use then, and the caller, who knows the records were lost, drops it. Memory not taken: an
 //! `OutOfMemoryError`, `order` left as it was. The sort takes about 2.5 times the memory of the order while it builds it.
-//! @param cancelled - asked every stopCheckRecords records: true stops the sort, `cancelled`
+//! @param cancelled - asked every stopCheckRecords records, and as the order is built: true stops the sort, `cancelled`,
+//!   and stays true
 //! @param progress - counts the records gone through, 2 * times.length in all (each read by the runs, then
 //!   by the merge); null: none
 //! @param order - RecordOrder.init: one no reader reads yet, to be published by its owner
-TimeSortEnd sortByTime(TimesOfRecords times, scope bool delegate() cancelled, ScanProgress progress,
+TimeSortEnd sortByTime(TimesOfRecords times, scope bool delegate() nothrow @nogc cancelled, ScanProgress progress,
     ref RecordOrder order)
 {
     assert(times.length <= uint.max, "record numbers are uint");
@@ -67,8 +104,12 @@ TimeSortEnd sortByTime(TimesOfRecords times, scope bool delegate() cancelled, Sc
         if (merged != TimeSortEnd.sorted)
             return merged;
     }
-    if (!order.build(spans[]))
+    if (!order.build(spans[], cancelled))
+    {
+        if (cancelled())
+            return TimeSortEnd.cancelled;
         onOutOfMemoryError();
+    }
     return TimeSortEnd.sorted;
 }
 
@@ -132,7 +173,7 @@ struct TailSpans
 //! @param cancelled - asked every stopCheckRecords records: true stops it
 //! @param tail - empty; the spans. Memory not taken: an OutOfMemoryError
 //! @return false if cancelled
-bool mergeAdded(ref const RecordOrder order, size_t kept, TimesOfRecords times, scope bool delegate() cancelled,
+bool mergeAdded(ref const RecordOrder order, size_t kept, TimesOfRecords times, scope bool delegate() nothrow @nogc cancelled,
     out size_t rank, ref TailSpans tail)
 {
     assert(kept <= order.length && kept < times.length && times.length <= uint.max, "records after the order");
@@ -245,13 +286,13 @@ bool mergeAdded(ref const RecordOrder order, size_t kept, TimesOfRecords times, 
 // The records gone through: counted to the progress and the cancel asked every stopCheckRecords of them
 private struct Work
 {
-    private bool delegate() _cancelled; // of the caller of sortByTime, whose stack holds this
+    private bool delegate() nothrow @nogc _cancelled; // of the caller of sortByTime, whose stack holds this
     private ScanProgress _progress;
     private size_t _done;
     private size_t _counted; // of _done, added to _progress
     private bool _stopped; // cancelled() came true
 
-    this(scope bool delegate() cancelled, ScanProgress progress) @trusted
+    this(scope bool delegate() nothrow @nogc cancelled, ScanProgress progress) @trusted
     {
         _cancelled = cancelled;
         _progress = progress;

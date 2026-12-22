@@ -435,7 +435,7 @@ final class Table
         _placed = _viewport.state;
     }
 
-    // The same rows in another order (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
+    // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
     // and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
     // would take it for a pick of the user's); the row the user
     // saw first (`firstSeenAnchor`) stands where it stood, unless the table follows the end (it goes on). What else was picked, the text selected, a press, a scroll under way, a place kept:
@@ -2793,6 +2793,25 @@ unittest
     f.table.paint(f.canvas);
     assert(f.table.currentRow(row) && row == 104, "current, though not shown");
     assert(f.table._viewport.topOf(999 - away.row) == away.at, "the window stays on what it showed, not on the current row");
+}
+
+@("Table: rows reordered with more of them come: the row seen first stands where it stood, the current row is the same row")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(1000);
+    f.table.scrollTo(400);
+    f.table.paint(f.canvas);
+    f.table.selectRow(403, Pick.replace);
+    f.table.paint(f.canvas);
+    const seen = firstSeenAnchor(f.table._viewport.slots, f.table._viewport.height);
+    f.model.reorder(iota(1000UL, 1050UL).array ~ iota(1000UL).array); // 50 that waited come before them
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 453);
+    assert(f.table._viewport.topOf(seen.row + 50) == seen.at);
 }
 
 @("Table: rows replaced from one on as they grew (tailReplaced): the window stays where it was, the current row is the same row")

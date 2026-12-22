@@ -10,7 +10,7 @@
 //! (domain/ring_trim: when and how far). The order its views show the records in (the order
 //! of the file, or by time: startTimeSort, showFileOrder) is changed by a pass of its own,
 //! which waits for the filter and the search and is waited for by them (domain/order_request). Sorted, it decides
-//! when the records that went back in time are merged a batch at a time (domain/batch_wait: polled, not while the
+//! when the records not shown yet (LogIndex.Unshown) are merged a batch at a time (domain/batch_wait: polled, not while the
 //! user's filter or search runs or the views are held, holdMerges).
 module domain.log_document;
 
@@ -73,6 +73,7 @@ class LogDocument : Document
 
     private LogFilter!wchar _viewFilter;
     private LogFilter!wchar _searchFilter;
+    private LogFilter!wchar _stoppedSearch; // stoppedSearch: goes when _searchStopped does
     private Anchors _anchors;
 
     private FormatChoice _formatChoice;
@@ -152,7 +153,7 @@ class LogDocument : Document
     private MonoTime _polledAt; // the last poll of the source
     private FirstBytes _firstBytes; // of a source empty when opened: what its first bytes tell
     private HeldWait _heldWait; // when a message of ranges has held the rows too long
-    private BatchWait _batchWait; // when the records added after a sorted order that go back are to be merged
+    private BatchWait _batchWait; // when the records a sorted view does not show yet (LogIndex.Unshown) are to be merged
     private size_t _pressesHeld; // by the holders of the views (holdMerges): no batch is merged meanwhile
     private string _path; // the "path" the document was opened by
     //! Where the format comes from, and whether more bytes may tell a better one
@@ -1036,6 +1037,11 @@ class LogDocument : Document
         return _searchFilter;
     }
 
+    override const(LogFilter!wchar) stoppedSearch()
+    {
+        return _stoppedSearch;
+    }
+
     override ViewCounts viewCounts()
     {
         return _index.viewCounts();
@@ -1089,6 +1095,7 @@ class LogDocument : Document
             finish(Operation.BuildFilterIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setViewFilter(filter, Anchors(_anchors)); // a snapshot for the worker
             _viewStopped = _searchStopped = false; // the search restarts with the view
+            _stoppedSearch = null;
             _viewFilter = filter;
             _searchFilter = null;
             start(Operation.BuildFilterIndex);
@@ -1102,6 +1109,7 @@ class LogDocument : Document
                 finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setSearchFilter(filter, Anchors(_anchors));
             _searchStopped = false;
+            _stoppedSearch = null;
             _searchFilter = filter;
             if (!quiet)
                 start(Operation.BuildSearchIndex);
@@ -1220,6 +1228,7 @@ class LogDocument : Document
             return;
         _index.stopSearch();
         _searchStopped = true;
+        _stoppedSearch = _searchFilter;
         _searchFilter = null;
         finish(Operation.BuildSearchIndex, result, error);
     }
@@ -4298,9 +4307,11 @@ unittest
     search.open();
     dispatchUntil(doc, () => log.canFind("BuildSearchIndex Cancelled") && !doc.passRunning);
     assert(doc.searchFilter is null && doc.searchView.itemsCount == 0, "cancelled: nothing listed");
+    assert(doc.stoppedSearch is search, "its query is told while the view says it was cancelled");
     log = null;
     assert(!doc.filterAnew(null, null));
     dispatchUntil(doc, () => !doc.passRunning && doc.searchView.itemsCount == 1);
+    assert(doc.stoppedSearch is null);
     assert(doc.searchView.itemsCount == 1, "listed anew, the anchor");
     assert(!log.canFind("BuildSearchIndex started"), "it only grows: no search told: " ~ log.to!string);
 

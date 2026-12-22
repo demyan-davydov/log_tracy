@@ -400,7 +400,7 @@ class MainWindow : SciterWindow
             answer(_session.startChipSearch(docParam(), param!string(1)));
             return true;
         case "getViewCounts":
-            // getViewCounts(docId) -> {total, filtered, shown, searched, found}, null if not open
+            // getViewCounts(docId) -> {total, filtered, shown, searched, found, unshown}, null if not open
             answer(_session.viewCountsJson(docParam()));
             return true;
         case "getDocumentInfo":

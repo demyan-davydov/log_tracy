@@ -1,5 +1,5 @@
-//! BatchWait: tells when the records added after the sorted order of a log that go back in time have
-//! waited long enough, or are many enough, to be merged into it (LogIndex.markBatchDue). A merge
+//! BatchWait: tells when the records a sorted log doesn't show yet (LogIndex.Unshown) have
+//! waited long enough, or are many enough, to be merged into its order (LogIndex.markBatchDue). A merge
 //! replaces the rows from the first rank they go before: one a second at most, not one per record, and the
 //! rarer the dearer the last one was (a clock that went back: each merge rewrites the tail after it).
 module domain.batch_wait;

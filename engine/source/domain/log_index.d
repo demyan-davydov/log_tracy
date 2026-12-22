@@ -13,7 +13,7 @@ import log_core.log_format;
 import log_core.byte_source;
 
 import domain.index.match_scan : Found, RecordsOf, recordsArePositions, scanMatches;
-import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail, SortedTimes;
+import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail;
 import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf,
     timesOfRecords, ViewOrder;
 static import match_scan = domain.index.match_scan;
@@ -125,11 +125,10 @@ struct LogIndex
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
     private OrderRun _orderRun; // the change of the order of the views asked for (wantOrder): a pass of its own
-    //! The records added after a sorted order that go back in time are due to be merged into it (markBatchDue): set by
+    //! The records that wait (Unshown) are due to be merged into the sorted order (markBatchDue): set by
     //! the UI thread while no pass runs, cleared by the pass that merges them and by what changes the views
     private bool _batchDue;
     private Duration _lastMergeTime; // how long the last merge of a batch took (lastMergeTime): of the worker
-    private SortedTimes _sortedTimes; // the times the order shown was sorted by that may still change: of the worker
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -247,9 +246,8 @@ struct LogIndex
     //! views stay behind after it while it had new bytes: the summary is behind them only after a pass cut amid it
     //! whose records came with no new byte (the messages of ranges closed, the end of the source). A pass of the
     //! summary goes first then.
-    //! Records added while they are sorted join the order in the pass that loads them while they go on in time;
-    //! those that go back, or whose day isn't told yet (Records.timesDecided), wait for a batch (markBatchDue). Asked
-    //! while no pass runs
+    //! Records added while they are sorted join the order in the pass that loads them, or wait for a batch
+    //! (Unshown says which). Asked while no pass runs
     void wantOrder(ViewOrder order)
     {
         assert(!busy, "a pass is running");
@@ -259,8 +257,7 @@ struct LogIndex
         _batchDue = false;
     }
 
-    //! @brief The records added after the sorted order that go back in time, or whose day isn't told yet (they wait:
-    //! unshown) are to be merged into it by the next pass (order_growth.mergeIntoTail), once the filter and the search cover the
+    //! @brief The records that wait (Unshown) are to be merged into the sorted order by the next pass (order_growth.mergeIntoTail), once the filter and the search cover the
     //! order: the rows from the first rank they go before show other records then (IndexGrown.tailMerged).
     //! The document asks it (domain/batch_wait) while neither runs for the user; what changes the views drops
     //! it. Asked while no pass runs
@@ -278,8 +275,11 @@ struct LogIndex
         return _lastMergeTime;
     }
 
-    //! The records loaded that the sorted views don't show yet: they go back in time, or their day isn't told yet
-    //! (growOrder), and wait for a batch (markBatchDue). The records before `first` are shown; none waits in the order of the file
+    //! @brief The records loaded that the sorted views don't show yet: they wait for a batch to be merged into the order
+    //! (markBatchDue). The first of them goes back in time, or its day isn't told yet (Records.timesDecided), and those
+    //! after it wait with it; or the day of records shown already turned out another (SortedTimes): then every record added
+    //! waits, one that goes on in time too, and the next batch moves those shown. The records before `first` are shown, those last named not
+    //! in their place yet. None waits in the order of the file
     struct Unshown
     {
         size_t first; //!< the first record not shown
@@ -421,7 +421,6 @@ struct LogIndex
         return _store.liveBytes;
     }
 
-    //! The bytes the source keeps (RingSource.limit): 0, every one
     //! ByteSource.isStream
     bool isStream() const pure nothrow @nogc
     {
@@ -434,6 +433,7 @@ struct LogIndex
         return _store.readsTimes;
     }
 
+    //! The bytes the source keeps (RingSource.limit): 0, every one
     size_t ringLimit() const nothrow @nogc
     {
         return _store.ringLimit;
@@ -967,7 +967,7 @@ struct LogIndex
             // The order of sorted views, over the records the rounds before added (their times are what it reads)
             if (_views.sorted && _views.recordsInOrder(_store.length) < _store.length)
             {
-                const grown = growOrder(ctx, stage);
+                const grown = growOrder(ctx, offsetsBehind(bytes), stage);
                 if (grown == OrderGrowth.stopped)
                     return false;
                 worked |= grown == OrderGrowth.grew;
@@ -1102,10 +1102,12 @@ struct LogIndex
     //! (IndexGrown.tailMerged). Records of the order whose day turned out another since they were sorted
     //! (SortedTimes) are merged anew with them; none is appended till then, the order isn't by time. The order is
     //! read off the lock: only this thread writes it
+    //! @param moreComes - the pass has bytes to split yet: a batch due waits for them, they may tell the day of records
+    //!   added, which would be merged twice
     //! @param stage - set to the filter or the search while it checks the records merged, as their stages do
     //! @return grew if records joined the order: appended (_grown.records, published with the pass) or merged (an
     //! IndexGrown of its own published already); stopped if cancelled or closing
-    private OrderGrowth growOrder(BackgroundSlot.Ctx* ctx, ref Operation stage)
+    private OrderGrowth growOrder(BackgroundSlot.Ctx* ctx, bool moreComes, ref Operation stage)
     {
         import core.exception : onOutOfMemoryError;
         import domain.index.order_tail : OrderTailPlan, planTail;
@@ -1115,11 +1117,10 @@ struct LogIndex
         const records = _store.records;
         const times = timesOfRecords(records);
         const length = _views.recordsInOrder(_store.length);
-        const kept = _sortedTimes.keptOf(records, length);
-        const decided = records.timesDecided;
+        const kept = _views.recordsKept(times);
         size_t inOrder = length; // the records before it are in the order, or join it at once
-        if (kept == length && decided > length)
-            inOrder = min(inOrderEnd(times, _views.order), decided);
+        if (kept == length && times.decided > length)
+            inOrder = min(inOrderEnd(times, _views.order), times.decided);
         enforceSourceAvailable(); // zeros of a lost file read as no time
         auto grew = OrderGrowth.none;
         if (inOrder > length)
@@ -1133,14 +1134,15 @@ struct LogIndex
             _grown.records = true;
             grew = OrderGrowth.grew;
         }
-        if (inOrder == times.length || !_batchDue || _view.behind(_views.recordsInOrder(_store.length))
+        if (inOrder == times.length || !_batchDue || moreComes || _view.behind(_views.recordsInOrder(_store.length))
             || _search.behind(viewLength()))
             return grew;
 
         const mergeStart = MonoTime.currTime;
         MergedTail tail;
-        const sorted = _views.recordsInOrder(_store.length);
-        if (!mergeIntoTail(times, _views, kept < length ? kept : sorted, () => ctx.cancelled,
+        // None to take out: all of the order stays, with the records that joined it above
+        const stay = kept < length ? kept : _views.recordsInOrder(_store.length);
+        if (!mergeIntoTail(times, _views, stay, () => ctx.cancelled,
                 (size_t from, size_t to, ref BigBuffer!uint filterRecords, ref BigBuffer!uint searchRecords) =>
                 batchMatches(ctx, from, to, filterRecords, searchRecords, stage), tail))
         {
@@ -1152,11 +1154,10 @@ struct LogIndex
         enforceSourceAvailable();
         bool replaced;
         synchronized (mutex)
-            replaced = _views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search);
+            replaced = _views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search, tail.times);
         if (!replaced) // thrown off the lock
             onOutOfMemoryError();
         _batchDue = false;
-        _sortedTimes = SortedTimes(records);
         _lastMergeTime = MonoTime.currTime - mergeStart;
         // Both checked the records merged: they cover the order and the main view as they did before
         if (_view.live)
@@ -1290,7 +1291,6 @@ struct LogIndex
             synchronized (mutex)
                 _views.exchange(next);
             _batchDue = false; // every record is in it
-            _sortedTimes = SortedTimes(records);
         }
     }
 
@@ -1415,6 +1415,7 @@ struct LogIndex
         counts.shown = rows(_views.mainLength(_store.length), _views.mainFirst);
         counts.found = rows(_views.searchLength, _views.searchFirst);
         counts.filtered = _views.mainFiltered;
+        counts.unshown = _store.length - _views.recordsInOrder(_store.length);
         return counts;
     }
 
@@ -3193,6 +3194,7 @@ unittest
     source.write(canAt([0, 7, 6]));
     waitForOperation(index, () => index.runPass());
     assert(index.messageCount == 6 && index.unshown == LogIndex.Unshown(3, 3), "they wait");
+    assert(index.viewCounts.unshown == 3);
     assert(!index.behind && mainRecords(index) == [1, 0]);
 
     assert(index.lastMergeTime == Duration.zero, "none merged yet");
@@ -3334,6 +3336,27 @@ unittest
     index.markBatchDue();
     waitForOperation(index, () => index.runPass());
     assert(mainRecords(index) == [3, 4, 1, 0, 2, 5] && index.unshown.count == 0);
+}
+
+@("LogIndex: sorted, a batch due as bytes come is merged once they are split: by the days they tell")
+unittest
+{
+    enum size_t at10 = 600;
+    auto source = new GrowingSource(4096);
+    source.write(clockAt([at10 + 2, at10 + 1, at10 + 3]));
+    auto index = clockIndex(source);
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    source.write(clockAt([at10 + 3, 510, 511]));
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count > 0, "the day of 08:30 isn't told");
+
+    source.write(clockAt([at10 + 4, at10 + 5])); // it came late
+    index.markBatchDue();
+    waitForOperation(index, () => index.runPass());
+    assert(index.unshown.count == 0, "merged once, by the days known at the end of the pass");
+    assert(mainRecords(index)[0 .. 2] == [4, 5], "in their place at once");
 }
 
 @("LogIndex: sorted, records added whose day isn't told yet wait for a batch, or till it is told")

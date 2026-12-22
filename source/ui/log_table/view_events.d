@@ -1,8 +1,8 @@
 //! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s, and where its rows begin
 //! among the positions of the view. Free of Sciter. The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version
 //! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it; the version
-//! right after, of its records reordered (ViewVersion.reordering), is the same rows in another order (`reordered`), or the rows
-//! there were and more as records were merged into a sorted log (Reorder.tailMerged: the window stays where it was).
+//! right after, of its records reordered (ViewVersion.reordering), is the rows there were, and maybe more, in another order
+//! (`reordered`: a log that grows had records that waited for a batch), or the rows there were and more as records were merged into a sorted log (Reorder.tailMerged: the window stays where it was).
 module ui.log_table.view_events;
 
 import ptable.model : ModelChange;
@@ -67,11 +67,10 @@ struct ViewChangeTracker
         }
         if (replaced)
         {
-            // Only the version after the one heard, of as many rows from the same first (more, of a tail merged):
-            // else something more changed
+            // Only the version after the one heard, of as many rows from the same first or more (records that waited for
+            // a batch or came meanwhile): else something more changed
             const how = shown.reordering.how;
-            const rowsKept = how == Reorder.sameRows ? count == _count : how == Reorder.tailMerged && count >= _count;
-            const reordered = rowsKept && _known && shown.value == _version + 1 && first == firstBefore;
+            const reordered = how != Reorder.none && count >= _count && _known && shown.value == _version + 1 && first == firstBefore;
             change = ModelChange(!reordered ? ModelChange.Kind.everything
                 : how == Reorder.tailMerged ? ModelChange.Kind.tailReplaced : ModelChange.Kind.reordered);
             size_t row;
@@ -161,7 +160,7 @@ unittest
     assert(t.next(ViewVersion(true, 3), 30, 8, c) && t.positionOf(0) == 8, "no filter: from the first record left");
 }
 
-@("ViewChangeTracker: the same rows of the version before reordered are told as such; anything more is a new list")
+@("ViewChangeTracker: the rows of the version before reordered, more of them maybe, are told as such; anything else is a new list")
 unittest
 {
     ViewChangeTracker t;
@@ -173,7 +172,10 @@ unittest
         "as many rows from another first: other rows");
     assert(t.next(ViewVersion(true, 5, Reordering(Reorder.sameRows)), 12, 2, c) && c.kind == ModelChange.Kind.everything,
         "a version between was not heard (a filter, a second change of the order): a new list");
-    assert(t.next(ViewVersion(true, 6, Reordering(Reorder.sameRows)), 14, 2, c) && c.kind == ModelChange.Kind.everything, "other rows: more of them");
+    assert(t.next(ViewVersion(true, 6, Reordering(Reorder.sameRows)), 14, 2, c) && c.kind == ModelChange.Kind.reordered,
+        "the rows there were and more: those that waited for a batch, back in the order of the file");
+    assert(t.rows(14) == 12);
+    assert(t.next(ViewVersion(true, 7, Reordering(Reorder.sameRows)), 13, 2, c) && c.kind == ModelChange.Kind.everything, "never fewer");
     assert(t.next(ViewVersion(false, 0), 0, 0, c) && c.kind == ModelChange.Kind.everything);
     assert(t.next(ViewVersion(true, 1, Reordering(Reorder.sameRows)), 0, 0, c) && c.kind == ModelChange.Kind.everything, "no content before");
 }
@@ -186,7 +188,6 @@ unittest
     t.next(ViewVersion(true, 1), 10, 0, c);
     assert(t.next(ViewVersion(true, 2, Reordering(Reorder.tailMerged, 6)), 14, 0, c) && c.kind == ModelChange.Kind.tailReplaced);
     assert(c.first == 6, "the first row replaced: what is picked above it stays");
-    assert(t.next(ViewVersion(true, 3, Reordering(Reorder.sameRows)), 15, 0, c) && c.kind == ModelChange.Kind.everything,
-        "a sort is of as many rows");
+    assert(t.next(ViewVersion(true, 3, Reordering(Reorder.sameRows)), 15, 0, c) && c.kind == ModelChange.Kind.reordered);
     assert(t.next(ViewVersion(true, 4, Reordering(Reorder.tailMerged)), 12, 0, c) && c.kind == ModelChange.Kind.everything, "never fewer");
 }

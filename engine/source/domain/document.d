@@ -82,7 +82,8 @@ struct AnchorChange
 //! failed...) is told by the operation events of the document, see
 //! ui.main_view_fsm and ui.search_view_fsm. Under one version of a view its positions keep their records, but a view
 //! sorted by time whose records were merged as the log grew (OrderReplaced.tailMerged): the positions from the
-//! first one replaced on show other records, and there are more of them.
+//! first one replaced on show other records, and there are more of them (fewer maybe in a view whose filter or search was
+//! stopped, which has no content to show).
 interface DocumentView
 {
     size_t itemsCount() nothrow @nogc;
@@ -103,14 +104,16 @@ interface DocumentView
 
     //! @brief Tells `run(record, count)` the records of the positions [positionFirst, positionLast] as runs of
     //! records that follow one another, in the order of the positions; the positions gone or past the rows are
-    //! skipped. A false from `run` stops it. Of any view; while the records rise (recordsRise) a caller finds the
+    //! skipped. A false from `run` stops it. `run` is called under the lock of the index: it only takes what it is told.
+    //! Of any view; while the records rise (recordsRise) a caller finds the
     //! runs by recordAt at their ends as cheaply
     void recordRunsOf(size_t positionFirst, size_t positionLast,
         scope bool delegate(size_t record, size_t count) nothrow run);
 
     //! @brief Tells `run(position, count)` the positions that show the records [recordFirst, recordLast] as runs of
     //! positions, in the order of the records: one run while the records rise with the positions, many when they
-    //! are sorted by time. A false from `run` stops it
+    //! are sorted by time. Positions gone with the head of the log are told too (firstPosition). A false from `run` stops it;
+    //! it is called under the lock of the index, as of recordRunsOf
     void positionRunsOf(size_t recordFirst, size_t recordLast,
         scope bool delegate(size_t position, size_t count) nothrow run);
 
@@ -188,6 +191,7 @@ struct ViewCounts
     size_t shown; /// the rows of the main view
     size_t found; /// the rows of the search view: what the search found and the anchored messages
     bool filtered; /// the main view shows what a filter lets through, not every record
+    size_t unshown; /// the last of the records, loaded but not shown yet by views sorted by time (LogIndex.Unshown)
 }
 
 //! How far a document has got with its log, at one moment, and what it told of its stream last
@@ -383,7 +387,7 @@ interface Document
     void cancelOrderChange();
 
     //! @brief A holder of the views holds them (the user picks positions of theirs): till it releases them no
-    //! records that went back in time are merged into the sorted views, so that their positions don't move; they
+    //! records that wait (LogIndex.Unshown) are merged into the sorted views, so that their positions don't move; they
     //! wait for the release, and wait anew after it, so that what was picked stays a while. Counted: a release for
     //! each hold
     void holdMerges();
@@ -453,6 +457,10 @@ interface Document
     //! search too, while it finds them); null without one, or after a search
     //! that was cancelled or failed and left no results
     const(LogFilter!wchar) searchFilter();
+
+    //! The search that was cancelled or failed last, while the search view says so (its query is still in the bar); null once
+    //! another one starts, or the view is built anew
+    const(LogFilter!wchar) stoppedSearch();
 
     //! How many records the views list now
     ViewCounts viewCounts();
@@ -616,8 +624,8 @@ struct TimeSummaryChanged
 //! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
 //! the same records at other rows, a new version of the data. Told before OrderChangeEnded; not when the rows stay
 //! (records in order already, sorted or shown in the order of the file again). Also while sorted, with no change of
-//! the order asked for: records added that went back in time were merged into the order, the rows from one on show
-//! other records and there are more of them (after their ContentGrown, no OrderChangeEnded): `tailMerged`
+//! the order asked for: records that waited (LogIndex.Unshown) were merged into the order, the rows from one on show
+//! other records and there are more of them, or fewer in a view whose filter or search was stopped (after their ContentGrown, no OrderChangeEnded): `tailMerged`
 struct OrderReplaced
 {
     // Not overridable: of a tail merged it tells the first position replaced, which another would lose; two in a

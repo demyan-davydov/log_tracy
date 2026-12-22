@@ -130,7 +130,8 @@ interface MainViewSink
 /// Requests of the main view to its document
 interface MainViewCommands
 {
-    /// Cancels the running filter. Returns: true if it was asked to stop
+    /// Cancels the filter that runs, or drops the one that waits for the sort (Document.requestCancel). Returns: false if there was
+    /// none
     bool cancelOperation();
 }
 

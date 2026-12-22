@@ -61,8 +61,8 @@ private enum double logScrollBarWidth = 13;
 
 /// A press of a table holds the merges of its document's views once however often the mouse is captured meanwhile,
 /// till it is let go or the table goes (`end`): a hold kept would stop the merges for good (Document.holdMerges). What
-/// `hold` held (`Held`: the document) is what `release` lets go, even if another took its place meanwhile (a document
-/// opened anew in its tab): the session asks nothing of one gone (AppSession.tableLetsGo)
+/// `hold` gave (`Held`: the document) is given to `release`, which finds out by it whether that one is still there
+/// (AppSession.tableLetsGo)
 struct PressHold(Held)
 {
     private bool _pressed;

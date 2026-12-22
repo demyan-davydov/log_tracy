@@ -343,7 +343,7 @@ const orderWatch = new OrderWatch({
 // already, is told by a notice under its tab
 // (none if the tab is closed meanwhile)
 globalThis.onOrderChangeEnded = function (docId, json) {
-    orderWatch.stop(docId);
+    orderWatch.ended(docId);
     const message = orderEndMessage(JSON.parse(json));
     const tab = tabStrip.tabOf(docId);
     if (message && tab) showNotice(tab, message, { at: "under", ms: orderEndNoticeMs });
@@ -686,6 +686,7 @@ function tryPendingJump() {
         status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
         exact: pane.main.positionOf(record), exactLast: last > record ? pane.main.positionOf(last) : null,
         records: info?.records ?? 0, firstRecord: info?.firstRecord ?? 0,
+        unshown: backend.viewCounts(docId)?.unshown ?? 0,
     }, record, last);
     if (step === "wait") return;
     pendingJump = null;

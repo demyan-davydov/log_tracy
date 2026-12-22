@@ -190,7 +190,9 @@ modules stay: without them an agent makes its own.
     user's, 2026-12-16).
 21b. **A sorted log grows without noise.** Records written to a log shown sorted by time that
     come in time are shown at once; those that go back wait unshown and are merged a batch at
-    a time, with no message about them. A merge keeps the table's window and its scroll bar
+    a time, with no message about them. So do, in a log whose times have no date, those whose
+    day the next records are yet to tell; once the day of rows shown turns out another, all
+    that is added waits for the batch that moves them (2026-12-22). A merge keeps the table's window and its scroll bar
     where they were, and a scroll under way; what is picked stays if the merge touched none of
     it, else only the current row stays. A press or a drag in a table holds the merges until
     it is let go, and they wait anew after it, so that what it picked stays a while. A

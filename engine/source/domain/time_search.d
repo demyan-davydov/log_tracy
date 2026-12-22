@@ -4,7 +4,7 @@
 //! records read by their time alone (Records.timeOf); over a sample and the decoded records
 //! otherwise. Of a stream whose head went (Records.first) only the records left are read and
 //! found; it has no summary. What reads records by time (the record
-//! sets) calls it. And the time range of a log and whether its times go in order (timeFactsOf, timeRangeOf:
+//! sets) calls it. And the time range of a log and whether its times go in order (timeFactsOf:
 //! its least and its most time, by the summary), which File Info shows; the blocks of the summary of a column however far behind
 //! (blocksOf), which an exact read takes as they are and reads the rest (LeasedLog.timeExtent).
 module domain.time_search;
@@ -351,28 +351,12 @@ TimeBlocks blocksOf(Records records, in TimeColumn column) nothrow @nogc
     return blocks.exists && records.columns[blocks.column].id == column.info.id ? blocks : TimeBlocks.init;
 }
 
-//! The least and the most time of the records of a log in its first Time column (timeRangeOf)
+//! The least and the most time of the records of a log in its first Time column (timeFactsOf)
 struct TimeRange
 {
     long min; //!< ns, of `kind`; of times with no date with their day (Records.timeOf): the day is not written
     long max; //!< ditto
     TimeKind kind; //!< of the column
-}
-
-//! @brief The time range of `records` in their first Time column, as far as their time summary
-//! knows it: by the summary and the records after its blocks (TimeSearch.extent) while they are
-//! no more than summaryTail; by its blocks alone while it is behind (the pass of the records catches up:
-//! LogIndex.runPass) or with `blocksOnly`: a lost source (nothing read of it any more is
-//! trusted), a log still loading (its last part is summarized after the load is told: the records would be read
-//! again at every step of it)
-//! @returns false if it is not known: no Time column, no summary (a stream, one that failed to
-//!   grow), no time in what it covers
-bool timeRangeOf(Records records, bool blocksOnly, out TimeRange range)
-{
-    TimeFacts facts;
-    const known = timeFactsOf(records, blocksOnly, false, facts);
-    range = facts.range;
-    return known;
 }
 
 //! Whether the times of a log go in order, as far as its time summary knows it (timeFactsOf)
@@ -398,15 +382,24 @@ struct TimeFacts
     }
 }
 
-//! @brief The time range of `records` (as timeRangeOf) and whether their times go in order, in
-//! one read of the records after the blocks of the time summary. The order is exact while the summary
-//! covers the records (TimeSearch.summarized) and `blocksOnly` is false; by the blocks alone only
-//! a place found is a fact (notInOrder), the records they don't cover may go back (unknown)
-//! @param blocksOnly - as timeRangeOf: by the blocks alone
-//! @param blocksAreAll - with `blocksOnly`: the blocks are all the log tells (its source is lost),
-//!   so they tell the order too, as far as they go
-//! @returns false if the range is not known (as timeRangeOf)
-bool timeFactsOf(Records records, bool blocksOnly, bool blocksAreAll, out TimeFacts facts)
+//! What timeFactsOf reads of a log
+enum FactsBy
+{
+    records, //!< the blocks of the summary and the records after them, while those are no more than summaryTail
+    //! the blocks so far: of a log still loading (its last part is summarized after the load is told: the records
+    //! would be read again at every step of it)
+    blocksSoFar,
+    allBlocks, //!< the blocks, all there will be: of a lost source (nothing read of it any more is trusted)
+}
+
+//! @brief The time range of `records` in their first Time column and whether their times go in order, as far as their time
+//! summary knows them, in one read of the records after its blocks (TimeSearch.extent). While the summary is behind the
+//! records by more than summaryTail (the pass of the records catches up: LogIndex.runPass), by its blocks alone, whatever
+//! `by`. The order is exact when the records are read, and by allBlocks as far as they go; by the blocks so far only a place
+//! found is a fact (notInOrder), the records they don't cover may go back (unknown)
+//! @returns false if the range is not known: no Time column, no summary (a stream, one that failed to grow), no time in what
+//!   it covers; the order is then noTime if the records were read, else unknown
+bool timeFactsOf(Records records, FactsBy by, out TimeFacts facts)
 {
     import domain.time_column : NoTimeColumn;
 
@@ -418,25 +411,27 @@ bool timeFactsOf(Records records, bool blocksOnly, bool blocksAreAll, out TimeFa
         return false;
     facts.range.kind = column.info.timeKind;
     const search = TimeSearch(records, column);
-    if (!blocksOnly && search.summarized)
+    if (by == FactsBy.records && search.summarized)
     {
         bool inOrder;
         const any = search.extent(facts.range.min, facts.range.max, inOrder, () {});
-        facts.order = inOrder ? TimeOrder.inOrder : TimeOrder.notInOrder;
+        facts.order = !any ? TimeOrder.noTime : inOrder ? TimeOrder.inOrder : TimeOrder.notInOrder;
         return any;
     }
-    facts.order = !blocks.ordered ? TimeOrder.notInOrder : blocksAreAll ? TimeOrder.inOrder : TimeOrder.unknown;
-    return blocks.extent(facts.range.min, facts.range.max);
+    if (!blocks.extent(facts.range.min, facts.range.max))
+        return false;
+    facts.order = !blocks.ordered ? TimeOrder.notInOrder : by == FactsBy.allBlocks ? TimeOrder.inOrder : TimeOrder.unknown;
+    return true;
 }
 
-@("timeRangeOf: times with no date go on past midnight, records late over it too")
+@("timeFactsOf: times with no date go on past midnight, records late over it too")
 unittest
 {
     import formats.registry : createFormat;
     import log_core.log_format : FormatChoice;
 
     // The minutes from the least time to the most, by blocks of 2 records
-    static long lengthOf(string[] times, bool blocksOnly = false)
+    static long lengthOf(string[] times, FactsBy by = FactsBy.records)
     {
         auto choice = FormatChoice("custom-text");
         choice.lineTemplate = "{time:clock} {rest}";
@@ -445,15 +440,15 @@ unittest
             text ~= time ~ " up\n";
         auto store = storeOf(new TestSource(text), createFormat(choice, null), TimeSummaryOptions(2));
         summarizeTimes(store);
-        TimeRange range;
-        assert(timeRangeOf(store.records, blocksOnly, range) && range.kind == TimeKind.LocalNoDate);
-        return (range.max - range.min) / (60 * second);
+        TimeFacts facts;
+        assert(timeFactsOf(store.records, by, facts) && facts.range.kind == TimeKind.LocalNoDate);
+        return (facts.range.max - facts.range.min) / (60 * second);
     }
 
     assert(lengthOf(["10:02:00", "10:01:00", "10:05:00"]) == 4, "one day: the least and the most");
     assert(lengthOf(["22:00:00", "23:59:00", "00:01:00", "03:10:00"]) == 310, "between blocks");
     assert(lengthOf(["22:00:00", "00:01:00", "03:10:00"]) == 310, "within one, and after them");
-    assert(lengthOf(["22:00:00", "23:00:00", "03:10:00"], true) == 60, "the blocks alone");
+    assert(lengthOf(["22:00:00", "23:00:00", "03:10:00"], FactsBy.blocksSoFar) == 60, "the blocks alone");
     assert(lengthOf(["22:00:00", "23:59:00", "00:01:00", "23:58:00"]) == 121, "the last one late");
     assert(lengthOf(["00:01:00", "23:59:00", "00:02:00", "10:00:00"]) == 601, "the second one late");
 }
@@ -746,21 +741,21 @@ unittest
     assert(!searchOf([]).extent(min, max, () {}), "no record");
 }
 
-@("timeRangeOf: by the summary and the records after it, by its blocks alone if asked; none without a summary or a time")
+@("timeFactsOf: by the summary and the records after it, by its blocks alone if asked; none without a summary or a time")
 unittest
 {
-    TimeRange range;
-    assert(timeRangeOf(recordsOf([4, 2, none, 9, 1]), false, range) && range.min == 1 * second && range.max == 9 * second);
-    assert(range.kind == TimeKind.Absolute, "the kind of the column");
-    assert(timeRangeOf(recordsOf([4, 2, none, 9, 1]), true, range) && range.min == 2 * second && range.max == 9 * second,
+    TimeFacts facts;
+    assert(timeFactsOf(recordsOf([4, 2, none, 9, 1]), FactsBy.records, facts) && facts.range.min == 1 * second && facts.range.max == 9 * second);
+    assert(facts.range.kind == TimeKind.Absolute, "the kind of the column");
+    assert(timeFactsOf(recordsOf([4, 2, none, 9, 1]), FactsBy.blocksSoFar, facts) && facts.range.min == 2 * second && facts.range.max == 9 * second,
         "blocks only (lost, loading): the record after the blocks is not read");
-    assert(!timeRangeOf(recordsOf([none, none, 3]), true, range), "blocks only, no time in the blocks");
-    assert(!timeRangeOf(recordsOf([1, 2, 3], false), false, range), "a summary that failed to grow");
-    assert(!timeRangeOf(recordsOf([none, none, none]), false, range), "no time");
-    assert(!timeRangeOf(Records.init, false, range), "no record, no column");
+    assert(!timeFactsOf(recordsOf([none, none, 3]), FactsBy.blocksSoFar, facts), "blocks only, no time in the blocks");
+    assert(!timeFactsOf(recordsOf([1, 2, 3], false), FactsBy.records, facts), "a summary that failed to grow");
+    assert(!timeFactsOf(recordsOf([none, none, none]), FactsBy.records, facts) && facts.order == TimeOrder.noTime);
+    assert(!timeFactsOf(Records.init, FactsBy.records, facts), "no record, no column");
 }
 
-@("timeRangeOf: a summary behind the records, by its blocks alone")
+@("timeFactsOf: a summary behind the records, by its blocks alone")
 unittest
 {
     import domain.index.test_store : scanRest;
@@ -775,8 +770,8 @@ unittest
         more ~= format!"(%s.000000) can0 123#00\n"(i + 100);
     source.write(more);
     scanRest(store);
-    TimeRange range;
-    assert(timeRangeOf(store.records, false, range) && range.min == 5 * second && range.max == 7 * second,
+    TimeFacts facts;
+    assert(timeFactsOf(store.records, FactsBy.records, facts) && facts.range.min == 5 * second && facts.range.max == 7 * second,
         "the records after the blocks wait for the summary");
 }
 
@@ -829,7 +824,7 @@ unittest
         {
             const records = recordsOf(times, true, built);
             TimeFacts facts;
-            if (timeFactsOf(records, false, false, facts))
+            if (timeFactsOf(records, FactsBy.records, facts))
                 assert(facts.order == timeOrderOf(records));
         }
 }
@@ -838,21 +833,21 @@ unittest
 unittest
 {
     TimeFacts facts;
-    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), false, false, facts) && facts.order == TimeOrder.inOrder
+    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), FactsBy.records, facts) && facts.order == TimeOrder.inOrder
         && facts.range.min == 1 * second && facts.range.max == 4 * second);
-    assert(timeFactsOf(recordsOf([1, 2, 4, 3, 1, 6, 7]), false, false, facts) && facts.order == TimeOrder.notInOrder);
-    assert(timeFactsOf(recordsOf([1, 2, 3, 4, 5, 7, 6]), false, false, facts) && facts.order == TimeOrder.notInOrder,
+    assert(timeFactsOf(recordsOf([1, 2, 4, 3, 1, 6, 7]), FactsBy.records, facts) && facts.order == TimeOrder.notInOrder);
+    assert(timeFactsOf(recordsOf([1, 2, 3, 4, 5, 7, 6]), FactsBy.records, facts) && facts.order == TimeOrder.notInOrder,
         "after the blocks");
-    assert(timeFactsOf(recordsOf([1, 2, 4, 3, 1, 6, 5]), true, false, facts) && facts.order == TimeOrder.notInOrder);
-    assert(timeFactsOf(recordsOf([1, 2, 3, 4, 5, 7, 6]), true, false, facts) && facts.order == TimeOrder.unknown,
+    assert(timeFactsOf(recordsOf([1, 2, 4, 3, 1, 6, 5]), FactsBy.blocksSoFar, facts) && facts.order == TimeOrder.notInOrder);
+    assert(timeFactsOf(recordsOf([1, 2, 3, 4, 5, 7, 6]), FactsBy.blocksSoFar, facts) && facts.order == TimeOrder.unknown,
         "by the blocks alone 6 after 7 is not seen: not told");
-    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), true, false, facts) && facts.order == TimeOrder.unknown,
+    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), FactsBy.blocksSoFar, facts) && facts.order == TimeOrder.unknown,
         "by the blocks alone, loading");
-    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), true, true, facts) && facts.order == TimeOrder.inOrder
+    assert(timeFactsOf(recordsOf([1, 2, 3, 4]), FactsBy.allBlocks, facts) && facts.order == TimeOrder.inOrder
         && facts.range.max == 4 * second, "the blocks are all there is: a lost source");
-    assert(!timeFactsOf(recordsOf([1, 2, 3], false), false, false, facts), "a summary that failed to grow");
-    assert(!timeFactsOf(recordsOf([none, none, none]), false, false, facts), "no time");
-    assert(!timeFactsOf(Records.init, false, false, facts), "no record, no column");
+    assert(!timeFactsOf(recordsOf([1, 2, 3], false), FactsBy.records, facts), "a summary that failed to grow");
+    assert(!timeFactsOf(recordsOf([none, none, none]), FactsBy.records, facts), "no time");
+    assert(!timeFactsOf(Records.init, FactsBy.records, facts), "no record, no column");
 }
 
 @("TimeSearch.spanRuns: in order by the summary, runs found by search, sure where every record has a time")

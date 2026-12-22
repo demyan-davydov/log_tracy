@@ -16,9 +16,11 @@ import utils.radix_sort : radixSort;
 //! the spans by first record from the least record of the tail on (those of the ranks before it too, when
 //! the tail holds an early record). A block too small for the spans is made anew, a quarter larger at least (a
 //! trial value), the head copied into it here.
-//! @return false if memory can't be taken; the order unchanged then
-bool planTail(ref const RecordOrder order, size_t rank, const(RecordSpan)[] spans, ref OrderTailPlan plan) nothrow
-    @nogc
+//! @param stops - asked between its long steps, and every stopCheckPlaces places by first record it merges: true gives up;
+//!   null: never. Once true it stays so: the caller tells by it why false
+//! @return false if memory can't be taken, or given up; the order unchanged then
+bool planTail(ref const RecordOrder order, size_t rank, const(RecordSpan)[] spans, ref OrderTailPlan plan,
+    scope bool delegate() nothrow @nogc stops = null) nothrow @nogc
 {
     import core.stdc.string : memcpy;
 
@@ -157,6 +159,16 @@ bool planTail(ref const RecordOrder order, size_t rank, const(RecordSpan)[] span
             ++k;
         }
     }
+    bool givenUp()
+    {
+        if (stops is null || !stops())
+            return false;
+        plan = OrderTailPlan.init; // gives back what it took
+        return true;
+    }
+
+    if (givenUp())
+        return false;
     // The places by first record from `suffix` on: those of the spans kept, in their order, and those of the
     // spans added sorted by their first record, merged
     size_t keptBy;
@@ -166,13 +178,25 @@ bool planTail(ref const RecordOrder order, size_t rank, const(RecordSpan)[] span
     if (added)
     {
         auto addedFrom = tailFrom - w0; // the first record of a span added, by its place
-        radixSort!((uint s) => addedFrom[s])(fresh[0 .. added], fresh[spans.length .. spans.length + added]);
+        if (!radixSort!((uint s) => addedFrom[s])(fresh[0 .. added], fresh[spans.length .. spans.length + added], stops))
+        {
+            plan = OrderTailPlan.init;
+            return false;
+        }
         for (size_t to = keptBy + added, i = keptBy, f = added; f;)
+        {
+            if (to % stopCheckPlaces == 0 && givenUp())
+                return false;
             tailBy[--to] = i && headFrom[tailBy[i - 1]] > addedFrom[fresh[f - 1]] ? tailBy[--i] : fresh[--f];
+        }
     }
     plan._spans = k;
     return true;
 }
+
+// The places by first record merged between two asks of `stops` (planTail): the stride of the scans' checks
+// (block_loop.stopCheckRecords)
+private enum size_t stopCheckPlaces = 1 << 16;
 
 // The rank after the span at place s (s < w0: of the head, else of the tail written)
 private uint endOfSpan(size_t s, size_t w0, const(uint)* headEnd, const(uint)* tailEnd) pure nothrow @nogc
@@ -417,6 +441,25 @@ unittest
     auto identity = RecordOrder(3);
     withAllocationsFailing({ assert(!identity.replaceTail(3, [RecordSpan(4, 5), RecordSpan(3, 4)])); });
     checkOrder(identity, [0, 1, 2], "the identity unchanged");
+}
+
+@("planTail: asked to stop as it goes, it gives up at each ask, the order as it was")
+unittest
+{
+    RecordOrder order;
+    assert(order.build([RecordSpan(2, 4), RecordSpan(0, 2)]));
+    const tail = [RecordSpan(6, 7), RecordSpan(1, 2), RecordSpan(4, 6), RecordSpan(0, 1)];
+    size_t asks;
+    OrderTailPlan plan;
+    assert(order.planTail(1, tail, plan, () { ++asks; return false; }) && asks > 1);
+    foreach (stopAt; 1 .. asks + 1)
+    {
+        size_t asked;
+        OrderTailPlan stopped;
+        assert(!order.planTail(1, tail, stopped, () => ++asked >= stopAt));
+        assert(stopped._block is null && stopped._buffer is null, "it holds nothing");
+        checkOrder(order, [2, 3, 0, 1], "unchanged");
+    }
 }
 
 @("planTail: a span that continues the last one takes no new block, even of an order built full")

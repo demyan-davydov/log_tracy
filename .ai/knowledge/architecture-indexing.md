@@ -305,7 +305,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   added), else one opened now (`openAnew`: over the capture of a stream or of a file still
   unpacked, `reopenedOver`, which works beside a document still held). The tab before is let go
   by the code of closing it (`letTabGo`: its UI side, its hold, the window told the id closed; on a
-  document that lives on, what it filtered and searched goes, `Document.filterAnew(null, null)`,
+  document that lives on, what it filtered and searched goes, `Document.filterAnew(null, null)`, and its order by time (`showFileOrder`),
   amid a load and on a stream too, where `requestCancel` leaves a filter running with the load); a save of a file sent in the
   log goes on for the new id (`AttachmentSaves.moved`). It answers the id the tab shows then
   (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
@@ -454,7 +454,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     `Document.holdMerges` by `AppSession.tableHolds`; after a hold the wait counts anew, `BatchWait.restart`, `LogIndex.markBatchDue`), merged off the lock
     (`mergeIntoTail`: the old tail from `firstMovedRank` and the batch, the filter and the search of the batch
     scanned by `LogIndex.batchMatches`). A batch shows records of a day not told yet as known then; if their day turns out
-    another (`order_growth.SortedTimes`, kept by `LogIndex` with the order shown), the next batch takes them out of the order and
+    another (`time_sort.SortedTimes`, kept by `ViewIndexes` with the order and changed with it only), the next batch takes them out of the order and
     merges them anew (`kept` of `mergeIntoTail`), and nothing joins the order before it. Whatever costs is worked out off the lock, and only put in under it: the
     order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
     quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew; left of one span, the identity, its block freed with
@@ -504,8 +504,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
     summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
     (`time_search.timeOrderOf`, the menu of the order below), by the MCP tool run_script with its lease
-    (`InvestigationLogs.lease`), and by the File Info page, the time range of the log, `AppSession.timeRangeJson` over
-    `time_search.timeRangeOf`, and whether its times go in order, both by `time_search.timeFactsOf` in one read of the
+    (`InvestigationLogs.lease`), and by the File Info page, the time range of the log, `AppSession.timeRangeJson`,
+    and whether its times go in order, both by `time_search.timeFactsOf` (`FactsBy`: what it reads) in one read of the
     records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks
     alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is). The
     times come from `Records.timeOf` over `TimedFormat.timeOf`: short readers of the time alone (`dltTimeOf` reads a

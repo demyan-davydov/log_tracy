@@ -239,6 +239,11 @@ private class NullDocument : Document
         return null;
     }
 
+    override const(LogFilter!wchar) stoppedSearch()
+    {
+        return null;
+    }
+
     override ViewCounts viewCounts()
     {
         return ViewCounts.init;

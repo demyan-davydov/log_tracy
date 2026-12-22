@@ -1,4 +1,4 @@
-//! Measures what the growth of a log sorted by time costs (stage 2г of the time sort): the records added after the
+//! Measures what the growth of a log sorted by time costs (the last stage of the time sort): the records added after the
 //! order joined at once while they go on in time (order_growth.inOrderEnd, order_tail.planTail/applyTail), the rest
 //! merged a batch at a time (order_growth.mergeIntoTail off the lock, ViewIndexes.replaceOrderTail under it).
 //! Synthetic times, no log, no format: the views of `n` records sorted from scratch, then four batches of 65 536
@@ -9,7 +9,7 @@
 //! Notes of a run: docs/experiments/2026-12-16-time-sort-growth.md. Not of `build.mjs bench`: it reads no log, and
 //! there is no side to compare with (the growth of a sorted order is new in the time sort), so it is built by hand.
 //!
-//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource \
+//! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Iengine/source -Iutils/source \
 //!     scripts/utils/bench_grow.d -of=build/bench_grow && build/bench_grow [n] [jitter]
 //! (n: 20 000 000 records by default; jitter: 5000 µs)
 module bench_grow;
@@ -121,7 +121,7 @@ void run(string kind, size_t n, size_t batch, bool filtered, long jitter)
             }, tail));
         const offLockMs = msSince(start);
         start = MonoTime.currTime;
-        enforce(views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search));
+        enforce(views.replaceOrderTail(tail.rank, tail.order, tail.filter, tail.search, tail.times));
         const lockMs = msSince(start);
         writefln("%-7s r%s filtered=%s: sort %.0f ms, %s spans; in order %s, %.2f ms; tail of %s ranks, %s spans; "
             ~ "merge off the lock %.1f ms; under the lock %.2f ms; order %s MB",
