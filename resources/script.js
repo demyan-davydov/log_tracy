@@ -419,7 +419,7 @@ function setDateOrder(setting) {
 }
 
 // Sets the payload of the log tables in the monospace font of the levels or
-// in the system's font: a change of the fonts, as of their size
+// in the font of the window: a change of the fonts, as of their size
 function setMonospacePayload(on) {
     monospacePayload = on;
     globalThis.logTableMonospacePayload = on; // for a table that starts later

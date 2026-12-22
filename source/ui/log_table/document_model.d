@@ -139,7 +139,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
         if (def.flex)
         {
             column.style.cell.halign = column.style.header.halign = Halign.left;
-            column.style.cell.font = LogFont.payload; // the system's font or a monospace one, as the settings say (ui/log_table/look_json)
+            column.style.cell.font = LogFont.payload; // the font of the window or a monospace one, as the settings say (ui/log_table/look_json)
             // the text of the last column and its title start a bit further from its border
             column.style.cell.padLeft = column.style.header.padLeft = look.payloadPadLeft;
             column.style.cell.padRight = column.style.header.padRight = look.payloadPadRight;

@@ -1,17 +1,28 @@
 /* Basic Clean Style */
 
+/* The font of the text, built into the program (resources/fonts/): Manrope. The name is our own: an installed Manrope does
+   not take over. The bold is its SemiBold: every heading asks for 600 */
+@font-face { font-family: 'LogTracy Sans'; font-weight: normal; src: url(fonts/Manrope-Regular.ttf); }
+@font-face { font-family: 'LogTracy Sans'; font-weight: bold; src: url(fonts/Manrope-SemiBold.ttf); }
+
 html {
-    /* The system's font; the names of the ones of Windows and Linux after it, for a Sciter that knows no
-       system-ui there. A name of several words in quotes: Sciter splits a bare one into two */
-    font-family: system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif;
+    /* After the built-in font the system's, for the characters it lacks; the names of the ones of Windows and Linux
+       after it, for a Sciter that knows no system-ui there. A name of several words in quotes: Sciter splits a bare one into two */
+    font-family: 'LogTracy Sans', system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif;
+    font-size: var(--font-body);
     color: var(--text-main);
     background: var(--bg-main);
 }
 
-/* The sizes of the text smaller than the body's, in points as the titles (a size of text, not of a space
-   around it): the secondary text (.hint, .error-note, .details, the captions of a slider) and the marks of
-   a few letters (the switches of a chip, the format on a plate of a recent file) */
+/* The sizes of the text of every window, in points (a size of text, not of a space around it): the name of the
+   program in About, the titles (of the windows, the sections of Settings, the status views, the goal and the
+   subheadings of the MCP page), the text itself (the controls and the menus too), the secondary text (.hint, .error-note, .details, the
+   captions of a slider) and the marks of a few letters (the switches of a chip, the format on a plate of a recent
+   file). The log tables have sizes of their own (source/ui/log_table/log_look.d) */
 :root {
+    --font-app-name: 15pt;
+    --font-title: 13pt;
+    --font-body: 10pt;
     --font-small: 9pt;
     --font-tiny: 8pt;
 }
@@ -98,7 +109,7 @@ header {
 .placeholder-title {
     margin-top: 16dip;
     text-align: center;
-    font-size: 12pt; /* a title: as the ones of the status views and of the sections of Settings */
+    font-size: var(--font-title);
     font-weight: 600;
 }
 
@@ -962,7 +973,7 @@ frameset > splitter:active {
 /* The goal of an investigation, the first thing of its detail: its name is in the list. The size of the subheadings
    (.mcp-label), the color of the text */
 .mcp-detail-goal {
-    font-size: 11.5pt;
+    font-size: var(--font-title);
     white-space: pre-wrap;
     overflow-wrap: break-word;
 }
@@ -981,7 +992,7 @@ frameset > splitter:active {
    before it; no space at the top */
 .mcp-label {
     margin-top: 9pt;
-    font-size: 11.5pt; /* 1.15em of the body's 10pt: between the text and the titles (12pt) */
+    font-size: var(--font-title);
 }
 
 .mcp-label:first-child {
@@ -1394,14 +1405,14 @@ span.text-link {
 
 /* The commands on the left, the columns of the sets right of them. The sizes
    the heads over the columns are placed by (.filter-sets), each in one place:
-   the room above the heads and the buttons, the height of a row (a head, a
-   rule), the gap under a head. One value for all the page, on its board: not
+   the room above the heads and the buttons, the height of a head (it is lifted
+   by it; a rule is as high as what it holds), the gap under a head. One value for all the page, on its board: not
    per element (.ai/knowledge/sciter.md, custom properties and SVG icons) */
 .filter-board {
     flow: horizontal;
     size: *;
     --filter-top: 8dip;
-    --filter-row: 1.6em;
+    --filter-head: 1.6em;
     --filter-head-gap: 6dip;
 }
 
@@ -1445,7 +1456,7 @@ span.text-link {
     size: *;
     overflow-x: scroll-indicator;
     overflow-y: none;
-    padding: calc(var(--filter-top) + var(--filter-row) + var(--filter-head-gap)) 8dip 4dip 8dip;
+    padding: calc(var(--filter-top) + var(--filter-head) + var(--filter-head-gap)) 8dip 4dip 8dip;
     /* Sciter: in a vertical-wrap the first is between the rows of a column, the
        second between the columns (the other way round from a table's) */
     border-spacing: 2dip 12dip;
@@ -1456,7 +1467,7 @@ span.text-link {
    two items (2dip), not on top of it */
 .filter-set-head {
     clear: before;
-    margin-top: calc(0dip - var(--filter-row) - var(--filter-head-gap));
+    margin-top: calc(0dip - var(--filter-head) - var(--filter-head-gap));
     margin-bottom: var(--filter-head-gap);
 }
 
@@ -1466,7 +1477,7 @@ span.text-link {
     clear: before;
     width: 1dip;
     height: *;
-    margin-top: calc(0dip - var(--filter-row) - var(--filter-head-gap));
+    margin-top: calc(0dip - var(--filter-head) - var(--filter-head-gap));
     background-color: var(--border-color);
 }
 
@@ -1486,14 +1497,16 @@ span.text-link {
 .filter-rule {
     flow: horizontal;
     vertical-align: middle;
-    border-spacing: 4dip;
-    height: var(--filter-row);
-    padding: 0 4dip;
+    border-spacing: 6dip;
+    padding: 3dip 4dip; /* a rule is as high as its content: the text, the switch, the circle */
     border-radius: 4dip;
 }
 
-/* A head on a grey plate: told apart from the rules under it */
+/* A head on a grey plate: told apart from the rules under it. Its least height is told, by the font: the list
+   leaves the room for it (.filter-sets); what is taller makes it higher, never cut */
 .filter-set-head {
+    min-height: var(--filter-head);
+    padding: 0 4dip;
     font-weight: 600;
     background: var(--bg-plate);
 }
@@ -1527,15 +1540,19 @@ span.text-link {
     visibility: visible;
 }
 
-.filter-set-head input,
-.filter-rule input {
+/* The switches of a set and of a rule: one size, whatever the font */
+.filter-set-head > input[type=checkbox],
+.filter-rule > input[type=checkbox] {
+    width: 16dip;
+    height: 16dip;
     margin: 0;
 }
 
-/* The switch of a rule: the size of Sciter's checkbox (its master.css) */
-.filter-rule input {
-    width: 15dip;
-    height: 15dip;
+/* Every part of a row in the middle of its height, the switch too. Sciter: flexible margins center it */
+.filter-set-head > *,
+.filter-rule > * {
+    margin-top: * !important;
+    margin-bottom: * !important;
 }
 
 /* A name whole, on one line: the content decides the width of its column
@@ -1587,15 +1604,15 @@ input[type=text].filter-name-edit {
    color, as the swatches of the rule editor: a white or a light one is seen on
    the light theme, a dark one on the dark */
 .filter-kind {
-    width: 17dip;
-    height: 17dip;
+    width: 18dip;
+    height: 18dip;
     box-sizing: border-box;
     border: 1dip solid var(--border-input);
-    border-radius: 8.5dip;
+    border-radius: 9dip;
     vertical-align: middle;
     foreground-repeat: no-repeat;
     foreground-position: 50% 50%;
-    foreground-size: 9dip;
+    foreground-size: 10dip;
     fill: var(--text-main);
     stroke: none;
 }

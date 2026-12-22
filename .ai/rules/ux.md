@@ -569,9 +569,11 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     buttons of the stream dialog, the hint of the start screen): TCP and UDP side by side, as
     the related ones.
 62. **Text sizes in points, by meaning.** A size of text is in points, not in em: em is for a
-    space or a size that follows the text around it (a key in a line of a title). The text
-    smaller than the body's takes the variables of `style.css` (`--font-small` 9pt,
-    `--font-tiny` 8pt), mostly through a shared class of what the text is: `.hint` (what a
+    space or a size that follows the text around it (a key in a line of a title). Every
+    size is a variable of `style.css`: `--font-app-name` 15pt (About), `--font-title` 13pt
+    (the subheadings of the MCP page too), `--font-body` 10pt (the text, the controls, the menus),
+    `--font-small` 9pt, `--font-tiny` 8pt (user, 2026-12-22). The text smaller than the body's
+    takes its variable mostly through a shared class of what the text is: `.hint` (what a
     setting or a field does, an empty state), `.error-note` (what is wrong, under a field or a
     rule), `.details` (the size, format, date, folder of a file), `.flag-mark` (the `.*` and `Aa`
     of a chip). Related elements share the class, never a copied number. A note that stands in

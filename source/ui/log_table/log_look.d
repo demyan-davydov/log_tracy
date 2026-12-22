@@ -17,7 +17,7 @@ enum LogFont : FontId
     levelBold, /// the louder levels: the level font made bold
     sign, /// the sign of a refusal pressed on: `symbolFamily` made big (19pt), the small sign grown
     groupHead, /// the head of a group of rows (the date) on its plate: the header font made bold
-    payload, /// the Payload: 10pt, the system's font, or `monospacePayloadFont` when the settings ask for it
+    payload, /// the Payload: 10pt, the font of the window (`bodyFamily`), or `monospacePayloadFont` when the settings ask for it
     headerNote, /// the note at the right of the header (`LogTable.headerNote`): 8pt `monospaceFamily`
     mark, /// the anchor and the sign of a refusal in a cell: 8pt `symbolFamily`
     markHeader, /// the anchor in the header: 10pt `symbolFamily`
@@ -25,7 +25,7 @@ enum LogFont : FontId
     transfer, /// the glyph of a file sent in the log before the label of its record in the Payload: `transferFamily` at the Payload's size
 }
 
-/// The families of the fonts: the system's (the Payload), the thin monospace one of the other columns, of the sign and of the
+/// The families of the fonts: the window's (the Payload; Manrope built in, resources/style.css names the same), the thin monospace one of the other columns, of the sign and of the
 /// monospace Payload, and the monospace one of the levels, of thicker strokes (the Settings dialog sets the word of the
 /// monospace Payload in the Payload's, resources/settings.htm `.monospace-word`)
 /// The first of each monospace list is built into the program (resources/table.css, `@font-face`): JetBrains Mono, Regular for
@@ -33,7 +33,7 @@ enum LogFont : FontId
 /// settings.htm name the same
 /// `symbolFamily` is for the marks the monospace fonts lack or draw their own way: a few glyphs of DejaVu Sans Mono built in
 /// (.ai/knowledge/ui.md says how one is added)
-enum wstring bodyFamily = "system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
+enum wstring bodyFamily = "'LogTracy Sans', system-ui, 'Segoe UI', 'Noto Sans', Ubuntu, Cantarell, 'DejaVu Sans', sans-serif"w,
     monospaceFamily = "'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace"w,
     levelFamily = "'LogTracy Mono Medium', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace"w,
     symbolFamily = "'LogTracy Symbols', 'DejaVu Sans Mono', monospace"w,
