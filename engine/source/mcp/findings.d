@@ -183,6 +183,8 @@ version (unittest) import mcp.tool_testing : errorOf;
 @("Findings: added with ids from 1 never reused, listed in order, removed")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     auto findings = new Findings;
     immutable(Interval)[] one = [Interval(5, 5)];
     const a = findings.add(FindingLog(3, 1), one, "first", null, ClientInfo.init, SysTime.init);
@@ -194,12 +196,12 @@ unittest
     const list = findings.list;
     assert(findings.ids == [2, 3]);
     assert(list.length == 2 && list[0].id == 2 && list[1].id == 3 && list[1].log.generation == 2);
-    assert(errorOf({ findings.remove(1); }) == "no finding 1: removed, or Log Tracy was restarted since (the numbers "
-        ~ "start again); the findings: 2, 3");
+    const missing = errorOf({ findings.remove(1); });
+    assert(missing.canFind("finding 1") && missing.canFind("2, 3"), missing);
     findings.remove(2);
     findings.remove(3);
-    assert(errorOf({ findings.remove(3); }) == "no finding 3: removed, or Log Tracy was restarted since (the numbers "
-        ~ "start again); there are no findings");
+    const none = errorOf({ findings.remove(3); });
+    assert(none.canFind("finding 3") && none.canFind("no findings"), none);
     assert(new Findings().add(FindingLog(3, 1), [Interval(5, 7), Interval(9, 9)], "four", null, ClientInfo.init,
         SysTime.init).count == 4, "counted from the records");
 
@@ -218,26 +220,29 @@ unittest
 {
     import std.algorithm.searching : canFind;
     import std.array : replicate;
+    import std.format : format;
 
     auto findings = new Findings;
     immutable(Interval)[] one = [Interval(5, 5)];
     assert(errorOf({ findings.add(FindingLog(3, 1), one, "x".replicate(Findings.maxComment + 1), null, ClientInfo.init, SysTime.init); })
-        .canFind("at most 4000 characters"));
+        .canFind(format!"at most %s characters"(Findings.maxComment)));
     assert(errorOf({ findings.add(FindingLog(3, 1), one, " ", null, ClientInfo.init, SysTime.init); }).canFind("comment is empty"));
     findings.add(FindingLog(3, 1), one, "ä".replicate(Findings.maxComment), null, ClientInfo.init, SysTime.init); // characters, not bytes
     foreach (i; 1 .. Findings.maxFindings)
         findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init);
-    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init); }).canFind("1000 findings"));
+    assert(errorOf({ findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init); }).canFind(format!"%s findings"(Findings.maxFindings)));
 }
 
 @("Findings: one missing names a few there are, of many their count and range")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     auto findings = new Findings;
     immutable(Interval)[] one = [Interval(5, 5)];
     foreach (i; 0 .. 30)
         findings.add(FindingLog(3, 1), one, "x", null, ClientInfo.init, SysTime.init);
     findings.remove(7);
-    assert(errorOf({ findings.get(7); }) == "no finding 7: removed, or Log Tracy was restarted since (the numbers "
-        ~ "start again); there are 29 findings, 1 to 30");
+    const missing = errorOf({ findings.get(7); });
+    assert(missing.canFind("finding 7") && missing.canFind("29") && missing.canFind("1 to 30"), missing);
 }

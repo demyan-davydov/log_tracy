@@ -2,10 +2,11 @@
 // Run: node --test "tests/js/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { icoFile, iconsetNames, pngSizes } from "../../scripts/utils/make-icons.mjs";
+import { icoFile, icoSizes, iconsetNames, pngSizes } from "../../scripts/utils/make-icons.mjs";
 
-test("the PNGs: the small sizes of Windows and Linux up to the 1024 of macOS", () => {
-    assert.deepEqual(pngSizes, [16, 24, 32, 48, 64, 128, 256, 512, 1024]);
+test("the PNGs: every size the .ico and the iconset take is made", () => {
+    const taken = [...icoSizes, ...iconsetNames.map(([, size]) => size)];
+    assert.deepEqual(taken.filter((size) => !pngSizes.includes(size)), []);
 });
 
 test("the .ico: a header, an entry per image, then the PNGs as they are", () => {

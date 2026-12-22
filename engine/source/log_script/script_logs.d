@@ -505,7 +505,7 @@ unittest
         `const s = openLog("~/a.dlt").records(); return s.slice(-3, 3);`])
     {
         const error = errorOf(asked.run(t, code));
-        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("still loading")
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("loading")
             && error.hint.canFind("waitLoaded()"), code ~ ": " ~ error.message ~ " / " ~ error.hint);
     }
 }
@@ -516,8 +516,7 @@ unittest
     auto t = TestEvaluation(testStores());
     auto host = ScriptHost(t.evaluation, new ScriptStop(5.seconds));
     const refused = errorOf(runScript(`openLogById(1);`, host));
-    assert(refused.kind == ScriptErrorKind.badArgument && refused.where == "openLogById"
-        && refused.message.canFind("takes no log"), refused.message);
+    assert(refused.kind == ScriptErrorKind.badArgument && refused.where == "openLogById", refused.message);
     DocumentId[] taken;
     host.openLogById = (DocumentId id) { taken ~= id; return id; };
     const outcome = runScript(`return openLogById(2).id();`, host);
@@ -527,28 +526,44 @@ unittest
 @("waitLoaded, waitRecords: the host is asked what to wait for and how long; true or false for the program")
 unittest
 {
+    import log_script.script_wait : longestWait;
+    import mcp.tools.script_reference : apiReference;
+    import std.algorithm.searching : canFind;
+    import std.format : format;
+
+    const longest = longestWait.total!"msecs";
     auto t = TestEvaluation(testStores());
     auto asked = new AskedLogs;
     auto outcome = asked.run(t,
             `const s = openLogById(1).records(); return openLogById(1).waitLoaded() && openLogById(1).waitRecords(10, {timeoutMs: 500}) ? s.count() : -1;`);
     assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
-    assert(asked.waited == ["1 -1 60000", "1 10 500"], "described before the waits, read after them");
+    assert(asked.waited == [format!"1 -1 %s"(longest), "1 10 500"], "described before the waits, read after them");
     asked.answer = false;
     outcome = asked.run(t, `return openLogById(1).waitLoaded({timeoutMs: 0}) ? 1 : 0;`);
     assert(outcome.ok && numberOf(outcome) == 0);
-    foreach (code; [`openLogById(1).waitLoaded({timeoutMs: 60001});`, `openLogById(1).waitLoaded({timeoutMs: -1});`,
+    foreach (code; [format!`openLogById(1).waitLoaded({timeoutMs: %s});`(longest + 1),
+            `openLogById(1).waitLoaded({timeoutMs: -1});`,
             `openLogById(1).waitLoaded(500);`, `openLogById(1).waitRecords();`, `openLogById(1).waitRecords(1.5);`])
         assert(errorOf(asked.run(t, code)).kind == ScriptErrorKind.badArgument, code);
+
+    // The longest wait is told to the program, in the refusal and in the reference of the model
+    const told = format!"%s "(longest);
+    const refused = errorOf(asked.run(t, format!`openLogById(1).waitLoaded({timeoutMs: %s});`(longest + 1)));
+    assert(refused.message.canFind(told), refused.message);
+    assert(apiReference(["Log"], 1).canFind(told ~ "at most"), "api/Log.md");
 }
 
 @("waitLoaded: after a value of the log too, which is read anew after the wait")
 unittest
 {
+    import log_script.script_wait : longestWait;
+    import std.format : format;
+
     auto t = TestEvaluation(testStores());
     auto asked = new AskedLogs;
     const outcome = asked.run(t, `const log = openLogById(1); log.records().count(); log.waitRecords(2); return log.count();`);
     assert(outcome.ok && numberOf(outcome) == 4, outcome.error.message);
-    assert(asked.waited == ["1 2 60000"] && t.logs.opened == [DocumentId(1): size_t(2)], "leased before and after");
+    assert(asked.waited == [format!"1 2 %s"(longestWait.total!"msecs")] && t.logs.opened == [DocumentId(1): size_t(2)], "leased before and after");
 }
 
 @("loading: true while the log is loading, false once it is loaded")
@@ -697,7 +712,9 @@ unittest
     auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
     assert(numberOf(runScript(`return openLogById(1).timeKind() === "localnodate" ? 1 : 0;`, host)) == 1);
     const error = errorOf(runScript(`openLogById(1).setTimeZone(60); return 1;`, host));
-    assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("has no date"), error.message);
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "setTimeZone"
+        && error.message.canFind("date") && !error.message.canFind("year"), // not the refusal of a log without a year
+        error.message);
 }
 
 @("log: the log of a set")
@@ -712,7 +729,11 @@ unittest
 unittest
 {
     foreach (name; ["setTimeZone", "timeZone"])
-        assert(errorOf(run(`return openLogById(4).records().` ~ name ~ `;`)).message.canFind("no such property"), name);
+    {
+        const error = errorOf(run(`return openLogById(4).records().` ~ name ~ `;`));
+        assert(error.kind == ScriptErrorKind.script && error.message.canFind("set." ~ name)
+            && error.message.canFind("log." ~ name), name ~ ": " ~ error.message);
+    }
 }
 
 @("isTimeComparable: of logs too, beside their numbers and sets")
@@ -801,15 +822,23 @@ unittest
 @("setTimeZone: refused, the zone kept as it was, for a log without a year, since boot, and for a wrong zone")
 unittest
 {
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+    import std.format : format;
+
     Given[] given;
     foreach (code; [`openLogById(1).setTimeZone(60);`, `openLogById(3).setTimeZone(60);`, `openLogById(4).setTimeZone(1.5);`,
-            `openLogById(4).setTimeZone("+02:00");`, `openLogById(4).setTimeZone(841);`, `openLogById(4).setTimeZone(-721);`,
+            `openLogById(4).setTimeZone("+02:00");`, format!`openLogById(4).setTimeZone(%s);`(eastmostZone + 1),
+            format!`openLogById(4).setTimeZone(%s);`(westmostZone - 1),
             `openLogById(4).setTimeZone();`, `openLogById(4).setTimeZone(60, 1);`])
     {
         const error = errorOf(runZoned(code ~ " return 1;", given));
         assert(error.kind == ScriptErrorKind.badArgument && error.where == "setTimeZone", code);
         assert(error.hint.length, code);
     }
+    const refused = errorOf(runZoned(format!`openLogById(4).setTimeZone(%s); return 1;`(eastmostZone + 1), given));
+    assert(refused.message.canFind(westmostZone.to!string) && refused.message.canFind(eastmostZone.to!string),
+        "the range told is the one held: " ~ refused.message);
     assert(given.length == 0, "the host told nothing");
     assert(numberOf(runZoned(`try { openLogById(4).setTimeZone(900); } catch (e) {} return openLogById(4).timeZone() === null ? 1 : 0;`,
         given)) == 1, "a wrong zone may be caught");

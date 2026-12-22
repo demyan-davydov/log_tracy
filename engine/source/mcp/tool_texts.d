@@ -59,9 +59,9 @@ unittest
 @("toolText: a text of the server as its file holds it, without the line end of the file")
 unittest
 {
-    import std.algorithm.searching : canFind, startsWith;
+    import std.algorithm.searching : canFind;
 
-    assert(toolText!"remove_finding".length && toolText!"remove_finding"[$ - 1] != '\n');
-    assert(toolText!"instructions".startsWith("Log Tracy reads log files"));
+    assert(toolText!"remove_finding" ~ "\n" == import("remove_finding.md"));
+    assert(toolText!"instructions" ~ "\n" == import("instructions.md"));
     assert(toolText!"api/RecordSet".canFind("{{tableRows}}"));
 }

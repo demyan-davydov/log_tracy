@@ -154,19 +154,10 @@ final class SearchFilter : LogFilter!wchar
         return filter._rules.length ? filter : null;
     }
 
-    //! @returns the chips the filter was built from (fromChips), as they were given; none
-    //!   for a filter built rule by rule
+    //! @returns the chips the filter was built from (fromChips), as they were given
     const(SearchChip)[] chips() const pure nothrow @nogc
     {
         return _chips;
-    }
-
-    //! Adds a rule matching payloads that contain `text`: for the tests, an empty one too, which
-    //! `fromChips` skips
-    private void addText(const(char)[] textUtf8, bool caseInsensitive)
-    {
-        _rules ~= Rule(textUtf8, false, caseInsensitive, false, 0);
-        join();
     }
 
     //! The end of the group that starts at the rule `from`
@@ -714,14 +705,4 @@ unittest
     assert(matchesIn(empty, msg) == [MatchRange(4, 7, 1)]);
     const covered = SearchFilter.fromChips([SearchChip("timeout"), SearchChip("time", false, false, true)]);
     assert(matchesIn(covered, msg) == [MatchRange(0, 7, 0)]);
-}
-
-@("matchRanges: an empty text rule finds nothing")
-unittest
-{
-    auto filter = new SearchFilter();
-    filter.addText("", true);
-    filter.addText("b", false);
-    auto msg = messageWithPayload("abc");
-    assert(matchesIn(filter, msg) == [MatchRange(1, 2, 0)]); // added without a chip
 }

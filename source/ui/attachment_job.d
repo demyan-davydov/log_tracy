@@ -234,6 +234,8 @@ unittest
 @("AttachmentJob: a failure is told why; an Error ends it failed, an internal error, the file closed")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     auto owner = new Owner;
     auto failing = new FakeBytes;
     atomicStore(failing.failMidway, true);
@@ -247,7 +249,9 @@ unittest
     atomicStore(bug.errorMidway, true);
     broken.job.start(bug, &broken.work);
     waitEnd(broken.job);
-    assert(broken.job.outcome.failed && english(broken.job.outcome.failure) == "an internal error");
+    const why = english(broken.job.outcome.failure);
+    assert(broken.job.outcome.failed && why.canFind("internal error") && !why.canFind("a bug"),
+        "an internal error, not the words of the Error: " ~ why);
     assert(atomicLoad(bug.closed), "its hold of the log goes");
 }
 

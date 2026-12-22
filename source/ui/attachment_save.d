@@ -200,6 +200,7 @@ unittest
 @("AttachmentSave: a failure is told, the bytes written are not left behind")
 unittest
 {
+    import std.algorithm.searching : endsWith;
     import utils.tr_text : english;
 
     const dir = testDir("failure");
@@ -211,7 +212,10 @@ unittest
     auto save = new AttachmentSave(path, bytes);
     waitEnd(save);
     assert(save.outcome.failed && !save.outcome.cancelled);
-    assert(english(save.outcome.failure) == "Can't save the file: the log is no longer available");
+    const why = english(save.outcome.failure);
+    enum reason = "the log is no longer available";
+    // Something stands before the reason: that the file wasn't saved
+    assert(why.endsWith(reason) && why.length > reason.length, "that the file wasn't saved, and why: " ~ why);
     assert(!exists(path) && !exists(path ~ ".part"));
 
     auto nowhere = new AttachmentSave(buildPath(dir, "no", "such", "b.bin"), new FakeBytes);
@@ -222,6 +226,7 @@ unittest
 @("AttachmentSave: an Error ends it failed, not written; the bytes written are not left behind")
 unittest
 {
+    import std.algorithm.searching : canFind, endsWith;
     import utils.tr_text : english;
 
     const dir = testDir("error");
@@ -233,7 +238,12 @@ unittest
     auto save = new AttachmentSave(path, bytes);
     waitEnd(save);
     assert(save.outcome.failed && !save.outcome.cancelled);
-    assert(english(save.outcome.failure) == "Can't save the file: an internal error");
+    const failure = save.outcome.failure;
+    assert(failure.values.length == 1, "that the file wasn't saved, and why: " ~ english(failure));
+    const why = english(failure), reason = english(failure.values[0]);
+    // Something stands before the reason: that the file wasn't saved
+    assert(reason.canFind("internal error") && why.endsWith(reason) && why.length > reason.length
+        && !why.canFind("a bug"), why);
     assert(!exists(path) && !exists(path ~ ".part"));
     assert(atomicLoad(bytes.closed), "its hold of the log goes");
 }

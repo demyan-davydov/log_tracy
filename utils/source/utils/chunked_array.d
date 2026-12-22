@@ -170,7 +170,10 @@ struct ChunkedArray(T, size_t chunkBits = 16, size_t maxChunks = 1 << 16)
     private void releaseChunks() nothrow @nogc
     {
         foreach (i; (_first >> chunkBits) .. _takenChunks)
+        {
+            assert(_chunks[i] !is null, "a chunk let go twice");
             unmapPages(_chunks[i], chunkLength * T.sizeof);
+        }
         _takenChunks = 0;
     }
 }
@@ -389,17 +392,16 @@ unittest
         Small a;
         assert(a.append([1, 2, 3, 4, 5, 6]));
         a.releaseBefore(4);
-    } // its destructor: a crash if it let the first chunk go again
+    } // its destructor: releaseChunks asserts that it lets no chunk go again
     Small b;
     assert(b.append([1, 2]));
 }
 
-@("ChunkedArray: the default size holds 2^32 elements in chunks of 64K")
+@("ChunkedArray: the default size holds more elements than a uint counts")
 unittest
 {
     alias Index = ChunkedArray!uint;
-    static assert(Index.chunkLength == 65_536);
-    static assert(Index.maxLength == 1UL << 32);
+    static assert(Index.maxLength > uint.max, "any uint index fits");
 
     Index a;
     foreach (i; 0 .. Index.chunkLength + 1)

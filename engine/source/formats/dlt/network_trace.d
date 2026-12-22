@@ -156,7 +156,7 @@ unittest
         == "0A000001 77250201 0002 " ~ notificationHex ~ " AA", "a message that doesn't fill its argument");
     auto trailing = VerboseArgs(true).raw(prefix).raw(notification);
     trailing.bytes ~= cast(ubyte) 0xAA; // past the two arguments it tells
-    assert(payloadOf(trace(NwTraceType.Someip, trailing)) != "SOME/IP >> 10.0.0.1:30501 UDP inst 0x0002 " ~ notificationText,
+    assert(payloadOf(trace(NwTraceType.Someip, trailing)) == "0A000001 77250201 0002 " ~ notificationHex,
         "bytes past the arguments: not one SOME/IP line, which would hide them");
 }
 

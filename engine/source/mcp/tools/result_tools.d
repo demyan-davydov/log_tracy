@@ -540,10 +540,10 @@ unittest
     auto x = Fixture.make();
     const why = errorOf({ x.set(`{"investigation": "boot", "outcome": "fixed", "answer": " ", "checked": [],
         "conclusions": [{"statement": "s", "confidence": "proven"},
-            {"statement": "s", "confidence": "sure", "findings": [2, 7], "sure": 1}],
+            {"statement": "s", "confidence": "sure", "findings": [2, 7], "weight": 1}],
         "hypotheses": [{"statement": "h", "status": "undecided"}]}`); });
     foreach (part; [`"outcome"`, "nothing_found", `"answer"`, `"checked"`, "conclusions[0]", "proven", "conclusions[1]",
-            `"confidence"`, "no finding 7", `"sure"`, "hypotheses[0]", `"why"`])
+            `"confidence"`, "no finding 7", `"weight"`, "hypotheses[0]", `"why"`])
         assert(why.canFind(part), part ~ " in: " ~ why);
     assert(!why.canFind("no finding 2") && x.results.list.length == 0, why);
 }
@@ -562,11 +562,12 @@ unittest
 unittest
 {
     import std.array : replicate;
+    import std.conv : to;
 
     auto x = Fixture.make();
     const why = errorOf({ x.set(`{"investigation": "boot", "outcome": "found", "checked": ["c"], "answer": "`
         ~ "ä".replicate(maxResultChars + 1) ~ `"}`); });
-    assert(why.canFind("characters"), why);
+    assert(why.canFind("characters") && why.canFind(maxResultChars.to!string), why);
 }
 
 @("set_investigation_result: of an investigation closed too, its goal the question; of none there never was is an error")
@@ -739,10 +740,13 @@ unittest
 unittest
 {
     import std.array : replicate;
+    import std.range : walkLength;
 
-    const long_ = "ä".replicate(5000);
+    const long_ = "ä".replicate(10 * lineAnswerChars);
     const result = InvestigationResult("boot", "a goal", ResultContent("q", Outcome.found, long_));
-    assert(resultLine(result).length < 2000 && resultLineData(result)["answer"].str.length < 2000);
+    // In characters: the answer cut to lineAnswerChars and an ellipsis, the head of the line before it
+    assert(resultLine(result).walkLength <= headText(result, "").walkLength + lineAnswerChars + 1
+        && resultLineData(result)["answer"].str.walkLength <= lineAnswerChars + 1);
     assert(resultText(result, null).canFind(long_) && resultData(result, null)["answer"].str == long_);
 }
 

@@ -503,7 +503,7 @@ unittest
     assert(answer.text.canFind("14:22:01.121") && answer.text.canFind("14:22:01.123"), "their times: " ~ answer.text);
     assert(answer.text.canFind("\n#1 | ") && answer.text.canFind("\n#2 | ") && !answer.text.canFind("\n#3 | "),
         "the first rows: " ~ answer.text);
-    assert(answer.text.canFind("1 more: narrow the set"), answer.text);
+    assert(answer.text.canFind("1 more"), answer.text);
     const data = answer.structured;
     assert(data["kind"].str == "records" && data["logId"].integer == id && data["count"].integer == 3
         && data["first"].integer == 1 && data["last"].integer == 3 && data["shown"].integer == 2
@@ -533,6 +533,8 @@ unittest
 @("valueAnswer: an empty set; rows past the budget go to more")
 unittest
 {
+    import std.string : splitLines;
+
     auto f = ToolFixture.make("script_answer_empty");
     scope (exit)
         f.close();
@@ -543,8 +545,16 @@ unittest
     const none = valueAnswer(setOf(logs, id, []), logs, clocksOf(logs), shape, stopNever);
     assert(none.text == "No records of log " ~ id.to!string, none.text);
     assert(none.structured["count"].integer == 0 && "records" !in none.structured.object);
-    const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(20, 80), stopNever);
-    assert(cut.structured["shown"].integer == 1 && cut.structured["more"].integer == 3, cut.text);
+    // The budget counts the lines of the rows and their ends: exactly two fit, one character less holds one
+    const whole = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape, stopNever);
+    const rows = whole.text.splitLines[1 .. $];
+    assert(whole.structured["shown"].integer == 4 && rows.length == 4, whole.text);
+    const two = rows[0].length + rows[1].length + 2;
+    foreach (budget, shown; [two: 2, two - 1: 1])
+    {
+        const cut = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(20, budget), stopNever);
+        assert(cut.structured["shown"].integer == shown && cut.structured["more"].integer == 4 - shown, cut.text);
+    }
 }
 
 @("valueAnswer: a whole number; null")
@@ -563,6 +573,8 @@ unittest
 @("valueAnswer: each caveat a note, in the text and the data; a selection read in part too")
 unittest
 {
+    import std.algorithm.searching : count;
+
     auto f = ToolFixture.make("script_answer_caveats");
     scope (exit)
         f.close();
@@ -578,11 +590,14 @@ unittest
     const answer = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     const notes = notesOf(answer);
     assert(notes.length == 4, answer.text);
-    assert(answer.text.canFind("left undecided") && answer.text.canFind("Records before #0 are gone")
-        && answer.text.canFind("clocks are not aligned"), answer.text);
+    // A note each, of its own: what is undecided, gone before what, which logs are not aligned, whose dates lack a year
+    foreach (part; ["undecided", "#0", "1, 2", "year"])
+        assert(notes.count!(n => n.canFind(part)) == 1, part ~ ": " ~ answer.text);
+    foreach (note; notes)
+        assert(answer.text.canFind(note), note);
     assert(answer.structured["undecided"].boolean && answer.structured["goneBefore"].integer == 0
         && "trimmed" !in answer.structured.object && answer.structured["unaligned"].array.length == 2);
-    assert(answer.text.canFind("have no date or no year") && answer.structured["datesCounted"].boolean);
+    assert(answer.structured["datesCounted"].boolean);
 
     caveats = Caveats.init;
     caveats.trimmed = [DocumentId(id), DocumentId(id + 1)];
@@ -661,7 +676,9 @@ unittest
     const long_ = errorAnswer(ScriptError(ScriptErrorKind.script, "SyntaxError: unexpected", null, null, 1, 501),
         script);
     const code = long_.structured["error"]["code"].str;
-    assert(code.length < 200 && code.canFind("BAD"), code);
+    import std.range : walkLength;
+
+    assert(code.walkLength <= codeChars + 2 && code.canFind("BAD"), code); // and an ellipsis at each end
     import std.string : lineSplitter;
     import std.array : array;
 
@@ -710,13 +727,16 @@ unittest
 
     auto answer = ToolResult("42", JSONValue(["kind": JSONValue("number"), "value": JSONValue(42L)]));
     noteSaving(answer, Saving("boot", ["errors", "ecu"], ["old"]));
-    assert(answer.text == "42\nSaved in investigation \"boot\": errors, ecu; deleted old", answer.text);
+    assert(answer.text.startsWith("42") && notesOf(answer).length == 1 && answer.text.canFind(`"boot"`)
+        && answer.text.canFind("errors") && answer.text.canFind("ecu") && answer.text.canFind("deleted old"), answer.text);
     const saved = answer.structured["saved"];
-    assert(saved["investigation"].str == "boot" && saved["fields"].array.length == 2 && saved["deleted"].array[0].str == "old");
+    assert(saved["investigation"].str == "boot" && saved["fields"].array.length == 2 && saved["fields"][0].str == "errors"
+        && saved["fields"][1].str == "ecu" && saved["deleted"].array.length == 1 && saved["deleted"][0].str == "old");
 
     auto deleted = ToolResult("1", JSONValue(["kind": JSONValue("number")]));
     noteSaving(deleted, Saving("boot", null, ["old"], ["/a.log"]));
-    assert(deleted.text.canFind(`Saved in investigation "boot": deleted old; the zone of /a.log`), deleted.text);
+    assert(deleted.text.canFind(`"boot"`) && deleted.text.canFind("deleted old") && deleted.text.canFind("zone")
+        && deleted.text.canFind("/a.log"), deleted.text);
 
     auto refused = ToolResult("1", JSONValue(["kind": JSONValue("number")]));
     noteSaving(refused, Saving("boot", ["x"], null, null, "investigation.helper is a function"));
@@ -736,7 +756,7 @@ unittest
         logs.close();
     auto answer = valueAnswer(setOf(logs, id, [0, 1, 2, 3]), logs, clocksOf(logs), shape(2), stopNever);
     noteRest(answer, "errors");
-    assert(answer.text.canFind(`The rest of the set: investigation.errors.slice(2, 4)`), answer.text);
+    assert(answer.text.canFind(`investigation.errors.slice(2, 4)`), answer.text);
     auto whole = valueAnswer(setOf(logs, id, [0, 1]), logs, clocksOf(logs), shape, stopNever);
     noteRest(whole, "pair");
     assert(!whole.text.canFind("slice("), whole.text);
@@ -889,7 +909,7 @@ unittest
     assert(answer.text.canFind("\n0 | 2025-11-03T09:19:51.123+00:00 | 1.5 ms | line 0")
         && answer.text.canFind("\n1 | 2025-11-03T09:19:51.124+00:00 | 1.5 ms | ")
         && !answer.text.canFind("line 2"), answer.text);
-    assert(answer.text.canFind("1 more: read the rest with slice()"), answer.text);
+    assert(answer.text.canFind("1 more") && answer.text.canFind("slice("), answer.text);
     const data = answer.structured;
     assert(data["kind"].str == "table" && data["count"].integer == 3 && data["shown"].integer == 2
         && data["more"].integer == 1 && data["fields"].array.length == 4 && data["fields"][1]["type"].str == "time");
@@ -953,7 +973,8 @@ unittest
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     auto cut = valueAnswer(tableOf(10), logs, clocksOf(logs), shape(20, 120), stopNever);
     noteRest(cut, "rows");
-    assert(cut.text.canFind(`The rest of the table: investigation.rows.slice(`), cut.text);
+    const shown = cut.structured["shown"].integer; // the rest from there, as many
+    assert(cut.text.canFind("investigation.rows.slice(" ~ shown.to!string ~ ", " ~ (2 * shown).to!string ~ ")"), cut.text);
 }
 
 @("valueAnswer: windows of time: how many, each [from, to) in UTC, within the rows; more told")

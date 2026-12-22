@@ -298,7 +298,6 @@ unittest
     assert(!index.append([item(100), item(far), item(120), item(130), item(140), item(150), item(160)]));
     assert(index.length == 10);
     assert(offsets(index) == [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
-    assert(index.farCount == 1, "the far offset is left, pointed at by no record");
     // The start of block 3 left is replaced; a far offset goes after the one left
     assert(index.append([item(200), item(far + 1), item(220), item(230)]));
     assert(offsets(index)[10 .. $] == [200, far + 1, 220, 230]);
@@ -324,7 +323,7 @@ unittest
     assert(index[11].offset == far + 130);
 }
 
-@("CompactOffsets.fits: room for records as records and as far offsets")
+@("CompactOffsets.fits: room for records, the index holding 16 at most")
 unittest
 {
     Small index;

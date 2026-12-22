@@ -113,6 +113,7 @@ unittest
 @("readDescriptionFiles: a folder with no *.xml, a text refused: a text for the user naming it")
 unittest
 {
+    import std.algorithm : canFind;
     import std.exception : collectException;
 
     const folder = testFolder("log_tracy_descriptions_errors_test");
@@ -120,7 +121,7 @@ unittest
         rmdirRecurse(folder);
     write(buildPath(folder, "notes.txt"), "not FIBEX");
     auto none = cast(TrTextException) collectException(textsOf(folder));
-    assert(none !is null && none.msg == "no FIBEX files (*.xml) in " ~ folder, none.msg);
+    assert(none !is null && none.msg.canFind(folder) && none.msg.canFind("*.xml"), none is null ? "" : none.msg);
 
     const filter = buildPath(folder, "filter.xml");
     write(filter, "<dltfilter/>");
@@ -129,8 +130,8 @@ unittest
                 throw new TrTextException(trText("its root element is <{root}>, not <FIBEX>",
                     "root", "dltfilter"));
             }));
-    assert(wrong !is null && wrong.msg == "can't read the FIBEX file " ~ filter
-        ~ ": its root element is <dltfilter>, not <FIBEX>", wrong.msg);
+    assert(wrong !is null && wrong.msg.canFind(filter) && wrong.msg.canFind("<dltfilter>"),
+        "the file and the reader's reason: " ~ (wrong is null ? "" : wrong.msg));
 }
 
 @("readDescriptionFiles: stopped before a file, or by its reader, it gives up without an error")
@@ -172,8 +173,8 @@ unittest
             return; // the superuser lists a folder of no permissions: nothing to check
         chmod(folder.toStringz, 0);
         auto e = cast(TrTextException) collectException(textsOf(folder));
-        assert(e !is null && e.text.text == "can't read the FIBEX folder {folder}: {reason}",
-            e is null ? "listed: run as a user the permissions stop" : e.msg);
-        assert(e.msg.canFind(folder));
+        assert(e !is null, "listed: run as a user the permissions stop");
+        // With the reason the system gives, unlike a folder of no descriptions
+        assert(e.msg.canFind(folder) && e.text.names.canFind("reason"), e.msg);
     }
 }

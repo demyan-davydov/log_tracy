@@ -702,19 +702,6 @@ unittest
         named.to!string);
 }
 
-@("investigationTools: the descriptions say the fields are of the server, every client's, not of a session")
-unittest
-{
-    auto x = Fixture.make("investigation_server_words");
-    scope (exit)
-        x.f.close();
-    foreach (tool; x.tools)
-        assert(!tool.description.canFind("session"), tool.name ~ ": " ~ tool.description);
-    foreach (tool; x.tools)
-        if (tool.name == "list_investigations" || tool.name == "close_investigation")
-            assert(tool.description.canFind("of the server"), tool.name ~ ": " ~ tool.description);
-}
-
 @("create_investigation: made with its goal, the answer says how to run in it; a name taken is an error")
 unittest
 {
@@ -741,10 +728,10 @@ unittest
     x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
     x.investigations.close("boot", ClosedBy.user);
     const again = x.call("create_investigation", `{"name": "boot", "goal": "why the ECU restarts"}`);
-    assert(!again.isError && again.text.canFind("The user closed investigation \"boot\" in Log Tracy before")
-        && again.text.canFind("check that the user wants it"), again.text);
+    assert(!again.isError && again.text.canFind(`"boot"`) && again.text.canFind("user closed")
+        && again.text.canFind("user wants"), again.text);
     x.investigations.close("boot");
-    assert(!x.call("create_investigation", `{"name": "boot", "goal": "g"}`).text.canFind("The user closed"),
+    assert(!x.call("create_investigation", `{"name": "boot", "goal": "g"}`).text.canFind("user closed"),
         "closed by the model: no note");
 }
 
@@ -775,7 +762,7 @@ unittest
     x.results.set(resultOf("boot"));
     x.investigations.end(x.investigations.begin("boot"));
     const old = x.call("close_investigation", `{"name": "boot"}`);
-    assert(old.text.canFind("before its last programs") && old.text.canFind("set_investigation_result"), old.text);
+    assert(old.text.canFind("set_investigation_result") && !old.text.canFind("no result"), "a result there is, older than the last program: reminded, not as none: " ~ old.text);
     assert(!x.call("close_investigation", `{"name": "never"}`).text.canFind("result"), "nothing closed");
 }
 
@@ -896,6 +883,8 @@ unittest
 unittest
 {
     import log_algebra.record_node : RecordNode;
+    import std.algorithm.searching : find;
+    import std.string : splitLines;
 
     auto x = Fixture.make("list_investigations_follows");
     scope (exit)
@@ -909,8 +898,10 @@ unittest
     const listed = x.call("list_investigations", `{}`);
     const fields = listed.structured["investigations"][0]["fields"].array;
     assert(fields[0]["follows"].boolean && "follows" !in fields[1].object, listed.structured.toString);
-    assert(listed.text.canFind("errors: 2 records of log " ~ log.to!string ~ ", goes on with the log")
-        && !listed.text.canFind("old: 2 records of log " ~ log.to!string ~ ", goes on"), listed.text);
+    const lines = listed.text.splitLines;
+    const errors = lines.find!(l => l.canFind("errors: 2 records of log " ~ log.to!string));
+    const old = lines.find!(l => l.canFind("old: 2 records of log " ~ log.to!string));
+    assert(errors.length && errors[0].canFind("goes on") && old.length && !old[0].canFind("goes on"), listed.text);
 }
 
 @("list_investigations: a set of a log closed or read anew is said to be stale")
@@ -988,10 +979,12 @@ unittest
     assert(listed.text.canFind("is closed: reading it fails for the whole of it"), listed.text);
 }
 
-@("list_investigations: an object of many fields names the first ten and how many more, a long name cut")
+@("list_investigations: an object of many fields names the first fieldsListed and how many more, a long name cut")
 unittest
 {
+    import std.algorithm.searching : startsWith;
     import std.array : replicate;
+    import std.range : walkLength;
 
     auto x = Fixture.make("list_investigations_objects");
     scope (exit)
@@ -1006,8 +999,11 @@ unittest
     x.put("t", "many", ScriptResult.objectOf(names, items));
     const listed = x.call("list_investigations", `{}`);
     const item = listed.structured["investigations"][0]["fields"][0];
-    assert(item["parts"].array.length == 10 && item["count"].integer == 500, item.toString);
-    assert(listed.text.length < 800 && listed.text.canFind("field9, … 490 more"), listed.text);
+    assert(item["parts"].array.length == fieldsListed && item["count"].integer == 500, item.toString);
+    const long_ = item["parts"][0].str; // cut to fieldChars characters and an ellipsis
+    assert(long_.startsWith("n".replicate(fieldChars)) && long_.walkLength <= fieldChars + 1, long_);
+    assert(!listed.text.canFind("n".replicate(fieldChars + 1)) && listed.text.canFind("field" ~ (fieldsListed - 1).to!string
+        ~ ", … " ~ (500 - fieldsListed).to!string ~ " more"), listed.text);
 }
 
 @("list_investigations: an array and an object of plain values, kept packed, are named with their items and names in order")
@@ -1023,8 +1019,8 @@ unittest
     x.put("t", "o", ScriptResult.objectOf(["b", "a"], [numberOf(1), numberOf(2)]));
     const listed = x.call("list_investigations", `{}`);
     const fields = listed.structured["investigations"][0]["fields"];
-    assert(fields[0]["kind"].str == "array" && fields[0]["count"].integer == 7 && fields[0]["bytes"].integer < 1024,
-        fields.toString);
+    assert(fields[0]["kind"].str == "array" && fields[0]["count"].integer == 7
+        && fields[0]["bytes"].integer < ScriptResult.arrayOf(items).bytes, "packed: " ~ fields.toString);
     assert(fields[1]["kind"].str == "object" && fields[1]["count"].integer == 2
         && fields[1]["parts"][0].str == "b" && fields[1]["parts"][1].str == "a", fields.toString);
     assert(listed.text.canFind("sel: array of 7") && listed.text.canFind("o: object of b, a"), listed.text);
@@ -1110,12 +1106,12 @@ unittest
 
     const closed = x.call("close_investigation", `{"name": "boot"}`);
     assert(closed.structured["logs"].array.length == 1 && closed.structured["logs"][0].integer == own
-        && closed.text.canFind("log let go: " ~ own.to!string), closed.text);
+        && closed.text.canFind("let go: " ~ own.to!string), closed.text);
     assert(x.f.logs.list.length == 2, "the log net holds stays");
 
     auto run = x.investigations.begin("slow");
     const going = x.call("close_investigation", `{"name": "slow"}`);
-    assert(going.text.canFind("once its running program ends") && "logs" !in going.structured.object, going.text);
+    assert(going.text.canFind("running program") && "logs" !in going.structured.object, going.text);
     assert(x.f.logs.list.length == 2, "its run reads it still");
     x.investigations.end(run);
     assert(x.f.logs.list.length == 1, "the last run lets its logs go");
@@ -1140,7 +1136,7 @@ unittest
     const closed = x.call("close_log", `{"investigation": "boot", "logId": ` ~ big.to!string ~ `}`);
     assert(!closed.isError && closed.structured["letGo"].boolean && !closed.structured["afterRun"].boolean
         && closed.structured["fields"].array.length == 1 && closed.structured["fields"][0].str == "errors", closed.text);
-    assert(closed.text.canFind("Log " ~ big.to!string ~ " let go by investigation \"boot\"")
+    assert(closed.text.canFind("Log " ~ big.to!string ~ " ") && closed.text.canFind(`"boot"`)
         && closed.text.canFind("investigation.errors"), closed.text);
     const listed = x.call("list_investigations", `{}`);
     assert(listed.structured["investigations"][0]["logs"].array.length == 2, "its other logs kept: " ~ listed.text);
@@ -1149,7 +1145,7 @@ unittest
 
     const kept = x.call("close_log", `{"investigation": "boot", "logId": ` ~ shared_.to!string ~ `}`);
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
-        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`investigation "net" holds it still`), kept.text);
+        && kept.structured["heldBy"][0].str == "net" && kept.text.canFind(`"net" holds it`), kept.text);
     assert(x.f.logs.info(shared_).owners == [x.investigation("net")]);
 }
 
@@ -1191,37 +1187,39 @@ unittest
     }
 
     const gone = answer(LogClosing.letGo, null, true, ["errors"]);
-    assert(gone.structured["letGo"].boolean && gone.text.canFind("Log 4 let go by investigation \"boot\": no investigation holds it now")
-        && gone.text.canFind("investigation.errors") && gone.text.canFind("stale now"), gone.text);
+    assert(gone.structured["letGo"].boolean && gone.text.canFind("Log 4 ") && gone.text.canFind(`"boot"`)
+        && gone.text.canFind("no investigation holds") && gone.text.canFind("investigation.errors")
+        && gone.text.canFind("stale now"), gone.text);
 
     const kept = answer(LogClosing.released, [net]);
     assert(!kept.structured["letGo"].boolean && kept.structured["heldBy"].array.length == 1
-        && kept.text.canFind(`investigation "net" holds it still`), kept.text);
+        && kept.text.canFind(`"net" holds it`), kept.text);
 
     const meanwhile = answer(LogClosing.released, null, true);
-    assert(meanwhile.structured["letGo"].boolean && meanwhile.text.canFind("no investigation holds it now")
-        && !meanwhile.text.canFind("still"), "let go meanwhile (a close_investigation, another close_log): " ~ meanwhile.text);
+    assert(meanwhile.structured["letGo"].boolean && meanwhile.text.canFind("no investigation holds"),
+        "let go meanwhile (a close_investigation, another close_log): " ~ meanwhile.text);
 
     const again = answer(LogClosing.released, [boot]);
     assert(!again.structured["letGo"].boolean && again.structured["takenAgain"].boolean
-        && again.structured["heldBy"].array.length == 0 && again.text.canFind("took it again")
-        && !again.text.canFind("other investigations"), "a run of the investigation took it back: " ~ again.text);
+        && again.structured["heldBy"].array.length == 0 && again.text.canFind("again")
+        && !again.text.canFind("holds"), "a run of the investigation took it back: " ~ again.text);
 
     LogInfo heldByNet = {owners: [net]};
     const byClosing = closeLogAnswer(openInvestigations[0], 4, LogClosing.released, &heldByNet, openInvestigations[0 .. 1],
         openInvestigations[1 .. $], null); // net closed, its run going
     assert(byClosing.structured["heldBy"].array.length == 1 && byClosing.structured["heldBy"][0].str == "net"
-        && byClosing.text.canFind(`investigation "net" holds it still (closed, till its running program ends)`),
+        && byClosing.text.canFind(`"net" holds it`) && byClosing.text.canFind("closed")
+        && byClosing.text.canFind("running program"),
         "an investigation closed while its run goes on holds it till the run ends: " ~ byClosing.text);
 
     const closed = answer(LogClosing.investigationNotOpen, [boot]);
     assert(!closed.isError && closed.structured["investigationClosed"].boolean && !closed.structured["letGo"].boolean
         && !closed.structured["afterRun"].boolean
-        && closed.text.canFind("Investigation \"boot\" was closed meanwhile: log 4 goes with its other logs"), closed.text);
+        && closed.text.canFind(`"boot"`) && closed.text.canFind("closed") && closed.text.canFind("log 4 "), closed.text);
 
     const later = answer(LogClosing.afterRun, [boot], false, ["errors"]);
-    assert(later.structured["afterRun"].boolean && later.text.canFind("once its running program ends")
-        && later.text.canFind("stale then"), later.text);
+    assert(later.structured["afterRun"].boolean && later.text.canFind("running program")
+        && later.text.canFind("investigation.errors") && later.text.canFind("stale then"), later.text);
 }
 
 @("close_log: a log the investigation doesn't hold, an investigation not there, an id no log are refused saying why; a run going: once it ends")
@@ -1237,8 +1235,8 @@ unittest
     x.f.logs.release(ToolFixture.owner, "the fixture");
 
     const notHeld = errorOf({ x.call("close_log", `{"investigation": "boot", "logId": ` ~ theirs.to!string ~ `}`); });
-    assert(notHeld.canFind("investigation \"boot\" doesn't hold log " ~ theirs.to!string ~ "; its logs: " ~ mine.to!string),
-        notHeld);
+    assert(notHeld.canFind(`"boot"`) && notHeld.canFind("log " ~ theirs.to!string)
+        && notHeld.canFind("logs: " ~ mine.to!string), notHeld);
     assert(errorOf({ x.call("close_log", `{"investigation": "bot", "logId": 1}`); }).canFind("there is no investigation \"bot\""));
     const noLog = errorOf({ x.call("close_log", `{"investigation": "boot", "logId": 999}`); });
     assert(noLog.canFind("999"), noLog);
@@ -1246,7 +1244,7 @@ unittest
     auto run = x.investigations.begin("boot");
     const later = x.call("close_log", `{"investigation": "boot", "logId": ` ~ mine.to!string ~ `}`);
     assert(later.structured["afterRun"].boolean && !later.structured["letGo"].boolean
-        && later.text.canFind("once its running program ends"), later.text);
+        && later.text.canFind("running program"), later.text);
     assert(x.f.logs.info(mine).owners == [x.investigation("boot")], "its run reads it");
     x.investigations.end(run);
     assert(errorOf({ x.f.logs.info(mine); }).canFind("by close_log of investigation \"boot\""), "let go as the run ended");

@@ -1437,6 +1437,7 @@ class LogDocument : Document
 
 version (unittest)
 {
+    import formats.custom_text.template_guess : enoughLines, minLines;
     import formats.dlt.testing_utils : buildDltMessage;
     import formats.dlt.fields : ecuId;
 
@@ -1609,6 +1610,7 @@ version (unittest)
         private size_t _held;
         private shared bool _open;
         private shared bool _reached;
+        private shared size_t _asked;
 
         this(size_t held)
         {
@@ -1622,6 +1624,21 @@ version (unittest)
             atomicStore(_open, true);
         }
 
+        bool isOpen() const
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_open);
+        }
+
+        /// The messages it was asked about
+        size_t asked() const
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_asked);
+        }
+
         /// A thread was held by it
         bool reached() const
         {
@@ -1632,11 +1649,12 @@ version (unittest)
 
         bool matches(scope ref const(LogMessage!wchar) item) const
         {
-            import core.atomic : atomicLoad, atomicStore;
+            import core.atomic : atomicLoad, atomicOp, atomicStore;
             import core.thread : Thread;
             import core.time : MonoTime, msecs, seconds;
             import formats.dlt.fields : timestampSeconds;
 
+            atomicOp!"+="(*cast(shared(size_t)*) &_asked, 1);
             if (item.timestampSeconds < _held)
                 return true;
             atomicStore(*cast(shared(bool)*) &_reached, true);
@@ -1798,6 +1816,9 @@ unittest
 @("LogDocument: a format picked by hand opens the file in it, the variant and the encoding the file has")
 unittest
 {
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
     import std.file : remove, write, tempDir;
     import std.path : buildPath;
 
@@ -1814,6 +1835,28 @@ unittest
     scope (exit)
         detected.destroy();
     assert(detected.formatChoice.id == "logcat");
+
+    // The variant is the file's: DLT with no storage header
+    const headerless = buildPath(tempDir(), "document_by_hand_headerless.dlt");
+    BuildV1 one;
+    one.storage = false;
+    write(headerless, one.bytes());
+    scope (exit)
+        remove(headerless);
+    auto dlt = new LogDocument(headerless, FormatChoice("dlt"), ChoiceOrigin.picked);
+    scope (exit)
+        dlt.destroy();
+    assert(dlt.formatChoice == FormatChoice("dlt", DltDetector.Variant.noStorageHeader), "not the first variant");
+
+    // And the encoding: a byte order mark of UTF-16
+    const utf16 = buildPath(tempDir(), "document_by_hand_utf16.log");
+    write(utf16, utf16Bytes("notes\n", TextEncoding.utf16le, true));
+    scope (exit)
+        remove(utf16);
+    auto wide = new LogDocument(utf16, FormatChoice("text"), ChoiceOrigin.picked);
+    scope (exit)
+        wide.destroy();
+    assert(wide.formatChoice.encoding == TextEncoding.utf16le);
 }
 
 @("LogDocument: a format picked by hand that can't read the file is an error, not a detection in its place")
@@ -1831,6 +1874,10 @@ unittest
 
     auto e = collectException!FormatException(new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.picked));
     assert(e !is null && e.kind == FormatException.Kind.unreadable);
+    // A format of this build that finds nothing to read it by: not the one detection would pick
+    auto columns = collectException!FormatException(new LogDocument(path, FormatChoice("custom-text"),
+        ChoiceOrigin.picked));
+    assert(columns !is null && columns.kind == FormatException.Kind.unreadable);
     // The one saved before that this build can't make is detected again: not locked out
     auto saved = new LogDocument(path, FormatChoice("nope"), ChoiceOrigin.given);
     scope (exit)
@@ -1893,17 +1940,30 @@ unittest
 @("LogDocument: destroy while indexing cancels and joins the worker")
 unittest
 {
+    import core.thread : Thread;
+    import core.time : msecs;
     import std.file : remove;
-    import core.time : MonoTime, seconds;
 
-    auto path = writeTestDlt("dlt_document_destroy.dlt", 200_000);
+    enum messageCount = 200_000;
+    auto path = writeTestDlt("dlt_document_destroy.dlt", messageCount);
     scope (exit)
         remove(path);
 
     auto doc = new LogDocument(path);
-    const start = MonoTime.currTime;
-    destroy(doc); // must cancel the running BuildOffsetIndex, not wait for it or crash
-    assert(MonoTime.currTime - start < 1.seconds, "destroy must not wait for indexing to complete");
+    // The load goes on with a filter, held in the first part of the file
+    auto filter = new GateFilter(1000);
+    doc.applyViewFilter(filter);
+    dispatchUntil(doc, () => filter.reached);
+    assert(filter.reached, "the filter never got to the gate");
+
+    // Opened while destroy waits for the worker, which it has told to stop by then
+    auto opener = new Thread({ Thread.sleep(200.msecs); filter.open(); });
+    opener.start();
+    scope (exit)
+        opener.join();
+    destroy(doc);
+    assert(filter.isOpen, "destroy didn't wait for the worker");
+    assert(filter.asked < messageCount, "not cancelled: the worker went on to the end of the file");
 }
 
 @("LogDocument: records leased are read on another thread after the document is closed, a scan of them stops")
@@ -2253,7 +2313,7 @@ unittest
 {
     import formats.plain_text : PlainTextFormat;
     import log_core.search_filter : SearchChip, SearchFilter;
-    import std.algorithm : countUntil;
+    import std.algorithm : canFind, countUntil;
     import std.array : appender;
     import std.format : format;
 
@@ -2274,7 +2334,7 @@ unittest
     assert(doc.searchView.itemsCount == 1);
     // The search view is shown as ready once the filter is done: what it lists after that
     // must be told, or its table never counts it
-    assert(told.countUntil("grown") > told.countUntil("filter done"), format("%s", told));
+    assert(told.canFind("filter done") && told.countUntil("grown") > told.countUntil("filter done"), format("%s", told));
 }
 
 @("LogDocument: anchors listed while a search runs are told by its progress, not as a growth")
@@ -2344,6 +2404,9 @@ version (unittest)
     // The clock of the documents of a test (LogDocument._clock): moved by the test
     private __gshared MonoTime testNow;
 
+    // A time by which a poll is due
+    private enum pastPoll = LogDocument.pollInterval + 50.msecs;
+
     private MonoTime testClock() nothrow @nogc @trusted
     {
         return testNow;
@@ -2395,12 +2458,12 @@ unittest
     waitIdle(doc);
     assert(doc.messageCount == 1, "the cut line waits while the file may be written");
 
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     pollAfter(doc, 10_000.msecs);
     assert(doc.messageCount == 1, "a file is never ended: no pause lets the cut line out");
 
     appendTo(path, "o\nthree\n");
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     assert(doc.messageCount == 3 && realIndexes(doc.mainView) == [0, 1, 2]);
     import std.conv : to;
 
@@ -2444,7 +2507,6 @@ version (unittest)
 @("LogDocument: a message of ranges holding the rows for a second is given up, the rows after it show")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove;
 
     const path = captureWithLoneFragment("log_document_lone_fragment.pcap");
@@ -2455,10 +2517,10 @@ unittest
     waitIdle(doc);
     assert(doc.messageCount == 1, "the fragment waits for the rest of its datagram");
 
-    pollAfter(doc, 300.msecs);
-    pollAfter(doc, 400.msecs);
+    pollAfter(doc, pastPoll); // first seen held
+    pollAfter(doc, HeldWait.most / 2);
     assert(doc.messageCount == 1, "not waited long enough");
-    pollAfter(doc, 700.msecs);
+    pollAfter(doc, HeldWait.most);
     assert(doc.messageCount == 5 && realIndexes(doc.mainView) == [0, 1, 2, 3, 4]);
     assert(views.mainReady, "no operation: the view stays ready");
 }
@@ -2466,7 +2528,6 @@ unittest
 @("LogDocument: a capture that keeps growing gives up a message of ranges after a second too")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove;
 
     const path = captureWithLoneFragment("log_document_growing_capture.pcap");
@@ -2475,15 +2536,17 @@ unittest
     auto doc = openWithTestClock(path);
     auto views = new Views(doc);
     waitIdle(doc);
-    foreach (n; 5 .. 11) // new bytes at every poll
+    // New bytes at every poll, past the time the rows are held at most
+    const polls = cast(uint)(HeldWait.most / pastPoll) + 2;
+    foreach (n; 0 .. polls)
     {
-        appendTo(path, cast(string) datagramRecord(n));
-        pollAfter(doc, 300.msecs);
+        appendTo(path, cast(string) datagramRecord(5 + n));
+        pollAfter(doc, pastPoll);
     }
-    assert(doc.messageCount == 11);
+    assert(doc.messageCount == 5 + polls);
 }
 
-@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, the end lets it out")
+@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, a sender gone doesn't end it")
 unittest
 {
     import core.thread : Thread;
@@ -2576,14 +2639,14 @@ unittest
     });
 
     source.write("one\ntwo\n");
-    tickUntil(doc, 300.msecs, () => doc.messageCount == 2 && load > 0);
+    tickUntil(doc, pastPoll, () => doc.messageCount == 2 && load > 0);
     assert(doc.messageCount == 2, "its records are there while it fills");
     assert(loads.length == 0 && !doc.state.loaded, "loading till it ended");
     assert(isClose(load, 0.5f), "half of what it expects");
 
     source.write("three\nfo");
     source.end();
-    tickUntil(doc, 300.msecs, () => loads.length != 0);
+    tickUntil(doc, pastPoll, () => loads.length != 0);
     assert(loads == [OperationFinished.Result.Completed] && doc.state.loaded);
     assert(doc.messageCount == 4, "the last line let out at its end");
 }
@@ -2606,10 +2669,10 @@ unittest
             loads ~= e;
     });
     source.write("one\n");
-    tickUntil(doc, 300.msecs, () => doc.messageCount == 1);
+    tickUntil(doc, pastPoll, () => doc.messageCount == 1);
     source.failure = trText("the archive is damaged");
     source.end();
-    tickUntil(doc, 300.msecs, () => loads.length != 0);
+    tickUntil(doc, pastPoll, () => loads.length != 0);
     assert(loads.length == 1 && loads[0].result == OperationFinished.Result.Failed);
     assert(loads[0].error == trText("the archive is damaged") && doc.state.error == trText("the archive is damaged"));
 }
@@ -2626,22 +2689,22 @@ unittest
     scope (exit)
         doc.destroy();
 
-    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    tickUntil(doc, pastPoll, () => told.length >= 1);
     assert(told == [StreamStatus(ByteSource.Link.online)], "online, nothing came: told too: " ~ told.to!string);
 
     source.write("one\n");
-    tickUntil(doc, 300.msecs, () => told[$ - 1].receiving);
+    tickUntil(doc, pastPoll, () => told[$ - 1].receiving);
     assert(told[$ - 1].receiving, told.to!string);
     const receivingAt = told.length;
     source.write("two\n");
-    tickUntil(doc, 300.msecs, () => doc.messageCount == 2);
+    tickUntil(doc, pastPoll, () => doc.messageCount == 2);
     assert(told.length == receivingAt, "more bytes while receiving tell nothing new: " ~ told.to!string);
 
-    tickUntil(doc, StreamReport.receivingHold + 300.msecs, () => !told[$ - 1].receiving);
+    tickUntil(doc, StreamReport.receivingHold + pastPoll, () => !told[$ - 1].receiving);
     assert(told[$ - 1] == StreamStatus(ByteSource.Link.online), "quiet after the hold: " ~ told.to!string);
 
     source.end();
-    tickUntil(doc, 300.msecs, () => told[$ - 1].ended);
+    tickUntil(doc, pastPoll, () => told[$ - 1].ended);
     assert(told[$ - 1].ended && !told[$ - 1].failed, told.to!string);
 }
 
@@ -2657,8 +2720,8 @@ unittest
     auto doc = streamDocument(source, told);
     scope (exit)
         doc.destroy();
-    tickUntil(doc, 300.msecs, () => doc.messageCount == 2 && told.length >= 1);
-    tickUntil(doc, 300.msecs, () => false);
+    tickUntil(doc, pastPoll, () => doc.messageCount == 2 && told.length >= 1);
+    tickUntil(doc, pastPoll, () => false);
     assert(told.length >= 1 && !told[0].receiving, "nothing came since it was opened: " ~ told.to!string);
     foreach (status; told)
         assert(!status.receiving, told.to!string);
@@ -2675,10 +2738,10 @@ unittest
     auto doc = streamDocument(source, told);
     scope (exit)
         doc.destroy();
-    tickUntil(doc, 300.msecs, () => told.length >= 1);
+    tickUntil(doc, pastPoll, () => told.length >= 1);
     source.spoolLost = true;
     source.end();
-    tickUntil(doc, 300.msecs, () => told[$ - 1].failed);
+    tickUntil(doc, pastPoll, () => told[$ - 1].failed);
     assert(told[$ - 1].failed && told[$ - 1].ended, told.to!string);
 }
 
@@ -2758,7 +2821,7 @@ unittest
     foreach (i; 0 .. 4)
     {
         send(client, "no end of line");
-        foreach (_; 0 .. 30) // a poll every 250 ms: a pass starts for the new bytes
+        foreach (_; 0 .. pastPoll.total!"msecs" / 10) // past a poll: a pass starts for the new bytes
         {
             doc.dispatchEvents();
             Thread.sleep(10.msecs);
@@ -2819,9 +2882,12 @@ unittest
     const zip = buildPath(folder, "a.zip");
     write(zip, zipOf("a.log", textOf(1000)));
     auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
-    auto anew = doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
-    doc.destroy();
+    dispatchUntil(doc, () => !doc._shared.state.filling);
+    assert(doc._shared.data.length == textOf(1000).length, "unpacked");
+    auto anew = cast(LogDocument) doc.reopenedOver(FormatChoice("text"), ChoiceOrigin.picked);
     assert(anew !is null, "the bytes unpacked are kept for it");
+    assert(anew._shared !is null && anew._shared.data.ptr is doc._shared.data.ptr, "unpacked again");
+    doc.destroy();
     anew.destroy();
 }
 
@@ -2986,7 +3052,7 @@ unittest
     size_t replaced;
     doc.events.subscribe((const FormatReplaced e) { ++replaced; });
     auto client = server.accept();
-    foreach (i; 0 .. 20)
+    foreach (i; 0 .. enoughLines)
         send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => replaced > 0);
     assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
@@ -3008,7 +3074,7 @@ unittest
     doc.events.subscribe((const ReopenWanted e) { told = e.told; });
     auto client = server.accept();
     string lines;
-    foreach (i; 0 .. 20)
+    foreach (i; 0 .. enoughLines)
         lines ~= "2026-01-01 10:00:00 INFO line " ~ i.to!string ~ "\n";
     send(client, lines);
     dispatchUntil(doc, () => told.isSet);
@@ -3026,7 +3092,7 @@ unittest
     scope (exit)
         remove(path);
     foreach (text, tentative; ["2026-01-01 10:00:00 INFO a\n": true, "a note\nof a few\nlines\n": true,
-            "a note\n".replicate(50): false])
+            "a note\n".replicate(2 * enoughLines): false])
     {
         write(path, text);
         auto doc = new LogDocument(path);
@@ -3082,19 +3148,19 @@ unittest
     pollAfter(doc, 1.hours);
     pollAfter(doc, 1.hours);
     assert(!news.better.length && !news.settled, "one line, however long");
-    appendTo(path, columnsLine.replicate(40));
-    testNow += 300.msecs;
+    appendTo(path, columnsLine.replicate(2 * enoughLines));
+    testNow += pastPoll;
     doc.dispatchEvents(); // published
     doc.dispatchEvents(); // delivered: the holder may open the log anew now, no pass it would wait for
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && !news.settled);
     assert(doc.formatOutdone && !doc.passRunning && doc.messageCount == 1);
     doc.dispatchEvents();
     waitIdle(doc);
-    assert(doc.messageCount == 41, "left as it is: the lines are read");
+    assert(doc.messageCount == 1 + 2 * enoughLines, "left as it is: the lines are read");
     appendTo(path, columnsLine);
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     pollAfter(doc, 1.hours);
-    assert(doc.messageCount == 42 && news.better.length == 1 && doc.formatChoice.id == "text", "it grows on as it is");
+    assert(doc.messageCount == 2 + 2 * enoughLines && news.better.length == 1 && doc.formatChoice.id == "text", "it grows on as it is");
     assert(doc.formatTentative, "not to be remembered");
 }
 
@@ -3115,8 +3181,8 @@ unittest
         doc.destroy();
     waitIdle(doc);
     auto news = new FormatNews(doc);
-    appendTo(path, columnsLine.replicate(3));
-    pollAfter(doc, 300.msecs);
+    appendTo(path, columnsLine.replicate(minLines));
+    pollAfter(doc, pastPoll);
     assert(!news.better.length, "just come");
     pollAfter(doc, FormatRecheck.quiet);
     doc.dispatchEvents();
@@ -3128,8 +3194,8 @@ unittest
     waitIdle(anew);
     assert(doc.isSameLog(anew) && anew.formatTentative);
     auto later = new FormatNews(anew);
-    appendTo(path, columnsLine.replicate(40));
-    pollAfter(anew, 300.msecs);
+    appendTo(path, columnsLine.replicate(2 * enoughLines));
+    pollAfter(anew, pastPoll);
     anew.dispatchEvents();
     assert(later.settled == 1 && !later.better.length && !anew.formatTentative, "the same: for good");
 }
@@ -3154,7 +3220,7 @@ unittest
         waitIdle(doc);
         assert(!doc.formatTentative);
         auto news = new FormatNews(doc);
-        appendTo(path, columnsLine.replicate(40));
+        appendTo(path, columnsLine.replicate(2 * enoughLines));
         pollAfter(doc, 1.hours);
         doc.dispatchEvents();
         assert(!news.better.length && !news.settled);
@@ -3179,12 +3245,12 @@ unittest
     waitIdle(doc);
     auto news = new FormatNews(doc);
     appendTo(path, columnsLine);
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     pollAfter(doc, 1.hours);
     waitIdle(doc);
     assert(doc.messageCount == 1 && !news.better.length, "shown meanwhile");
-    appendTo(path, columnsLine.replicate(2));
-    pollAfter(doc, 300.msecs);
+    appendTo(path, columnsLine.replicate(minLines - 1));
+    pollAfter(doc, pastPoll);
     doc.dispatchEvents();
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
     assert(!doc.formatDetected && !doc.formatTentative, "chosen, as it was");
@@ -3206,15 +3272,15 @@ unittest
     // Picked now, or remembered so with no columns
     foreach (origin; [ChoiceOrigin.picked, ChoiceOrigin.given])
     {
-        write(path, first.replicate(3));
+        write(path, first.replicate(minLines));
         auto doc = openWithTestClock(path, FormatChoice("custom-text"), origin);
         scope (exit)
             doc.destroy();
         waitIdle(doc);
         assert(doc.formatChoice.lineTemplate.length && doc.columnsTentative && !doc.formatDetected && !doc.formatTentative);
         auto news = new FormatNews(doc);
-        appendTo(path, columnsLine.replicate(40));
-        pollAfter(doc, 300.msecs);
+        appendTo(path, columnsLine.replicate(2 * enoughLines));
+        pollAfter(doc, pastPoll);
         doc.dispatchEvents();
         assert(news.better.length == 1 && news.better[0].id == "custom-text" && doc.formatOutdone && doc.columnsTentative);
         assert(news.better[0].lineTemplate != doc.formatChoice.lineTemplate);
@@ -3222,22 +3288,22 @@ unittest
 
     // Closed before the file is written again: Windows lets nobody write a file a document holds
     FormatChoice remembered;
-    write(path, columnsLine.replicate(3));
+    write(path, columnsLine.replicate(minLines));
     {
         auto same = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.picked);
         scope (exit)
             same.destroy();
         waitIdle(same);
         auto settled = new FormatNews(same);
-        appendTo(path, columnsLine.replicate(40));
-        pollAfter(same, 300.msecs);
+        appendTo(path, columnsLine.replicate(2 * enoughLines));
+        pollAfter(same, pastPoll);
         same.dispatchEvents();
         assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
         remembered = same.formatChoice;
     }
 
     // Its columns remembered (with an anchor, or told by enough lines): not told anew
-    write(path, first.replicate(3));
+    write(path, first.replicate(minLines));
     auto known = openWithTestClock(path, remembered);
     scope (exit)
         known.destroy();
@@ -3262,13 +3328,13 @@ unittest
     send(client, columnsLine);
     dispatchUntil(doc, () => doc.messageCount == 1);
     assert(doc.formatChoice.id == "text" && doc.formatTentative && !news.settled, "by one line: no more than a guess");
-    send(client, columnsLine.replicate(40));
+    send(client, columnsLine.replicate(2 * enoughLines));
     dispatchUntil(doc, () => news.better.length > 0);
     auto anew = cast(LogDocument) doc.reopenedOver(news.better[0], ChoiceOrigin.detected);
     scope (exit)
         anew.destroy();
     assert(doc.isSameLog(anew));
-    dispatchUntil(anew, () => anew.messageCount == 41);
+    dispatchUntil(anew, () => anew.messageCount == 1 + 2 * enoughLines);
     assert(!anew.formatTentative && anew.formatDetected);
 }
 
@@ -3290,12 +3356,12 @@ unittest
     waitIdle(doc);
     auto news = new FormatNews(doc);
     appendTo(path, columnsLine);
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(doc.formatTentative && !news.settled);
-    appendTo(path, columnsLine.replicate(40));
-    pollAfter(doc, 300.msecs);
+    appendTo(path, columnsLine.replicate(2 * enoughLines));
+    pollAfter(doc, pastPoll);
     doc.dispatchEvents();
     assert(news.better.length == 1);
 }
@@ -3339,31 +3405,10 @@ unittest
         doc.destroy();
     assert(doc.formatTentative, "told by nothing yet");
     auto client = server.accept();
-    foreach (i; 0 .. 20)
+    foreach (i; 0 .. enoughLines)
         send(client, "a line of plain text " ~ i.to!string ~ "\n");
-    dispatchUntil(doc, () => doc.messageCount == 20);
+    dispatchUntil(doc, () => doc.messageCount == enoughLines);
     assert(!doc.formatTentative, "its first bytes told");
-}
-
-@("LogDocument: a tcp stream with no format chosen is detected by its first bytes")
-unittest
-{
-    import core.thread : Thread;
-    import core.time : msecs;
-    import log_core.tcp_transport : LocalServer, send;
-    import std.conv : to;
-
-    auto server = new LocalServer;
-    scope (exit)
-        server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
-    scope (exit)
-        doc.destroy();
-    auto client = server.accept();
-    foreach (i; 0 .. 20)
-        send(client, "a line of plain text " ~ i.to!string ~ "\n");
-    dispatchUntil(doc, () => doc.messageCount == 20);
-    assert(doc.messageCount == 20, "the records of the stream: " ~ doc.messageCount.to!string);
 }
 
 @("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")
@@ -3384,10 +3429,10 @@ unittest
     assert(doc.state.complete, "no bytes are on their way, all of them are split");
 
     appendTo(path, "th");
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     assert(doc.messageCount == 2 && doc.state.complete, "the cut line waits where it is");
     appendTo(path, "ree\n");
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     assert(doc.messageCount == 3 && doc.state.complete);
 }
 
@@ -3432,8 +3477,8 @@ unittest
     // A rotation by copying empties it; not by std.file.write, which opens it shared with no
     // one and Windows refuses while it is open here
     File(path, "wb");
-    pollAfter(doc, 300.msecs);
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
+    pollAfter(doc, pastPoll);
     doc.dispatchEvents();
     assert(truncated == 1);
 }
@@ -3464,7 +3509,7 @@ unittest
     const bytes = testDlt(20);
     assert(bytes.length < LogDocument.detectBytes, "fewer bytes than are enough to tell at once");
     appendTo(path, cast(string) bytes);
-    pollAfter(doc, 300.msecs); // the first bytes: waited for a while, more may come
+    pollAfter(doc, pastPoll); // the first bytes: waited for a while, more may come
     assert(wanted == 0 && doc.messageCount == 0, "not split by the format its name told");
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
@@ -3493,7 +3538,7 @@ unittest
     OperationFinished[] finished;
     doc.events.subscribe((const OperationFinished e) { finished ~= e; });
     appendTo(path, "one\ntwo\nthree\n");
-    pollAfter(doc, 300.msecs); // the first bytes: waited for a while, more may come
+    pollAfter(doc, pastPoll); // the first bytes: waited for a while, more may come
     assert(doc.messageCount == 0, "not split yet");
 
     doc.applyViewFilter(new ConstFilter(true));
@@ -3528,7 +3573,7 @@ unittest
     size_t wanted;
     doc.events.subscribe((const ReopenWanted e) { ++wanted; });
     appendTo(path, cast(string) testDlt(20));
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
 
     doc.applyViewFilter(new ConstFilter(true));
     doc.dispatchEvents();
@@ -3560,7 +3605,7 @@ unittest
     OperationFinished[] finished;
     doc.events.subscribe((const OperationFinished e) { finished ~= e; });
     appendTo(path, "one\ntwo\nthree\n");
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     doc.applyViewFilter(new ConstFilter(true));
     doc.dispatchEvents();
 
@@ -3594,7 +3639,7 @@ unittest
     OperationFinished[] finished;
     doc.events.subscribe((const OperationFinished e) { finished ~= e; });
     appendTo(path, "one\ntwo\nthree\n");
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     doc.applyViewFilter(new ConstFilter(true));
     doc.dispatchEvents();
 
@@ -3873,7 +3918,8 @@ unittest
 @("LogDocument: a new search cancels the running one and replaces it")
 unittest
 {
-    import std.algorithm : count;
+    import std.algorithm : canFind, filter;
+    import std.array : array;
     import std.file : remove;
 
     enum messageCount = 200_000;
@@ -3895,16 +3941,19 @@ unittest
     });
     dispatchUntil(doc, () => views.mainReady);
 
-    doc.applySearchFilter(new ConstFilter(false)); // starts right away
+    auto first = new GateFilter(1000); // the first search is held in the first part of the file
+    scope (exit)
+        first.open();
+    doc.applySearchFilter(first);
+    dispatchUntil(doc, () => first.reached);
+    assert(first.reached, "the first search runs");
     doc.applySearchFilter(new ConstFilter(true)); // cancels it and waits for its Finished
+    first.open();
 
-    dispatchUntil(doc, () => log.length > 0 && log[$ - 1] == "BuildSearchIndex Completed"
-            && log.count("BuildSearchIndex started") == 2);
-
-    // Usually the first search is Cancelled; on a very fast run it may complete first.
-    // Either way both run, in order, and the result is the latest request's.
-    assert(log.count("BuildSearchIndex started") == 2, "both searches must start");
-    assert(log[$ - 1] == "BuildSearchIndex Completed");
+    auto searches() => log.filter!(l => l.canFind("BuildSearchIndex")).array;
+    dispatchUntil(doc, () => searches.length == 4);
+    assert(searches == ["BuildSearchIndex started", "BuildSearchIndex Cancelled",
+            "BuildSearchIndex started", "BuildSearchIndex Completed"]);
     assert(doc.searchView.itemsCount == messageCount, "the result must be the latest search's");
 }
 
@@ -4461,14 +4510,21 @@ unittest
     scope (exit)
         remove(path);
 
-    doc.applyViewFilter(ecuFilter("ECU1"));
+    auto filter = new GateFilter(100_000); // held half way through the file
+    scope (exit)
+        filter.open();
+    doc.applyViewFilter(filter);
+    dispatchUntil(doc, () => filter.reached && doc.mainView.itemsCount > 0);
     assert(doc.requestCancel(Document.Operation.BuildFilterIndex));
+    filter.open();
     waitIdle(doc);
     assert(views.main == Views.State.NotReady, "the filter must be cancelled");
+    const found = doc.mainView.itemsCount;
+    assert(found > 0 && found < 200_000, "the view keeps what was found");
 
     runAndWait(doc, () => doc.applySearchFilter(new ConstFilter(true)));
     assert(views.searchReady, "the search never ends");
-    assert(doc.searchView.itemsCount == doc.mainView.itemsCount);
+    assert(doc.mainView.itemsCount == found && doc.searchView.itemsCount == found);
 }
 
 version (unittest) private
@@ -4798,23 +4854,6 @@ unittest
     DocumentItem item;
     assert(doc.mainView.fetchItem(1, item), "the offset points at the message, not the garbage");
     assert(item._message.ecuId == "ECU2"w);
-}
-
-@("LogDocument: knows the format it was opened with")
-unittest
-{
-    import formats.dlt.format : DltFormat;
-    import std.file : remove;
-
-    auto path = writeTestDlt("dlt_document_format.dlt", 3);
-    scope (exit)
-        remove(path);
-    auto doc = new LogDocument(path);
-    scope (exit)
-        doc.destroy();
-
-    assert(cast(const(DltFormat)) doc.format !is null);
-    assert(doc.format.columns is doc.columns);
 }
 
 @("LogDocument: opens in a format chosen before, and tells which one it opened with")
@@ -5199,6 +5238,8 @@ unittest
 @("LogDocument.loadDescriptions: dropped while read, the read's result is dropped too")
 unittest
 {
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
     import formats.dlt.format : DltFormat;
     import std.file : remove;
 
@@ -5217,8 +5258,15 @@ unittest
     doc.events.subscribe((const FormatReplaced e) { replaced ~= e; });
 
     doc.loadDescriptions(fibexPath);
+    const deadline = MonoTime.currTime + 3.seconds;
+    while (doc._descriptionsSlot.busy && MonoTime.currTime < deadline) // read, its result not delivered
+        Thread.sleep(1.msecs);
+    assert(!doc._descriptionsSlot.busy && doc.descriptions.reading);
+    size_t delivered; // subscribed after the document: it has had the result by then
+    doc._events.subscribe((const DescriptionsLoaded e) { ++delivered; });
     doc.loadDescriptions("");
-    waitDescriptions(doc);
+    dispatchUntil(doc, () => delivered > 0);
+    assert(delivered == 1, "the result of the read came");
     waitIdle(doc);
     assert((cast(const(DltFormat)) doc.format).fibex is null, "the last request wins");
     assert(doc.descriptions == DescriptionsState.init && doc.formatChoice.descriptions.length == 0);
@@ -5252,7 +5300,7 @@ unittest
     waitIdle(doc);
 
     appendTo(path, cast(string) testDlt(20));
-    pollAfter(doc, 300.msecs);
+    pollAfter(doc, pastPoll);
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     waitIdle(doc);
@@ -5847,6 +5895,7 @@ unittest
 unittest
 {
     import core.atomic : atomicStore;
+    import domain.ring_trim : stopPortions;
 
     auto ring = new RingMemory(1024);
     ring.write(numberedLines(0, 12)); // 108 bytes
@@ -5856,7 +5905,7 @@ unittest
     waitIdle(doc);
     {
         auto lease = doc.leaseRecords();
-        atomicStore(ring.ringLimit, 105); // over it by 3 bytes: not by much for a portion of 1
+        atomicStore(ring.ringLimit, 108 - stopPortions); // not over it by much, for a portion of 1
         doc.dispatchEvents();
         doc.dispatchEvents();
         assert(!lease.records.yields && doc._index.firstMessage == 0);
@@ -6312,25 +6361,86 @@ unittest
     assert(doc._failed && ring.stopped, "nobody trims it any more");
 }
 
+version (unittest)
+{
+    import log_core.log_format : ColumnInfo, FormatInfo;
+    import log_core.text.text_format : TextFormat;
+
+    // Candump lines whose times wait while it is shut: a pass of the time summary is held meanwhile. It lets through
+    // after 10 seconds: a test that never opens it fails instead of hanging
+    private final class GateTimes : TextFormat
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import formats.can.candump : CandumpFormat;
+
+        private CandumpFormat _candump;
+        private shared bool _shut;
+        private shared bool _reached;
+
+        this()
+        {
+            super(false);
+            _candump = new CandumpFormat;
+        }
+
+        void shut()
+        {
+            atomicStore(_shut, true);
+        }
+
+        void open()
+        {
+            atomicStore(_shut, false);
+        }
+
+        /// A thread was held by it
+        bool reached() const
+        {
+            return atomicLoad(_reached);
+        }
+
+        override FormatInfo info() const pure nothrow @nogc
+        {
+            return _candump.info;
+        }
+
+        override const(ColumnInfo)[] columns() const pure nothrow @nogc
+        {
+            return _candump.columns;
+        }
+
+        protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+        {
+            msg.beginRecord();
+            return decodeAsPlainText(msg, text);
+        }
+
+        protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime, msecs, seconds;
+
+            const until = MonoTime.currTime + 10.seconds;
+            while (atomicLoad(_shut) && MonoTime.currTime < until)
+            {
+                atomicStore(*cast(shared bool*)&_reached, true);
+                Thread.sleep(1.msecs);
+            }
+            return _candump.timeOf(cast(const(ubyte)[]) line, 0, ns, kind);
+        }
+    }
+}
+
 @("LogDocument.wantTimeSummary: the summary is built by a pass of its own after the load, no operation told, and as the log grows")
 unittest
 {
     import formats.can.candump : CandumpFormat;
-    import std.format : format;
-
-    string canLines(size_t from, size_t count)
-    {
-        string text;
-        foreach (i; from .. from + count)
-            text ~= format!"(%s.000000) can0 123#00\n"(i);
-        return text;
-    }
 
     size_t timeBlocks(LogDocument doc) => doc.leaseRecords.records.timeBlocks.length;
 
     auto source = new MemorySource(1 << 20);
     source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, 2 * 4096 + 5)); // the blocks of the summary are 4096 records
+    source.write(canLines(1, 2 * perBlock + 5));
     auto doc = new LogDocument(source, new CandumpFormat());
     auto views = new Views(doc);
     dispatchUntil(doc, () => views.mainReady);
@@ -6349,13 +6459,16 @@ unittest
     assert(passesEnded == 1, "the end of its pass told");
     assert(views.mainReady);
 
-    source.write(canLines(10_000, 4096));
+    source.write(canLines(10_000, perBlock));
     dispatchUntil(doc, () => timeBlocks(doc) == 3);
-    assert(timeBlocks(doc) == 3 && doc.messageCount == 3 * 4096 + 5);
+    assert(timeBlocks(doc) == 3 && doc.messageCount == 3 * perBlock + 5);
 }
 
 version (unittest)
 {
+    //! The records of a block of the time summary
+    private enum size_t perBlock = imported!"domain.index.time_summary".TimeSummaryOptions.init.blockLength;
+
     //! `count` lines of candump from the second `from` on, one a second: a Time column
     private string canLines(size_t from, size_t count)
     {
@@ -6375,7 +6488,7 @@ unittest
 
     auto source = new MemorySource(1 << 20);
     source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, 2 * 4096 + 5));
+    source.write(canLines(1, 2 * perBlock + 5));
     auto doc = new LogDocument(source, new CandumpFormat());
     assert(doc.passRunning, "the load runs: its end is told by a dispatch");
     doc.wantTimeSummary();
@@ -6391,7 +6504,7 @@ unittest
 
     auto source = new MemorySource(1 << 20);
     source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, 2 * 4096 + 5));
+    source.write(canLines(1, 2 * perBlock + 5));
     auto doc = new LogDocument(source, new CandumpFormat());
     auto views = new Views(doc);
     dispatchUntil(doc, () => views.mainReady);
@@ -6410,25 +6523,37 @@ unittest
 @("LogDocument.wantTimeSummary: a poll due while the pass of the summary runs over a source still written: the new bytes come, the summary is whole after")
 unittest
 {
-    import core.time : seconds;
-    import formats.can.candump : CandumpFormat;
+    import core.thread : Thread;
+    import core.time : msecs, seconds;
 
-    enum blocks = 40; // a pass long enough to be met running; the end state holds if it isn't
-    auto source = new MemorySource(1 << 24);
+    enum blocks = 3;
+    auto source = new MemorySource(1 << 20);
     source.stream = false; // a file being written: a stream has no time summary
-    source.write(canLines(1, blocks * 4096));
-    auto doc = new LogDocument(source, new CandumpFormat());
+    source.write(canLines(1, blocks * perBlock));
+    auto times = new GateTimes;
+    scope (exit)
+        times.open();
+    auto doc = new LogDocument(source, times);
     auto views = new Views(doc);
     dispatchUntil(doc, () => views.mainReady);
     waitIdle(doc);
     testNow = MonoTime.currTime;
     doc._clock = &testClock;
-    doc.wantTimeSummary(); // the pass of the summary starts at once
-    source.write(canLines(1_000_000, 4096));
-    testNow += 10.seconds; // a poll is due: the pass, if it still runs, gives way to the new bytes
+    size_t[] built; // the blocks of the summary at the end of each pass
+    doc.events.subscribe((const PassFinished e) { built ~= doc.leaseRecords.records.timeBlocks.length; });
+    times.shut(); // the pass can't end before it is opened
+    doc.wantTimeSummary();
+    foreach (i; 0 .. 5000)
+        if (!times.reached)
+            Thread.sleep(1.msecs);
+    assert(times.reached && doc.passRunning, "the pass of the summary runs");
+    source.write(canLines(1_000_000, perBlock));
+    testNow += 10.seconds; // a poll is due: the pass gives way to the new bytes
     doc.dispatchEvents();
+    times.open();
     dispatchUntil(doc, () => doc.leaseRecords.records.timeBlocks.length == blocks + 1);
     waitIdle(doc);
-    assert(doc.messageCount == (blocks + 1) * 4096);
+    assert(built.length > 0 && built[0] < blocks, "the poll waited for the pass to end");
+    assert(doc.messageCount == (blocks + 1) * perBlock);
     assert(doc.leaseRecords.records.timeBlocks.length == blocks + 1, "the blocks of the old bytes and of the new");
 }

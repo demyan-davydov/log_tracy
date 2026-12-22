@@ -528,12 +528,12 @@ unittest
     assert(object.field("b") !is null && packedObject.field("b") is null, "a packed object has no items to point at");
 }
 
-@("ScriptResult.packed: weighs its node and its text; seven intervals under a kilobyte")
+@("ScriptResult.packed: weighs its node and its text; intervals many times less than item by item")
 unittest
 {
     const packed = intervals(7).packed;
     assert(packed.bytes == ScriptResult.sizeof + packed.json.length, "a packed node holds no items");
-    assert(packed.bytes < 1024 && intervals(7).bytes > 6 * 1024);
+    assert(packed.bytes * 6 < intervals(7).bytes);
 }
 
 @("ScriptResult.compacted: a packed node is kept as it is")

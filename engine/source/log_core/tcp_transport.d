@@ -316,18 +316,35 @@ unittest
 @("TcpTransport: a server nobody listens at is tried again, close() breaks the wait")
 unittest
 {
-    // A port that was free a moment ago: refused
-    auto server = new LocalServer;
-    const port = server.port;
-    server.close();
+    import core.thread : Thread;
 
-    auto transport = new TcpTransport("127.0.0.1", port, 20);
-    auto source = new StreamSource(transport);
-    const started = MonoTime.currTime;
+    // A port that was free a moment ago: refused
+    static ushort freePort()
+    {
+        auto server = new LocalServer;
+        scope (exit)
+            server.close();
+        return server.port;
+    }
+
+    const port = freePort();
+    auto source = new StreamSource(new TcpTransport("127.0.0.1", port, 20));
+    scope (exit)
+        source.close();
+    Thread.sleep(100.msecs); // past a few attempts
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
-    source.close();
-    assert(MonoTime.currTime - started < 3.seconds, "close() waited for the transport");
-    assert(source.state.ended);
+    auto late = new LocalServer(port);
+    scope (exit)
+        late.close();
+    late.accept().close(); // a server that comes later is found: tried again
+
+    // A pause far longer than close() waits for the thread
+    auto paused = new StreamSource(new TcpTransport("127.0.0.1", freePort(), 10_000));
+    Thread.sleep(100.msecs); // the first attempt refused, the next one waited for
+    paused.close();
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!paused.spoolOpen, "stop() wakes the pause");
+    assert(paused.state.ended);
 }
 
 @("TcpTransport: close() breaks a connection being made at once (where the network lets an attempt wait)")
@@ -365,9 +382,9 @@ unittest
         Thread.sleep(2.msecs);
     }
 
-    const started = MonoTime.currTime;
     source.close();
-    assert(MonoTime.currTime - started < 3.seconds, "close() waited for the read");
+    // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
+    assert(!source.spoolOpen, "stop() shuts the connection down: the read returns");
 }
 
 @("TcpTransport: the chunks of one connection are read one after another, without a new connection")

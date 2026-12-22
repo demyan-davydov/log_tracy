@@ -99,6 +99,13 @@ string english(const TrText t) @safe
     return render(t, (string text) => text);
 }
 
+version (unittest)
+{
+    /// `t` in english, each of its templates between «»: a test sees the text went through what
+    /// was given to translate it
+    string marked(const TrText t) @safe => render(t, (string s) => "«" ~ s ~ "»");
+}
+
 /// What puts a text for the user in the language of the interface (AppSession.textForUser),
 /// given to what makes text of its own (the JSON of a view, of the filter panel)
 alias TextForUser = string delegate(const TrText) @safe;
@@ -177,6 +184,8 @@ unittest
 {
     string twice(string text) @safe => text == "{a}" ? "{a}{a}" : text;
     assert(render(trText("{a}", "a", "x"), &twice) == "xx");
+    string without(string text) @safe => text == "{a} b" ? "b only" : text;
+    assert(render(trText("{a} b", "a", "x"), &without) == "b only");
 }
 
 @("TrTextException: the message is the english, the text is kept")

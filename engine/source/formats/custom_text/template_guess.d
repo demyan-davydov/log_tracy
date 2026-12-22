@@ -1058,10 +1058,14 @@ unittest
 @("guessTemplate: a message that nine lines of ten have, the others of any words")
 unittest
 {
+    static immutable odd = ["2026-12-18 19:00:00.001 [warning] An odd one came here (1), too",
+        "2026-12-18 19:00:00.001 [warning] Nothing was done at all (none), so"];
     string[] lines;
-    foreach (i; 0 .. 18)
+    // As few as are still nearly all
+    foreach (i; 0 .. nearly(enoughLines))
         lines ~= "2026-12-18 19:00:00.001 [warning] Painter spent TOO MUCH TIME (227ms), starting";
-    lines ~= ["2026-12-18 19:00:00.001 [warning] An odd one came here (1), too", "2026-12-18 19:00:00.001 [warning] Nothing was done at all (none), so"];
+    foreach (i; lines.length .. enoughLines)
+        lines ~= odd[i % odd.length];
     check("{time:ymd} [{level}] {rest}", lines);
 }
 
@@ -1095,8 +1099,8 @@ unittest
     import std.array : replicate;
 
     check("{time:clock} [{word}] {rest}", ["\xEF\xBB\xBF10:00:00 [a] x", "10:00:01 [b] y", "10:00:02 [c] z"]);
-    const line = "10:00:00 " ~ "a|".replicate(12) ~ "b";
-    check("{time:clock} " ~ "{text}|".replicate(8) ~ "{rest}", [line, line, line]);
+    const line = "10:00:00 " ~ "a|".replicate(LineFields.maxFields + 4) ~ "b";
+    check("{time:clock} " ~ "{text}|".replicate(LineFields.maxFields) ~ "{rest}", [line, line, line]);
 }
 
 @("guessTemplate: whatever the bytes are, it answers, and with a template that splits the lines")
@@ -1122,6 +1126,6 @@ unittest
         foreach (i; 0 .. uniform(3, 8, random))
             head ~= start ~ some(6) ~ '\n';
         const guess = guessTemplate(head);
-        assert(!guess.text.length || guess.matched >= 3, head);
+        assert(!guess.text.length || guess.matched >= minLines, head);
     }
 }

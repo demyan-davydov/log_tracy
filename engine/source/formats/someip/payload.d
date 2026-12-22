@@ -1124,10 +1124,10 @@ unittest
 {
     import std.algorithm : canFind;
 
-    // 3000 empty arrays of their own Data IDs: one value each, under the limit
+    // Empty arrays of their own Data IDs: one value each, under the limit, counted twice over it
     string inputs;
     ubyte[] payload;
-    foreach (i; 0 .. 3000)
+    foreach (int i; 0 .. cast(int) maxSomeipValues * 3 / 4)
     {
         inputs ~= input("a" ~ i.to!string, "/CommonDatatype_UINT8", i, array(0, 10) ~ dataId(i));
         payload ~= bytes(0x50 | i >> 8, i & 0xFF, 0);
@@ -1234,9 +1234,9 @@ unittest
 
     // Short names: the limit is reached before the line is full
     string members;
-    foreach (i; 0 .. 4095)
+    foreach (int i; 0 .. cast(int) maxSomeipValues - 1)
         members ~= member("m", "/CommonDatatype_UINT8", i, dataId(i + 1));
-    // Two empty structures: 2 values and 8190 marks
+    // Two empty structures: 2 values and nearly twice the limit of marks
     const text = decoded(input("p", "/T/Many", 0) ~ input("q", "/T/Many", 1),
         numbers ~ complexType("/T/Many", "Many", "STRUCTURE", members), bytes(0, 0, 0, 0) ~ bytes(0, 0, 0, 0));
     assert(text.canFind("(missing)") && text.canFind("?"), text.length > 60 ? text[$ - 60 .. $] : text);

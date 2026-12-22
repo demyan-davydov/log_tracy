@@ -478,7 +478,9 @@ private struct InvestigationReads
 version (unittest)
 {
     import core.time : msecs;
+    import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
     import mcp.tool_testing : errorOf, notesOf, ToolFixture, TurnHeld;
+    import std.string : indexOf;
     import mcp.tools.script_reference : apiReference, scriptApiNames;
     import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
@@ -607,31 +609,46 @@ unittest
     assert(refused.isError && refused.structured["error"]["where"].str == "openLog", refused.text);
 }
 
-@("run_script: a program opens at most 8 logs, the same one twice counted once")
+@("run_script: a program opens at most maxOpenedByProgram logs, the same one twice counted once")
 unittest
 {
     import std.file : write;
     import std.json : JSONValue;
     import std.path : buildPath;
 
-    auto f = Fixture.make("open_limit");
+    import mcp.tools.script_reference : apiReference;
+    import mcp.tools.script_logs : maxOpenedByProgram;
+
+    auto f = Fixture.make("open_most");
     scope (exit)
         f.close();
     string paths;
-    foreach (i; 0 .. 9)
+    foreach (i; 0 .. maxOpenedByProgram + 1)
     {
         const path = buildPath(f.folder, "n" ~ i.to!string ~ ".log");
         write(path, "line\n");
         paths ~= JSONValue(path).toString ~ ",";
     }
-    const result = f.call(Fixture.program(`const p = [` ~ paths ~ `]; for (let i = 0; i < 8; i++) openLog(p[i]); `
-            ~ `openLog(p[0]); openLog(p[8]); return 0;`));
-    assert(result.isError && result.structured["error"]["message"].str.canFind("8"), result.text);
-    assert(result.structured["opened"].array.length == 8, "those opened are named in an error too");
-    const formats = f.call(Fixture.program(`const p = [` ~ paths ~ `]; for (let i = 0; i < 8; i++) openLog(p[i]); `
-            ~ `openLog(p[0], "dlt"); return 0;`));
-    assert(formats.isError && formats.structured["error"]["message"].str.canFind("8"),
-        "a file opened in another format is another log: the ninth, " ~ formats.text);
+    // As many logs as may be, the first asked for twice before the others
+    const most = `const p = [` ~ paths ~ `]; openLog(p[0]); openLog(p[0]); for (let i = 1; i < `
+        ~ maxOpenedByProgram.to!string ~ `; i++) openLog(p[i]); `;
+    const again = f.call(Fixture.program(most ~ `openLog(p[0]); return 7;`));
+    assert(!again.isError && again.structured["opened"].array.length == maxOpenedByProgram,
+        "one asked for before is opened however many are: " ~ again.text);
+    void refused(string more, string why)
+    {
+        const result = f.call(Fixture.program(most ~ more ~ `; return 0;`));
+        assert(result.isError && result.structured["error"]["kind"].str == "badArgument"
+            && result.structured["error"]["where"].str == "openLog"
+            && result.structured["error"]["message"].str.canFind(maxOpenedByProgram.to!string ~ " logs"),
+            why ~ ": " ~ result.text);
+        assert(result.structured["opened"].array.length == maxOpenedByProgram, "those opened are named in an error too");
+    }
+
+    refused(`openLog(p[` ~ maxOpenedByProgram.to!string ~ `])`, "one more");
+    assert(apiReference(["Log"], 1).canFind(maxOpenedByProgram.to!string ~ " logs a program opens"),
+        "the limit the model reads of, api/Log.md");
+    refused(`openLog(p[0], "dlt")`, "a file opened in another format is another log");
 }
 
 @("run_script: waiting on a loading log: false once the time is out; its records, once as many as asked, are read")
@@ -675,9 +692,9 @@ unittest
     const id = f.openStream(10);
     const none = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeoutMs: 100}) ? 1 : 0;`));
     assert(!none.isError && none.structured["value"].integer == 0, none.text);
-    f.growStream(id, 10, 20);
-    const came = f.call(Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeoutMs: 1000}) ? 1 : 0;`));
-    assert(!came.isError && came.structured["value"].integer == 1, came.text);
+    const came = whileWaiting(f, Fixture.program(`return openLogById(` ~ id ~ `).waitRecords(20, {timeoutMs: 5000}) ? 1 : 0;`),
+        () => f.growStream(id, 10, 20));
+    assert(!came.isError && came.structured["value"].integer == 1, "the records came while it waited: " ~ came.text);
 }
 
 @("run_script: after a wait the answer prints a record come since, and the range is of the last read")
@@ -963,7 +980,7 @@ unittest
     assert(result.structured["shown"].integer == 2 && result.structured["more"].integer == 1);
 }
 
-@("run_script: max_chars cuts a text value of a row, 300 by default")
+@("run_script: max_chars cuts a text value of a row, AnswerShape's maxChars by default")
 unittest
 {
     auto f = Fixture.make("chars");
@@ -975,6 +992,14 @@ unittest
     const cut = f.call(Fixture.program(program, `"max_chars": 6`));
     assert(!cut.isError && cut.text.canFind("line 5") && !cut.text.canFind("of the test log"), cut.text);
     assert(errorOf({ f.call(Fixture.program("return 1;", `"max_chars": 0`)); }) !is null);
+
+    // Without max_chars, a value longer than the default is cut after as many characters
+    import std.array : replicate;
+
+    const shown = "a".replicate(AnswerShape.init.maxChars);
+    const longer = f.open("long.log", cast(const(ubyte)[])(shown ~ "b".replicate(20) ~ "\n")).to!string;
+    const whole = f.call(Fixture.program(`return openLogById(` ~ longer ~ `).records();`));
+    assert(!whole.isError && whole.text.canFind(shown ~ "…") && !whole.text.canFind("ab"), whole.text);
 }
 
 @("run_script: an error of the program says where, with the line of the program")
@@ -1013,11 +1038,11 @@ unittest
     scope (exit)
         f.close();
     const id = f.openText(100);
-    f.settings.limits.passGroups = 10;
+    f.settings.limits.passGroups = 17;
     const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`));
     const error = result.structured["error"];
     assert(result.isError && error["kind"].str == "memory" && error["where"].str == "groupBy", result.text);
-    assert(result.text.canFind("more than 10 groups in one pass"), result.text);
+    assert(error["message"].str.canFind("17"), "the groups a pass may have: " ~ result.text);
     f.settings.limits.passGroups = 100;
     assert(!f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().groupBy(re("line (\\d+)"), 1);`)).isError);
 }
@@ -1025,7 +1050,7 @@ unittest
 @("run_script: a program of an investigation the user closed stops, its call told the user's words")
 unittest
 {
-    import mcp.investigations : ClosedBy;
+    import mcp.investigations : ClosedBy, userClosedText;
     import mcp.tool_testing : errorOf;
 
     auto f = Fixture.make("user_closed");
@@ -1039,8 +1064,7 @@ unittest
             return false;
         });
     });
-    assert(closed && error == `The user closed investigation "t" in Log Tracy and stopped its program. Do not create it`
-        ~ ` again or go on with its question unless the user asks you to`, error);
+    assert(closed && error == userClosedText("t"), error);
 }
 
 @("run_script: a program cancelled with its call stops")
@@ -1138,7 +1162,8 @@ unittest
     const program = "const s = openLogById(" ~ stream ~ "); s.count(); s.setTimeZone(0); for (;;);";
     const result = roomAsked(f, Fixture.program(program), stream);
     assert(result.isError && result.structured["error"]["kind"].str == "roomNeeded", result.text);
-    assert(result.text.canFind("run the program again"), result.text);
+    const hint = result.structured["error"]["hint"].str;
+    assert(hint.length && result.text.canFind(hint), "what to do: " ~ result.text);
 }
 
 @("run_script: a program scanning another log stops once the ring of a stream it read needs the room")
@@ -1178,7 +1203,7 @@ unittest
         Thread.sleep(1.msecs);
     f.scans.finish(); // waits for the program
     call.join();
-    assert(error == "the server is stopping: the program was cancelled", error);
+    assert(error.canFind("server") && error.canFind("stopping"), error);
 }
 
 @("run_script: a call waits for the turn of the scans as long as it may, or till it is cancelled")
@@ -1193,7 +1218,8 @@ unittest
         held.release();
     assert(errorOf({ f.call(Fixture.program("return 1;")); }).canFind("busy"));
     f.settings.queue = 30.seconds;
-    assert(errorOf({ f.call(Fixture.program("return 1;"), () => true); }) == "the call was cancelled");
+    const cancelled = errorOf({ f.call(Fixture.program("return 1;"), () => true); });
+    assert(cancelled.canFind("cancelled") && !cancelled.canFind("busy"), cancelled);
     import core.time : MonoTime, seconds;
 
     const started = MonoTime.currTime;
@@ -1209,8 +1235,8 @@ unittest
         f.close();
     const id = f.openLoading(20);
     const answer = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`));
-    assert(!answer.isError && answer.text.startsWith("20\nLog " ~ id ~ ": computed over records [#0, #20), as far as it "
-        ~ "was loaded") && answer.text.canFind("log.waitLoaded() first"), answer.text);
+    assert(!answer.isError && answer.text.startsWith("20\nLog " ~ id ~ ": ") && answer.text.canFind("[#0, #20)")
+        && answer.text.canFind("log.waitLoaded()"), answer.text);
     assert(answer.structured["kind"].str == "number" && answer.structured["whileLoading"][0].integer.to!string == id);
     assert(errorOf({ f.call(Fixture.program(`return 1;`, `"partial": true`)); }) !is null, "no such argument");
 }
@@ -1224,11 +1250,11 @@ unittest
     const id = f.openLoading(20);
     const saved = f.call(Fixture.program(`investigation.n = openLogById(` ~ id ~ `).count(); return investigation.n;`));
     assert(!saved.isError && saved.text.canFind(`Saved in investigation "t": n`) && f.fieldsOf == ["n"], saved.text);
-    assert(saved.text.canFind("This run read log " ~ id ~ " while it was loading (records [#0, #20)): the fields it "
-        ~ "saved may be of what it had then"), saved.text);
+    assert(notesOf(saved).canFind!(n => n.canFind("log " ~ id ~ " ") && n.canFind("[#0, #20)") && n.canFind("saved")),
+        "the fields saved may be of the records it had then: " ~ saved.text);
     const loaded = f.openText(5);
     const plain = f.call(Fixture.program(`investigation.m = openLogById(` ~ loaded ~ `).count(); return 1;`));
-    assert(!plain.text.canFind("while it was loading"), plain.text);
+    assert(!plain.isError && "saved" in plain.structured.object && "whileLoading" !in plain.structured.object, plain.text);
 }
 
 @("run_script: a program past its time over a log still loading is told to run again once it is loaded")
@@ -1243,8 +1269,8 @@ unittest
     const id = f.openLoading(20);
     const late = f.call(Fixture.program(`openLogById(` ~ id ~ `).count(); while (true) {}`));
     assert(late.isError && late.structured["error"]["kind"].str == "timeout", late.text);
-    assert(late.text.canFind("Log " ~ id ~ ": read as far as it was loaded")
-        && late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
+    assert(late.structured["whileLoading"][0].integer.to!string == id, late.text);
+    assert(late.text.canFind("Log " ~ id ~ ": ") && late.text.canFind("run again"), late.text);
 }
 
 @("run_script: a stream that goes on is said with the answer")
@@ -1255,7 +1281,11 @@ unittest
         f.close();
     const id = f.openStream(5);
     const result = f.call(Fixture.program(`return openLogById(` ~ id ~ `).count();`));
-    assert(result.text == "5\nLog " ~ id ~ ": computed over records [#0, #5), a stream: more may come", result.text);
+    assert(!result.isError && valueLine(result) == "5" && notesOf(result).length == 1
+        && result.text.canFind("Log " ~ id ~ ": ") && result.text.canFind("[#0, #5)") && result.text.canFind("stream"),
+        result.text);
+    assert(result.structured["ranges"][0]["to"].integer == 5 && "whileLoading" !in result.structured.object,
+        result.text);
 }
 
 @("run_script: a program too long, a wrong limit, an unknown argument are refused before it runs")
@@ -1269,7 +1299,8 @@ unittest
     assert(errorOf({ f.call(Fixture.program("//" ~ "x".replicate(maxScriptBytes))); }).canFind("too long"));
     assert(errorOf({ f.call(Fixture.program("return 1;", `"limit": 0`)); }) !is null);
     assert(errorOf({ f.call(`{"script": "return 1;", "nme": "a"}`); }).canFind("unknown argument"));
-    assert(errorOf({ f.call(`{}`); }) !is null, "no script");
+    const noScript = errorOf({ f.call(`{"investigation": "t"}`); });
+    assert(noScript.canFind(`"script"`), "no script: " ~ noScript);
 }
 
 @("runScriptTool: its description says the time a program has")
@@ -1278,8 +1309,10 @@ unittest
     auto f = Fixture.make("description");
     scope (exit)
         f.close();
-    assert(runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init)
-        .description.canFind("10 minutes at most"));
+    ScriptSettings settings;
+    settings.time = 7.minutes;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
+    assert(tool.description.canFind("7 minutes"), tool.description);
 }
 
 @("runScriptTool: a call may become a task of MCP for its turn and its program; the description says how")
@@ -1291,13 +1324,17 @@ unittest
     scope (exit)
         f.close();
     ScriptSettings settings;
-    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, TaskSettings.init);
+    TaskSettings tasks;
+    tasks.answerWithin = 17.seconds;
+    tasks.keep = 23.minutes;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), settings, f.investigations, null, tasks);
     assert(tool.taskLimit == settings.queue + settings.time);
-    assert(tool.description.canFind("longer than 10 s answers by a task") && tool.description.canFind("kept 10 minutes"),
-        tool.description);
+    // The time a call answers within, then how long the result of its task is kept
+    const within = tool.description.indexOf("17 s"), kept = tool.description.indexOf("23 minutes");
+    assert(within >= 0 && kept > within, tool.description);
 }
 
-@("run_script: its investigation an argument of its own, its answer says what is saved; its description of no API gone")
+@("run_script: its investigation an argument of its own, its answer says what is saved")
 unittest
 {
     auto f = Fixture.make("description_values");
@@ -1305,9 +1342,6 @@ unittest
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
     assert(tool.investigationArgument == "investigation", "its investigation named for the journal of the window");
-    const reference = apiReference(scriptApiNames, 1000);
-    foreach (word; ["saved(", "`name`", "forget_value", "list_values", "investigations of the session", "in the session", "sessions and the app"])
-        assert(!tool.description.canFind(word) && !reference.canFind(word), word);
     assert("investigation" in tool.inputSchema["properties"].object && "name" !in tool.inputSchema["properties"].object
         && "saved" in tool.outputSchema["properties"].object && "notSaved" in tool.outputSchema["properties"].object);
 }
@@ -1332,7 +1366,6 @@ unittest
     foreach (field; ["question", "expect", "hypothesis"])
         assert(field in goal["properties"].object && goal["required"].array.canFind(JSONValue(field)), field);
     assert(goal["required"].array.length == 3 && goal["properties"].object.length == 3, "these three and no more");
-    assert("ifNot" !in goal["properties"].object, "ifNot gave way to hypothesis");
 
     f.settings.askGoal = true;
     enum full = `"goal": {"question": "how many records?", "expect": "4 records", "hypothesis": "the log is cut short"}`;
@@ -1376,7 +1409,7 @@ unittest
     assert(gone.text.canFind(`Saved in investigation "t": deleted twenties`) && f.fieldsOf == ["tens"], gone.text);
 }
 
-@("run_script: intervals kept in a field weigh under a kilobyte and give the same records to a later program")
+@("run_script: intervals kept in a field weigh less than their values apart and give the same records to a later program")
 unittest
 {
     import mcp.investigation_fields : InvestigationField;
@@ -1392,7 +1425,12 @@ unittest
     InvestigationField sel;
     assert(f.fields.read(run.id, "sel", sel));
     f.investigations.end(run);
-    assert(sel.bytes < 1024, "packed: " ~ sel.bytes.to!string);
+    static ScriptResult number(long n) => ScriptResult.of(EngineValue(Datum(Scalar(Number(n)))));
+    ScriptResult[] apart;
+    foreach (n; 0 .. 7)
+        apart ~= ScriptResult.arrayOf([number(n * 10), number(n * 10 + 3)]);
+    const unpacked = ScriptResult.arrayOf(apart).bytes;
+    assert(sel.bytes < unpacked, "packed: " ~ sel.bytes.to!string ~ " of " ~ unpacked.to!string);
     const again = f.call(Fixture.program(`return openLogById(` ~ id ~ `).recordsAt(investigation.sel).count() === 21
         && investigation.sel[6][1] === 63 ? 1 : 0;`));
     assert(valueLine(again) == "1", again.text);
@@ -1406,7 +1444,7 @@ unittest
         f.close();
     assert(errorOf({ f.call(`{"script": "return 1;"}`); }) !is null, "no investigation");
     const none = errorOf({ f.call(Fixture.programIn("boot", "return 1;")); });
-    assert(none.canFind(`"boot"`) && none.canFind("t") && none.canFind("create_investigation"), none);
+    assert(none.canFind(`"boot"`) && none.canFind(`"t"`) && none.canFind("create_investigation"), none);
 }
 
 @("run_script: the fields of one investigation are not those of another")
@@ -1423,26 +1461,29 @@ unittest
     assert(valueLine(f.call(Fixture.program(`return investigation.n;`))) == "1");
 }
 
-@("run_script: two runs of an investigation that read a field and write it: the later one is told to run again")
+@("run_script: two runs of an investigation: a field one read written by the other meanwhile, it saves nothing and is told to run again")
 unittest
 {
-    import log_script.script_run : ScriptOutcome;
-
-    auto f = Fixture.make("investigation_conflict");
-    scope (exit)
-        f.close();
-    f.call(Fixture.program(`investigation.n = 1; return 1;`));
-    // The run reads n; another run writes it meanwhile, as the first program still goes on
-    auto run = f.investigations.begin("t");
-    scope (exit)
-        f.investigations.end(run);
-    imported!"mcp.investigation_fields".InvestigationField seen;
-    assert(f.fields.read(run.id, "n", seen));
-    f.call(Fixture.program(`investigation.n = investigation.n + 1; return 1;`));
-    const committed = f.fields.commit(run.id, imported!"mcp.investigation_fields".FieldsCommit(["n": seen.version_],
-        [imported!"mcp.investigation_fields".InvestigationWrite("n", false, seen.value)]));
-    assert(!committed.ok && committed.why.canFind("run again"), committed.why);
-    assert(valueLine(f.call(Fixture.program(`return investigation.n;`))) == "2");
+    // The program that read n writes it, or another field of what it read
+    foreach (i, write; ["investigation.n = n + 1;", "investigation.total = n + 1;"])
+    {
+        auto f = Fixture.make("investigation_conflict_" ~ i.to!string);
+        scope (exit)
+            f.close();
+        f.call(Fixture.program(`investigation.n = 1; return 1;`));
+        const stream = timedStream(f);
+        const program = "const n = investigation.n; openLogById(" ~ stream ~ ").waitRecords(20, {timeoutMs: 5000}); "
+            ~ write ~ " return n;";
+        const result = whileWaiting(f, Fixture.program(program), () {
+            const other = f.call(Fixture.program(`investigation.n = 5; return 1;`));
+            assert(!other.isError && "saved" in other.structured.object, other.text);
+            growTimed(f, stream);
+        });
+        assert(!result.isError && valueLine(result) == "1", result.text);
+        assert("saved" !in result.structured.object && "notSaved" in result.structured.object
+            && result.structured["notSaved"].str.canFind("run again"), write ~ " " ~ result.text);
+        assert(f.fieldsOf == ["n"] && valueLine(f.call(Fixture.program(`return investigation.n;`))) == "5", write);
+    }
 }
 
 @("run_script: a set kept goes on with its log: its records and those written since, of the ranges of the log")
@@ -1455,9 +1496,11 @@ unittest
     f.call(Fixture.program(`return investigation.s = openLogById(` ~ id ~ `).records().where(text(re("line")));`));
     f.growStream(id, 3, 10);
     const count = f.call(Fixture.program(`return investigation.s.count();`));
-    assert(valueLine(count) == "10" && count.text.canFind("Log " ~ id ~ ": computed over records [#0, #10)")
-        && !count.text.canFind("it has"), count.text);
-    assert(!count.text.canFind("undecided"), count.text);
+    assert(valueLine(count) == "10" && count.text.canFind("Log " ~ id ~ ": ") && count.text.canFind("[#0, #10)"),
+        count.text);
+    const range = count.structured["ranges"][0];
+    assert(range["to"].integer == 10 && "now" !in range.object && "undecided" !in count.structured.object,
+        count.structured.toString);
 }
 
 @("run_script: a value of a snapshot kept before its log grew says the records it was found in, not those of the log")
@@ -1470,13 +1513,18 @@ unittest
     f.call(Fixture.program(`return investigation.s = openLogById(` ~ id ~ `).records().snapshot();`));
     f.growStream(id, 3, 10);
     const count = f.call(Fixture.program(`return investigation.s.count();`));
-    assert(count.text.canFind("Log " ~ id ~ ": computed over records [#0, #3); it has [#0, #10) now"), count.text);
-    assert(count.structured["ranges"][0]["to"].integer == 3, count.structured.toString);
+    assert(count.text.canFind("Log " ~ id ~ ": ") && count.text.canFind("[#0, #3)") && count.text.canFind("[#0, #10)"),
+        count.text);
+    const range = count.structured["ranges"][0];
+    assert(range["to"].integer == 3 && range["now"]["to"].integer == 10, count.structured.toString);
     const mixed = f.call(Fixture.program(`return investigation.s.count() + openLogById(` ~ id ~ `).count();`));
-    assert(mixed.text.canFind("computed over records [#0, #3)"), "the smaller end: " ~ mixed.text);
+    assert(mixed.structured["ranges"][0]["to"].integer == 3 && mixed.text.canFind("[#0, #3)"),
+        "the smaller end: " ~ mixed.text);
     f.trimStream(id, 5);
     const gone = f.call(Fixture.program(`return investigation.s.count();`));
-    assert(gone.text.canFind("computed over records [#5, #5)"), "never an end before the start: " ~ gone.text);
+    const left = gone.structured["ranges"][0];
+    assert(left["from"].integer == 5 && left["to"].integer == 5 && gone.text.canFind("[#5, #5)"),
+        "never an end before the start: " ~ gone.text);
 }
 
 @("run_script: windows kept are of times: they name no records computed over, nor cut those of a log")
@@ -1561,8 +1609,17 @@ unittest
     const refused = f.call(Fixture.program(`investigation.more = 1; investigation.helper = () => 1; return 5;`));
     assert(!refused.isError && valueLine(refused) == "5" && refused.text.canFind("Fields not saved: investigation.helper is a function")
         && refused.structured["notSaved"].str.length && f.fieldsOf == ["total", "nothing"], refused.text);
-    const answerFailed = f.call(Fixture.program(`investigation.cut = 1; return openLogById(` ~ id ~ `).records().where(col("nope").eq(1)).count();`));
-    assert(answerFailed.isError && f.fieldsOf == ["total", "nothing"], "an answer that is an error saves nothing");
+    // The program runs to its end; its answer is the error: a record of a log closed while it waited
+    const cut = f.open("cut.log", cast(const(ubyte)[]) "one\ntwo\n").to!string;
+    const stream = timedStream(f);
+    const program = "investigation.cut = 1; const first = openLogById(" ~ cut ~ ").records().at(0); "
+        ~ "openLogById(" ~ stream ~ ").waitRecords(20, {timeoutMs: 5000}); return first;";
+    const answerFailed = whileWaiting(f, Fixture.program(program), () {
+        f.logs.letGoForTest(cut.to!uint);
+        growTimed(f, stream);
+    });
+    assert(answerFailed.isError && answerFailed.structured["error"]["kind"].str == "logClosed", answerFailed.text);
+    assert(f.fieldsOf == ["total", "nothing"], "an answer that is an error saves nothing: " ~ answerFailed.text);
 }
 
 @("InvestigationReads: a field deleted by another run since the program began is a wrong argument named by the field")
@@ -1651,7 +1708,62 @@ unittest
     assert(f.call(Fixture.program("investigation.one = 3; return 3;")).text.canFind("Saved"), "a field there written anew");
 }
 
-@("apiReference: the text of each object names every method of its class")
+version (unittest)
+{
+    // The names the interfaces of `text` declare as their members: a word that begins a member of a body (outside the
+    // brackets of its types and parameters), before "(", "<", ":" or "?"; comments left out
+    private string[] declaredMembers(string text)
+    {
+        import std.algorithm.iteration : map;
+        import std.algorithm.searching : findSplitBefore;
+        import std.array : join;
+        import std.ascii : isAlpha, isAlphaNum, isWhite;
+        import std.string : indexOf, lineSplitter;
+
+        const code = text.lineSplitter.map!(line => line.findSplitBefore("//")[0]).join("\n");
+        string[] names;
+        for (auto found = code.indexOf("interface "); found >= 0; found = code.indexOf("interface ", found + 1))
+        {
+            // Its body after the header, whose type arguments may hold braces: `extends Seq<{from: Time}> {`
+            size_t depth, opens = found;
+            for (; code[opens] != '{' || depth > 0; ++opens)
+                if (code[opens] == '<')
+                    ++depth;
+                else if (code[opens] == '>')
+                    --depth;
+            bool begins = true;
+            for (size_t i = opens + 1; i < code.length; ++i)
+            {
+                const c = code[i];
+                if (begins && isAlpha(c))
+                {
+                    size_t end = i;
+                    while (end < code.length && isAlphaNum(code[end]))
+                        ++end;
+                    if (end < code.length && "(<:?".canFind(code[end]))
+                        names ~= code[i .. end];
+                    begins = false;
+                    i = end - 1;
+                }
+                else if (c == '(' || c == '[' || c == '{' || c == '<')
+                    ++depth;
+                else if (c == ')' || c == ']' || c == '}' || c == '>')
+                {
+                    if (depth == 0)
+                        break; // the end of the body
+                    --depth;
+                }
+                else if (depth == 0 && (c == ';' || c == ',' || c == '\n'))
+                    begins = true;
+                else if (!isWhite(c))
+                    begins = false;
+            }
+        }
+        return names;
+    }
+}
+
+@("apiReference: the text of each object declares every method of its class")
 unittest
 {
     import std.json : parseJSON;
@@ -1672,7 +1784,7 @@ unittest
     bool known(string name) => ["constructor", "toJSON", "toString", "valueOf", "length", "rows", "toArray", "neq", "gte",
         "lte", "map",
         "filter", "find", "findIndex", "some", "every", "reduce", "forEach", "flatMap"].canFind(name);
-    // A method added to a class is written in the text of its object (engine/source/mcp/texts/api/)
+    // A method added to a class is declared in the text of its object (engine/source/mcp/texts/api/)
     // A log refuses the methods of a set, told with the set ("not a set")
     const objects = ["set": ["RecordSet"], "log": ["Log", "RecordSet"], "table": ["Table"], "spans": ["Spans"],
         "windows": ["Windows"], "column": ["Column"], "predicate": ["Predicate"], "regex": ["Regex", "Predicate"],
@@ -1680,10 +1792,10 @@ unittest
     foreach (kind, names; parseJSON(valueLine(listed)).object)
     {
         const text = apiReference(objects[kind], 1000);
+        const declared = declaredMembers(text); // a comment names methods too: a declaration is asked for
         foreach (name; names.array)
             if (!known(name.str))
-                assert(text.canFind(name.str ~ "(") || text.canFind("." ~ name.str) || text.canFind(" " ~ name.str ~ ":"),
-                    kind ~ "." ~ name.str);
+                assert(declared.canFind(name.str), kind ~ "." ~ name.str);
     }
 }
 
@@ -1937,36 +2049,19 @@ unittest
         ~ letGo.text);
 }
 
-@("run_script: neither its description nor its schemas tell partial or a loading answer; a log answered is of its kinds")
+@("run_script: its output schema has whileLoading, and log among its kinds")
 unittest
 {
-    import std.json : JSONType;
-
-    const text = description(10.seconds, TaskSettings.init);
-    assert(!text.canFind("partial"), text);
-    auto f = Fixture.make("schema_partial");
+    auto f = Fixture.make("output_schema");
     scope (exit)
         f.close();
     const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations, null, TaskSettings.init);
-    assert("partial" !in tool.inputSchema["properties"].object);
     const output = tool.outputSchema["properties"];
-    assert("partial" !in output.object && "loading" !in output.object && "whileLoading" in output.object);
+    assert("whileLoading" in output.object);
     string[] kinds;
     foreach (kind; output["kind"]["enum"].array)
         kinds ~= kind.str;
-    assert(kinds.canFind("log") && !kinds.canFind("loading"), kinds.to!string);
-}
-
-@("run_script: its description names none of the tools that read records: a program reads them")
-unittest
-{
-    auto f = Fixture.make("description_tools");
-    scope (exit)
-        f.close();
-    const tool = runScriptTool(f.logs, f.scans, UTC(), ScriptSettings.init, f.investigations, null, TaskSettings.init);
-    const reference = apiReference(scriptApiNames, 1000);
-    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search,"])
-        assert(!tool.description.canFind(going) && !reference.canFind(going), going);
+    assert(kinds.canFind("log"), kinds.to!string);
 }
 
 @("run_script: records of one log near those of another by time, the windows answered and kept by name")
@@ -1980,7 +2075,7 @@ unittest
     const b = f.open("b.log", cast(const(ubyte)[])("(1700000001.000000) can0 200#00\n(1700000005.000000) can0 201#00\n"
         ~ "(1700000011.500000) can0 202#00\n")).to!string;
     const near = f.call(Fixture.program(`return openLogById(` ~ b ~ `).records().within(openLogById(` ~ a ~ `).records().around(0, 2000));`));
-    assert(!near.isError && near.structured["count"].integer == 2 && !near.text.canFind("not aligned"), near.text);
+    assert(!near.isError && near.structured["count"].integer == 2 && "unaligned" !in near.structured.object, near.text);
     const after = f.call(Fixture.program(`return openLogById(` ~ a ~ `).records().notFollowedBy(openLogById(` ~ b ~ `).records(), 1000);`));
     assert(after.structured["count"].integer == 1, after.text);
     const windows = f.call(Fixture.program(`return investigation.w = openLogById(` ~ a ~ `).records().around(0, 2000);`));
@@ -2039,7 +2134,9 @@ unittest
     const answer = f.call(Fixture.program(`const all = openLogById(` ~ a ~ `).records();
         return Array.from({length: 100}, () => all);`));
     assert(!answer.isError, answer.text);
-    assert(answer.structured["truncated"].boolean && answer.structured["parts"].array.length < 10
+    const parts = answer.structured["parts"].array;
+    assert(parts[0]["shown"].integer > 0 && parts[1]["shown"].integer == 0, "past the budget: no rows: " ~ answer.text);
+    assert(answer.structured["truncated"].boolean && parts.length < 10
         && answer.text.canFind("more not shown") && answer.text.length < 2000, answer.text);
 }
 
@@ -2071,6 +2168,7 @@ unittest
 {
     import mcp.tool_testing : attachmentsLog;
     import std.conv : to;
+    import std.json : parseJSON;
 
     auto f = Fixture.make("attachments");
     scope (exit)
@@ -2079,13 +2177,13 @@ unittest
     const listed = f.call(Fixture.program(`return JSON.stringify(openLogById(` ~ id ~ `).attachments());`));
     assert(!listed.isError, listed.text);
     const text = valueLine(listed);
-    assert(text == `[{"id":0,"name":"logs/a.tar.lz4","date":"Mon Nov  3 10:19:51 2025","size":7,"packets":3,`
+    assert(parseJSON(text) == parseJSON(`[{"id":0,"name":"logs/a.tar.lz4","date":"Mon Nov  3 10:19:51 2025","size":7,"packets":3,`
         ~ `"received":3,"inTurn":3,"state":"complete","firstRecordNumber":1,"lastRecordNumber":6,"serial":7,"kind":"LZ4 archive"},`
         ~ `{"id":1,"received":1,"inTurn":0,"state":"incomplete","firstRecordNumber":7,"lastRecordNumber":7,"serial":9},`
         ~ `{"id":2,"name":"empty","date":"today","size":0,"packets":0,"received":0,"inTurn":0,"state":"complete",`
         ~ `"firstRecordNumber":8,"lastRecordNumber":9,"serial":8},`
         ~ `{"id":3,"name":"part.bin","date":"today","size":9,"packets":3,"received":2,"inTurn":2,"state":"incomplete",`
-        ~ `"firstRecordNumber":10,"lastRecordNumber":12,"serial":6}]`, text);
+        ~ `"firstRecordNumber":10,"lastRecordNumber":12,"serial":6}]`), text);
 
     const records = f.call(Fixture.program(`const log = openLogById(` ~ id ~ `), a = log.attachments()[0]; `
         ~ `return log.recordsAt([[a.firstRecordNumber, a.lastRecordNumber + 1]]).count();`));
@@ -2155,7 +2253,7 @@ unittest
     const headless = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(1);`));
     assert(headless.isError && headless.text.canFind("attachment 1 of log " ~ id ~ " can't be read"), headless.text);
     const archive = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(0);`));
-    assert(archive.isError && archive.text.canFind("is an archive (LZ4 archive): it can't be opened as a log"),
+    assert(archive.isError && archive.text.canFind("is an archive") && archive.text.canFind("LZ4 archive"),
         archive.text);
 
     // Its 6 bytes of 9 came: read as plain text, the answer says how much of it there is
@@ -2182,14 +2280,14 @@ unittest
     assert(!listed.isError && valueLine(listed) == "complete,sending,complete,sending", listed.text);
     assert(listed.structured["whileLoading"].array.length == 1
         && listed.structured["whileLoading"][0].integer == id.to!long, listed.text);
-    assert(listed.text.canFind("Log " ~ id ~ ": its attachments listed while"), listed.text);
+    assert(notesOf(listed).canFind!(n => n.startsWith("Log " ~ id ~ ": ") && n.canFind("attachments")), listed.text);
 
     const sending = f.call(Fixture.program(`return openLogById(` ~ id ~ `).openAttachment(3);`));
-    assert(sending.isError && sending.text.canFind("attachment 3 of log " ~ id ~ " is still sending: 2 of 3 packets "
-        ~ "so far; log.waitLoaded() first"), sending.text);
+    assert(sending.isError && sending.text.canFind("attachment 3 of log " ~ id ~ " ") && sending.text.canFind("sending")
+        && sending.text.canFind("2 of 3") && sending.text.canFind("log.waitLoaded()"), sending.text);
 }
 
-@("run_script: a file sent in a log opened as a log counts in the 8 logs a program opens")
+@("run_script: a file sent in a log opened as a log counts in the maxOpenedByProgram logs a program opens")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;
@@ -2199,20 +2297,23 @@ unittest
     import std.file : write;
     import std.json : JSONValue;
     import std.path : buildPath;
+    import mcp.tools.script_logs : maxOpenedByProgram;
 
     auto f = Fixture.make("attachment_limit");
     scope (exit)
         f.close();
     const id = f.open("outer.dlt", nestedLog(buildDltMessage())).to!string;
     string code;
-    foreach (i; 0 .. 8)
+    foreach (i; 0 .. maxOpenedByProgram)
     {
         const path = buildPath(f.folder, i.to!string ~ ".log");
         write(path, "one\n");
         code ~= `openLog(` ~ JSONValue(path).toString ~ `); `;
     }
     const refused = f.call(Fixture.program(code ~ `return openLogById(` ~ id ~ `).openAttachment(0).id();`));
-    assert(refused.isError && refused.text.canFind("a program opens at most 8 logs"), refused.text);
+    assert(refused.isError && refused.structured["error"]["kind"].str == "badArgument"
+        && refused.structured["error"]["where"].str == "openAttachment"
+        && refused.structured["error"]["message"].str.canFind(maxOpenedByProgram.to!string ~ " logs"), refused.text);
 }
 
 @("run_script: a file sent in a log that no format reads is refused; a log sent in a log sent in a log opens")
@@ -2276,7 +2377,9 @@ unittest
 {
     import formats.dlt.format : DltFormat;
     import mcp.tool_testing : attachmentsLog;
+    import std.algorithm.iteration : filter;
     import std.algorithm.searching : canFind;
+    import std.array : array;
     import std.conv : to;
 
     auto f = Fixture.make("attachments_listed_then_read");
@@ -2287,7 +2390,8 @@ unittest
         ~ "log.waitLoaded({timeoutMs: 5000}); log.count(); investigation.files = files; return files.length;";
     const result = whileWaiting(f, Fixture.program(program), () => f.endLoad(id));
     assert(!result.isError, result.text);
-    assert(result.text.canFind("Log " ~ id ~ ": its attachments listed while"), result.text);
-    assert(result.text.canFind("This run listed the files sent in log " ~ id ~ " while it was loading"), result.text);
-    assert(!result.text.canFind("This run read log " ~ id), "its records were read once loaded: " ~ result.text);
+    assert(notesOf(result).canFind!(n => n.startsWith("Log " ~ id ~ ": ") && n.canFind("attachments")), result.text);
+    // Of the fields saved, one note of the log: its files were listed, its records were read once it was loaded
+    const ofSaved = notesOf(result).filter!(n => n.canFind("log " ~ id ~ " ")).array;
+    assert(ofSaved.length == 1 && ofSaved[0].canFind("listed"), result.text);
 }

@@ -553,10 +553,14 @@ unittest
 @("linesToTell: by the whole lines that hold anything, of a text without signs of a format only")
 unittest
 {
+    import formats.custom_text.template_guess : enoughLines, minLines;
     import log_core.text_encoding : utf16Bytes;
-    import std.array : replicate;
+    import std.array : join, replicate;
+    import std.range : cycle, take;
 
     enum line = "2026-10-24 07:56:46 [main] INFO up\n";
+    // `n` lines of no columns
+    static string notes(size_t n) => ["a note\n", "of a few\n", "lines\n"].cycle.take(n).join;
     static LinesToTell of(const(ubyte)[] data)
     {
         FormatChoice choice;
@@ -566,11 +570,17 @@ unittest
 
     foreach (encoded; [(string s) => cast(const(ubyte)[]) s, (string s) => utf16Bytes(s, TextEncoding.utf16le)])
     {
-        assert(of(encoded(line ~ line)) == LinesToTell.tooFew);
-        assert(of(encoded(line ~ line ~ "\n \n" ~ line[0 .. 9])) == LinesToTell.tooFew, "blank lines, a cut one");
-        assert(of(encoded("a note\nof a few\nlines\n")) == LinesToTell.early);
-        assert(of(encoded(line.replicate(3))) == LinesToTell.tooFew, "columns already: only enough lines tell better");
-        assert(of(encoded(line.replicate(50))) == LinesToTell.enough && of(encoded("a note\n".replicate(50))) == LinesToTell.enough);
+        assert(of(encoded(line.replicate(minLines - 1))) == LinesToTell.tooFew);
+        assert(of(encoded(line.replicate(minLines - 1) ~ "\n \n" ~ line[0 .. 9])) == LinesToTell.tooFew,
+            "blank lines, a cut one");
+        assert(of(encoded(notes(minLines - 1) ~ "\n \nlines")) == LinesToTell.tooFew, "blank lines, a cut one");
+        assert(of(encoded(notes(minLines))) == LinesToTell.early);
+        assert(of(encoded(notes(enoughLines - 1))) == LinesToTell.early);
+        assert(of(encoded(line.replicate(minLines))) == LinesToTell.tooFew,
+            "columns already: only enough lines tell better");
+        assert(of(encoded(line.replicate(enoughLines - 1))) == LinesToTell.tooFew);
+        assert(of(encoded(line.replicate(enoughLines))) == LinesToTell.enough
+            && of(encoded(notes(enoughLines))) == LinesToTell.enough);
     }
     assert(of(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n") == LinesToTell.enough, "a format of its own");
     assert(of(cast(const(ubyte)[]) "a".replicate(detectionHeadSize)) == LinesToTell.enough, "one long line: no more is looked at");
@@ -892,7 +902,7 @@ unittest
 @("formatInfos: every format, each once")
 unittest
 {
-    import std.algorithm : canFind, map;
+    import std.algorithm : canFind, count, map;
     import std.array : array;
     import formats.dlt.format : dltFormatInfo;
     import formats.plain_text : plainTextFormatInfo;
@@ -901,6 +911,8 @@ unittest
     assert(ids.canFind(dltFormatInfo.id));
     assert(ids.canFind(plainTextFormatInfo.id));
     assert(ids.length == detectors().length);
+    foreach (detector; detectors())
+        assert(ids.count(detector.info.id) == 1, detector.info.id);
 }
 
 @("formatColumns: the columns of all the variants of a format, Payload last")
@@ -1003,6 +1015,7 @@ unittest
 @("withDescriptions: SOME/IP services for a packet capture and a DLT log; a file of nothing the format decodes by is refused")
 unittest
 {
+    import std.algorithm : canFind;
     import formats.dlt.fibex : fibexOf, logFrame, textPdu;
     import formats.dlt.format : DltFormat;
     import formats.pcap.capture : CaptureKind, CaptureSettings;
@@ -1030,7 +1043,8 @@ unittest
     assert(described !is null && described.services.length == 1);
     assert((cast(PcapFormat) withDescriptions(described, "")).services is null);
     auto none = cast(TrTextException) collectException(withDescriptions(capture, messages));
-    assert(none !is null && none.msg == "no descriptions of SOME/IP services in " ~ messages, none.msg);
+    assert(none !is null && none.msg.canFind(messages) && none.msg.canFind("SOME/IP") && !none.msg.canFind("DLT"),
+        "a capture is decoded by SOME/IP services only: " ~ (none is null ? "" : none.msg));
 
     auto dlt = cast(DltFormat) withDescriptions(new DltFormat(), services);
     assert(dlt !is null && dlt.fibex.length == 0 && dlt.services.length == 1, "SOME/IP of network traces only");
@@ -1039,8 +1053,8 @@ unittest
     auto both = cast(DltFormat) withDescriptions(new DltFormat(), messages);
     assert(both.fibex.length == 1 && both.services.length == 0);
     auto nothing = cast(TrTextException) collectException(withDescriptions(new DltFormat(), empty));
-    assert(nothing !is null && nothing.msg == "no descriptions of DLT messages or SOME/IP services in " ~ empty,
-        nothing.msg);
+    assert(nothing !is null && nothing.msg.canFind(empty) && nothing.msg.canFind("SOME/IP")
+        && nothing.msg.canFind("DLT"), "both kinds named: " ~ (nothing is null ? "" : nothing.msg));
 }
 
 @("withDescriptions: stopped, null without an error")

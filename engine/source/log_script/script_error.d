@@ -166,12 +166,16 @@ unittest
 @("scriptErrorOf: a cancel of the engine in a run stopped for the room of its logs is roomNeeded, to run again")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     const error = scriptErrorOf(CoreError(CoreErrorKind.cancelled, "count", "cancelled"),
         stopFor(StopReason.roomNeeded));
     assert(error.kind == ScriptErrorKind.roomNeeded && error.where == "count");
-    assert(error.hint.canFind("run the program again"), error.hint);
     const stopped = stoppedError(stopFor(StopReason.roomNeeded));
     assert(stopped.kind == ScriptErrorKind.roomNeeded && stopped.where is null);
+    assert(error.hint.length && error.hint == stopped.hint && error.message == stopped.message,
+        "the words of the stop, not those of the engine's cancel: " ~ error.message);
+    assert(error.hint.canFind("again"), "to run again: " ~ error.hint);
 }
 
 version (unittest)
@@ -198,13 +202,11 @@ unittest
 {
     const groups = stoppedError(overgrown(PassGrowth("groupBy", 11, 0)), "count");
     assert(groups.kind == ScriptErrorKind.memory && groups.where == "groupBy", "the pass, not the later call");
-    assert(groups.message == "more than 10 groups in one pass: the engine stopped it", groups.message);
+    assert(groups.message.canFind("10 groups"), "the limit: " ~ groups.message);
     assert(groups.hint.length > 0);
     const bytes = stoppedError(overgrown(PassGrowth("around", 0, 3 << 20)));
     assert(bytes.kind == ScriptErrorKind.memory && bytes.where == "around");
-    assert(bytes.message == "one pass would take more than 2 MB: the engine stopped it", bytes.message);
-    import std.algorithm.searching : canFind;
-
+    assert(bytes.message.canFind("2 MB"), "the limit: " ~ bytes.message);
     assert(!bytes.hint.canFind("distinct"), bytes.hint);
     const records = stoppedError(overgrown(PassGrowth("topMessages", 0, 3 << 20, true)));
     assert(records.hint.canFind("distinct()"), "the groups counted without their records: " ~ records.hint);
@@ -218,5 +220,5 @@ unittest
     const error = scriptErrorOf(CoreError(CoreErrorKind.cancelled, "histogram", "cancelled"),
         overgrown(PassGrowth("histogram", 11, 0)));
     assert(error.kind == ScriptErrorKind.memory && error.where == "histogram");
-    assert(error.message == "more than 10 groups in one pass: the engine stopped it");
+    assert(error.message.canFind("10 groups"), error.message);
 }

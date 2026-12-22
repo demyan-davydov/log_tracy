@@ -139,8 +139,15 @@ test("formatReport: every component with its state, and the command to install w
     const system = { os: "macos", manager: "brew" };
     const results = componentsOf(system, {}).map((component) => ({ component, state: "ok", version: "1.0.0" }));
     results[4] = { ...results[4], state: "missing", version: null };
-    const text = formatReport(results, planInstall(results, system), { hint: installHint(["--dev"]) }).join("\n");
-    assert.match(text, /ok\s+ldc2|ldc2.*missing/);
+    const lines = formatReport(results, planInstall(results, system), { hint: installHint(["--dev"]) });
+    for (const { component, state } of results) {
+        // a component's own line: its label, two spaces or more, its state (the label of one may begin another's)
+        const line = lines.find((l) => l.trimStart().startsWith(component.label)
+            && /^\s{2,}/.test(l.trimStart().slice(component.label.length)));
+        assert.ok(line, `a line of ${component.label}`);
+        assert.match(line, state === "ok" ? /\bok \(1\.0\.0\)$/ : /\bmissing$/, component.label);
+    }
+    const text = lines.join("\n");
     assert.match(text, /brew install ldc/);
     assert.match(text, /node scripts\/install-deps\.mjs --install --dev/);
 });
@@ -203,7 +210,10 @@ test("planInstall: a failure note travels with the step that may fail with it", 
 test("formatReport: all installed but LDC not on the PATH of the shell, it tells to activate it before the build", () => {
     const system = { os: "linux", manager: "apt" };
     const results = componentsOf(system, {}).map((component) => ({ component, state: "ok", version: "1.0.0" }));
-    const text = formatReport(results, planInstall(results, system), { hint: installHint([]), activate: "/home/a/dlang/ldc-1.43.0" }).join("\n");
+    const plan = planInstall(results, system);
+    const text = formatReport(results, plan, { hint: installHint([]), activate: "/home/a/dlang/ldc-1.43.0" }).join("\n");
     assert.match(text, /source \/home\/a\/dlang\/ldc-1\.43\.0\/activate/);
-    assert.doesNotMatch(text, /Everything is there\. Next/);
+    // not the closing line of a shell that has LDC: to build at once
+    const readyToBuild = formatReport(results, plan, { hint: installHint([]) }).at(-1);
+    assert.ok(!text.includes(readyToBuild), readyToBuild);
 });

@@ -3,7 +3,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseBacktraceArgs, debuggerCommand, pickProcess, backtraceUsage, countThreads, isAppCommand }
+import { BacktraceError, parseBacktraceArgs, debuggerCommand, pickProcess, backtraceUsage, countThreads, isAppCommand }
     from "../../scripts/utils/backtrace.mjs";
 
 test("the pid is optional, --out names the file", () => {
@@ -12,7 +12,7 @@ test("the pid is optional, --out names the file", () => {
     assert.deepEqual(parseBacktraceArgs(["--out=hang.txt"]), { pid: null, out: "hang.txt", help: false });
     assert.equal(parseBacktraceArgs(["-h"]).help, true);
     assert.throws(() => parseBacktraceArgs(["abc"]), /abc/);
-    assert.throws(() => parseBacktraceArgs(["1", "2"]), /one/);
+    assert.throws(() => parseBacktraceArgs(["1", "2"]), (e) => e instanceof BacktraceError && /\bone\b/.test(e.message));
     assert.throws(() => parseBacktraceArgs(["--out"]), /--out/);
     assert.throws(() => parseBacktraceArgs(["--all"]), /--all/);
     assert.match(backtraceUsage, /--out/);
@@ -28,9 +28,9 @@ test("lldb on macOS and gdb on Linux print every thread and leave the process ru
 
 test("without a pid the only running copy is taken; none or several are told", () => {
     assert.equal(pickProcess("  4242 /p/build/osx-aarch64-debug/log_tracy\n"), 4242);
-    assert.throws(() => pickProcess(""), /no running/i);
+    assert.throws(() => pickProcess(""), (e) => e instanceof BacktraceError && /\bstart\b/.test(e.message));
     assert.throws(() => pickProcess("1 /a/log_tracy\n2 /b/log_tracy --x\n"), (e) =>
-        /several/i.test(e.message) && /\/a\/log_tracy/.test(e.message) && /\/b\/log_tracy/.test(e.message));
+        e instanceof BacktraceError && /\b1 \/a\/log_tracy/.test(e.message) && /\b2 \/b\/log_tracy/.test(e.message));
 });
 
 test("the threads are counted in the stacks only, not in what lldb tells on attaching", () => {

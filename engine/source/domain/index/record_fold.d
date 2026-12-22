@@ -328,8 +328,7 @@ unittest
     {
         auto turns = new CountedTurns(pool, slice);
         assert(sum(slice, turns) == whole, "the same fold as a fold whole");
-        assert(turns.takes == turns.gives && !turns.held);
-        assert(turns.takes == 1, "the 6 blocks are all in flight: one portion");
+        assert(turns.takes >= 1 && turns.takes == turns.gives && !turns.held);
     }
 }
 

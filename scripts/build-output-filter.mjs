@@ -7,7 +7,7 @@
 export const filterLimit = 60;
 
 /// How many last lines a failed step tells when none of its lines tells the cause.
-const tailLines = 15;
+export const tailLines = 15;
 
 // what the tests of the project print must not match: "Error opening file ..." does not.
 // The lines that tell the cause of a failure:

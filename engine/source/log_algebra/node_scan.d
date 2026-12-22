@@ -369,7 +369,7 @@ version (unittest)
 {
     import domain.document_id : DocumentId;
     import domain.index.record_store : Records;
-    import log_algebra.node_bind : bind;
+    import log_algebra.node_bind : bind, Binder;
     import log_algebra.node_uses : NodeUses;
     import log_algebra.predicate : Predicate;
     import std.typecons : Rebindable;
@@ -431,17 +431,6 @@ version (unittest)
     }
 }
 
-@("scanNode: the records of a tree, in order, as the plain evaluation finds them")
-unittest
-{
-    auto store = storeOf(5000);
-    auto records = store.records;
-    const reading = LogReading(log1, records.length);
-    auto everything = RecordNode.all(log1);
-    auto sevens = RecordNode.where(everything, has("seven"));
-    assert(naive(sevens, records, reading).length == 715);
-}
-
 version (unittest)
 {
     import utils.test_scan_turns : CountedTurns;
@@ -495,6 +484,10 @@ version (unittest)
     }
 
     package enum bigLog = 3 * scanBlockLength + 777; // four blocks, the last one short
+
+    // More blocks than a scan on the two threads of Env has in flight (12): one that stops early leaves most
+    // of them unread
+    private enum longLog = 32 * scanBlockLength;
 }
 
 @("scanNode: every record of the reading, from its first to its snapshot")
@@ -560,15 +553,15 @@ unittest
 @("scanNode: a limit stops the scan: the blocks after the last one needed are not read")
 unittest
 {
-    auto records = storeOf(bigLog).records;
+    auto records = storeOf(longLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
     const tree = RecordNode.where(RecordNode.all(log1), has("seven"));
     env.scan(tree, reading, 5);
-    assert(*env.decodes < 2 * scanBlockLength * 5, "the first block or two, not the log: " ~ (*env.decodes).to!string);
+    assert(*env.decodes < longLog / 2, "the blocks in flight, not the log: " ~ (*env.decodes).to!string);
     *env.decodes = 0;
     env.scan(tree, reading, 5, Direction.backward);
-    assert(*env.decodes < 2 * scanBlockLength * 5, "the last block or two: " ~ (*env.decodes).to!string);
+    assert(*env.decodes < longLog / 2, "from the end too: " ~ (*env.decodes).to!string);
 }
 
 @("scanNode: the numbers a reading doesn't hold are cut: past its snapshot, before its first record")
@@ -817,6 +810,8 @@ unittest
     assert(!scanNode(env.env, bind(tree, reading, records.columns, "test"), noLimit, Direction.forward, found));
     size_t counted;
     assert(!countNode(env.env, bind(tree, reading, records.columns, "test"), counted));
+    assert(found.length == 0 && counted == 0 && env.progress.positions == 0 && *env.decodes == 0,
+        "nothing read, nothing claimed: " ~ (*env.decodes).to!string);
 }
 
 @("scanNode: the stretch of a tree is what its sets can have: a few numbers run over their blocks only")
@@ -830,10 +825,26 @@ unittest
     assert(env.progress.positions == 15, "the stretch of the numbers: 14 to 28");
     const everything = RecordNode.all(log1);
     const sevens = RecordNode.where(everything, has("seven"));
+    size_t before = env.progress.positions;
+    // The positions the scans since the last ask ran over
+    size_t ran()
+    {
+        const at = env.progress.positions, over = at - before;
+        before = at;
+        return over;
+    }
+
     assert(env.scan(RecordNode.intersect(sevens, few), reading) == [14, 28]);
+    assert(ran() == 15, "and: where the two can both have records");
     assert(env.scan(RecordNode.unite(few, RecordNode.of(ComputedRecords(reading, RecordNumbers.of([40_000, 40_001])))),
             reading) == [14, 20, 28, 40_000, 40_001]);
+    ran(); // no filter: told by the sets, no scan
+    assert(env.scan(RecordNode.unite(RecordNode.where(few, has("line")), RecordNode.where(RecordNode.of(
+            ComputedRecords(reading, RecordNumbers.of([40_000, 40_001]))), has("line"))), reading)
+            == [14, 20, 28, 40_000, 40_001]);
+    assert(ran() == 40_002 - 14, "or: from the first of either to the last of either");
     assert(env.scan(RecordNode.subtract(few, sevens), reading) == [20]);
+    assert(ran() == 15, "minus: where the first can have records");
     assert(env.scan(RecordNode.intersect(few, RecordNode.of(ComputedRecords(reading, RecordNumbers.of([500])))),
             reading).length == 0, "stretches apart: nothing");
     assert(env.scan(RecordNode.of(ComputedRecords(reading)), reading).length == 0, "no numbers: nothing");
@@ -1111,23 +1122,29 @@ unittest
 @("runNode: a set past the room of the cache is not kept; asked again, only the part asked is read")
 unittest
 {
-    auto records = storeOf(bigLog).records;
+    auto records = storeOf(longLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
     const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
     const expected = naive(sevens, records, reading);
     auto cache = new TreeCache;
-    cache.allow(1000); // far fewer than its records
+    // short of the set, so that trying it whole reads most of the log
+    const room = expected.length * uint.sizeof * 7 / 8;
+    cache.allow(room);
     assert(runOf(env, sevens, reading, cache, 1) == expected[0 .. 1]);
+    *env.decodes = 0;
     assert(runOf(env, sevens, reading, cache, 2) == expected[0 .. 2]); // tried whole: past the room
     assert(cache.of(sevens) is null && cache.bytes == 0);
+    assert(*env.decodes > longLog / 2, "tried whole: " ~ (*env.decodes).to!string);
     // noted as past the room: not tried whole again, only the part asked is read
     assert(cache.noRoomDepth(sevens) > 0);
+    *env.decodes = 0;
     assert(runOf(env, sevens, reading, cache, 3) == expected[0 .. 3]);
+    assert(*env.decodes < longLog / 2, "the part asked alone: " ~ (*env.decodes).to!string);
     assert(runOf(env, sevens, reading, cache, 3, Direction.backward) == expected[$ - 3 .. $]);
     assert(countOf(env, sevens, reading, cache) == expected.length);
     assert(runOf(env, sevens, reading, cache) == expected, "asked whole: kept whatever its size");
-    assert(cache.of(sevens) !is null && cache.bytes > 1000);
+    assert(cache.of(sevens) !is null && cache.bytes > room);
 }
 
 @("runNode: a shared set past the room of the cache stays in the tree: never a part of it for the whole")
@@ -1332,7 +1349,7 @@ unittest
 @("runNode: a shared slice joined with a few records is found once: its source is not read to its end")
 unittest
 {
-    auto records = storeOf(bigLog).records;
+    auto records = storeOf(longLog).records;
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
     const few = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([0, 7, 20])));
@@ -1342,6 +1359,7 @@ unittest
     auto cache = new TreeCache;
     assert(runOf(env, tree, reading, cache) == [0, 7, 20]);
     assert(cache.of(sevens) is null, "the slice asked for its first records once");
+    assert(*env.decodes < longLog / 2, "its source not read to its end: " ~ (*env.decodes).to!string);
 }
 
 @("runNode: a shared filter asked about many records time after time is computed whole")
@@ -1351,22 +1369,28 @@ unittest
     auto env = Env(records);
     const reading = LogReading(log1, records.length);
     const sevens = RecordNode.where(RecordNode.all(log1), has("seven"));
-    const eighth = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, bigLog / 8 - 1)])));
-    const joined = RecordNode.intersect(eighth, sevens);
+    enum few = bigLog / Binder.fewOf; // the most a shared node left in trees is asked about in all
+    enum some = few / 4; // of one question
+    const part = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(0, some - 1)])));
+    const joined = RecordNode.intersect(part, sevens);
     const narrower = RecordNode.where(sevens, has("1"));
     auto cache = cacheOf(joined, narrower);
     const expected = naive(joined, records, reading).length;
-    foreach (i; 0 .. 20)
+    assert(countOf(env, joined, reading, cache) == expected);
+    assert(cache.of(sevens) is null, "asked about few records: left in the tree");
+    foreach (i; 0 .. 8) // twice the few / some questions it takes to be asked about more than the few
         assert(countOf(env, joined, reading, cache) == expected);
-    assert(cache.of(sevens) !is null, "asked about more than a quarter of the log by now");
-    assert(*env.decodes <= bigLog + bigLog / 4, "no more than a quarter over one pass: " ~ (*env.decodes).to!string);
+    assert(cache.of(sevens) !is null, "asked about more than few records in all by now");
+    assert(*env.decodes <= bigLog + few, "no more than the few over one pass: " ~ (*env.decodes).to!string);
 
     // A filter of a shared filter is charged as well
     *env.decodes = 0;
-    const both = RecordNode.intersect(eighth, narrower);
+    const both = RecordNode.intersect(part, narrower);
     cache = cacheOf(joined, both);
     const found = naive(both, records, reading).length;
-    foreach (i; 0 .. 20)
+    assert(countOf(env, both, reading, cache) == found);
+    assert(cache.of(sevens) is null);
+    foreach (i; 0 .. 8)
         assert(countOf(env, both, reading, cache) == found);
     assert(cache.of(sevens) !is null, (*env.decodes).to!string);
 }

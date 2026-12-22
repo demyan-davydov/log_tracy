@@ -281,6 +281,7 @@ unittest
 @("FirstBytes: custom text chosen waits for the lines that tell its columns, however slowly they come")
 unittest
 {
+    import formats.custom_text.template_guess : enoughLines, minLines;
     import std.array : replicate;
 
     enum line = "2026-10-24 07:56:46 [main] INFO it is up\n";
@@ -288,14 +289,14 @@ unittest
 
     FormatChoice choice;
     auto slow = FirstBytes("tcp://h:1", FormatChoice("custom-text"));
-    foreach (i; 0 .. 2)
+    foreach (i; 0 .. minLines - 1)
         foreach (wait; [0, 900])
             assert(slow.step(lines(i + 1, line), at(1 + i * 60_000 + wait), choice) == FirstBytes.Step.wait && slow.active);
-    assert(slow.step(lines(3, line), at(120_000), choice) == FirstBytes.Step.toldByLines && !slow.active);
+    assert(slow.step(lines(minLines, line), at(120_000), choice) == FirstBytes.Step.toldByLines && !slow.active);
     assert(choice.id == "custom-text" && choice.lineTemplate == "{time:ymd} [{word}] {level} {rest}");
 
     auto notes = FirstBytes("tcp://h:1", FormatChoice("custom-text"));
     assert(notes.step(lines(5, "a note\n"), at(1), choice) == FirstBytes.Step.wait);
     assert(notes.step(lines(5, "a note\n"), at(9_000), choice) == FirstBytes.Step.wait && notes.active);
-    assert(notes.step(lines(50, "a note\n"), at(90_000), choice) == FirstBytes.Step.gaveUp, "lines enough, and no columns");
+    assert(notes.step(lines(2 * enoughLines, "a note\n"), at(90_000), choice) == FirstBytes.Step.gaveUp, "lines enough, and no columns");
 }

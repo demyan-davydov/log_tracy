@@ -714,10 +714,13 @@ unittest
 @("LineTemplate.parse: what is no template")
 unittest
 {
-    import std.exception : assertThrown;
+    import std.array : replicate;
+    import std.exception : assertNotThrown, assertThrown;
 
+    // As many text columns as a record has fields, no more
+    assertNotThrown(LineTemplate.parse("{word} ".replicate(LineFields.maxFields) ~ "{rest}"));
     foreach (text; ["", "{word}", "{rest} {word}", "{word}{word} {rest}", "{what} {rest}", "{word {rest", "{time:x} {rest}",
             "{level} {level} {rest}", "{sep:}{rest}",
-            "{word} {word} {word} {word} {word} {word} {word} {word} {word} {rest}", "{word}{rest}"])
+            "{word} ".replicate(LineFields.maxFields + 1) ~ "{rest}", "{word}{rest}"])
         assertThrown(LineTemplate.parse(text), text);
 }

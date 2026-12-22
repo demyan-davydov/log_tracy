@@ -497,8 +497,10 @@ unittest
 @("AscDetector: an ASC header, not other logs")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new AscDetector();
-    assert(detector.detect("trace.asc", bytes(header ~ "   0.0 Start of measurement\n")).score > 0.5f);
+    assert(detector.detect("trace.asc", bytes(header ~ "   0.0 Start of measurement\n")).score > PlainTextDetector.fallbackScore);
 
     foreach (other; ["(1762179721.123456) can0 123#DEADBEEF\n", "just some\ntext lines\n",
             "date of the meeting: Tuesday\n"])

@@ -20,7 +20,7 @@ import quickjs_ng;
 import std.typecons : Nullable;
 
 //! The longest one wait of a program
-private enum Duration longestWait = 60.seconds;
+package enum Duration longestWait = 60.seconds;
 
 //! @returns the timeout of a wait by its options, `options` empty or {timeoutMs} in milliseconds; the longest
 //!   wait if left out. It was {timeout}: a duration is named with its unit, as durationMs and the other options in ms

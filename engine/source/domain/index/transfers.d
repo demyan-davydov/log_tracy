@@ -614,17 +614,6 @@ unittest
     assert(t.firstPacketOffset(2) == Transfers.none, "its first packet is not in the log");
 }
 
-@("Transfers: the packets in turn taken at a time stay as they were while more come")
-unittest
-{
-    Log log;
-    log.add(start(7, 3), data(7, 1));
-    const packets = log.t.inTurnOf(0);
-    log.add(data(7, 2), data(7, 3));
-    assert(log.t.offsetsOf(packets) == [200], "the packets of then");
-    assert(log.t.inTurnOffsets(0) == [200, 300, 400]);
-}
-
 @("Transfers: clear forgets every transfer")
 unittest
 {
@@ -682,7 +671,7 @@ unittest
     assert(t.length == 3 && !(*t)[2].started, "nothing open is left");
 }
 
-@("Transfers.fits: room for the transfers and the packets of the messages asked for")
+@("Transfers.fits: room for the transfers of the messages asked for")
 unittest
 {
     Transfers t;

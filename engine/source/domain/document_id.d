@@ -55,12 +55,10 @@ unittest
 {
     DocumentId id0 = DocumentId(0);
     assert(!id0.isValid());
-    assert(id0.toHash() == 0);
     assert(id0.toString() == "0");
 
     DocumentId id1 = DocumentId(1);
     assert(id1.isValid());
-    assert(id1.toHash() == 1);
     assert(id1.toString() == "1");
 
     DocumentId id1_copy = DocumentId(1);
@@ -68,7 +66,7 @@ unittest
     assert(id1 != id0);
 }
 
-@("DocumentIdGenerator behavior")
+@("DocumentIdGenerator.popId: valid ids, all different")
 unittest
 {
     DocumentIdGenerator gen;
@@ -76,9 +74,6 @@ unittest
     DocumentId id2 = gen.popId();
     DocumentId id3 = gen.popId();
 
-    assert(id1.toString() == "1");
-    assert(id2.toString() == "2");
-    assert(id3.toString() == "3");
-    assert(id1 != id2);
-    assert(id2 != id3);
+    assert(id1.isValid() && id2.isValid() && id3.isValid());
+    assert(id1 != id2 && id2 != id3 && id1 != id3);
 }

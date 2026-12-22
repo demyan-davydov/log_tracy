@@ -20,8 +20,9 @@ test("McpClient.ask: a request with its id, its answer by that id, even split ac
     const client = new McpClient(child);
     const asked = client.ask("tools/list", { a: 1 });
     await tick();
-    assert.deepEqual(child.sent[0], { jsonrpc: "2.0", id: 0, method: "tools/list", params: { a: 1 } });
-    const line = JSON.stringify({ jsonrpc: "2.0", id: 0, result: { tools: [] } }) + "\n";
+    const { id } = child.sent[0];
+    assert.deepEqual(child.sent[0], { jsonrpc: "2.0", id, method: "tools/list", params: { a: 1 } });
+    const line = JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } }) + "\n";
     child.stdout.write(line.slice(0, 10));
     child.stdout.write(line.slice(10));
     assert.deepEqual(await asked, { tools: [] });
@@ -33,7 +34,7 @@ test("McpClient.ask: an error answer and a process that ended fail the request",
     const client = new McpClient(child);
     const refused = client.ask("x");
     await tick();
-    child.answer({ id: 0, error: { code: -32601, message: "no such method" } });
+    child.answer({ id: child.sent[0].id, error: { code: -32601, message: "no such method" } });
     await assert.rejects(refused, /x: no such method/);
     const waiting = client.ask("y");
     client.failAll("the process ended with 1");
@@ -51,12 +52,13 @@ test("McpClient.call: the text, the data and whether it is an error; throwOnErro
     const ok = client.call("run_script", { script: "return 1;" });
     await tick();
     assert.deepEqual(child.sent[0].params, { name: "run_script", arguments: { script: "return 1;" } });
-    child.answer({ id: 0, result: { content: [{ type: "text", text: "1" }, { type: "text", text: "note" }],
+    child.answer({ id: child.sent[0].id, result: { content: [{ type: "text", text: "1" }, { type: "text", text: "note" }],
         structuredContent: { value: 1 } } });
     assert.deepEqual(await ok, { text: "1\nnote", data: { value: 1 }, error: false });
     const bad = client.call("run_script", {});
     await tick();
-    child.answer({ id: 1, result: { content: [{ type: "text", text: "Error in openLog" }], isError: true } });
+    assert.notEqual(child.sent[1].id, child.sent[0].id, "an id a request: the answers are told apart by it");
+    child.answer({ id: child.sent[1].id, result: { content: [{ type: "text", text: "Error in openLog" }], isError: true } });
     assert.deepEqual(await bad, { text: "Error in openLog", data: undefined, error: true });
 
     const strict = new McpClient(child, { throwOnError: true });

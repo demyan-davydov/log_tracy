@@ -382,12 +382,15 @@ unittest
     o.payloadMax = 40;
     auto source = ContentSource(o, false);
     RecordContent r;
-    long previous = 0;
-    foreach (_; 0 .. 100)
+    long first, previous;
+    foreach (i; 0 .. 100)
     {
         source.next(r);
         assert(r.text.length >= 30 && r.text.length < 40 + 20, "the last word may go past the max");
         assert(r.timeUs >= previous);
         previous = r.timeUs;
+        if (i == 0)
+            first = r.timeUs;
     }
+    assert(previous > first, "the time grows");
 }

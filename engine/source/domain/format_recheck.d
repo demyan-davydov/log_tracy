@@ -120,14 +120,16 @@ unittest
 @("FormatRecheck: a quiet log of a few lines is tried once for them, then waits for more")
 unittest
 {
+    import formats.custom_text.template_guess : minLines;
+
     FormatChoice choice;
     auto r = FormatRecheck("tcp://h:1");
-    assert(r.step(lines(2), text, at(0.seconds), false, choice) == FormatRecheck.Step.wait);
-    assert(r.step(lines(2), text, at(1.seconds + r.quiet), false, choice) == FormatRecheck.Step.wait, "too few to try");
+    assert(r.step(lines(minLines - 1), text, at(0.seconds), false, choice) == FormatRecheck.Step.wait);
+    assert(r.step(lines(minLines - 1), text, at(1.seconds + r.quiet), false, choice) == FormatRecheck.Step.wait, "too few to try");
     // A line now and then
-    assert(r.step(lines(3), text, at(60.seconds), false, choice) == FormatRecheck.Step.wait, "just come");
-    assert(r.step(lines(3), text, at(60.seconds + r.quiet - 1.msecs), false, choice) == FormatRecheck.Step.wait);
-    assert(r.step(lines(3), text, at(60.seconds + r.quiet), false, choice) == FormatRecheck.Step.better);
+    assert(r.step(lines(minLines), text, at(60.seconds), false, choice) == FormatRecheck.Step.wait, "just come");
+    assert(r.step(lines(minLines), text, at(60.seconds + r.quiet - 1.msecs), false, choice) == FormatRecheck.Step.wait);
+    assert(r.step(lines(minLines), text, at(60.seconds + r.quiet), false, choice) == FormatRecheck.Step.better);
     assert(choice.id == "custom-text" && !r.active, "told once");
 
     auto notes = FormatRecheck("a.log");

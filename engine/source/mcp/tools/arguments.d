@@ -195,6 +195,17 @@ version (unittest)
         auto e = collectException!ToolError(call());
         return e is null ? null : e.msg;
     }
+
+    // The whole numbers `text` names, in order
+    private long[] numbersIn(string text)
+    {
+        import std.algorithm.iteration : map;
+        import std.array : array;
+        import std.conv : to;
+        import std.regex : matchAll, regex;
+
+        return text.matchAll(regex(`-?\d+`)).map!(m => m.hit.to!long).array;
+    }
 }
 
 
@@ -251,12 +262,17 @@ unittest
 @("Arguments: an array of strings missing, not an array or with an item not a string says what to send")
 unittest
 {
+    import std.algorithm.searching : canFind;
     import std.json : parseJSON;
 
     auto args = Arguments(parseJSON(`{"one": "Log", "mixed": ["Log", 3]}`), ["one", "mixed", "names"]);
-    assert(errorOf(() { args.strings("names"); }) == `missing argument "names"`);
-    assert(errorOf(() { args.strings("one"); }) == `argument "one" must be an array of strings`);
-    assert(errorOf(() { args.strings("mixed"); }) == `argument "mixed" must be an array of strings`);
+    const missing = errorOf(() { args.strings("names"); });
+    assert(missing.canFind(`"names"`) && missing.canFind("missing"), missing);
+    foreach (name; ["one", "mixed"])
+    {
+        const why = errorOf(() { args.strings(name); });
+        assert(why.canFind(`"` ~ name ~ `"`) && why.canFind("array of strings"), why);
+    }
 }
 
 @("Arguments: each mistake says what to send")
@@ -267,18 +283,30 @@ unittest
 
     const json = parseJSON(`{"path": 5, "limit": 900, "start": -1, "half": 1.5, "reverse": "yes", "big": 1e30}`);
     auto args = Arguments(json, ["path", "limit", "start", "half", "reverse", "big", "log"]);
-    assert(errorOf(() { args.text("log"); }) == `missing argument "log"`);
-    assert(errorOf(() { args.text("path"); }) == `argument "path" must be a string`);
-    assert(errorOf(() { args.integer("limit", 1, 500); }) == `argument "limit" must be from 1 to 500, not 900`);
-    assert(errorOf(() { args.integer("start", 0, long.max); }).canFind(`"start"`));
-    assert(errorOf(() { args.capped("start", 0, 0, 10); }) == `argument "start" must be 0 or more, not -1`);
-    assert(errorOf(() { args.integer("half", 0, 10); }) == `argument "half" must be an integer`);
-    assert(errorOf(() { args.integer("big", 0, 10); }) == `argument "big" must be an integer`);
-    assert(errorOf(() { args.flag("reverse", false); }) == `argument "reverse" must be true or false`);
+    // Each names its argument, then what is wrong with it: the kind, or the limits and the value
+    void says(scope void delegate() call, string name, string[] words, long[] numbers = null)
+    {
+        const why = errorOf(call);
+        assert(why.canFind(`"` ~ name ~ `"`), why);
+        foreach (word; words)
+            assert(why.canFind(word), word ~ " in: " ~ why);
+        assert(numbersIn(why) == numbers, why);
+    }
+
+    says(() { args.text("log"); }, "log", ["missing"]);
+    says(() { args.text("path"); }, "path", ["a string"]);
+    says(() { args.integer("limit", 1, 500); }, "limit", [], [1, 500, 900]);
+    says(() { args.integer("start", 0, long.max); }, "start", [], [0, -1]);
+    says(() { args.capped("start", 0, 0, 10); }, "start", [], [0, -1]); // the most is no limit of a capped one
+    says(() { args.integer("half", 0, 10); }, "half", ["an integer"]);
+    says(() { args.integer("big", 0, 10); }, "big", ["an integer"]);
+    says(() { args.flag("reverse", false); }, "reverse", ["true", "false"]);
 
     const unknown = parseJSON(`{"path": "a", "lmit": 3}`);
-    assert(errorOf(() { Arguments(unknown, ["path", "limit"]); }) == `unknown argument "lmit"; this tool takes: path, limit`);
-    assert(errorOf(() { Arguments(parseJSON(`{"log": 3}`), []); }) == `unknown argument "log"; this tool takes no arguments`);
+    const why = errorOf(() { Arguments(unknown, ["path", "limit"]); });
+    assert(why.canFind("unknown") && why.canFind(`"lmit"`) && why.canFind("path") && why.canFind("limit"), why);
+    const none = errorOf(() { Arguments(parseJSON(`{"log": 3}`), []); });
+    assert(none.canFind("unknown") && none.canFind(`"log"`) && none.canFind("no arguments"), none);
 }
 
 @("resolvePath: the home folder for ~, absolute paths as they are, the rest refused")

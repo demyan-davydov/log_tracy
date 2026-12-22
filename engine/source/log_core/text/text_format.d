@@ -689,7 +689,8 @@ unittest
     assert(offsets.length == 3 || offsets.length == 4);
     foreach (i; 1 .. offsets.length)
     {
-        assert(offsets[i] - offsets[i - 1] <= TextFormat.maxRecordLength + 64);
+        assert(offsets[i] - offsets[i - 1] <= TextFormat.maxRecordLength + 1,
+            "at most maxRecordLength bytes and a line break");
         assert(data[offsets[i] - 1] == '\n', "cut at a line boundary");
         assert(format.recordAt(bytes(data), offsets[i - 1]).length == offsets[i] - offsets[i - 1],
             "recordAt agrees with the scan");
@@ -779,10 +780,15 @@ unittest
 @("TextFormat: a record of maxRecordLength fits in the buffer of a message")
 unittest
 {
-    // A UTF-8 byte makes at most one UTF-16 character: a buffer of that many
-    // characters holds the text of any record
-    assert(LogMessage!wchar.capacity >= TextFormat.maxRecordLength,
-        "longer records would be cut when decoded");
+    import std.array : replicate;
+
+    // A UTF-8 byte makes at most one UTF-16 character: the longest record is one of ASCII
+    enum max = TextFormat.maxRecordLength;
+    auto format = new HashFormat(false);
+    const data = "#" ~ "x".replicate(max - 1) ~ "\n";
+    LogMessage!wchar msg;
+    assert(format.decode(msg, format.recordAt(bytes(data), 0)));
+    assert(msg.payloadText.length == max && msg.payloadText[$ - 1] == 'x', "decoded whole, not cut");
 }
 
 @("TextFormat: a line of maxRecordLength bytes and its line break is one record")

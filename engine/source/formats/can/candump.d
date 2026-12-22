@@ -262,10 +262,12 @@ unittest
 @("CandumpDetector: candump logs, not other text")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new CandumpDetector();
     const d = detector.detect("trace.log",
         bytes("(1762179721.123456) can0 123#DEADBEEF\n(1762179721.223456) can0 18FEF100#01\n"));
-    assert(d.score > 0.5f);
+    assert(d.score > PlainTextDetector.fallbackScore);
 
     foreach (other; ["Nov  3 14:22:01 host sshd[812]: a\n", "[    0.000000] Linux version\n",
             "just some\ntext lines\n"])

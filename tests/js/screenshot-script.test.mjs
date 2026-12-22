@@ -4,12 +4,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { parseShotArgs, absolutePaths, appEnv, mainWindow, programName, systemEnv, windowList,
+import { parseShotArgs, shotUsage, absolutePaths, appEnv, mainWindow, programName, systemEnv, windowList,
     xdotoolIds, xdotoolWindow } from "../../scripts/utils/screenshot.mjs";
 
 test("a debug build, no logs, the default file and wait", () => {
+    const { wait } = parseShotArgs([]);
+    assert.ok(wait > 0, "time to load a log before the capture");
+    assert.ok(shotUsage.includes(`(default ${wait})`), "told by the usage");
     assert.deepEqual(parseShotArgs([]), {
-        open: [], out: null, wait: 3, settings: null, env: {},
+        open: [], out: null, wait, settings: null, env: {},
         release: false, build: true, help: false
     });
 });

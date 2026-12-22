@@ -6,7 +6,8 @@ module utils.short_line;
 //! address); what doesn't fit is dropped
 struct ShortLine
 {
-    private char[128] _chars;
+    private enum capacity = 128; // characters
+    private char[capacity] _chars;
     private size_t _length;
 
     const(char)[] text() const pure nothrow @nogc return
@@ -138,9 +139,10 @@ unittest
     assert(t.text == "a 0x007B 12 0 0 30501", t.text);
 
     ShortLine full;
-    foreach (_; 0 .. 200)
+    full.put("a");
+    foreach (_; 0 .. ShortLine.capacity)
         full.put("x");
-    assert(full.text.length == 128);
+    assert(full.text.length == ShortLine.capacity && full.text[0] == 'a', "the start kept, the rest dropped");
 }
 
 @("ShortLine.ipv6: the longest run of zero groups as ::, the first of equal ones, none of one group")

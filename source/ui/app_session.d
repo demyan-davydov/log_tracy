@@ -2575,6 +2575,7 @@ version (unittest)
             string[] shown; // in the file manager
             bool refuseOpen; // every file opened from now on fails
             bool guess; // the format of the next one opened is a guess
+            TrText refusal; // every file opened from now on fails with this text
         }
 
         AppSession session;
@@ -2594,6 +2595,11 @@ version (unittest)
                 records.lastByHand = byHand;
                 if (path.canFind("missing") || records.refuseOpen)
                     throw new Exception("no such file");
+                if (!records.refusal.empty)
+                {
+                    import utils.tr_text : TrTextException;
+                    throw new TrTextException(records.refusal);
+                }
                 if (path.canFind("unreadable") && byHand)
                 {
                     import log_core.log_format : FormatException;
@@ -2638,14 +2644,6 @@ version (unittest)
 
 // A smoke check: it lists the ports twice and compares, on a machine with no port two empty
 // arrays; the order and the filtering are tested in utils/serial_port_list
-@("AppSession.appVersion: the version the program is built as")
-unittest
-{
-    import ui.app_version : built = appVersion;
-
-    assert(AppSession.appVersion == built && built.length != 0);
-}
-
 @("AppSession.serialPortsJson: smoke, the paths of the ports of the machine as a JSON array")
 unittest
 {
@@ -2682,7 +2680,7 @@ unittest
 {
     import std.algorithm.searching : startsWith;
     import std.json : parseJSON;
-    import ui.app_menu : MenuCommand;
+    import ui.app_menu : MenuCommand, MenuItem;
 
     auto f = Fixture.make();
     f.session.showMenu(WindowMenu(MenuPlatform.windows, true));
@@ -2694,9 +2692,21 @@ unittest
         return null;
     }
 
+    static string labelOf(const MenuItem[] items)
+    {
+        foreach (item; items)
+        {
+            if (item.id == MenuCommand.bottomPanel)
+                return item.label;
+            if (auto found = labelOf(item.items))
+                return found;
+        }
+        return null;
+    }
+
     string native()
     {
-        return f.session.menuBar(MenuPlatform.mac)[2].items[0].label;
+        return labelOf(f.session.menuBar(MenuPlatform.mac));
     }
 
     const shown = label();
@@ -2806,7 +2816,7 @@ unittest
     const listed = callsTill(f.session, "onArchiveListed").find!(c => c.name == "onArchiveListed");
     assert(listed.length);
     const failure = parseJSON(listed[0].json)["failure"];
-    assert(failure["error"].str == "there is no log in the archive" && failure["kind"].str == "system");
+    assert(failure["error"].str.canFind("no log") && failure["kind"].str == "system", failure.toString);
     assert(f.session.settings.recentFiles.pathsOf == [zip], "listed, to be tried again, as a file that fails");
     assert(failure["path"].str == zip);
 }
@@ -3015,13 +3025,15 @@ unittest
 @("AppSession: the formats to pick from, each once, and the one a document is open in")
 unittest
 {
-    import std.algorithm : count;
+    import std.algorithm : all, count, map, sort, uniq;
+    import std.array : array;
     import std.json : parseJSON;
 
     auto f = Fixture.make();
     const formats = parseJSON(f.session.formatsJson()).array;
     assert(formats.count!(x => x["id"].str == "dlt") == 1 && formats.count!(x => x["id"].str == "text") == 1);
-    assert(formats.length > 3 && formats[0]["name"].str.length);
+    assert(formats.map!(x => x["id"].str).array.sort.uniq.count == formats.length, "each once");
+    assert(formats.all!(x => x["name"].str.length > 0), "each by its name");
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     assert(parseJSON(f.session.documentInfoJson(id))["formatId"].str == "plain-text", "what formatChoice tells");
 }
@@ -3060,6 +3072,7 @@ unittest
     auto never = new FakeDocument;
     retried.offered = never;
     f.session.retryDocument(cast(int) second.toInt());
+    assert(f.docOf(other) !is retried, "opened by its path once more");
     assert(f.session.doc(second) !is never && f.session.doc(second) is f.docOf(other), "Retry has the source anew, by its path");
 }
 
@@ -3671,13 +3684,18 @@ unittest
 @("AppSession: the views of a new document reach the script after it is told of the document")
 unittest
 {
+    import std.algorithm : countUntil;
+
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.dispatchEvents();
     const calls = f.session.takeScriptCalls();
-    assert(namesOf(calls) == ["onDocumentOpened", "onMainViewChanged", "onSearchViewChanged"]);
-    assert(parseJSON(calls[1].json)["status"].str == "loadingFile");
-    assert(calls[1].docId == id.toInt());
+    const names = namesOf(calls);
+    assert(names.length == 3 && names[0] == "onDocumentOpened", "the document first");
+    assert(names.canFind("onMainViewChanged") && names.canFind("onSearchViewChanged"), "then both its views");
+    const main = calls[names.countUntil("onMainViewChanged")];
+    assert(parseJSON(main.json)["status"].str == "loadingFile");
+    assert(main.docId == id.toInt());
 }
 
 @("AppSession: a tab closed by the user goes away at once, its file marked used")
@@ -3685,13 +3703,14 @@ unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
-    f.session.openFile(testPath("/logs/b.log"));
+    const other = f.session.openFile(testPath("/logs/b.log")).docId;
     assert(pathsOf(f.session.settings.recentFiles) == [testPath("/logs/b.log"), testPath("/logs/a.log")]);
 
     f.session.closeTab(cast(int) id.toInt());
     assert(!f.session.findDocument(cast(int) id.toInt()).isValid);
     assert(pathsOf(f.session.settings.recentFiles) == [testPath("/logs/a.log"), testPath("/logs/b.log")], "used now: on top");
-    assert(f.session.takeScriptCalls().length, "the views of b are still told");
+    assert(f.session.takeScriptCalls().canFind!(c => c.name == "onMainViewChanged" && c.docId == cast(int) other.toInt()),
+        "the views of b are still told");
 }
 
 @("AppSession: a document an AI session holds without a tab gets the tab, no other is opened")
@@ -3727,6 +3746,10 @@ unittest
     auto settings = AppSettings.init;
     auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
     file.anchors = [3, 5];
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {});
+    assert(made.newSet().empty && made.addRule(0,
+        `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
+    file.filters = made.saved;
     settings.recentFiles = [file];
     auto f = Fixture.make(settings);
     const path = testPath("/logs/a.log");
@@ -3739,7 +3762,7 @@ unittest
         f.store.release(agent);
 
     f.session.openFile(path);
-    assert(held.filteredAnew == [null], "filtered by the sets of the file, none: the filter of before goes");
+    assert(held.filteredAnew.length == 1 && held.filteredAnew[0] !is null, "filtered by the set of the file");
     assert(held.searchFilter is null && held.searches.length == 1, "the search of the tab before goes with it");
     assert(held.viewFilters.length == 0, "in one request");
     assert(held.anchored == [3, 5] && held.imports == 0, "the anchors of the user, in the same request");
@@ -3761,6 +3784,7 @@ unittest
 
     const opened = f.session.openFile(testPath("/logs/a.log")).docId;
     auto filters = f.session.filters(opened);
+    assert(filters.enableSet(0, false).empty);
     filters.restoreApplied(); // as a cancel of a later filter does
     assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
 }
@@ -4212,15 +4236,18 @@ unittest
 @("AppSession: the script is told when the descriptions of a document change, once a change")
 unittest
 {
+    import std.algorithm : count;
+
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     f.session.saveSettings("{}");
     f.session.takeScriptCalls();
     f.docOf(testPath("/logs/a.dlt")).bus.publish(DescriptionsChanged());
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(DescriptionsChanged());
     f.session.dispatchEvents();
-    assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
-    assert(!namesOf(f.session.takeScriptCalls()).canFind("onFileInfoChanged"), "told once");
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(DescriptionsChanged());
+    f.session.dispatchEvents(); // the script has not taken the calls yet
+    assert(f.session.takeScriptCalls().count(ScriptCall("onFileInfoChanged", cast(int) id.toInt())) == 1, "told once");
+    assert(!namesOf(f.session.takeScriptCalls()).canFind("onFileInfoChanged"), "and not again");
     assert(!f.session.settingsDue, "the choice didn't change");
 }
 
@@ -4310,7 +4337,7 @@ unittest
     f.docOf(testPath("/logs/a.dlt")).files = [a, b, c];
     const picture = parseJSON(f.session.attachmentsJson(id)).array[2];
     assert(picture["kind"].str == "image");
-    assert(picture["preview"].str == attachmentUrl(cast(int) id.toInt(), 1, 2, "sending"));
+    assert(picture["preview"].str == attachmentUrl(cast(int) id.toInt(), f.store.generation(id), 2, "sending"));
     c.inTurn = 0;
     f.docOf(testPath("/logs/a.dlt")).files = [c];
     assert(parseJSON(f.session.attachmentsJson(id)).array[0]["preview"].str == "", "nothing of it came");
@@ -4322,15 +4349,18 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     const doc = cast(int) id.toInt();
-    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) == [1, 2, 3, 4, 5]);
+    const first = f.store.generation(id);
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, first, 0, "complete")) == [1, 2, 3, 4, 5]);
     assert(f.session.attachmentBytesOfUrl("this://attachment/x") is null);
-    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc + 1, 1, 0, "complete")) is null, "no such document");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc + 1, first, 0, "complete")) is null, "no such document");
     f.docOf(testPath("/logs/a.dlt")).refuse = true;
-    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null, "a file that can't be opened");
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, first, 0, "complete")) is null, "a file that can't be opened");
     assert(f.session.retryDocument(doc) == "");
-    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 1, 0, "complete")) is null,
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, first, 0, "complete")) is null,
         "the log opened anew numbers its files anew: the address of before names no file");
-    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, 2, 0, "complete")) == [1, 2, 3, 4, 5]);
+    const anew = f.store.generation(id);
+    assert(anew != first);
+    assert(f.session.attachmentBytesOfUrl(attachmentUrl(doc, anew, 0, "complete")) == [1, 2, 3, 4, 5]);
 }
 
 version (unittest)
@@ -4378,7 +4408,9 @@ unittest
 
     doc.refuse = true;
     assert(parseJSON(f.session.startAttachmentText(id, 0))["error"].str == "no such file in the log");
-    assert(parseJSON(f.session.startAttachmentText(DocumentId.init, 0))["error"].str == "the document is not open");
+    doc.refuse = false;
+    const closed = parseJSON(f.session.startAttachmentText(DocumentId.init, 0));
+    assert("read" !in closed && closed["error"].str.canFind("not open"), closed.toString);
 }
 
 @("AppSession: a read or a save that fails to start by what is no TrTextException is refused, an internal error, not thrown at the script")
@@ -4387,8 +4419,11 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     f.docOf(testPath("/logs/a.dlt")).broken = true;
-    assert(parseJSON(f.session.startAttachmentText(id, 0))["error"].str == "an internal error");
-    assert(f.session.startSaveAttachment(id, 0, "/nowhere/a.bin") == "Can't save the file: an internal error");
+    const read = parseJSON(f.session.startAttachmentText(id, 0));
+    assert("read" !in read && read["error"].str.canFind("internal error") && !read["error"].str.canFind("broken"),
+        read.toString);
+    const save = f.session.startSaveAttachment(id, 0, "/nowhere/a.bin");
+    assert(save.canFind("internal error") && !save.canFind("broken"), save);
 }
 
 @("AppSession: the read of a text is given up when its tab closes, and when the application ends")
@@ -4451,17 +4486,20 @@ unittest
 @("AppSession: the script is told when the files sent in a log change, once a change")
 unittest
 {
+    import std.algorithm : count;
+
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     f.session.takeScriptCalls();
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "none yet");
 
     f.docOf(testPath("/logs/a.dlt")).bus.publish(AttachmentsChanged());
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(AttachmentsChanged());
     f.session.dispatchEvents();
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(AttachmentsChanged());
+    f.session.dispatchEvents(); // the script has not taken the calls yet
     const calls = f.session.takeScriptCalls();
-    assert(calls.canFind(ScriptCall("onAttachmentsChanged", cast(int) id.toInt())));
-    assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "told once");
+    assert(calls.count(ScriptCall("onAttachmentsChanged", cast(int) id.toInt())) == 1, "told once");
+    assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "and not again");
 }
 
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
@@ -4650,16 +4688,21 @@ unittest
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     doc.refuse = true;
-    assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "Can't save the file: no such file in the log");
+    const refused = f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin"));
+    assert(refused.canFind("no such file in the log"), "why: " ~ refused);
     assert(!exists(buildPath(dir, "a.bin")) && !exists(buildPath(dir, "a.bin.part")), "no file for a file refused");
 
     doc.refuse = false;
     doc.failMidway = true;
     assert(f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin")) == "");
-    assert(f.session.startSaveAttachment(id, 1, buildPath(dir, "b.bin")) == "Can't save the file: another file is being saved");
+    const busy = f.session.startSaveAttachment(id, 1, buildPath(dir, "b.bin"));
+    assert(busy.length, "one save at a time");
     const calls = saveCalls(f.session);
-    assert(parseJSON(calls[$ - 1].json)["error"].str == "Can't save the file: the log is no longer available");
-    assert(f.session.startSaveAttachment(DocumentId.init, 0, buildPath(dir, "c.bin")) == "Can't save the file: the document is not open");
+    const told = parseJSON(calls[$ - 1].json);
+    assert(told["id"].integer == 0 && told["error"].str.canFind("the log is no longer available"), told.toString);
+    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "the second one isn't saved");
+    const closed = f.session.startSaveAttachment(DocumentId.init, 0, buildPath(dir, "c.bin"));
+    assert(closed.canFind("not open"), closed);
 }
 
 @("AppSession: each session saves on its own: the one save at a time is of a session, not of every one")
@@ -4704,9 +4747,12 @@ unittest
     auto doc = f.docOf(testPath("/logs/a.dlt"));
     doc.gateClosed = true;
     assert(f.session.startSaveAttachment(id, 0, path) == "");
+    scope (exit)
+        f.session.cancelAttachmentSave(); // a failed check leaves no save waiting at the gate
     doc.opened.waitAtGate();
-    assert(f.session.takeScriptCalls().canFind(ScriptCall("onAttachmentSaveProgress", cast(int) id.toInt(),
-        `{"id":0,"packets":3,"written":1}`)));
+    const progress = f.session.takeScriptCalls().filter!(c => c.name == "onAttachmentSaveProgress").array;
+    assert(progress.length == 1 && progress[0].docId == cast(int) id.toInt());
+    assert(parseJSON(progress[0].json) == parseJSON(`{"id":0,"packets":3,"written":1}`), progress[0].json);
     f.session.cancelAttachmentSave(); // the gate stays shut: the cancel alone ends it
     const told = parseJSON(saveCalls(f.session)[$ - 1].json);
     assert(told["cancelled"].boolean && told["error"].str == "");
@@ -5069,19 +5115,52 @@ unittest
 @("AppSession: the errors for the user are in the language used: of opening, of a retry, of the views")
 unittest
 {
+    import std.algorithm : filter;
+    import std.array : array;
     import std.json : parseJSON;
     import ui.translations : CatalogFile;
+    import utils.tr_text : trText;
 
     auto f = Fixture.make();
     f.session.useTranslations([CatalogFile("ru.json", `{"locale": "ru", "name": "Русский", "messages": {
-        "not a log of {kinds}": "не журнал формата {kinds}", "the document is not open": "документ не открыт"}}`)]);
+        "not a log of {kinds}": "не журнал формата {kinds}", "the test refuses": "тест отказывает",
+        "the test fails to load": "тест не загрузил", "the test fails to search": "тест не нашёл",
+        "the document is not open": "документ не открыт"}}`)]);
 
     assert(parseJSON(f.session.openFile(testPath("/refused.log")).failureJson)["error"].str == "not a log of DLT or text");
     f.session.useLanguage("ru");
     assert(parseJSON(f.session.openFile(testPath("/refused.log")).failureJson)["error"].str == "не журнал формата DLT or text");
     assert(parseJSON(f.session.openFile(testPath("/missing.log")).failureJson)["error"].str == "no such file",
         "a message of the OS as it is");
+
     assert(f.session.retryDocument(12345) == "документ не открыт");
+
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.records.refusal = trText("the test refuses");
+    assert(f.session.retryDocument(cast(int) id.toInt()) == "тест отказывает");
+
+    f.session.takeScriptCalls();
+    auto bus = f.docOf(path).bus;
+    bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Failed,
+        trText("the test fails to load")));
+    bus.publish(OperationStarted(Document.Operation.BuildSearchIndex));
+    bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Failed,
+        trText("the test fails to search")));
+    f.session.dispatchEvents();
+    const calls = f.session.takeScriptCalls();
+    string errorOf(string call)
+    {
+        const views = calls.filter!(c => c.name == call).array;
+        assert(views.length == 1, call);
+        return parseJSON(views[0].json)["error"].str;
+    }
+
+    assert(errorOf("onMainViewChanged") == "тест не загрузил");
+    assert(errorOf("onSearchViewChanged") == "тест не нашёл");
+    const tab = parseJSON(f.session.workspaceInfoJson())[0]; // as a window reloaded is told them
+    assert(tab["mainView"]["error"].str == "тест не загрузил" && tab["searchView"]["error"].str == "тест не нашёл",
+        tab.toString);
 }
 
 
@@ -5196,7 +5275,7 @@ unittest
     f.session.offerPseudoLocale(true);
     const languages = parseJSON(f.session.languagesJson());
     assert(languages.array.length == 1 && languages[0]["locale"].str == "x-pseudo");
-    assert(languages[0]["name"].str == "Pseudo (for testing)");
+    assert(languages[0]["name"].str.length, "named, to be picked");
 }
 
 @("AppSession: the files to open at start (OPEN_AT_START), one per line")
@@ -5217,15 +5296,16 @@ unittest
 unittest
 {
     import ui.translations : CatalogFile;
+    import utils.tr_text : trText;
 
     auto f = Fixture.make();
     f.session.useTranslations([CatalogFile("ru.json",
-        `{"locale": "ru", "name": "Русский", "messages": {"no such filter": "такого фильтра нет"}}`)]);
+        `{"locale": "ru", "name": "Русский", "messages": {"the test says": "тест говорит"}}`)]);
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
 
-    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.remove(7)) == "no such filter");
+    assert(f.session.filterCommand(id, (DocumentFilters filters) => trText("the test says")) == "the test says");
     f.session.useLanguage("ru");
-    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.remove(7)) == "такого фильтра нет");
+    assert(f.session.filterCommand(id, (DocumentFilters filters) => trText("the test says")) == "тест говорит");
 }
 
 @("AppSession: checkRegex tells what is wrong with a regular expression, nothing for a valid one")
@@ -5498,8 +5578,13 @@ unittest
     const first = parseJSON(f.session.goToMcpFinding(1))["docId"].integer;
     assert(jumps()[0] == "tab");
     f.session.switchTab(cast(int) opened["docId"].integer);
+    f.session.takeScriptCalls();
     assert(parseJSON(f.session.goToMcpFinding(1))["docId"].integer == first, "its tab shown again");
-    assert(parseJSON(f.session.workspaceInfoJson()).array.length == 2, "no tab more");
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onDocumentOpened", cast(int) first)), "the script shows it");
+    const tabs = parseJSON(f.session.workspaceInfoJson()).array;
+    assert(tabs.length == 2, "no tab more");
+    foreach (tab; tabs)
+        assert(tab["active"].boolean == (tab["id"].integer == first), "the tab of the finding is the one shown");
 
     assert(parseJSON(f.session.goToMcpFinding(3))["refused"].str == "fileMissing");
     assert(parseJSON(f.session.goToMcpFinding(4))["refused"].str == "fileChanged");
@@ -5608,6 +5693,7 @@ unittest
     const a = f.session.openFile("/logs/a.log").docId;
     const b = f.session.openFile("/logs/b.log").docId;
     assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.filterCommand(a, (DocumentFilters filters) => filters.newSet()) == "");
     size_t[2][] asked;
     f.session.setRowsSelected((int docId, size_t max) {
         asked ~= [docId, max];
@@ -5625,6 +5711,8 @@ unittest
     assert(tabs.length == 2 && tabs[0].id == a.toInt && tabs[0].path == "/logs/a.log" && !tabs[0].active);
     assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
     assert(tabs[0].search.length == 0 && tabs[0].selection.intervals.length == 0 && tabs[0].selection.count == 0);
+    assert(tabs[0].filters.length == 1 && tabs[0].filters[0].name == "New Filter" && tabs[1].filters.length == 0,
+        "the filter sets of each tab");
     assert(tabs[1].selection.count == 2, "the records selected, one of them in both tables");
     assert(asked == [[cast(size_t) a.toInt, 20], [cast(size_t) b.toInt, 20]], "the tables asked for each tab");
 

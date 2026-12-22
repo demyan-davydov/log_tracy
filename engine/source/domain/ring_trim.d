@@ -60,21 +60,24 @@ size_t roomWanted(size_t limit, in RingRoom room, size_t portion) pure nothrow @
 unittest
 {
     enum limit = 1000, portion = 100;
-    const much = limit + stopPortions * portion + 1;
+    const much = limit + stopPortions * portion + 1; // the least bytes held that are over the limit by much
     assert(roomWanted(limit, RingRoom(0, 0, 5000, much), portion) == much - limit);
     assert(roomWanted(limit, RingRoom(0, 0, 5000, much - 1), portion) == 0, "not by that much yet");
     assert(roomWanted(0, RingRoom(0, 0, 9000, 9000), portion) == 0, "a file keeps every byte");
     assert(roomWanted(limit, RingRoom(0, much, much, much), portion) == 0, "nobody holds it");
     assert(roomWanted(limit, RingRoom(0, 50, 50, much), portion) == 0, "a file being saved holds it");
-    assert(roomWanted(limit, RingRoom(0, 50, 300, much), portion) == 300, "a file holds what is after the lease: up to it");
+    const held = much - limit - portion; // the cut up to there is a portion at least, not all of it
+    assert(roomWanted(limit, RingRoom(0, 50, held, much), portion) == held, "a file holds what is after the lease: up to it");
 }
 
 @("roomWanted: what can be cut now is counted as cut first")
 unittest
 {
     enum limit = 1000, portion = 100;
-    assert(roomWanted(limit, RingRoom(0, 200, 5000, 1500), portion) == 0, "back under that much by the cut");
-    assert(roomWanted(limit, RingRoom(0, 200, 5000, 2000), portion) == 1000);
+    enum now = 2 * portion; // what can be cut now
+    const most = limit + stopPortions * portion; // left after that cut, the bytes are not over it by much
+    assert(roomWanted(limit, RingRoom(0, now, 5000, now + most), portion) == 0, "back under that much by the cut");
+    assert(roomWanted(limit, RingRoom(0, now, 5000, now + most + 1), portion) == now + most + 1 - limit);
 }
 
 @("ringCut: back to the limit once the bytes are a portion over it, nothing for a source that keeps all")

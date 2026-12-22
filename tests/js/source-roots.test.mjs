@@ -9,10 +9,11 @@ test("the program's source/ first, then the source/ of every subpackage of dub.s
     assert.deepEqual(dSourceRootsOf(dubSdl), ["source", "utils/source", "engine/source"]);
 });
 
-test("the roots of this project: source/ and the C API of Sciter among them", () => {
+test("the roots of this project: source/ first, the engine, its utilities and the C API of Sciter among them", () => {
     const roots = dSourceRoots();
     assert.equal(roots[0], "source");
-    assert.ok(roots.includes("sciter-capi/source"));
+    for (const sub of ["engine/source", "utils/source", "sciter-capi/source"])
+        assert.ok(roots.includes(sub), sub);
 });
 
 test("a file's path inside its root, as its module is named; null outside every root", () => {

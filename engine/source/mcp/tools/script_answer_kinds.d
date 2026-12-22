@@ -114,8 +114,8 @@ unittest
 
     const few = rangesOf(RecordNumbers.ofSorted([0u, 1, 3]));
     assert(few.intervals.length == 2 && few.intervals[0].last == 1 && few.intervals[1].first == 3 && !few.more);
-    const many = rangesOf(RecordNumbers.ofSorted(iota(0u, 1000u, 2u).array.idup));
-    assert(many.intervals.length == setRanges && many.intervals[$ - 1].first == 198 && many.more);
+    const many = rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(10 * setRanges), 2u).array.idup));
+    assert(many.intervals.length == setRanges && many.intervals[$ - 1].first == 2 * (setRanges - 1) && many.more);
     assert(!rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setRanges), 2u).array.idup)).more, "as many as it gives");
 }
 

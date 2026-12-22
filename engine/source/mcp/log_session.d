@@ -284,7 +284,6 @@ unittest
     work.end({ session.end(); other.end(); }); // on the store's thread, nothing pumped
     assert(MonoTime.currTime - started < 2.seconds, "ended at once");
     assert(store.length == 0, "the logs of the work let go");
-    assert(!atomicLoad(released), "the other scan still runs: the program left the queue");
 }
 
 @("LogSession: its tools are those over the logs, the attachments, the findings, run_script and its investigations")

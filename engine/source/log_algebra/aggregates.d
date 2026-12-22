@@ -643,7 +643,11 @@ unittest
     const most = topMessages(t.evaluation, all(t.evaluation, one), 1).value;
     assert(fieldNames(most) == ["template", "count", "records", "filled", "varying"]);
     assert(column(most, "template") == ["line #"] && column(most, "count") == ["25"]);
-    assert(column(most, "filled") == ["line #"] && column(most, "varying") == ["#1: >8 values, 1..29"]);
+    import std.format : format;
+    import log_algebra.utils.place_values : PlaceSummary;
+
+    assert(column(most, "filled") == ["line #"]
+        && column(most, "varying") == [format!"#1: >%s values, 1..29"(PlaceSummary.kept)]);
     const least = topMessages(t.evaluation, all(t.evaluation, one), 5, null, true).value;
     assert(column(least, "template") == ["line # seven", "line #"], "the least first; all of them, fewer than 5");
     assert(column(least, "records")[0] == "[0, 7, 14, 21, 28]");
@@ -949,6 +953,8 @@ unittest
 @("materialize: a page of a set, its record and the values of the columns asked for; none asked, all of them")
 unittest
 {
+    import formats.can.candump : CandumpFormat;
+
     auto t = TestEvaluation([one: frames(["1 can1 AA", "2 can0 BB", "3 can1 CC", "4 can0 DD"])]);
     t.logs.clocks[one] = LogClock(TimeKind.None, 100 * second, true);
     auto a = all(t.evaluation, one);
@@ -959,7 +965,10 @@ unittest
     assert(column(page.value, "values.time") == ["102000000000", "103000000000"], "on the common axis");
     assert(page.caveats == a.caveats);
     const whole = materialize(t.evaluation, a, null, 0, 10).value;
-    assert(whole.rowCount == 4 && fieldNames(whole)[0] == "number" && whole.fields.length > 2);
+    string[] every = ["number"];
+    foreach (ref info; (new CandumpFormat).columns)
+        every ~= "values." ~ info.id;
+    assert(whole.rowCount == 4 && fieldNames(whole) == every, "every column of the log");
     assert(errorOf(materialize(t.evaluation, a, ["nope"], 0, 1)) == CoreErrorKind.badArgument);
     assert(errorOf(materialize(t.evaluation, a, ["channel", "channel"], 0, 1)) == CoreErrorKind.badArgument);
 }
@@ -977,6 +986,28 @@ unittest
     assert(column(sortBy(groups, "value", true).value, "value") == ["seven", "-"], "last descending too");
     assert(errorOf(sortBy(groups, "records")) == CoreErrorKind.badArgument);
     assert(errorOf(sortBy(groups, "nope")) == CoreErrorKind.badArgument);
+
+    // Many rows of equal keys, past what a sort orders by insertion (stable whatever it is asked): 200 channels,
+    // every third of two records
+    import std.format : format;
+
+    string[] lines, once, twice;
+    foreach (i; 0 .. 200)
+    {
+        const channel = format!"can%s"(i);
+        lines ~= "1 " ~ channel ~ " AA";
+        if (i % 3 == 0)
+        {
+            lines ~= "2 " ~ channel ~ " BB";
+            twice ~= channel;
+        }
+        else
+            once ~= channel;
+    }
+    auto many = TestEvaluation([one: frames(lines)]);
+    const channels = groupBy(many.evaluation, all(many.evaluation, one), Grouping.byColumns(["channel"]));
+    assert(column(sortBy(channels, "count").value, "values.channel") == once ~ twice, "equal counts in their order");
+    assert(column(sortBy(channels, "count", true).value, "values.channel") == twice ~ once, "descending too");
 }
 
 @("slice: the rows of a table at positions [from, to), as an array's slice; its fields and caveats kept")

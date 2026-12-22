@@ -483,11 +483,23 @@ version (unittest)
 @("TimeSearch.inOrder: by the summary exactly, its blocks and the records after them")
 unittest
 {
+    import domain.index.test_store : canLines, scanRest;
+    import formats.can.candump : CandumpFormat;
+
     assert(searchOf([1, 2, none, 3, 3, 5, 6]).summarized);
     assert(searchOf([1, 2, none, 3, 3, 5, 6]).inOrder(2, () {}));
     assert(!searchOf([1, 2, 4, 3, 5, 6, 7]).inOrder(2, () {}), "within a block: a sample of 2 would miss it");
     assert(!searchOf([1, 2, 3, 4, 5, 6, 4]).inOrder(2, () {}), "at the seam with the records after the blocks");
-    assert(!searchOf([1, 2, 3, 4, 5, 7, 6]).inOrder(2, () {}), "after the blocks");
+    // Among the records after the blocks
+    auto source = new TestSource(canLines([1, 2]));
+    auto store = storeOf(source, new CandumpFormat(), TimeSummaryOptions(2));
+    summarizeTimes(store);
+    source.write(canLines([3, 5, 4]));
+    scanRest(store);
+    TimeColumn column;
+    TimeColumn.find(store.records.columns, "", column);
+    const after = TimeSearch(store.records, column);
+    assert(after.summarized && !after.inOrder(2, () {}));
     assert(searchOf([none, none, none]).inOrder(2, () {}), "no time at all");
 }
 
@@ -632,7 +644,7 @@ unittest
     reads = 0;
     assert(searchOf([1, 2, 3, 7, none, none, none]).edgeTime(0, 7, Edge.last, time, () { ++reads; })
         && time == 7 * second);
-    assert(reads <= 3, "the records after the blocks");
+    assert(reads == 1, "the record after the blocks, the block of no time by the summary");
 }
 
 @("TimeSearch.extent: the least and the most time, not the first and the last; the blocks by the summary, the rest read")
@@ -730,6 +742,7 @@ unittest
     TimeColumn column;
     TimeColumn.find(other, "", column);
     assert(!TimeSearch(records, column).axis);
+    assert(searchOf([1]).axis);
 }
 
 @("TimeSearch: the summary of another column than the one asked is not used")

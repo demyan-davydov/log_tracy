@@ -383,6 +383,8 @@ unittest
 @("LogcatDetector: recognises the variants, not other text")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new LogcatDetector();
     auto threadtime = bytes("--------- beginning of main\n"
             ~ "11-03 14:22:01.123  1234  1250 I Tag: a\n"
@@ -394,7 +396,7 @@ unittest
     assert(d.score == 1.0f && d.variant == LogcatFormat.Variant.Threadtime, "-v year: the same variant");
 
     d = detector.detect("x.log", bytes("I/Tag( 12): a\nE/Other(  3): b\nnoise\n"));
-    assert(d.score > 0.5f && d.variant == LogcatFormat.Variant.Brief);
+    assert(d.score > PlainTextDetector.fallbackScore && d.variant == LogcatFormat.Variant.Brief);
 
     assert(detector.detect("x.log", bytes("just some\ntext lines\n")).score == 0);
     assert(detector.detect("x.log", bytes("Nov  3 14:22:01 host app[1]: syslog\n")).score == 0);

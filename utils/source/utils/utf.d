@@ -670,7 +670,10 @@ unittest
     foreach (text; ["", "ok", "a\U0001F600".replicate(50), "я\xC3\x41 ".replicate(40)])
     {
         wchar[] all;
-        putUtf16!((piece) { all ~= piece; })(text);
+        putUtf16!((piece) {
+            assert(!isHighSurrogate(piece[$ - 1]), "a pair split between pieces");
+            all ~= piece;
+        })(text);
         assert(all == utf16Of(text), text);
     }
 }

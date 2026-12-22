@@ -3,12 +3,15 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createFeed, datagramOf, fileSource, isDlt, logcatLine, parseServerArgs, takeDue }
+import { burstUnits, createFeed, datagramOf, fileSource, isDlt, logcatLine, parseServerArgs, serverUsage, takeDue }
     from "../../scripts/utils/stream-server.mjs";
 
 test("parseServerArgs: the defaults, then every option", () => {
+    const { rate, head } = parseServerArgs([]);
+    assert.ok(rate > 0 && head > 0, "sends by itself, and first enough to tell the format by");
+    assert.ok(serverUsage.includes(`(default ${rate})`) && serverUsage.includes(`(default ${head})`), "told by the usage");
     assert.deepEqual(parseServerArgs([]),
-        { file: null, port: 3490, rate: 10, head: 50, loop: false, udp: false, noStorageHeader: false, help: false });
+        { file: null, port: 3490, rate, head, loop: false, udp: false, noStorageHeader: false, help: false });
     assert.deepEqual(parseServerArgs(["a.log", "--port", "4000", "--rate=500", "--head", "0", "--loop", "--udp",
         "--no-storage-header"]),
         { file: "a.log", port: 4000, rate: 500, head: 0, loop: true, udp: true, noStorageHeader: true, help: false });
@@ -23,7 +26,7 @@ test("parseServerArgs: refuses what it doesn't know", () => {
     assert.throws(() => parseServerArgs(["--speed", "1"]), /unknown option/);
     assert.throws(() => parseServerArgs(["--rate", "fast"]), /--rate/);
     assert.throws(() => parseServerArgs(["--port", "0"]), /--port/);
-    assert.throws(() => parseServerArgs(["a", "b"]), /one file/);
+    assert.throws(() => parseServerArgs(["a", "b"]), /\bfile\b/, "a second file is refused");
 });
 
 test("logcatLine: a threadtime line that carries its number", () => {
@@ -176,7 +179,8 @@ test("createFeed: nothing gets between the halves of a line, a burst neither", (
     feed.half();
     feed.burst();
     feed.send(2);
-    assert.equal(client.got, "lin");
+    const half = client.got;
+    assert.ok(half.length > 0 && half.length < "line-1\n".length && "line-1\n".startsWith(half), `a part of the line: ${half}`);
     timers[0]();
     assert.equal(client.got, "line-1\n");
 });
@@ -201,7 +205,7 @@ test("createFeed: the end of what there is to send is told once", () => {
     assert.deepEqual(said, []);
     feed.send(1);
     feed.send(1);
-    assert.equal(said.filter(text => /no more/.test(text)).length, 1);
+    assert.equal(said.length, 1, said.join("; "));
 });
 
 test("fileSource: by records, garbage is stepped over, a length too long is cut at the next storage header", () => {
@@ -226,12 +230,14 @@ test("createFeed: over records without storage headers, a halved record joins ba
         clients.add(client);
         const feed = createFeed(source, clients, text => said.push(text), run => timers.push(run));
         feed.half();
-        assert.equal(Buffer.concat(client.got).length, one.length - 16 >> 1, "half of the first message");
+        const half = Buffer.concat(client.got), message = one.subarray(16);
+        assert.ok(half.length > 0 && half.length < message.length, "a part of the first message");
+        assert.deepEqual(half, message.subarray(0, half.length), "its start");
         timers[0]();
         assert.deepEqual(Buffer.concat(client.got), one.subarray(16));
         feed.burst();
         assert.deepEqual(Buffer.concat(client.got), Buffer.concat([one.subarray(16), messageV2("second"), one.subarray(16)]));
-        assert.ok(said.some(text => /a burst of 100000 records/.test(text)), said.join("; "));
+        assert.ok(said.some(text => text.includes(`${burstUnits} records`)), said.join("; "));
         source.close();
     } finally {
         rmSync(folder, { recursive: true });

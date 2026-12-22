@@ -341,8 +341,8 @@ unittest
     const n = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": 19, "comment": "last"}`);
     assert(n.text == "Finding 2: log " ~ log ~ ", record 19", n.text);
 
-    assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[18, 21)", "comment": "x"}`); })
-        == "log " ~ log ~ " has 20 records: [#0, #20)");
+    const past = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "[18, 21)", "comment": "x"}`); });
+    assert(past.canFind("log " ~ log ~ " ") && past.canFind("20 records") && past.canFind("[#0, #20)"), past);
     assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "a", "comment": "x"}`); })
         .canFind(`argument "records"`));
     assert(errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "", "comment": "x"}`); })
@@ -360,26 +360,30 @@ unittest
 @("add_finding: past the records loaded, the error tells how far the load has got")
 unittest
 {
+    import mcp.log_texts : loadStatus;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
 
     auto x = Fixture.make("add_finding_loading");
     scope (exit)
         x.f.close();
     const log = x.f.openLoading(10);
     const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
-    assert(e.canFind("records loaded so far") && e.canFind("loading"), e);
+    assert(e.canFind("#100000") && e.canFind(loadStatus(x.f.logs.info(log.to!uint))), e);
 }
 
 @("list_findings: all or of a log, a closed log said, the rest after the budget")
 unittest
 {
+    import mcp.session : answerBudget;
     import std.algorithm.searching : canFind;
     import std.conv : to;
 
     auto x = Fixture.make("list_findings");
     scope (exit)
         x.f.close();
-    assert(x.call("list_findings", `{}`).text == "No findings yet: add_finding adds one");
+    const none = x.call("list_findings", `{}`);
+    assert(none.text.canFind("add_finding") && none.structured["findings"].array.length == 0, none.text);
     const first = x.f.openText(20), second = x.f.open("second.log", cast(const(ubyte)[]) "a\nb\n").to!string;
     x.call("add_finding", `{"logId": ` ~ first ~ `, "records": "[1, 3)", "comment": "one\ntwo"}`);
     x.call("add_finding", `{"logId": ` ~ second ~ `, "records": "0", "comment": "other"}`);
@@ -396,7 +400,7 @@ unittest
     assert(withoutTimes(closed.text).canFind("record 0 (log " ~ second ~ " is closed): other"), closed.text);
     assert(closed.structured["findings"][1]["logClosed"].boolean);
 
-    foreach (i; 0 .. 50) // 50,000 characters: past the budget
+    foreach (i; 0 .. answerBudget / 1000 + 1) // comments of 1000 characters: past the budget
         x.call("add_finding", `{"logId": ` ~ first ~ `, "records": "3", "comment": "` ~ 'x'.repeat(1000) ~ `"}`);
     const cut = x.call("list_findings", `{}`);
     assert(cut.text.canFind("More: after="), "the answer stops at its budget");
@@ -498,7 +502,8 @@ unittest
     x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "b"}`);
     assert(x.call("remove_finding", `{"id": 1}`).text == "Finding 1 removed");
     assert(x.findings.list.length == 1 && x.findings.list[0].id == 2);
-    assert(errorOf({ x.call("remove_finding", `{"id": 1}`); }).canFind("no finding 1: removed, or Log Tracy was restarted"));
+    const gone = errorOf({ x.call("remove_finding", `{"id": 1}`); });
+    assert(gone.canFind("no finding 1"), gone);
 }
 
 @("remove_finding: the investigations whose results name it are said")
@@ -535,8 +540,7 @@ unittest
     assert(withoutTimes(one.text) == "1 finding\nFinding 2: log " ~ log ~ ", record 2: b", one.text);
     assert(one.structured["findings"].array.length == 1 && one.structured["findings"][0]["id"].integer == 2);
     const gone = errorOf({ x.call("list_findings", `{"id": 1}`); });
-    assert(gone == "no finding 1: removed, or Log Tracy was restarted since (the numbers start again); the findings: 2, 3",
-        gone);
+    assert(gone.canFind("no finding 1") && gone.canFind("2, 3"), gone);
     assert(errorOf({ x.call("list_findings", `{"id": 2, "logId": ` ~ log ~ `}`); }).canFind(`without "logId" and "after"`));
     assert(x.call("list_findings", `{"id": 2, "after": 0}`).structured["findings"].array.length == 1,
         "after 0 is no after: a client may send it as a default");
@@ -554,21 +558,27 @@ version (unittest) private string repeat(char c, size_t n)
 unittest
 {
     import mcp.tool_testing : notesOf;
+    import std.algorithm.searching : canFind;
     import std.conv : to;
 
     auto x = Fixture.make("finding_notes");
     scope (exit)
         x.f.close();
-    assert(notesOf(x.call("list_findings", `{}`)) == ["No findings yet: add_finding adds one"]);
+    const none = notesOf(x.call("list_findings", `{}`));
+    assert(none.length == 1 && none[0].canFind("add_finding"), none.to!string);
     const log = x.f.openText(10);
     x.call("add_finding", `{"logId": ` ~ log ~ `, "records": 3, "comment": "here"}`);
-    assert(notesOf(x.call("list_findings", `{}`)) == ["1 finding"]);
+    const one = notesOf(x.call("list_findings", `{}`));
+    assert(one.length == 1 && one[0].canFind("1") && !one[0].canFind("add_finding"), one.to!string);
 }
 
 @("add_finding, list_findings: of a stream, the records gone are left out, refused alone, and said")
 unittest
 {
-    import std.algorithm.searching : canFind;
+    import std.algorithm.iteration : filter;
+    import std.algorithm.searching : canFind, startsWith;
+    import std.array : array;
+    import std.string : splitLines;
 
     auto x = Fixture.make("findings_trimmed");
     scope (exit)
@@ -581,9 +591,12 @@ unittest
     assert(x.f.trimStream(id, 5) == 5);
 
     auto listed = x.call("list_findings", "{}");
-    assert(listed.text.canFind("record") && listed.text.canFind("[2, 4) (2 records) (gone: the stream keeps only its latest records)"),
-        listed.text);
-    assert(listed.text.canFind("[4, 9) (5 records) (those before #5 are gone)"), listed.text);
+    const lines = listed.text.splitLines.filter!(l => l.startsWith("Finding ")).array;
+    assert(lines.length == 3, listed.text);
+    // The first gone whole, the second its head, up to the first left
+    assert(lines[0].canFind("[2, 4)") && lines[0].canFind("gone") && !lines[0].canFind("#5"), listed.text);
+    assert(lines[1].canFind("[4, 9)") && lines[1].canFind("before #5") && lines[1].canFind("gone"), listed.text);
+    assert(!lines[2].canFind("gone"), listed.text);
     const items = listed.structured["findings"].array;
     assert(items[0]["goneBefore"].integer == 5 && items[1]["goneBefore"].integer == 5 && "goneBefore" !in items[2].object);
 

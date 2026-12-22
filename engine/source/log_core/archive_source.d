@@ -560,7 +560,18 @@ unittest
     const path = buildPath(folder, "a.zip");
     write(path, zipOf("a.log", textOf(20_000_000)));
     auto source = new ArchiveSource(path, "a.log", folder);
+    scope (exit)
+        source.close();
+    const deadline = MonoTime.currTime + 10.seconds;
+    while (source.data.length == 0)
+    {
+        assert(MonoTime.currTime < deadline, "no bytes");
+        source.poll();
+        Thread.sleep(1.msecs);
+    }
+    assert(source._unpacking._thread !is null);
     source.close();
     source.close(); // idempotent
+    assert(source._unpacking._thread is null, "the thread joined");
     assert(source.data.length == 0 && source.state.ended);
 }

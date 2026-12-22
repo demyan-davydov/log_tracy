@@ -306,13 +306,14 @@ unittest
 {
     enum same = `const r = openLogById(1).records();
         const eq = (a, b) => JSON.stringify(a.rows) === JSON.stringify(b.rows);
+        const changed = per => { const c = r.changes({per}); return JSON.stringify([c.count, c.per, c.started, c.stopped, c.changed]); };
         return eq(r.groupBy(col("tag")), r.groupBy("tag")) && eq(r.groupBy([col("tag"), "level"]), r.groupBy(["tag", "level"]))
             && eq(r.distinct(col("tag")), r.distinct("tag"))
             && eq(r.topMessages(3, {per: col("tag")}), r.topMessages(3, {per: "tag"}))
             && eq(r.topMessages(3, {per: [col("tag")]}), r.topMessages(3, {per: ["tag"]}))
             && eq(r.select([col("tag")]), r.select(["tag"]))
-            && eq(r.extract(re("id=(\\d+)"), 1, {column: col("payload")}), r.extract(re("id=(\\d+)"), 1, {column: "payload"}))
-            && r.changes({per: col("tag")}).count === r.changes({per: "tag"}).count ? 1 : 0;`;
+            && eq(r.extract(re("^(.)"), 1, {column: col("tag")}), r.extract(re("^(.)"), 1, {column: "tag"}))
+            && changed(col("tid")) === changed("tid") ? 1 : 0;`;
     assert(numberOf(run(same)) == 1);
 }
 
@@ -476,18 +477,28 @@ unittest
     import log_algebra.evaluation : TestEvaluation;
     import log_script.script_stop : ScriptStop;
 
-    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
     ScriptLimits limits;
     // Four counts keep some 59,000 bytes for asking again, the program holds some 6,000 more; the room left is some
     // 30,000, with the counts some 89,000: the page is sized to that, and its first message alone, 8,571 records,
     // holds some 35,000
     limits.valueBytes = 95_000;
-    const outcome = runScript(`const all = openLogById(1).records();
-        for (const ends of ["[0-4]", "[5-9]", "[0-2]", "[3-6]"]) all.where(text(re(ends + "$"))).count();
-        return all.topMessages(9).count();`,
-        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
-    assert(outcome.ok, "the counts held the room of the page: " ~ outcome.error.message);
-    assert(numberOf(outcome) >= 1);
+    // the records decoded by the program, `then` run after its page
+    size_t decoded(string then)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        const outcome = runScript(`const all = openLogById(1).records();
+            const sets = ["[0-4]", "[5-9]", "[0-2]", "[3-6]"].map(ends => all.where(text(re(ends + "$"))));
+            for (const s of sets) s.count();
+            const rows = all.topMessages(9).count();` ~ then ~ ` return rows;`,
+            testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+        assert(outcome.ok, "the counts held the room of the page: " ~ outcome.error.message);
+        assert(numberOf(outcome) >= 1);
+        return *t.decodes;
+    }
+
+    const once = decoded("");
+    // The premise, not the result: memory is so short that a set counted is given away and read anew
+    assert(decoded(` for (const s of sets) s.count();`) > once, "a set counted was given away: no pressure otherwise");
 }
 
 @("a row of topMessages and of groupBy has first and last: the numbers of the first and last records of its set")

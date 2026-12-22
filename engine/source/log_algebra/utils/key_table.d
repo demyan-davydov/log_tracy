@@ -28,6 +28,7 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         uint count, first, last;
     }
 
+    private enum size_t firstPlaces = 64, firstEntries = 64; // room taken at the first key, doubled after
     private uint* _slots; // the number of a key plus 1 at its place; 0: none. _capacity of them, a power of two
     private size_t _capacity;
     private Entry* _entries; // by number
@@ -181,7 +182,7 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         assert(_length < uint.max, "more keys than a key number holds: more than the records of a log");
         if (_length == _room)
         {
-            _room = _room ? _room * 2 : 64;
+            _room = _room ? _room * 2 : firstEntries;
             auto grown = cast(Entry*) realloc(_entries, _room * Entry.sizeof);
             if (grown is null)
                 onOutOfMemoryError();
@@ -190,14 +191,14 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         _entries[_length++] = entry;
     }
 
-    // Twice the places (at least 64), the keys placed again
+    // Twice the places (at least firstPlaces), the keys placed again
     private void grow() nothrow @nogc
     {
         import core.exception : onOutOfMemoryError;
         import core.stdc.stdlib : calloc, free;
 
         free(_slots);
-        _capacity = _capacity ? _capacity * 2 : 64;
+        _capacity = _capacity ? _capacity * 2 : firstPlaces;
         _slots = cast(uint*) calloc(_capacity, uint.sizeof);
         if (_slots is null)
             onOutOfMemoryError();
@@ -428,7 +429,8 @@ unittest
     bool fresh;
     table.add(key("a"), 0, fresh);
     const one = table.memoryBytes;
-    assert(one >= 64 * uint.sizeof + 64 * KeyTable!().Entry.sizeof + 64 * 1024, "the first places, entries, block");
+    assert(one >= KeyTable!().firstPlaces * uint.sizeof + KeyTable!().firstEntries * KeyTable!().Entry.sizeof
+        + ByteArena.blockSize, "the first places, entries, block");
     foreach (i; 1 .. 10_000)
         table.add(cast(immutable(ubyte)[]) [cast(ubyte) i, cast(ubyte)(i >> 8)], i, fresh);
     assert(table.memoryBytes >= 10_000 * (2 * uint.sizeof + KeyTable!().Entry.sizeof), "grows with the keys");

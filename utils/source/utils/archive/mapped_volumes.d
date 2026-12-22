@@ -195,9 +195,10 @@ unittest
 @("MappedVolumes: more volumes than maxVolumes, an ArchiveException that tells the most")
 unittest
 {
+    import std.algorithm : canFind;
+    import std.conv : to;
     import std.exception : collectException;
     import std.format : format;
-    import utils.tr_text : trText;
 
     const folder = testFolder("mapped_volumes_too_many");
     scope (exit)
@@ -205,16 +206,14 @@ unittest
     foreach (i; 0 .. maxVolumes + 1)
         write(buildPath(folder, format("a.log.gz.%03d", i + 1)), "x");
     auto e = collectException!ArchiveException(MappedVolumes(buildPath(folder, "a.log.gz.001")));
-    assert(e !is null && e.text == trText("the archive has more than {count} volumes: unpack it, or join its volumes into one archive",
-        "count", maxVolumes),
-        e is null ? "none" : e.text.text);
+    assert(e !is null && e.text.values.canFind!(v => v.text == maxVolumes.to!string), e is null ? "none" : e.msg);
 }
 
 @("MappedVolumes: a volume missing, an ArchiveException that names it")
 unittest
 {
+    import std.algorithm : canFind;
     import std.exception : collectException;
-    import utils.tr_text : trText;
 
     const folder = testFolder("mapped_volumes_missing");
     scope (exit)
@@ -222,8 +221,7 @@ unittest
     write(buildPath(folder, "a.tar.001"), "abc");
     write(buildPath(folder, "a.tar.003"), "abc");
     auto e = collectException!ArchiveException(MappedVolumes(buildPath(folder, "a.tar.001")));
-    assert(e !is null && e.text == trText("the volume {name} of the archive is missing", "name", "a.tar.002"),
-        e is null ? "none" : e.text.text);
+    assert(e !is null && e.msg.canFind("a.tar.002"), e is null ? "none" : e.msg);
 }
 
 @("MappedVolumes: an archive mapped twice at once is mapped once, kept until the last lets it go")

@@ -333,14 +333,20 @@ unittest
 @("zipEntries: a zip of volumes, a volume before the last missing: how many it has, how many are here")
 unittest
 {
+    import std.algorithm : countUntil;
+    import std.conv : to;
     import std.exception : collectException;
-    import utils.tr_text : trText;
 
     const volumes = spannedZipOf(["a.log"], [textOf(300_000)], 1000);
     const set = VolumeSet(volumes[0 .. $ - 2] ~ volumes[$ - 1]);
     auto e = collectException!ArchiveException(zipEntries(set));
-    assert(e !is null && e.text == trText("the archive has {count} volumes, only {found} of them are here",
-        "count", volumes.length, "found", volumes.length - 1), e is null ? "none" : e.msg);
+    assert(e !is null);
+    // Which number is which, by the names of the text
+    foreach (name, count; ["count": volumes.length, "found": volumes.length - 1])
+    {
+        const at = e.text.names.countUntil(name);
+        assert(at >= 0 && e.text.values[at].text == count.to!string, name ~ ": " ~ e.msg);
+    }
 }
 
 @("zipEntries: a zip of volumes with no end record, the archive ends too early; one file with none, it is damaged")

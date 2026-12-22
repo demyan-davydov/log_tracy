@@ -178,11 +178,11 @@ unittest
 
     values[Operation.BuildOffsetIndex] = 0.0f;
     assert(throttle.take(values), "the first progress");
-    values[Operation.BuildOffsetIndex] = 0.005f;
+    values[Operation.BuildOffsetIndex] = progressStep / 2;
     assert(!throttle.take(values), "less than a step");
-    values[Operation.BuildOffsetIndex] = 0.011f;
+    values[Operation.BuildOffsetIndex] = progressStep * 1.1f;
     assert(throttle.take(values));
-    values[Operation.BuildOffsetIndex] = 0.995f;
+    values[Operation.BuildOffsetIndex] = 1 - progressStep / 2;
     assert(throttle.take(values));
     values[Operation.BuildOffsetIndex] = 1.0f;
     assert(throttle.take(values), "the end");

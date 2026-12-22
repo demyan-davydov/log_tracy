@@ -724,9 +724,9 @@ unittest
 
     auto fx = new Fixture();
     assert(fx.filters.loadFile(path).empty);
-    assert(english(fx.filters.loadFile(path)).canFind("already"));
+    assert(english(fx.filters.loadFile(path)).canFind("filters_twice.dlf"), "names the file loaded already");
     assert(!fx.filters.loadFile("/nonexistent/filter.dlf").empty);
-    assert(english(fx.filters.loadFile(broken)).canFind("Can't load"));
+    assert(!fx.filters.loadFile(broken).empty);
     assert(fx.filters.sets.length == 1);
 
     auto logcat = new Fixture(new LogcatFormat(LogcatFormat.Variant.Threadtime));
@@ -1013,8 +1013,12 @@ unittest
 @("DocumentFilters: a new rule is switched on, without conditions")
 unittest
 {
-    auto rule = (new Fixture).filters.newRuleJson();
-    assert(rule["name"].str == "New Rule" && rule["enabled"].boolean);
+    import std.algorithm.searching : startsWith;
+    import utils.tr_text : marked;
+
+    auto rule = (new Fixture).filters.newRuleJson(t => marked(t));
+    const name = rule["name"].str;
+    assert(name.startsWith("«") && name.length > "«»".length && rule["enabled"].boolean, "named by the text given: " ~ name);
     assert(rule["kind"].str == "include" && rule["conditions"].array.length == 0);
 }
 
@@ -1133,38 +1137,29 @@ unittest
 @("DocumentFilters: its messages are texts for the user; what it makes as text is put by the text given")
 unittest
 {
+    import std.algorithm.searching : canFind, startsWith;
     import std.file : exists, remove, tempDir, write;
     import std.path : buildPath;
-    import utils.tr_text : render, TrText;
+    import utils.tr_text : marked;
 
-    string russian(const TrText t) @safe
-    {
-        return render(t, (string s) {
-            switch (s)
-            {
-            case "Can't load the filter: {reason}": return "Не удалось загрузить фильтр: {reason}";
-            case "no column \"{column}\" in this log": return "в журнале нет колонки «{column}»";
-            case "New Filter": return "Новый фильтр";
-            default: return s;
-            }
-        });
-    }
-
+    // A translation of every template: it marks what was put by it
     auto filters = new DocumentFilters(new DltFormat(), (f) {});
     const broken = buildPath(tempDir, "log_tracy_filters_broken.logfilter");
     scope (exit) if (exists(broken)) remove(broken);
     write(broken, "not json");
-    import std.algorithm : startsWith;
     const error = filters.loadFile(broken);
-    assert(error.text == "Can't load the filter: {reason}", "the template, translated by the session");
-    assert(russian(error).startsWith("Не удалось загрузить фильтр: "));
+    assert(marked(error).startsWith("«"), "a template, translated by the session: " ~ marked(error));
+    assert(error.values.length == 1 && !error.values[0].empty, "with its reason");
 
-    assert(filters.newSet(&russian).empty);
-    assert(filters.sets[0].name == "Новый фильтр");
+    const TextForUser byMark = t => marked(t);
+    assert(filters.newSet(byMark).empty);
+    assert(filters.sets[0].name == "«New Filter»", filters.sets[0].name);
     assert(filters.newSet().empty && filters.sets[0].name == "New Filter", "no text given: english");
     assert(filters.addRule(0, `{"name": "x", "enabled": true, "conditions": [{"column": "nosuch", "check": "equals", "value": "1"}]}`).empty);
-    assert(filters.toJson(&russian)["sets"][0]["rules"][0]["error"].str == "в журнале нет колонки «nosuch»");
-    assert(filters.toJson()["sets"][0]["rules"][0]["error"].str == "no column \"nosuch\" in this log");
+    const put = filters.toJson(byMark)["sets"][0]["rules"][0]["error"].str;
+    assert(put.startsWith("«") && put.canFind("nosuch"), put);
+    const unmarked = filters.toJson()["sets"][0]["rules"][0]["error"].str;
+    assert(unmarked.canFind("nosuch") && !unmarked.canFind("«"), unmarked);
 }
 
 @("DocumentFilters: a rule fixed by an edit has no problem any more, one broken by it has")
@@ -1187,6 +1182,21 @@ unittest
     auto fx = new Fixture();
     fx.filters.restore(null);
     assert(fx.applyCount == 0, "nothing to filter by");
+
+    // A set switched off and a set of markers filter nothing
+    auto made = new Fixture();
+    assert(made.filters.newSet().empty && made.filters.addRule(0, appRule("x", "APP1")).empty);
+    const filtering = made.filters.saved;
+    assert(made.filters.enableSet(0, false).empty);
+    assert(made.filters.newSet().empty && made.filters.addRule(0, `{"name": "m", "kind": "marker", "color": "#00ff00",
+        "conditions": [{"column": "app", "check": "equals", "value": "APP2"}]}`).empty);
+    auto idle = new Fixture();
+    idle.filters.restore(made.filters.saved);
+    assert(idle.filters.sets.length == 2 && idle.applyCount == 0, "sets that filter nothing");
+
+    auto restored = new Fixture();
+    restored.filters.restore(filtering);
+    assert(restored.applyCount == 1 && !restored.shows("APP2"));
 }
 
 @("DocumentFilters.take: the sets taken, the view not filtered by them; viewFilter is their filter")
@@ -1294,7 +1304,6 @@ unittest
 @("DocumentFilters: a filter file made on another text log is loaded with a note")
 unittest
 {
-    import std.algorithm.searching : canFind;
     import std.file : remove, tempDir;
     import std.path : buildPath;
 
@@ -1309,7 +1318,9 @@ unittest
     auto same = new Fixture(customText(threads));
     assert(same.filters.loadFile(path).empty && same.applied !is null);
     auto other = new Fixture(customText(modules));
-    assert(english(other.filters.loadFile(path)).canFind("other lines") && other.applied is null);
+    const note = english(other.filters.loadFile(path));
+    assert(note.length && other.filters.sets.length == 1, "loaded, and told of: " ~ note);
+    assert(other.applied is null, "not chosen by itself");
 }
 
 @("DocumentFilters: a filter file with a column the log just doesn't have gives no note about its lines")

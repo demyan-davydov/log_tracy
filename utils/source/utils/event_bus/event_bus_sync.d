@@ -237,8 +237,8 @@ unittest
 
     bus.publish(1);
 
-    assert(calls >= 2);
-    assert(calls <= 4);
+    // The last one reaches both; the one of the thread the second only if it subscribed by then
+    assert(calls == 3 || calls == 4);
 }
 
 @("EventBusSync: chained exceptions")

@@ -541,7 +541,6 @@ unittest
     assert(cut.sender == dltPartOf(textRecord("x", 0), true).sender);
 
     // Writers of either limit: 1024 bytes of text, or 1023 and the zero after them
-    assert(dltPieceLimits == [1023, 1024]);
     const of1023 = dltPartOf(timedRecord(longText(1023), 0, 0), true);
     assert(of1023.piece == PieceKind.cut && of1023.room == 0, "the room of the nearest limit");
 

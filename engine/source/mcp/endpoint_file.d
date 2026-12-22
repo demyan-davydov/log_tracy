@@ -150,6 +150,7 @@ unittest
 @("findEndpoint: no file, a file that names nothing, a process gone: none")
 unittest
 {
+    import std.conv : to;
     import std.file : rmdirRecurse, write;
     import std.path : buildPath;
     import std.process : spawnProcess, thisProcessID, wait;
@@ -160,8 +161,9 @@ unittest
     const path = buildPath(folder, endpointFileName);
     Endpoint found;
     assert(!findEndpoint(path, found), "no file");
-    foreach (text; ["", "not json", `[1, 2]`, `{"pid": 1}`, `{"pid": "x", "port": 1, "token": "t"}`,
-            `{"pid": ` ~ "1" ~ `, "port": 70000, "token": "t"}`, `{"pid": 1, "port": 1, "token": ""}`])
+    const own = `{"pid": ` ~ thisProcessID.to!string; // a process that runs: the rest alone is what is wrong
+    foreach (text; ["", "not json", `[1, 2]`, own ~ `}`, `{"pid": "x", "port": 1, "token": "t"}`,
+            own ~ `, "port": 70000, "token": "t"}`, own ~ `, "port": 1, "token": ""}`])
     {
         write(path, text);
         assert(!findEndpoint(path, found), text);
@@ -201,6 +203,7 @@ unittest
 @("writeEndpoint, findEndpoint: a window whose server the user turned off says so, with no port or token")
 unittest
 {
+    import std.conv : to;
     import std.file : rmdirRecurse, write;
     import std.path : buildPath;
     import std.process : thisProcessID;
@@ -213,8 +216,8 @@ unittest
     Endpoint found;
     assert(findEndpoint(path, found), "found: the window runs");
     assert(found.off && found.port == 0 && found.token == "", "off, nothing to connect to");
-    write(path, `{"pid": 1, "off": true, "port": 47231, "token": "t"}`);
-    assert(!findEndpoint(path, found) || found.off, "off wins");
+    write(path, `{"pid": ` ~ thisProcessID.to!string ~ `, "off": true, "port": 47231, "token": "t"}`);
+    assert(findEndpoint(path, found) && found.off, "off wins");
     writeEndpoint(path, Endpoint(thisProcessID, 47_231, "token"));
     assert(findEndpoint(path, found) && !found.off, "served");
 }

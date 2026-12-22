@@ -218,7 +218,8 @@ unittest
     import log_core.log_format : FormatChoice;
     import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleKind;
     import log_core.search_filter : SearchChip;
-    import mcp.app_state : SharedSelection, SharedTab, TestAppState;
+    import mcp.app_state : askToShare, SharedSelection, SharedTab, TestAppState;
+    import mcp.tools.tab_words : chipsText, markersText, rulesText;
     import std.algorithm.searching : canFind;
     import std.conv : to;
     import std.file : rmdirRecurse;
@@ -251,25 +252,27 @@ unittest
         SharedSelection([Interval(1, 2)], count: 2))];
 
     const hidden = call(f.tools, "list_tabs");
-    assert(hidden.text.canFind("The user's tabs are not shared with you") && hidden.text.canFind("MCP Server page"));
+    assert(hidden.text.canFind(askToShare), "what to ask the user: " ~ hidden.text);
     assert(!hidden.structured["shared"].boolean && !hidden.text.canFind(path), "nothing of the tabs told");
 
     state.share(true);
     const listed = call(f.tools, "list_tabs");
-    assert(listed.text.canFind("Tabs of the user (shared by the user):\n\nTab: Log " ~ id.to!string ~ ": tab.log"),
+    assert(listed.text.canFind("Log " ~ id.to!string ~ ": tab.log"), listed.text);
+    assert(listed.text.canFind("\nShown: "), listed.text);
+    // Its filter and search in the words of tab_words, the call that gives the filter named
+    const columns = f.store.doc(tab.docId).columns;
+    const filter = rulesText(columns, state.all[0].filters), search = chipsText(columns, state.all[0].search);
+    assert(filter.canFind("crash") && search.canFind("two"), filter ~ " / " ~ search);
+    assert(listed.text.canFind(filter) && listed.text.canFind("tab(id).filter()") && listed.text.canFind(search), listed.text);
+    assert(listed.text.canFind("\nMarker mark (#00ff00): " ~ markersText(columns, state.all[0].filters)[0].conditions),
         listed.text);
-    assert(listed.text.canFind("\nShown: the tab the user looks at"));
-    assert(listed.text.canFind(`Filter (the records the tab shows; tab(id).filter() is its condition): every record, `
-        ~ `except those where payload contains "crash" (any case)`), listed.text);
-    assert(listed.text.canFind("\nMarker mark (#00ff00): payload contains \"crash\" (any case)"));
-    assert(listed.text.canFind(`Search of the tab (what it highlights): records where payload contains "two"`));
     assert(listed.text.canFind("\nSelected: [1, 3) (2 records)"), listed.text);
     assert(listed.text.canFind("\nAnchors: #0, #2"), listed.text);
     auto data = listed.structured["tabs"][0];
     assert(data["kind"].str == "log" && data["logId"].integer == id && data["active"].boolean
         && data["records"].integer == 3);
-    assert(data["filter"].str.canFind("except those where") && data["markers"][0]["name"].str == "mark");
-    assert(data["search"].str.canFind(`"two"`) && data["selected"][0][1].integer == 3
+    assert(data["filter"].str == filter && data["markers"][0]["name"].str == "mark");
+    assert(data["search"].str == search && data["selected"][0][1].integer == 3
         && data["selectedCount"].integer == 2);
     assert(data["anchors"].array.length == 2 && data["anchors"][1].integer == 2 && data["anchorCount"].integer == 2);
     assert(f.logs.list.length == 0, "listing takes no tab");
@@ -282,6 +285,7 @@ unittest
     import log_core.log_format : FormatChoice;
     import mcp.app_state : SharedSelection, SharedTab, TestAppState;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
     import std.file : rmdirRecurse;
     import std.path : dirName;
 
@@ -293,19 +297,21 @@ unittest
     scope (exit)
         rmdirRecurse(path.dirName);
     const tab = f.store.add(new LogDocument(path, FormatChoice.init), path);
-    Interval[] selected;
-    foreach (i; 0 .. 30)
+    Interval[] selected; // [0, 2), [10, 12) and on, more than are listed
+    foreach (i; 0 .. intervalsListed + 10)
         selected ~= Interval(i * 10, i * 10 + 1);
     state.all = [SharedTab(tab.docId.toInt, path, true, null, null, SharedSelection(selected, hasMore: true, count: 100_000,
         hasCurrent: true, current: 191))];
     state.share(true);
     const listed = call(f.tools, "list_tabs");
     assert(listed.text.canFind("\nSelected: 100,000 records; the first intervals: [0, 2), [10, 12)"), listed.text);
-    assert(listed.text.canFind(", [190, 192) and more: tab(id).selected() gives up to "),
+    const last = (intervalsListed - 1) * 10; // the last interval listed, none of the next
+    assert(listed.text.canFind(", [" ~ last.to!string ~ ", " ~ (last + 2).to!string ~ ")")
+        && !listed.text.canFind("[" ~ (last + 10).to!string ~ ", ") && listed.text.canFind("tab(id).selected()"),
         listed.text);
     auto data = listed.structured["tabs"][0];
-    assert(data["selected"].array.length == 20 && data["selectedHasMore"].boolean, data.toString);
-    assert(state.asked == [20], "the window asked for the intervals listed only");
+    assert(data["selected"].array.length == intervalsListed && data["selectedHasMore"].boolean, data.toString);
+    assert(state.asked == [intervalsListed], "the window asked for the intervals listed only");
     assert(listed.text.canFind("\nCurrent: #191, the record picked last") && data["current"].integer == 191, listed.text);
 }
 
@@ -313,12 +319,19 @@ unittest
 unittest
 {
     import core.atomic : atomicFetchSub, atomicStore;
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : FormatChoice;
     import mcp.app_state : AppState, SharedSelection, SharedTab;
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
 
     // Shared for the first `times` looks
     static final class Flipping : AppState
     {
         shared int times;
+        SharedTab[] all;
 
         bool sharing() nothrow
         {
@@ -327,7 +340,7 @@ unittest
 
         SharedTab[] tabs(size_t selected)
         {
-            return null;
+            return all;
         }
 
         bool selection(uint log, size_t max, out SharedSelection part)
@@ -340,10 +353,24 @@ unittest
     auto f = Fixture.make(state);
     scope (exit)
         f.store.closeAll();
+    const path = writeLog("tab.log", cast(const(ubyte)[]) "one\ntwo\n");
+    scope (exit)
+        rmdirRecurse(path.dirName);
+    const tab = f.store.add(new LogDocument(path, FormatChoice.init), path);
+    const deadline = MonoTime.currTime + 3000.msecs; // the tab's document loads
+    while (!f.store.doc(tab.docId).state.loaded && MonoTime.currTime < deadline)
+    {
+        f.store.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
+    state.all = [SharedTab(tab.docId.toInt, path, true)];
     foreach (times; 0 .. 6)
     {
         atomicStore(state.times, times);
         const listed = call(f.tools, "list_tabs");
         assert(!listed.isError, listed.text);
+        // Shared at the first look or not: the answer is of that one
+        assert(listed.structured["shared"].boolean == (times > 0), listed.text);
+        assert(times == 0 || listed.structured["tabs"].array.length == 1, listed.text);
     }
 }

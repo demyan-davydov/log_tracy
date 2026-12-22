@@ -271,8 +271,11 @@ unittest
     GroupTable table;
     assert(table.memoryBytes == 0);
     table.add(1, 0);
-    assert(table.memoryBytes == 64 * Group.sizeof);
+    assert(table.memoryBytes >= Group.sizeof && table.memoryBytes % Group.sizeof == 0, "its slots");
     foreach (item; 0 .. 1000)
         table.add(item, item);
-    assert(table.memoryBytes == 2048 * Group.sizeof, "1000 groups: 2048 slots, half of them free at most");
+    assert(table.length == 1000);
+    const bytes = table.memoryBytes;
+    assert(bytes % Group.sizeof == 0 && bytes > table.length * Group.sizeof && bytes <= 4 * table.length * Group.sizeof,
+        "the free slots too, a few a group at most");
 }

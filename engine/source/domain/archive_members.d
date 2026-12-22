@@ -90,7 +90,7 @@ unittest
 @("openableMembers: the logs of a zip of volumes, whichever is named; a volume missing, an error naming it")
 unittest
 {
-    import std.algorithm : sort;
+    import std.algorithm : canFind, sort;
     import std.exception : collectException;
     import std.file : remove;
     import std.format : format;
@@ -107,7 +107,7 @@ unittest
     assert(openableMembers(buildPath(folder, "a.zip.002"), null, stopped).sort.release == ["a.log", "b.log"]);
     remove(buildPath(folder, "a.zip.002"));
     auto e = collectException!TrTextException(openableMembers(buildPath(folder, "a.zip.001"), null, stopped));
-    assert(e !is null && e.text == trText("the volume {name} of the archive is missing", "name", "a.zip.002"));
+    assert(e !is null && e.msg.canFind("a.zip.002") && e.msg.canFind("missing"), e is null ? "" : e.msg);
 }
 
 @("openableMembers: progress told, false stops it")
@@ -128,7 +128,7 @@ unittest
 @("openableMembers: none to open, or an encrypted one only: an error that says it")
 unittest
 {
-    import std.algorithm : countUntil;
+    import std.algorithm : canFind, countUntil;
     import std.exception : collectException;
 
     const folder = testFolder("archive_members_none");
@@ -138,14 +138,16 @@ unittest
     write(pictures, zipOf(["pic.png"], [png]));
     bool stopped;
     auto none = collectException!TrTextException(openableMembers(pictures, null, stopped));
-    assert(none !is null && none.text == trText("there is no log in the archive"));
+    // That there is no log: not of a file that could not be read, nor of an archive that could not
+    assert(none !is null && none.msg.canFind("no log") && !none.msg.canFind("pic.png") && !none.msg.canFind("encrypted")
+        && !none.msg.canFind("pictures.zip"), none is null ? "" : none.msg);
 
     auto zip = zipOf(["a.log"], [cast(const(ubyte)[]) "one\n"]);
     zip[zip.countUntil(cast(const(ubyte)[]) "PK\x01\x02") + 8] |= 1; // encrypted
     const encrypted = buildPath(folder, "encrypted.zip");
     write(encrypted, zip);
     auto e = collectException!TrTextException(openableMembers(encrypted, null, stopped));
-    assert(e !is null && e.text == trText("{name} is encrypted", "name", "a.log"));
+    assert(e !is null && e.msg.canFind("a.log") && e.msg.canFind("encrypted"), e is null ? "" : e.msg);
 }
 
 @("openableMembers: not an archive, or a damaged one, can't be listed")

@@ -761,6 +761,8 @@ unittest
 @("generateLog: parts spread apart come after other frames, some lost, other datagrams between")
 unittest
 {
+    import std.format : format;
+
     auto o = optionsOf(GenFormat.pcap, 500);
     o.payloadMin = 2000;
     o.payloadMax = 4000;
@@ -782,8 +784,20 @@ unittest
     assert(apart);
 
     o.drop = 0.1;
+    o.someipTp = 0.5;
     data = generated(o, stats);
     assert(stats.dropped > 0 && framesOf(data).length == stats.frames);
+    // The lost ones are not written
+    ulong parts;
+    foreach (frame; framesOf(data))
+    {
+        const f = readTestFrame(frame);
+        // a fragment, or a datagram of SOME/IP with the TP flag
+        parts += f.fragment || f.protocol == 17 && f.dstPort == someipPort && (f.payload[14] & 0x20) != 0;
+    }
+    assert(stats.fragments > 0 && stats.tpSegments > 0);
+    assert(parts == stats.fragments + stats.tpSegments - stats.dropped,
+        format("%s parts written of %s and %s, %s lost", parts, stats.fragments, stats.tpSegments, stats.dropped));
 }
 
 @("generateLog: a capture has no corruptions")

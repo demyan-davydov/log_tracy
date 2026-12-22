@@ -182,7 +182,13 @@ unittest
     assert(done && positions.length == count - 1 && positions[0] == 6 && positions[$ - 1] == count + 4);
     foreach (i, p; positions)
         assert(seen[i] == count + 9 - p, "the record told for the position");
-    assert(runs == [stopCheckRecords, stopCheckRecords, stopCheckRecords, 6], "a run a check of the stop");
+    size_t told;
+    foreach (run; runs)
+    {
+        assert(run <= stopCheckRecords, "no more between two checks of the stop");
+        told += run;
+    }
+    assert(told == count - 1);
 }
 
 @("eachDecoded: the position and the record of each position with its message, in order")

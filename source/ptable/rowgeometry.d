@@ -218,9 +218,9 @@ unittest
     cache.setFlexWidth(200);
     cache.fit(10);
     cache.heightOf(0);
-    cache.heightOf(64); // the least ring is 64: it lands where row 0 stood
+    cache.heightOf(RowGeometry.minCapacity); // in the least ring it lands where row 0 stood
     cache.heightOf(0);
-    assert(model.reads.get(0, 0) == 2, "pushed out by a row 64 away, read again");
+    assert(model.reads.get(0, 0) == 2, "pushed out by a row a least ring away, read again");
     cache.fit(100); // 4 x 100 -> 512
     foreach (i; 0 .. 300)
         cache.heightOf(i);
@@ -272,21 +272,34 @@ unittest
     TableGeometry geometry;
     cache.configure(model.columns(), 1, geometry);
     cache.setFlexWidth(200);
-    cache.fit(16); // 64
-    cache.fit(17); // 68 -> 128: another size, grown at once
-    cache.heightOf(5);
+    // Two rows that take one place in the least ring and two in a greater one: while both are
+    // known, the ring is greater than the least
+    enum near = 5, far = near + RowGeometry.minCapacity;
+    enum edge = RowGeometry.minCapacity / 4; // the most rows in sight the least ring is for
+    size_t reads() => model.reads.get(near, 0) + model.reads.get(far, 0);
+    void ask()
+    {
+        cache.heightOf(far);
+        cache.heightOf(near);
+    }
+
+    cache.fit(edge);
+    cache.fit(edge + 1); // another size, grown at once
+    ask();
+    ask();
+    assert(reads == 2, "grown: both are known");
     foreach (i; 0 .. 20)
     {
-        cache.fit(16 + i % 2); // the window at the edge: 16, 17, 16, 17 ...
-        cache.heightOf(5);
+        cache.fit(edge + i % 2); // the window at the edge: more, less, more ...
+        ask();
     }
-    assert(model.reads.get(5, 0) == 1, "the ring was not made anew once: the room of the row is known");
-    cache.fit(2); // 64: four times less than 128 is 32: 64 is more, it stays
-    cache.heightOf(5);
-    assert(model.reads.get(5, 0) == 1);
-    cache.fit(1000); // grows at once
-    cache.heightOf(5);
-    assert(model.reads.get(5, 0) == 1, "a ring made anew keeps the rows known");
+    assert(reads == 2, "half as much would do: the ring stays");
+    cache.fit(2 * edge + 1); // grows at once
+    ask();
+    assert(reads == 2, "a ring made anew keeps the rows known");
+    cache.fit(edge); // four times less would do
+    ask();
+    assert(reads > 2, "shrunk to the least ring: one of the two is gone");
 }
 
 @("RowGeometry: no row is lower than an empty one, though a column measures a filled cell lower: the scroll bar counts on it")

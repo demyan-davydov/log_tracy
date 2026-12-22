@@ -634,6 +634,9 @@ unittest
 {
     import core.time : minutes;
     import mcp.call_journal : CallState;
+    import std.algorithm.iteration : filter;
+    import std.algorithm.searching : canFind, countUntil;
+    import std.array : array;
     import std.conv : to;
 
     static final class Seen : CallObserver
@@ -675,7 +678,11 @@ unittest
         return said("long");
     });
     calls.run(calls.begin("2", 1.minutes, answers.responder), "t", "codex 0.9", JSONValue(null), () => said("short"));
-    assert(seen.told == ["start codex 0.9", "task", "task", "end", "start codex 0.9", "end"], seen.told.to!string);
+    // "task" may be told twice (the alarm and the run), but before the end of its call
+    const ended = seen.told.countUntil("end"), task = seen.told.countUntil("task");
+    assert(task > 0 && task < ended && !seen.told[ended .. $].canFind("task"), seen.told.to!string);
+    assert(seen.told.filter!(t => t != "task").array == ["start codex 0.9", "end", "start codex 0.9", "end"],
+        seen.told.to!string);
     const taskId = answers.tasks[0]["taskId"].str;
     calls.tasks.get(taskId, MonoTime.currTime);
     calls.tasks.get(taskId, MonoTime.currTime);

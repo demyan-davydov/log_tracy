@@ -838,11 +838,15 @@ unittest
 {
     import std.algorithm.searching : canFind;
 
+    // Its column named; the same range in order is no error: what is wrong is its ends
     FilterRule r;
     r.conditions = [number("level", Check.Range, LogLevel.Verbose, LogLevel.Error)];
-    assert(english(ruleError(testColumns, r)).canFind("empty"));
+    const level = english(ruleError(testColumns, r));
+    assert(level.canFind("Level") && level.canFind("empty"), level);
+    r.conditions = [number("level", Check.Range, LogLevel.Error, LogLevel.Verbose)];
+    assert(ruleError(testColumns, r).empty);
     r.conditions = [number("pid", Check.Range, 10, 5)];
-    assert(english(ruleError(testColumns, r)).canFind("empty"));
+    assert(english(ruleError(testColumns, r)).canFind("PID"));
     r.conditions = [number("pid", Check.Range, 5, 5)];
     assert(ruleError(testColumns, r).empty);
 }
@@ -857,7 +861,7 @@ unittest
         text("payload", Check.Regex, "(unclosed"), text("nope", Check.Equals, "x")];
     const errors = conditionErrors(testColumns, r);
     assert(errors.length == 4);
-    assert(errors[0].empty && english(errors[1]).canFind("empty") && !errors[2].empty && english(errors[3]).canFind("nope"));
+    assert(errors[0].empty && english(errors[1]).canFind("Level") && !errors[2].empty && english(errors[3]).canFind("nope"));
 }
 
 @("parseNumberText: decimal, hex with 0x or in a hex column, nothing else")
@@ -1231,9 +1235,11 @@ unittest
 
     FilterRule r;
     r.conditions = [Condition("nosuch", Check.Equals, "x")];
+    import std.algorithm.searching : canFind;
+
     const error = ruleError(testColumns, r);
-    assert(error.text == "no column \"{column}\" in this log");
-    assert(english(error) == "no column \"nosuch\" in this log");
+    assert(error.text.canFind("{column}") && !error.text.canFind("nosuch"), "the template, the name apart: " ~ error.text);
+    assert(english(error).canFind("nosuch"), english(error));
     assert(conditionErrors(testColumns, r)[0] == error);
 }
 
@@ -1286,6 +1292,8 @@ unittest
 @("compileCondition: a condition on a column told by another log isn't taken for the one of the same id")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     ColumnInfo column = ColumnInfo("c2", "C2", ColumnKind.Text, 0);
     column.lineStart = "{time}[{}";
     Condition condition = Condition("c2", Check.Equals, "main");
@@ -1299,7 +1307,8 @@ unittest
 
     assert(errorWith("{time}[{}") == "");
     assert(errorWith("") == "", "made for no lines in particular: by the id");
-    assert(errorWith("{time}{}") == "made for a log with other lines, C2 is another column here");
+    const other = errorWith("{time}{}");
+    assert(other.canFind("C2"), other);
     column.lineStart = "";
     assert(errorWith("{time}[{}").length, "a format of its own c2");
 }

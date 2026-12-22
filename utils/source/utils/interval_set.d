@@ -443,6 +443,7 @@ unittest
         assert(e !is null, text);
         assert(e.msg.length, text);
     }
+
     string refusal(string text) => collectException!IntervalTextException(IntervalSet.parse(text)).msg;
     assert(refusal("1200-1210").canFind("[1200, 1211)"), refusal("1200-1210"));
     assert(refusal("1200–1210").canFind("[1200, 1211)"), "an en dash: " ~ refusal("1200–1210"));
@@ -451,9 +452,11 @@ unittest
     assert(refusal("5-3").canFind("[3, 6)"), "reversed with a dash, its hint in order: " ~ refusal("5-3"));
     assert(refusal("[5, 3]").canFind("[3, 6)"), "reversed with both ends in, its hint in order: " ~ refusal("[5, 3]"));
     // A list in brackets is not an interval, nor one interval over its numbers; a lone number in brackets is a number
-    assert(refusal("[479840, 479841, 480674]").canFind("is a list")
-        && !refusal("[479840, 479841, 480674]").canFind("[479840, 480675)"), refusal("[479840, 479841, 480674]"));
-    assert(refusal("[1300]").canFind("like 1300"), refusal("[1300]"));
+    const list = refusal("[479840, 479841, 480674]");
+    // "1300, 1310" is the example of the hint: how numbers are written
+    assert(list.canFind("479840") && list.canFind("1300, 1310") && !list.canFind("[479840, 480675)"), list);
+    const lone = refusal("[77]");
+    assert(lone.canFind(`"[77]"`) && lone.canFind("without brackets"), "told to write it without them: " ~ lone);
 }
 
 @("IntervalSet: numbers added in ascending order extend the last interval")

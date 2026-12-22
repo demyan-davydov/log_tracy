@@ -172,35 +172,38 @@ unittest
 @("apiReference: a name without its case or its type arguments; the texts in the order asked, each once")
 unittest
 {
+    import mcp.tool_texts : filled;
     import std.algorithm.searching : canFind, count, countUntil, startsWith;
 
     const answer = apiReference(["recordset", "SEQ<T>", "RecordSet", "Tab", "tab", "timelike"], 1000);
-    assert(answer.startsWith("A record set is a description"), answer);
-    assert(answer.countUntil("interface RecordSet extends") < answer.countUntil("interface Seq<T>"), answer);
-    assert(answer.count("interface RecordSet extends") == 1 && answer.count("declare function tab(") == 1, answer);
-    assert(answer.canFind("interface Time {}") && !answer.canFind("No such name"), answer);
+    const set = filled(toolText!"api/RecordSet", ["tableRows": "1000"]);
+    assert(answer.startsWith(set), answer);
+    assert(answer.countUntil(set) < answer.countUntil(toolText!"api/Seq"), answer);
+    assert(answer.count(set) == 1 && answer.count(toolText!"api/tab") == 1, answer);
+    assert(answer.canFind(toolText!"api/Time") && !answer.canFind("No such name"), answer);
 }
 
 @("apiReference: names it doesn't know are named with the list of names; those it knows are given")
 unittest
 {
     import std.algorithm.searching : canFind, startsWith;
+    import std.array : join;
 
     const none = apiReference(["help", "Foo"], 1000);
-    assert(none.startsWith("No such name: help, Foo.") && none.canFind("openLog, openLogById, tab, Intervals, col")
-        && none.canFind("Time, TimeLike"), none);
+    assert(none.startsWith("No such name: help, Foo.") && none.canFind(scriptApiNames.join(", ")), none);
     const mixed = apiReference(["Span", "Foo"], 1000);
-    assert(mixed.startsWith("interface Span {") && mixed.canFind("\n\nNo such name: Foo."), mixed);
+    assert(mixed.startsWith(toolText!"api/Span") && mixed.canFind("\n\nNo such name: Foo."), mixed);
 }
 
 @("apiReference: the texts say the rows a table may have, as the limits are")
 unittest
 {
-    import std.algorithm.searching : canFind;
+    import std.algorithm.searching : canFind, count;
 
-    const answer = apiReference(["RecordSet", "Spans"], 50);
-    assert(answer.canFind("50 records at most") && answer.canFind("50 at most") && !answer.canFind("1000")
-        && !answer.canFind("{{"), answer);
+    // A number no text has of its own: written wherever a text says the rows of a table, and nowhere else
+    const answer = apiReference(["RecordSet", "Spans"], 4321);
+    const places = (toolText!"api/RecordSet" ~ toolText!"api/Spans").count("{{tableRows}}");
+    assert(places > 0 && answer.count("4321") == places && !answer.canFind("1000") && !answer.canFind("{{"), answer);
 }
 
 @("describe_script_api: a text only, no data; names required, an empty list refused with the names")

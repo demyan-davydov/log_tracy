@@ -49,6 +49,12 @@ test("the log table in the script is both hot and seen", () => {
         assert.deepEqual(lensesFor([path]), ["rules", "clarity", "performance", "ux"], path);
 });
 
+test("the painted table is both hot and seen: the table, its text columns, its log and Sciter layers", () => {
+    for (const path of ["source/ptable/painter.d", "source/ptable_text/wrap.d", "source/ui/log_table/painter.d",
+        "source/ui/sciter_table/host.d", "source/ui/log_table_behavior.d", "source/ui/table_script.d"])
+        assert.deepEqual(lensesFor([path]), ["rules", "clarity", "performance", "ux"], path);
+});
+
 test("architecture: a change across packages, or of the composition root", () => {
     assert.deepEqual(lensesFor(["engine/source/log_core/log_format.d", "engine/source/formats/logcat.d"]),
         ["rules", "architecture", "clarity", "performance"]);

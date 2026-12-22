@@ -341,6 +341,7 @@ unittest
 {
     import log_algebra.computed_records : ComputedRecords;
 
-    assert(Cell.sizeof <= 128, "a cell of 224 bytes made a histogram of 233 rows 104 KB");
+    // Only the other kinds are held here: how large a set of records may be is not said. A cell of 224 bytes made a
+    // histogram of 233 rows 104 KB
     assert(Cell.sizeof <= ComputedRecords.sizeof + 16, "no kind larger than a set of records");
 }

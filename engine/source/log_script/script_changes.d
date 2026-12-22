@@ -364,8 +364,9 @@ unittest
     enum ch = `const ch = openLogById(1).records().changes({per: null}); `;
     assert(numberOf(runOverNews(ch ~ `return ch.changed.some(r => r.template.includes("rpm low")) ? 1 : 0;`,
         burstLog())) == 1);
+    // of a log where by tag one is silent, one paused and one restarted
     assert(numberOf(runOverNews(ch ~ `return ch.silent.length + ch.paused.length + ch.restarted.length;`,
-        burstLog())) == 0);
+        quietLog())) == 0);
     assert(numberOf(runOverNews(ch ~ `return ch.count;`, burstLog())) == 2000);
     assert(numberOf(runOverNews(ch ~ `return [...ch.started, ...ch.stopped, ...ch.changed].some(r => "values" in r) ? 0 : 1;`,
         burstLog())) == 1, "no per: no values");
@@ -378,8 +379,8 @@ unittest
     import log_script.script_run : numberOf;
 
     enum same = `const r = openLogById(1).records(), given = r.changes({per: "tag"}); `
-        ~ `const alike = (a, b) => JSON.stringify([a.per, a.started, a.stopped, a.changed, a.silent.length, a.paused.length]) `
-        ~ `=== JSON.stringify([b.per, b.started, b.stopped, b.changed, b.silent.length, b.paused.length]); `;
+        ~ `const all = c => JSON.stringify([c.per, c.started, c.stopped, c.changed, c.silent, c.paused, c.restarted]); `
+        ~ `const alike = (a, b) => all(a) === all(b); `;
     foreach (log; [newsLog(), quietLog()])
         foreach (call; [`r.changes()`, `r.changes({top: 10})`, `r.changes({per: openLogById(1).appColumn()})`])
             assert(numberOf(runOverNews(same ~ `return given.per.join() === "tag" && alike(` ~ call ~ `, given) ? 1 : 0;`,

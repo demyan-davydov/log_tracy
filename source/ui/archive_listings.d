@@ -253,13 +253,16 @@ unittest
     const folder = testFolder("archive_listings_progress");
     scope (exit)
         rmdirRecurse(folder);
-    const zip = buildPath(folder, "a.zip");
+    const zip = buildPath(folder, "a.zip"), later = buildPath(folder, "later.zip");
     write(zip, zipOf(["a.log"], [cast(const(ubyte)[]) "one\n"]));
+    write(later, zipOf(["a.log"], [cast(const(ubyte)[]) "one\n"]));
     auto listings = new ArchiveListings;
     scope (exit)
         listings.stop();
     assert(isNaN(listings.progressOf(zip)), "never listed");
     listings.start(zip);
+    listings.start(later);
+    assert(listings.progressOf(later) == 0, "waits its turn");
     const until = MonoTime.currTime + 5.seconds;
     while (!isNaN(listings.progressOf(zip)) && MonoTime.currTime < until)
     {
@@ -267,7 +270,7 @@ unittest
         Thread.sleep(1.msecs);
     }
     assert(isNaN(listings.progressOf(zip)), "ended, before its end is taken");
-    assert(endsOf(listings, 1).length == 1);
+    assert(endsOf(listings, 2).length == 2);
 }
 
 @("ArchiveListings.cancel: after the listing was done but before its end is taken, it is told cancelled")
@@ -318,4 +321,5 @@ unittest
     assert(g >= 0 && b >= 0 && l >= 0);
     assert(ends[g].files.length == 1 && ends[b].failure !is null && ends[l].cancelled && !ends[l].files.length);
     assert(g < b, "in their order");
+    assert(l == 0, "the one cancelled is told at once, not at its turn");
 }

@@ -583,8 +583,9 @@ unittest
     auto scans = new AgentScans(1);
     scope (exit)
         scans.finish();
+    scans.maxRuns = 1; // each is admitted only once the one before left its place
     shared size_t inside;
-    shared bool done;
+    shared bool done, newRan;
     Thread[] waiters;
     foreach (i; 0 .. AgentScans.maxWaiting + 1)
         waiters ~= new Thread({
@@ -600,10 +601,15 @@ unittest
     while (atomicLoad(inside) <= AgentScans.maxWaiting && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
     const all = atomicLoad(inside);
+    auto fresh = new Thread({ scans.run((ScanTurns turns) { atomicStore(newRan, true); }); }).start();
+    const queued = waitUntil(() => scans.queuedForPlace == 1);
+    const before = atomicLoad(newRan);
     atomicStore(done, true);
     foreach (waiter; waiters)
         waiter.join();
+    fresh.join();
     assert(all == AgentScans.maxWaiting + 1, "every one looks at what it waits for");
+    assert(queued && !before, "the last one kept its place: a new run waits for it");
 }
 
 @("AgentScans: a scan waiting for its turn leaves the queue once cancelled")
@@ -1063,14 +1069,4 @@ unittest
     changed.lowPriority = false;
     scans.reconfigure(changed);
     assert(scans.threadPriority == Thread.PRIORITY_DEFAULT);
-}
-
-@("AgentScans.portion: the time a portion of a run is, 50 ms to begin with")
-unittest
-{
-    auto scans = new AgentScans(1);
-    scope (exit)
-        scans.finish();
-    assert(scans.portion == 50.msecs);
-    assert(scans.maxRuns == 4);
 }

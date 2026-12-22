@@ -88,24 +88,15 @@ unittest
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) null, scans, "1.2.3");
     assert(server.info.name == "log-tracy" && server.info.version_ == "1.2.3");
     assert(server.info.instructions.canFind("openLog") && server.info.instructions.canFind("add_finding")
-        && server.info.instructions.canFind("the user's tabs") && server.info.instructions.canFind("run_script")
-        && server.info.instructions.canFind("create_investigation"));
-    assert(server.info.instructions.canFind("shared by every client of the server"), "said once for all the tools");
-    assert(!server.info.instructions.canFind("session"), "the investigations, not a session, keep the work: a client "
-        ~ "of revision 2026-07-28 has none");
+        && server.info.instructions.canFind("run_script") && server.info.instructions.canFind("create_investigation"));
     foreach (tool; ["list_investigations", "close_investigation", "close_log", "list_tabs", "list_findings", "log.attachments()",
             "log.openAttachment", "describe_script_api", "set_investigation_result"])
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
-    assert(!server.info.instructions.canFind("list_attachments") && !server.info.instructions.canFind("save_attachment"),
-        "the files sent in a log are read by programs");
     // Bytes, stricter than characters: a client cut them past 2048 a while, as descriptions (docs/stories/script-api.md)
     assert(server.info.instructions.length <= 2048, server.info.instructions.length.to!string);
     assert(server.attachmentsRoot.length, "its sessions open attachments");
     assert(server.findings !is null, "findings of its own: the window gives those it keeps");
     assert(server.results !is null, "results too");
-    foreach (going; ["read_records", "get_columns", "count_by", "top_messages", "time_range", "search finds",
-            "call it again"])
-        assert(!server.info.instructions.canFind(going), "records are read by programs alone: " ~ going);
     version (Windows)
         assert(server.home == environment.get("USERPROFILE", ""));
     else

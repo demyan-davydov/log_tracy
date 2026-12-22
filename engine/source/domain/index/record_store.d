@@ -1379,22 +1379,32 @@ version (unittest)
     import log_core.log_format : TransferKind, TransferMessage, TransferringFormat;
 
     //! PartedText whose lines "FL<kind> <serial> [<packet>]" are messages of a transfer:
-    //! FLST of 2 packets, FLDA, FLFI
+    //! FLST of 2 packets, FLDA, FLFI. A first part of a numbered message "A1 1/2: FLFI…" is marked too, and tells the end
+    //! of a transfer alone
     private final class TransferText : PartedText, TransferringFormat
     {
         static size_t marksAsked; // the times marksOf was asked, of this thread
+        private enum partPrefix = "A1 1/2: ".length; // of a numbered message, before what its part holds
 
         override ubyte marksOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
         {
             ++marksAsked;
-            return super.marksOf(data, offset)
-                | (data.length >= offset + 2 && data[offset .. offset + 2] == "FL" ? RecordMark.transfer : RecordMark.none);
+            // Also the head of a numbered message whose first part is "FL..."
+            const marked = data.length >= offset + 2 && data[offset .. offset + 2] == "FL"
+                || data.length >= offset + partPrefix + 2 && data[offset + partPrefix .. offset + partPrefix + 2] == "FL";
+            return super.marksOf(data, offset) | (marked ? RecordMark.transfer : RecordMark.none);
         }
 
         override TransferMessage transferOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
         {
             TransferMessage m;
             const s = cast(const(char)[]) recordAt(data, offset);
+            // Of its first part alone, which is not the message
+            if (s.length >= partPrefix + 4 && s[partPrefix .. partPrefix + 4] == "FLFI")
+            {
+                m.kind = TransferKind.end;
+                return m;
+            }
             if (s.length < 6 || s[0 .. 2] != "FL")
                 return m;
             m.hasSerial = true;
@@ -1440,7 +1450,8 @@ unittest
 @("Records.transferOf: what a record is to its transfer, by the format; none for a joined record or a format that sends no files")
 unittest
 {
-    const text = "x\nA1 1/2: he\nFLST 7\nFLDA 7 1\nA2 2/2: llo\nFLDA 7 2\nFLFI 7\n";
+    // The first part of the joined record reads as a message of a transfer: the record is none
+    const text = "x\nA1 1/2: FLFI\nFLST 7\nFLDA 7 1\nA2 2/2: llo\nFLDA 7 2\nFLFI 7\n";
     auto store = new RecordStore(new TextSource(text), new TransferText());
     scanAll(store, true);
     const records = store.records;
@@ -1471,7 +1482,7 @@ unittest
     scanAll(marked, true);
     const before = TransferText.marksAsked;
     assert(marked.records.transferOf(1).kind == TransferKind.end, "a lone end: marked though the catalog never takes it");
-    assert(marked.records.transferOf(0).kind == TransferKind.none && TransferText.marksAsked == before + 2, "asked of each record");
+    assert(marked.records.transferOf(0).kind == TransferKind.none && TransferText.marksAsked > before, "asked again");
     marked.release();
 }
 
@@ -1571,7 +1582,7 @@ unittest
     assert(payloadOf(records, 3) == "A5 ~x" && payloadOf(records, 4) == "A9 z", "not the next counter");
 }
 
-@("RecordStore: once an append of parts failed half done, the store takes nothing more")
+@("RecordStore.append: a broken store takes nothing")
 unittest
 {
     auto store = new RecordStore(new TextSource("x\nA1 1/2: he\nB\n"), new PartedText());
@@ -1887,11 +1898,14 @@ unittest
     assert(store.trimBound == 0);
     destroy(early);
     assert(store.trimBound == 8, "from its own first record");
+    auto file = store.hold(4); // a file being saved: not asked, so none waited for
+    assert(file.held);
     store.askRoom(3);
     assert(!late.records.yields, "a lower offset changes nothing");
     store.askRoom(9);
     assert(late.records.yields);
     destroy(late);
+    destroy(file);
 
     store.askRoom(16);
     auto last = store.lease();
@@ -2097,12 +2111,12 @@ unittest
 {
     import formats.dlt.format : DltFormat;
     import formats.dlt.testing_utils : BuildV1;
-    import log_core.log_message : maxRecordLength;
     import std.array : replicate;
 
     BuildV1 r;
     const record = cast(string) r.bytes().idup;
-    const garbage = "x".replicate(2 * maxRecordLength + 100);
+    static assert(RecordStore.lastRecordRoom >= maxRecordLength, "a record of the longest is not let go for its size");
+    const garbage = "x".replicate(RecordStore.lastRecordRoom + 100);
     auto source = new RingText(record ~ record, 0, 1 << 20);
     auto store = new RecordStore(source, new DltFormat());
     source.add(garbage);
@@ -2113,7 +2127,7 @@ unittest
     assert(store.trim(last + 100) == StoreTrim(1, false, true), "the last record stays");
     assert(store.firstOffset == last);
 
-    const cut = last + 2 * maxRecordLength + 1;
+    const cut = last + RecordStore.lastRecordRoom + 1;
     assert(store.trim(cut) == StoreTrim(1, false, true), "it goes too");
     assert(store.first == 2 && store.length == 2 && source.released == cut && store.firstOffset == cut);
 
@@ -2156,17 +2170,19 @@ unittest
 @("RecordStore: a message left open by bytes of no record closes, so that they may go")
 unittest
 {
-    import log_core.log_message : maxRecordLength;
     import std.array : replicate;
 
     const head = "x\nA1 1/2: he\n";
     auto source = new RingText(head, 0, 1 << 20);
     auto store = new RecordStore(source, new GappyText());
-    source.add("#123456789\n".replicate(maxRecordLength / 10));
+    // Lines of no record: half of what a record can be, then as much again as it can be
+    const noRecord = "#123456789\n";
+    const room = RecordStore.lastRecordRoom / noRecord.length;
+    source.add(noRecord.replicate(room / 2));
     scanAll(store, false);
     assert(store.holding, "its next part may still come");
 
-    source.add("#123456789\n".replicate(maxRecordLength / 5));
+    source.add(noRecord.replicate(room));
     scanAll(store, false);
     assert(!store.holding && store.length == 2, "no part comes after that much of no record");
     assert(store.trimBound == store.scannedBytes);
@@ -2360,9 +2376,20 @@ unittest
     put(70, "01-01", "Jan  1", 1);
     put(3, "02-29", "Feb 29", 1);
     put(3, "03-01", "Mar  1", 1);
-    ofLogcat = "--------- beginning of main\n" ~ ofLogcat[0 .. 20] ~ "2025-12-31 10:00:00.000  1  2 I Tag: a year\n" ~ ofLogcat[20 .. $];
-    ofSyslog = "no time\n" ~ ofSyslog[0 .. 20] ~ "Dec 31 garbage\n" ~ ofSyslog[20 .. $];
-    years = 0 ~ years[0 .. 20] ~ 0 ~ years[20 .. $];
+    // Among lines of a year past the first, the line with its year
+    enum yearAt = 60;
+    enum yearRecord = yearAt + 1; // after the first line, of no time
+    assert(years[yearAt - 1] == 1 && years[yearAt] == 1);
+    ofLogcat = "--------- beginning of main\n" ~ ofLogcat[0 .. yearAt]
+        ~ "2025-12-31 10:00:00.000  1  2 I Tag: a year\n" ~ ofLogcat[yearAt .. $];
+    ofSyslog = "no time\n" ~ ofSyslog[0 .. yearAt] ~ "Dec 31 garbage\n" ~ ofSyslog[yearAt .. $];
+    years = 0 ~ years[0 .. yearAt] ~ 0 ~ years[yearAt .. $];
+    static void assertAsWritten(const Records records) // the line of logcat with its year
+    {
+        LogMessage!wchar msg;
+        assert(records.decode(yearRecord, msg) && msg.timeKind == TimeKind.Local);
+        assert(msg.timeNs == 1_767_175_200_000_000_000, "2025-12-31, no year added");
+    }
 
     foreach (lines; [ofLogcat, ofSyslog])
         foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16be])
@@ -2394,9 +2421,9 @@ unittest
                     TimeKind kind;
                     LogMessage!wchar msg;
                     const has = records.timeOf(i, ns);
-                    assert(has == (i != 0 && i != 21), "no time, or of a line with its year");
+                    assert(has == (i != 0 && i != yearRecord), "no time, or of a line with its year");
                     assert(records.decode(i, msg) && (!has || msg.timeNs == ns));
-                    assert(i != 21 || msg.timeKind != TimeKind.LocalNoYear);
+                    assert(i != yearRecord || msg.timeKind != TimeKind.LocalNoYear);
                     if (!has)
                         continue;
                     assert(store._format.timed.timeOf(store.data, records.offsetOf(i), written, kind));
@@ -2412,7 +2439,8 @@ unittest
                 }
                 LogMessage!wchar msg;
                 assert(store.first == 45 && records.decode(45, msg));
-                assert(msg.timeKind != TimeKind.Local || msg.timeNs == 1_767_175_200_000_000_000, "2025-12-31, no year added");
+                if (lines is ofLogcat)
+                    assertAsWritten(left);
             }
 }
 
@@ -2434,14 +2462,18 @@ unittest
         return (ns - start) / 3_600_000_000_000;
     }
 
-    foreach (evening; [27, 28, 29]) // the last bunch found is short, full, of one record
+    // Lines of the next morning; the last line waits for its end. With those of the evening before them
+    // the last bunch found is short, full, of one record
+    enum morning = 5;
+    enum full = RecordStore.bunchSize - (morning - 1);
+    foreach (evening; [full - 1, full, full + 1])
     {
-        auto store = new RecordStore(new TestSource("18:00:00 a\n".replicate(evening) ~ "09:00:00 b\n".replicate(5)),
+        auto store = new RecordStore(new TestSource("18:00:00 a\n".replicate(evening) ~ "09:00:00 b\n".replicate(morning)),
             createFormat(choice, null), TimeSummaryOptions(4));
         scope (exit)
             store.release();
         scanRest(store, false);
-        assert(store.length == evening + 4 && hours(store) == 15, "the last line waits for its end");
+        assert(store.length == evening + morning - 1 && hours(store) == 15, "the last line waits for its end");
         assert(store.timesToBuild[1] <= evening, "no block of a time that may change");
     }
 

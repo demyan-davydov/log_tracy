@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cases, coldCase, median, parseArgs, parseOutput, table, temperatures } from "../../scripts/utils/bench-lazy.mjs";
+import { cases, coldCase, median, parseArgs, parseOutput, table, temperatures, usage } from "../../scripts/utils/bench-lazy.mjs";
 
 test("parseArgs: the defaults, and the repeats of a cold run", () => {
     const hot = parseArgs([]);
-    assert.equal(hot.reps, 5);
+    const cold = parseArgs(["--cold"]).reps;
+    assert.ok(cold > 0 && cold < hot.reps, "a cold repeat costs more: fewer of them");
+    assert.ok(usage.includes(`(${hot.reps}; cold: ${cold})`), "told by the usage");
     assert.equal(hot.cold, false);
     assert.deepEqual(hot.series, ["chains", "calls", "queue"]);
-    assert.equal(parseArgs(["--cold"]).reps, 3);
     assert.equal(parseArgs(["--cold", "--reps", "1"]).reps, 1);
     assert.deepEqual(parseArgs(["--series", "calls"]).series, ["calls"]);
     assert.throws(() => parseArgs(["--nope"]), /unknown option/);
@@ -61,7 +62,8 @@ test("coldCase: not the calls, the queue with the arrival at 130 ms, a few chain
     assert.ok(queue.some((c) => c.name === "queue:turns:freq"));
     assert.ok(queue.every((c) => !c.name.includes(":40:") && !c.name.includes(":230:")));
     assert.ok(queue.some((c) => c.name === "queue:real:0:130:freq"), "the real AgentScans, the arrival at 130 ms");
-    assert.ok(cases(["chains"]).filter(coldCase).length >= 8);
+    const chains = cases(["chains"]), kept = chains.filter(coldCase);
+    assert.ok(kept.length > 0 && kept.length < chains.length, `some chains, not all: ${kept.length} of ${chains.length}`);
 });
 
 test("parseOutput: the metric lines", () => {

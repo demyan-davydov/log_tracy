@@ -378,7 +378,7 @@ unittest
         "while it works its statusMessage is of the moment asked, and so is its update: " ~ task.toString);
     assert(task["ttlMs"].integer == (10.minutes - 10.seconds + trial.keep).total!"msecs",
         "the call may run to its limit, then its result is kept: " ~ task.toString);
-    assert(task["pollIntervalMs"].integer == 2000);
+    assert(task["pollIntervalMs"].integer == TaskSettings.init.pollInterval.total!"msecs");
     assert(task["statusMessage"].str.length && "result" !in task.object);
     assert(tasks.counts(t0 + 11.seconds) == TaskCounts(1, 0));
 }

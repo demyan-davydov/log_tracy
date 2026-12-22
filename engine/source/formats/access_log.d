@@ -350,12 +350,14 @@ unittest
 @("AccessLogDetector: recognises the variants, not other logs")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new AccessLogDetector();
     auto d = detector.detect("access.log", bytes(combinedLine ~ "\n" ~ combinedLine ~ "\n"));
-    assert(d.score > 0.5f && d.variant == AccessLogFormat.Variant.Combined);
+    assert(d.score > PlainTextDetector.fallbackScore && d.variant == AccessLogFormat.Variant.Combined);
 
     d = detector.detect("access_log", bytes(`127.0.0.1 - - [10/Oct/2026:13:55:36 -0700] "GET / HTTP/1.0" 200 2326` ~ "\n"));
-    assert(d.score > 0.5f && d.variant == AccessLogFormat.Variant.Common);
+    assert(d.score > PlainTextDetector.fallbackScore && d.variant == AccessLogFormat.Variant.Common);
 
     foreach (other; ["Nov  3 14:22:01 host sshd[812]: a\n", "11-03 14:22:01.123  1  2 I T: a\n",
             "just some\ntext lines\n"])

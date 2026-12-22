@@ -601,12 +601,19 @@ unittest
 @("runScript: what can't be returned is refused with the path to it, a cycle too")
 unittest
 {
+    import log_script.script_return : maxResultDepth;
+    import std.array : replicate;
+    import std.conv : to;
+
     const function_ = errorOf(run(`return {a: [1, {b: () => 1}]};`));
     assert(function_.message.canFind("return.a[1].b"), function_.message);
+    // the cycle found where it closes, not followed to the depth limit
     const cycle = errorOf(run(`const a = {list: []}; a.list.push(a); return a;`));
-    assert(cycle.message.canFind("return.list[0]") && cycle.message.canFind("cycle"), cycle.message);
+    assert(cycle.message.canFind("return.list[0]") && !cycle.message.canFind("return.list[0].list"), cycle.message);
     const deep = errorOf(run(`let a = []; for (let i = 0; i < 1000; ++i) a = [a]; return a;`));
-    assert(deep.message.canFind("too deep"), deep.message);
+    // The path is cut at the depth limit, and the limit is named
+    assert(deep.message.canFind("return" ~ "[0]".replicate(maxResultDepth) ~ " ")
+        && deep.message.canFind(" " ~ maxResultDepth.to!string ~ " "), deep.message);
     const set = errorOf(run(`return {bad: openLogById(1).records().where(col("nope").eq("1"))};`));
     assert(set.kind == ScriptErrorKind.badArgument, set.message);
     const getter = errorOf(run(`return {get a() { throw new Error("boom"); }};`));
@@ -630,10 +637,11 @@ unittest
 @("runScript: a function returned is told to be called, as a method a model leaves uncalled: t.count for t.count()")
 unittest
 {
-    foreach (code; [`return {n: openLogById(1).records().count};`, `return [() => 1];`])
+    foreach (code, path; [`return {n: openLogById(1).records().count};`: "return.n", `return [() => 1];`: "return[0]"])
     {
-        const message = errorOf(run(code)).message;
-        assert(message.canFind("is a function") && message.canFind("count()") && message.canFind("row.first"), message);
+        const error = errorOf(run(code));
+        assert(error.kind == ScriptErrorKind.script && error.message.canFind(path)
+            && error.message.canFind("count()") && error.message.canFind("row.first"), error.message);
     }
 }
 
@@ -974,8 +982,11 @@ unittest
     auto g = Growing.of(10_000);
     g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 of 10,000
     g.write(10_100);
+    const decoded = *g.t.decodes;
     const now = g.run(`return investigation.s.count();`);
-    assert(numberOf(now) == 1443, format!"%s"(numberOf(now))); // of its records only those since are decoded (node_scan)
+    assert(numberOf(now) == 1443, format!"%s"(numberOf(now)));
+    assert(*g.t.decodes - decoded <= 2 * 100, format!"the 100 written since, not the set anew: %s decoded"(
+        *g.t.decodes - decoded));
     assert(!now.result.value.caveats.undecided, "found as the log is now: nothing undecided");
     // a snapshot returned is a list of the records it had: it stays so
     g.run(`return openLogById(1).records().where(text(re("seven"))).snapshot();`, "old");
@@ -1047,8 +1058,14 @@ unittest
 @("runScript: a field of the investigation: a set kept with its query as deep as a program may build one is read")
 unittest
 {
+    import std.format : format;
+
     auto g = Growing.of(100);
-    g.run(`let s = openLogById(1).records(); for (let i = 0; i < 255; ++i) s = s.where(text(re("e"))); return s;`, "deep");
+    // records() is a step of its own
+    enum build = `let s = openLogById(1).records(); for (let i = 0; i < %s; ++i) s = s.where(text(re("e"))); return s;`;
+    enum deepest = ScriptLimits.init.setDepth - 1;
+    assert(!g.attempt(format!build(deepest + 1)).ok, "one step more is refused");
+    g.run(format!build(deepest), "deep");
     g.write(120);
     assert(numberOf(g.run(`return investigation.deep.count();`)) == 120);
 }
@@ -1069,6 +1086,13 @@ unittest
     assert(g.read <= 20_100 + 100 + 64, format!"%s read"(g.read));
 }
 
+version (unittest)
+{
+    // Keeps the numbers of the sevens of a Growing log twice
+    private enum twoSevens = `const seven = () => openLogById(1).records().where(text(re("seven"))).snapshot(); `
+        ~ `return [seven(), seven()];`;
+}
+
 @("runScript: a field of the investigation: a set kept with its query returned again takes its memory once")
 unittest
 {
@@ -1079,6 +1103,8 @@ unittest
     limits.valueBytes = 10_000; // once, not twice
     const again = g.attempt(`return investigation.s;`, limits);
     assert(again.ok, again.error.message);
+    const twice = g.attempt(twoSevens, limits);
+    assert(!twice.ok && twice.error.kind == ScriptErrorKind.memory, "no room for two: " ~ twice.error.message);
 }
 
 @("runScript: a field of the investigation: a set kept with its query built on many times does not copy its numbers kept")
@@ -1095,6 +1121,8 @@ unittest
         ~ `return [s.where(text(re("99"))).count(), s.where(text(re("98"))).count(), s.where(text(re("97"))).count()];`,
         limits);
     assert(many.ok, many.error.message);
+    const twice = g.attempt(twoSevens, limits);
+    assert(!twice.ok && twice.error.kind == ScriptErrorKind.memory, "no room for two: " ~ twice.error.message);
 }
 
 @("waitFirst: a set kept with its query waits for the records written since")
@@ -1210,16 +1238,20 @@ unittest
             `s.difference(s.slice(0, 1))`])
     {
         const error = errorOf(run(`const s = openLogById(1).records(); return ` ~ set ~ `.waitFirst();`));
-        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("slice")
-                && error.hint.length, set ~ ": " ~ error.message);
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst"
+            && error.hint.canFind("set.where(p).waitFirst()"), set ~ ": " ~ error.message ~ " | " ~ error.hint);
     }
     foreach (set; [`s.snapshot()`, `s.before(2)`, `s.records(0, 3)`, `s.snapshot().where(col("tag").eq("Net"))`])
     {
         const error = errorOf(run(`const s = openLogById(1).records(); return ` ~ set ~ `.waitFirst();`));
-        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst" && error.message.canFind("grow")
-                && error.hint.length, set ~ ": " ~ error.message);
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == "waitFirst"
+            && error.hint.canFind("log.records()"), set ~ ": " ~ error.message ~ " | " ~ error.hint);
     }
-    foreach (call; [`waitFirst(100)`, `waitFirst({timeoutMs: 60001})`, `waitFirst({}, 1)`])
+    import log_script.script_wait : longestWait;
+    import std.format : format;
+
+    foreach (call; [`waitFirst(100)`, format!`waitFirst({timeoutMs: %s})`(longestWait.total!"msecs" + 1),
+            `waitFirst({}, 1)`])
         assert(errorOf(run(`return openLogById(1).records().` ~ call ~ `;`)).kind == ScriptErrorKind.badArgument, call);
 }
 
@@ -1266,15 +1298,26 @@ unittest
 {
     import domain.index.test_store : storeOf;
 
-    auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
     ScriptLimits limits;
     limits.valueBytes = 40_000; // each count keeps some 860 records, 3,400 bytes: ten fill the room
-    const outcome = runScript(`const all = openLogById(1).records();
-        for (let d = 0; d < 10; d++) all.where(text(re(d + "$"))).count();
-        return all.where(text(re("[05]$")));`,
-        testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
-    assert(outcome.ok, "the counts held the room of the set returned: " ~ outcome.error.message);
-    assert(recordsOf(outcome).length == 1714);
+    // the records decoded by the program, `then` run before it returns
+    size_t decoded(string then)
+    {
+        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        const outcome = runScript(`const all = openLogById(1).records(), sets = [];
+            for (let d = 0; d < 10; d++) sets.push(all.where(text(re(d + "$"))));
+            for (const s of sets) s.count();
+            const found = all.where(text(re("[05]$")));
+            found.count(); ` ~ then ~ ` return found;`,
+            testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
+        assert(outcome.ok, "the counts held the room of the set returned: " ~ outcome.error.message);
+        assert(recordsOf(outcome).length == 1714);
+        return *t.decodes;
+    }
+
+    const once = decoded("");
+    // The premise, not the result: memory is so short that a set counted is given away and read anew
+    assert(decoded(`for (const s of sets) s.count();`) > once, "a set counted was given away: no pressure otherwise");
 }
 
 @("runScript: a set two values of the program are built on is read once for both, then only its records")
@@ -1335,25 +1378,22 @@ unittest
     groups.passGroups = 1;
     const byTag = errorOf(run(`return openLogById(1).records().groupBy("tag");`, groups));
     assert(byTag.kind == ScriptErrorKind.memory && byTag.where == "groupBy", byTag.message);
-    assert(byTag.message == "more than 1 groups in one pass: the engine stopped it" && byTag.hint.length > 0);
+    assert(byTag.message.canFind("1 groups") && byTag.hint.length > 0, byTag.message);
     const steps = errorOf(run(`return openLogById(2).records().histogram(1);`, groups));
     assert(steps.kind == ScriptErrorKind.memory && steps.where == "histogram", steps.message);
     const caught = errorOf(run(`try { openLogById(1).records().groupBy("tag"); } catch (e) {} return 1;`, groups));
     assert(caught.kind == ScriptErrorKind.memory, "past every catch");
-    import std.algorithm.searching : startsWith;
-
     ScriptLimits bytes;
     bytes.passBytes = 16;
     const times = errorOf(run(`return openLogById(2).records().around(0, 1);`, bytes));
     assert(times.kind == ScriptErrorKind.memory && times.where == "around", times.message);
-    assert(times.message.startsWith("one pass would take more than "), times.message);
-    import std.algorithm.searching : canFind;
+    assert(times.message.canFind(" MB"), "the limit of bytes, not of groups: " ~ times.message);
 
     ScriptLimits aRecord; // below the group of each record of the log: refused before the pass
     aRecord.passBytes = uint.sizeof;
     const records = errorOf(run(`return openLogById(1).records().groupBy("tag");`, aRecord));
     assert(records.kind == ScriptErrorKind.memory && records.where == "groupBy", records.message);
-    assert(records.message.startsWith("one pass would take more than ") && records.hint.canFind("distinct()"),
+    assert(records.message.canFind(" MB") && records.hint.canFind("distinct()"),
         "the group of each record weighed before the pass: " ~ records.hint);
 }
 

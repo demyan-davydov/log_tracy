@@ -789,7 +789,7 @@ unittest
     assertRefused("ж" ~ half ~ "b", Refusal.invalid, 1);
     assertRefused("a\xC3", Refusal.invalid, 1); // a byte cut short
     assertRefused("a", Refusal.badFlag, 1, "i" ~ half);
-    assert(refusalOf("ж" ~ half).msg == "a lone half of a surrogate pair, or a byte not UTF-8");
+    assertRefused("ж" ~ half, Refusal.invalid, 1); // at the end of the pattern
 }
 
 @("PortableRegex.parse: groups past the nesting limit are refused, not recursed into")
@@ -797,10 +797,10 @@ unittest
 {
     import std.array : replicate;
 
-    assert(refusalOf("(".replicate(250) ~ ")".replicate(250)) is null);
-    assert(refusalOf("(a)".replicate(300)) is null, "groups one after another don't nest");
-    assertRefused("(".replicate(251) ~ ")".replicate(251), Refusal.unsupported, 250);
-    assertRefused("(?:".replicate(20_000), Refusal.unsupported, 250 * 3);
+    assert(refusalOf("(".replicate(maxNesting) ~ ")".replicate(maxNesting)) is null);
+    assert(refusalOf("(a)".replicate(maxNesting + 1)) is null, "groups one after another don't nest");
+    assertRefused("(".replicate(maxNesting + 1) ~ ")".replicate(maxNesting + 1), Refusal.unsupported, maxNesting);
+    assertRefused("(?:".replicate(20_000), Refusal.unsupported, maxNesting * 3);
 }
 
 @("PortableRegex: flags i, s, m, each once")

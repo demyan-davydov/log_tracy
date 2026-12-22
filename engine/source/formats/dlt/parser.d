@@ -1454,7 +1454,7 @@ unittest
     assert(parseDltItem(msg, data) == false);
 }
 
-@("parseDltItem: non-verbose without extended header and with storage header")
+@("parseDltItem: non-verbose without extended header and storage header")
 unittest
 {
     BuildV1 r;
@@ -1464,8 +1464,8 @@ unittest
 
     LogMessage!char msg;
     assert(parseDltItem(msg, data, false));
-    assert(msg.ecuId == "");
-    assert(msg.payloadText == "", "no message ID, no payload");
+    assert(msg.ecuId == "" && msg.appId == "-" && msg.ctxId == "-", "no one names them");
+    assert(!msg.hasField(DltField.MessageId) && msg.payloadText == "", "no message ID, no payload");
 }
 
 @("parseDltItem: non-verbose without extended header")
@@ -2126,9 +2126,13 @@ unittest
 @("parseDltItem: a record of an unknown protocol version is not decoded")
 unittest
 {
+    import std.algorithm : canFind;
+
+
     BuildV1 r = verbose(argument(u32, bytesOf(7u)), 1);
     r.protocolVersion = 3;
-    assert(payloadOf(r) == "[DLT protocol version 3 is not supported]");
+    const unknown = payloadOf(r);
+    assert(unknown.canFind("3") && !unknown.canFind("7"), "the version named, the argument not read: " ~ unknown);
 
     r.protocolVersion = 0; // written by old loggers
     assert(payloadOf(r) == "7");
@@ -2363,30 +2367,41 @@ unittest
 @("parseDltItem v2: a segmented message shows its frame instead of arguments")
 unittest
 {
+    import std.algorithm : canFind;
+
     BuildV2 b;
     b.numberOfArguments = 1;
     b.payload = argument(u32, bytesOf(7u, false), false);
 
+    // The frame and its number, not the argument (7)
+    void shows(string frame, string number = "")
+    {
+        const text = payloadV2(b);
+        assert(text.canFind(frame) && text.canFind(number) && !text.canFind("7"), text);
+    }
+
     b.segmentation = [cast(ubyte) SegmentFrame.First] ~ bytesOf(1000UL);
-    assert(payloadV2(b) == "Segmentation: First Frame with total length 1000");
+    shows("First", "1000");
     b.segmentation = [cast(ubyte) SegmentFrame.Consecutive] ~ bytesOf(5u);
-    assert(payloadV2(b) == "Segmentation: Consecutive Frame number 5");
+    shows("Consecutive", "5");
     b.segmentation = [cast(ubyte) SegmentFrame.Last];
-    assert(payloadV2(b) == "Segmentation: Last Frame");
+    shows("Last");
     b.segmentation = [cast(ubyte) SegmentFrame.Abort, 9];
-    assert(payloadV2(b) == "Segmentation: Abort Frame with abort reason 9");
+    shows("Abort", "9");
 }
 
 @("parseDltItem v2: an invalid header is shown as such")
 unittest
 {
+    import std.algorithm : canFind;
+
     auto bytes = sampleV2Message.dup;
     bytes[0] |= 0x03; // CNTI 3 is reserved
 
     LogMessage!char msg;
     assert(parseDltItem(msg, storageV2("STOR", 1, 0) ~ bytes));
     assert(msg.ecuId == "STOR");
-    assert(msg.payloadText == "[invalid DLT version 2 header]");
+    assert(msg.payloadText.canFind("invalid") && msg.payloadText.canFind("2"), msg.payloadText);
 }
 
 @("parseDltItem v2: an empty or impossible UTC timestamp keeps the time of the storage header")
@@ -2730,15 +2745,20 @@ unittest
     // A regression guard: only non-verbose messages were ever looked up
     import formats.dlt.header_v2 : SegmentFrame;
 
-    const fibex = parseFibex(fibexOf(textPdu("P_T", "FIBEX"),
-            logFrame("ID_7", "APP1", "CTX1", "P_T") ~ logFrame("ID_19", "APP1", "CTX1", "P_T")
-            ~ logFrame("ID_1234", "APP1", "CTX1", "P_T")));
+    // Of another level than the messages, so a lookup made shows even where the arguments are
+    // decoded as they are. A frame for each ID a wrong lookup would make up: 7, 19 and 1234 as
+    // the messages hold, 67 (the type info of the u32 read as an ID), 0 (none read)
+    string frames;
+    foreach (id; ["ID_0", "ID_7", "ID_19", "ID_67", "ID_1234"])
+        frames ~= frame(id, "DLT_TYPE_LOG", "DLT_LOG_WARN", "APP1", "CTX1", "P_T");
+    const fibex = parseFibex(fibexOf(textPdu("P_T", "FIBEX"), frames));
     void same(const(ubyte)[] bytes, bool storage, string what)
     {
         LogMessage!char plain, described;
         assert(parseDltItem(plain, bytes, storage) && parseDltItem(described, bytes, storage, fibex));
         assert(described.payloadText == plain.payloadText && described.level == plain.level
-            && described.appId == plain.appId, what ~ ": " ~ described.payloadText);
+            && described.appId == plain.appId
+            && described.number(DltField.Type) == plain.number(DltField.Type), what ~ ": " ~ described.payloadText);
     }
 
     BuildV1 verbose;

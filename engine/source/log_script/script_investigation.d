@@ -482,12 +482,14 @@ unittest
 {
     auto c = counted();
     foreach (code, what; ["investigation.n = 1; investigation.helper = () => 1; return 5;": "investigation.helper is a function",
-            "const a = []; a.push(a); investigation.c = a; return 5;": "in itself",
+            "const a = []; a.push(a); investigation.c = a; return 5;": "investigation.c[0]",
             "investigation.d = {when: new Date()}; return 5;": "investigation.d.when is a Date",
             `Object.defineProperty(investigation, "g", {get() { return 1; }, enumerable: true}); return 5;`: "investigation.g is a getter"])
     {
         const outcome = c.run(code);
         assert(numberOf(outcome) == 5 && outcome.writes.refused.canFind(what), code ~ ": " ~ outcome.writes.refused);
+        // the cycle found where it closes, not followed to the depth limit
+        assert(!outcome.writes.refused.canFind("[0][0]"), outcome.writes.refused);
         foreach (ref write; outcome.writes.writes)
             assert(write.value == ScriptResult.init, code ~ ": no value read of " ~ write.name);
     }

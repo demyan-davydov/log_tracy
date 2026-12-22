@@ -3,13 +3,21 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseAppArgs, parseSteps, listeningPort, requestLine, waitVerdict, parseResponse, shotOutcome, hoverTarget, hoverPointOf } from "../../scripts/utils/app.mjs";
+import { appUsage, parseAppArgs, parseSteps, listeningPort, requestLine, waitVerdict, parseResponse, shotOutcome, hoverTarget, hoverPointOf } from "../../scripts/utils/app.mjs";
+
+// How long a wait goes on unless told
+const byDefault = parseAppArgs(["wait", "x"]).timeout;
+
+test("a wait gives up after a time of its own, which the usage tells", () => {
+    assert.ok(byDefault > 0 && byDefault < Infinity);
+    assert.ok(appUsage.includes(`(default ${byDefault})`));
+});
 
 test("start takes logs, settings, variables and the build", () => {
     assert.deepEqual(parseAppArgs(["start", "--open", "a.dlt", "--open=b.log", "--settings", "s.json",
         "--env", "PSEUDO_LOCALE=1", "--no-build"]), {
         command: "start", args: [], open: ["a.dlt", "b.log"], settings: "s.json",
-        env: { PSEUDO_LOCALE: "1" }, build: false, release: false, timeout: 10, help: false
+        env: { PSEUDO_LOCALE: "1" }, build: false, release: false, timeout: byDefault, help: false
     });
     assert.equal(parseAppArgs(["start", "--release"]).release, true);
 });
@@ -50,7 +58,7 @@ test("a scenario: a step a line, comments and empty lines skipped", () => {
     ].join("\n");
     assert.deepEqual(parseSteps(text), [
         { line: 3, command: "eval", text: "openSettings()" },
-        { line: 4, command: "wait", text: "document.$('.settings') != null", timeout: 10 },
+        { line: 4, command: "wait", text: "document.$('.settings') != null", timeout: byDefault },
         { line: 5, command: "wait", text: "document.$('x')", timeout: 2 },
         { line: 6, command: "shot", text: "build/settings.png" },
     ]);
@@ -58,7 +66,7 @@ test("a scenario: a step a line, comments and empty lines skipped", () => {
 
 test("a wait step's code may start with a number: only <n>s is a timeout", () => {
     assert.deepEqual(parseSteps("wait 0 < document.$$('tr').length\nwait 0.5s x"), [
-        { line: 1, command: "wait", text: "0 < document.$$('tr').length", timeout: 10 },
+        { line: 1, command: "wait", text: "0 < document.$$('tr').length", timeout: byDefault },
         { line: 2, command: "wait", text: "x", timeout: 0.5 },
     ]);
 });
@@ -136,10 +144,14 @@ test("hover goes to the middle of an element in the window, says why not otherwi
     const window = [1000, 800];
     assert.deepEqual(hoverPointOf(".x", [100, 200, 40, 20], window), { point: "120 210" });
     assert.deepEqual(hoverPointOf(".x", [0, 0, 11, 11], window), { point: "6 6" }); // rounded
-    assert.match(hoverPointOf(".x", null, window).error, /No element \.x/);
-    assert.match(hoverPointOf(".x", [10, 10, 0, 0], window).error, /\.x is not shown/);
-    assert.match(hoverPointOf(".row", [100, -50, 40, 20], window).error, /\.row is outside the window.*scrollIntoView/);
-    assert.match(hoverPointOf(".row", [100, 900, 40, 20], window).error, /outside the window/);
+    // why not: the element named; with no size, its box; off the window, the window's size and how to bring it in
+    const why = box => hoverPointOf(".row", box, window).error;
+    assert.match(why(null), /\.row/);
+    assert.doesNotMatch(why(null), /1000x800/);
+    assert.match(why([10, 10, 0, 0]), /\.row.*10 10 0 0/);
+    assert.doesNotMatch(why([10, 10, 0, 0]), /1000x800/);
+    assert.match(why([100, -50, 40, 20]), /\.row.*120 -40.*1000x800.*scrollIntoView/);
+    assert.match(why([100, 900, 40, 20]), /1000x800/);
 });
 
 test("a type step keeps the spaces of its text: one space after the command, the rest is the text", () => {

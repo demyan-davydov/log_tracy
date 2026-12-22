@@ -63,6 +63,15 @@ export function benchFile(bench) {
     return `scripts/utils/${benchStem(bench)}.d`;
 }
 
+/// The program and the folder of objects of each side of a comparison, the ref's first, from the
+/// project root; `exe`: the extension of a program
+export function benchSideFiles(bench, exe = "") {
+    return ["base", "change"].map((side) => {
+        const id = `${benchStem(bench)}_${side}`;
+        return { program: `build/tools/${id}${exe}`, objects: `build/tools/obj/${id}` };
+    });
+}
+
 /// A command line not understood: told without a stack (build.mjs's BuildError is the same).
 export class BenchError extends Error {}
 

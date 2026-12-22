@@ -832,7 +832,13 @@ unittest
         Field("values.level", CellType.text)]);
     assert(table.rowCount == 2 && table.cell(0, 0).match!((long n) => n == 1, _ => false)
         && table.cell(1, 1).match!((string s) => s == "Disk", _ => false));
-    assert(tableOf(run(`return openLogById(1).records().select();`)).fields.length > 3, "every column");
+    import std.algorithm : map;
+    import std.array : array;
+
+    const columns = run(`return openLogById(1).columns().map(c => c.id);`).result.items;
+    assert(columns.length > 2);
+    assert(tableOf(run(`return openLogById(1).records().select();`)).fields.map!(f => f.name).array
+        == ["number"] ~ columns.map!(c => "values." ~ c.text).array, "every column");
     foreach (code; [`return openLogById(1).records().select("tag");`, `return openLogById(1).records().select([1]);`,
             `return openLogById(1).records().select(["nope"]);`, `return openLogById(1).records().select(["tag"], 1);`])
     {
@@ -859,8 +865,8 @@ unittest
     limits.tableRows = 1;
     assert(tableOf(run(`return openLogById(1).records().slice(0, 1).select(["tag", "level"]);`, limits)).fields.length == 3);
     const error = errorOf(run(`return openLogById(1).records().select(new Array(100).fill("tag"));`));
-    assert(error.kind == ScriptErrorKind.badArgument && error.where == "select" && error.message.canFind("columns"),
-        error.message);
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "select" && error.message.canFind("100"),
+        "how many were named: " ~ error.message);
 }
 
 @("select: a set past the rows of a table is a wrong argument that says to slice it")

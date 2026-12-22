@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 export const pngSizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 
 /// The sizes packed into app.ico: what Windows shows, from the title bar to the large icons.
-const icoSizes = [16, 24, 32, 48, 64, 128, 256];
+export const icoSizes = [16, 24, 32, 48, 64, 128, 256];
 
 /// The images of an .iconset for iconutil: its name and its size in pixels.
 export const iconsetNames = [16, 32, 128, 256, 512].flatMap((size) =>

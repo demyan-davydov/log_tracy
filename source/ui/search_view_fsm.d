@@ -478,15 +478,6 @@ unittest
     assert(f.shownCount == count + 1 && f.sink.last == vm(SearchResultsView(2)));
 }
 
-@("SearchViewFsm: a search requested while loading starts after the load")
-unittest
-{
-    auto f = Fixture.started();
-    f.finish(loadOperation, Result.Completed);
-    f.start(searchOperation);
-    assert(f.sink.last == vm(SearchingView(0, 2)), "new content: the table reloads");
-}
-
 @("SearchViewFsm: a search asked for while the file loads runs with the load")
 unittest
 {
@@ -666,7 +657,9 @@ unittest
     cancelled.finish(searchOperation, Result.Cancelled);
     auto failed = Fixture.searching();
     failed.finish(searchOperation, Result.Failed, "x");
-    fixtures ~= [cancelled, failed];
+    auto waiting = Fixture.started();
+    waiting.finish(loadOperation, Result.Failed, "x");
+    fixtures ~= [cancelled, failed, waiting];
 
     foreach (ref f; fixtures)
     {

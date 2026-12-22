@@ -354,6 +354,13 @@ unittest
     MessageParts parts;
     assert(parts.fits(1));
     assert(!parts.fits(ChunkedArray!Join.maxLength + 1));
+
+    // A message of two fragments: one join, two fragments taken
+    static assert(ChunkedArray!Fragment.maxLength == ChunkedArray!Join.maxLength);
+    auto format = new PartsByOffset([part('A', 1, 3, 1), part('A', 2, 3, 2), part('A', 3, 3, 3)]);
+    addAll(parts, format, 3);
+    assert(!parts.fits(ChunkedArray!Join.maxLength - 1), "no room for the fragments");
+    assert(parts.fits(ChunkedArray!Join.maxLength - 2));
 }
 
 @("MessageParts.clear: no joins nor messages open are left")

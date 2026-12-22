@@ -142,6 +142,17 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
 version (unittest)
 {
     import log_core.log_message : TimeKind;
+    import log_core.rule_filter : levelNames;
+
+    // `e` was thrown, its message names each of `names`
+    private void assertNames(const ConditionValueError e, const(string)[] names)
+    {
+        import std.algorithm.searching : canFind;
+
+        assert(e !is null, "accepted");
+        foreach (name; names)
+            assert(e.msg.canFind(name), name ~ " is not in: " ~ e.msg);
+    }
 }
 
 @("readBound: a level by name or number, a number in decimal or hex")
@@ -158,11 +169,10 @@ unittest
     assert(readBound(integer, "12") == 12);
     assert(readBound(integer, "0x10") == 16);
     assert(readBound(hex, "ff") == 255);
-    auto e = collectException!ConditionValueError(readBound(level, "loud"));
-    assert(e !is null && e.msg == `"loud" is not a number; a level is fatal, error, warn, info, debug, verbose or 1 to 6`,
-        e is null ? "accepted" : e.msg);
-    e = collectException!ConditionValueError(readBound(hex, "zz"));
-    assert(e !is null && e.msg == `"zz" is not a hex number`, e is null ? "accepted" : e.msg);
+    // the value, the levels by name, their numbers
+    assertNames(collectException!ConditionValueError(readBound(level, "loud")), [`"loud"`] ~ levelNames[1 .. $]
+        ~ ["1", "6"]);
+    assertNames(collectException!ConditionValueError(readBound(hex, "zz")), [`"zz"`, "hex"]);
 }
 
 @("modelCondition: an open bound of a range is the least or the most value, of a duration column too")
@@ -188,8 +198,7 @@ unittest
     assert(millisecondsToUnits(ts, "1500") == 15_000);
     assert(millisecondsToUnits(ts, "0.04") == 0, "rounded to a unit");
     assert(millisecondsToUnits(ts, "1e30") == long.max && millisecondsToUnits(ts, "-1e30") == long.min, "past a long: its end");
-    auto e = collectException!ConditionValueError(millisecondsToUnits(ts, "x"));
-    assert(e !is null && e.msg == `"x" is not a number of milliseconds for ts`, e is null ? "accepted" : e.msg);
+    assertNames(collectException!ConditionValueError(millisecondsToUnits(ts, "x")), [`"x"`, "milliseconds", "ts"]);
     assert(collectException!ConditionValueError(millisecondsToUnits(ts, "inf")) !is null);
 }
 
@@ -245,14 +254,11 @@ unittest
 {
     import std.exception : collectException;
 
-    auto e = collectException!ConditionValueError(modelCondition(modelColumns,
-        ModelCondition("level", Check.Range, min: text("loud"), max: number(1))));
-    assert(e !is null && e.msg == `"min" of a condition on level: "loud" is not a number; a level is fatal, error, `
-        ~ `warn, info, debug, verbose or 1 to 6`, e is null ? "accepted" : e.msg);
-    e = collectException!ConditionValueError(modelCondition(modelColumns,
-        ModelCondition("id", Check.Equals, false, number(-1))));
-    assert(e !is null && e.msg == `"value" of a condition on id is a number from 0: -1`, e is null ? "accepted" : e.msg);
-    e = collectException!ConditionValueError(modelCondition(modelColumns,
-        ModelCondition("ts", Check.Range, min: text("x"), max: number(1))));
-    assert(e !is null && e.msg == `"x" is not a number of milliseconds for ts`, e is null ? "accepted" : e.msg);
+    assertNames(collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("level", Check.Range, min: text("loud"), max: number(1)))),
+        [`"min"`, "on level", `"loud"`] ~ levelNames[1 .. $]);
+    assertNames(collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("id", Check.Equals, false, number(-1)))), [`"value"`, "id", "from 0", "-1"]);
+    assertNames(collectException!ConditionValueError(modelCondition(modelColumns,
+        ModelCondition("ts", Check.Range, min: text("x"), max: number(1)))), [`"x"`, "milliseconds", "ts"]);
 }

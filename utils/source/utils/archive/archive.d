@@ -598,14 +598,18 @@ unittest
 @("eachMember, memberStream: an archive of volumes cut short, its last volume may be missing; one file cut, it ends too early")
 unittest
 {
+    import std.algorithm : canFind;
     import std.conv : to;
     import std.exception : collectException;
     import utils.archive.samples : cutEvery;
-    import utils.tr_text : trText;
 
     const a = textOf(70_000);
     const tar = tarMember("a.log", a) ~ tarEnd();
-    const lastMissing = trText("the archive ends too early: its last volume may be missing");
+    // Not the error of one file cut: this one names the volume
+    static bool tellsOfVolume(ArchiveException e)
+    {
+        return e !is null && cast(ArchiveEndsTooEarly) e is null && e.msg.canFind("volume");
+    }
     foreach (whole; [zipOf(["a.log"], [a]), tar, gzipped(tar), gzipped(a)])
     {
         const kind = archiveKindOf(whole);
@@ -615,7 +619,7 @@ unittest
         {
             auto listed = collectException!ArchiveException(eachMember(set, kind, "x.log.gz", 100,
                 (in ArchiveMember, const(ubyte)[]) {}));
-            assert(listed !is null && listed.text == lastMissing, kind.to!string ~ ": " ~ (listed is null ? "none" : listed.msg));
+            assert(tellsOfVolume(listed), kind.to!string ~ ": " ~ (listed is null ? "none" : listed.msg));
         }
         auto read = collectException!ArchiveException({
             ulong size;
@@ -624,10 +628,10 @@ unittest
                 stream.close();
             readAll(stream);
         }());
-        assert(read !is null && read.text == lastMissing, kind.to!string ~ ": " ~ (read is null ? "none" : read.msg));
+        assert(tellsOfVolume(read), kind.to!string ~ ": " ~ (read is null ? "none" : read.msg));
     }
-    auto one = collectException!ArchiveException(readAll(memberStream(tar[0 .. $ - 5000], ArchiveKind.tar, "a.log")));
-    assert(one !is null && one.text == trText("the archive ends too early"), one is null ? "none" : one.msg);
+    assert(collectException!ArchiveEndsTooEarly(readAll(memberStream(tar[0 .. $ - 5000], ArchiveKind.tar, "a.log")))
+        !is null);
 }
 
 @("cheapMemberHead: of a gz and a zip of volumes, whichever volume is named")

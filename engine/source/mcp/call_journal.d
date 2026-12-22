@@ -300,6 +300,9 @@ private int rank(string name)
     return name == "logId" ? 0 : name == "path" ? 1 : 2;
 }
 
+// The most characters of one argument's value on the line: a long one would hide the others
+private enum size_t maxValueLength = 60;
+
 private string valueText(string name, const JSONValue value)
 {
     import std.algorithm.searching : endsWith;
@@ -308,10 +311,10 @@ private string valueText(string name, const JSONValue value)
     switch (value.type)
     {
     case JSONType.string:
-        return `"` ~ (name.endsWith("path") ? pathEnd(value.str, 60) : shortLine(value.str, 60)) ~ `"`;
+        return `"` ~ (name.endsWith("path") ? pathEnd(value.str, maxValueLength) : shortLine(value.str, maxValueLength)) ~ `"`;
     case JSONType.object:
     case JSONType.array:
-        return shortLine(value.toString, 60);
+        return shortLine(value.toString, maxValueLength);
     default:
         return value.toString;
     }
@@ -425,7 +428,7 @@ unittest
     assert(e[2].task == CallTask.none, "a task cancelled keeps no result");
     journal.taskFetched("1");
     journal.taskFetched("1");
-    assert(journal.entries[0].task == CallTask.fetched && journal._tasks.length == 0);
+    assert(journal.entries[0].task == CallTask.fetched);
 }
 
 @("CallJournal: the result of a task let go before the client fetched it is dropped; one fetched stays fetched")
@@ -446,7 +449,9 @@ unittest
     journal.taskDropped("1");
     journal.taskDropped("2");
     assert(journal.entries[0].task == CallTask.dropped && journal.entries[1].task == CallTask.fetched);
-    assert(journal._tasks.length == 0);
+    journal.taskFetched("1"); // gone: its key tells of no result any more
+    assert(journal.entries[0].task == CallTask.dropped);
+    assert(journal._tasks.length == 0, "no key kept of a task settled");
 }
 
 @("CallJournal: what a call does to its investigation is told once it ended done, not while it runs nor if it failed")
@@ -492,15 +497,18 @@ unittest
     CallJournal journal;
     const t = Clock.currTime;
     foreach (i; 0 .. CallJournal.capacity)
+    {
         journal.started(i.to!string, "create_investigation", null, CallArguments.init, InvestigationStep.opens, t);
+        journal.becameTask(i.to!string);
+    }
     assert(journal.entries.length == CallJournal.capacity && journal.entries[0].id == 1, "full: none gone yet");
     journal.started(CallJournal.capacity.to!string, "list_investigations", null, CallArguments.init, InvestigationStep.none, t);
     const e = journal.entries;
     assert(e.length == CallJournal.kept, "down to kept: " ~ e.length.to!string);
     const first = CallJournal.capacity + 1 - CallJournal.kept + 1;
     assert(e[0].id == first && e[$ - 1].id == CallJournal.capacity + 1, "the oldest went: " ~ e[0].id.to!string);
-    assert(journal._running.length == CallJournal.kept && journal._steps.length == CallJournal.kept - 1,
-        "those gone are not running");
+    assert(journal._steps.length <= e.length && journal._running.length <= e.length && journal._tasks.length <= e.length,
+        "nothing kept of the calls gone, or it grows without bound");
     journal.ended("0", CallState.done, null, t); // gone with its entry
     journal.ended(CallJournal.capacity.to!string, CallState.done, null, t);
     assert(journal.entries[$ - 1].state == CallState.done && journal.entries[0].state == CallState.running);
@@ -509,20 +517,36 @@ unittest
 @("argumentsText: the names of a log first, values short, the line cut")
 unittest
 {
+    import std.algorithm.searching : endsWith, startsWith;
     import std.array : replicate;
     import std.json : parseJSON;
+    import std.range : walkLength;
+    import std.utf : validate;
 
     assert(argumentsText(parseJSON(`{"records": "[120, 125)", "comment": "reset here", "logId": 1}`))
         == `logId=1, comment="reset here", records="[120, 125)"`);
     assert(argumentsText(parseJSON(`{"path": "/logs/a.dlt"}`)) == `path="/logs/a.dlt"`);
     const deep = "/" ~ "папка/".replicate(20) ~ "a.dlt";
-    assert(argumentsText(parseJSON(`{"path": "` ~ deep ~ `"}`)) == `path="…` ~ "/папка".replicate(9) ~ `/a.dlt"`,
-        "a path keeps its end: " ~ argumentsText(parseJSON(`{"path": "` ~ deep ~ `"}`)));
+    const path = argumentsText(parseJSON(`{"path": "` ~ deep ~ `"}`));
+    assert(path.startsWith(`path="…`) && path.endsWith(`/a.dlt"`), "a path keeps its end: " ~ path);
+    const end = path[`path="…`.length .. $ - 1];
+    validate(end); // cut between characters
+    assert(deep.endsWith(end) && end.length < deep.length, path);
     assert(argumentsText(parseJSON(`{"filters": [{"column": "apid", "equals": "MAIN"}]}`))
         == `filters=[{"column":"apid","equals":"MAIN"}]`);
     assert(argumentsText(parseJSON(`{}`)) == "");
-    const long_ = argumentsText(parseJSON(`{"comment": "` ~ "я".replicate(100) ~ `"}`));
-    assert(long_ == `comment="` ~ "я".replicate(60) ~ `…"`, long_);
+    // The value kept of a long one: its first characters, then "…"
+    string kept(string value)
+    {
+        const text = argumentsText(parseJSON(`{"comment": "` ~ value ~ `"}`));
+        assert(text.startsWith(`comment="`) && text.endsWith(`…"`), text);
+        const start = text[`comment="`.length .. $ - `…"`.length];
+        assert(start.length && start.walkLength <= maxValueLength && value.startsWith(start), text);
+        validate(start);
+        return start;
+    }
+
+    assert(kept("я".replicate(100)).walkLength == kept("x".replicate(100)).walkLength, "cut by characters, not bytes");
     assert(argumentsText(parseJSON(`{"comment": "two\nlines"}`)) == `comment="two …"`);
     const all = argumentsText(parseJSON(`{"a": "` ~ "x".replicate(59) ~ `", "b": "` ~ "y".replicate(59)
         ~ `", "c": "` ~ "z".replicate(59) ~ `"}`), 100);

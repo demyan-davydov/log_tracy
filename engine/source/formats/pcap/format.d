@@ -914,5 +914,5 @@ unittest
     LogMessage!wchar msg;
     assert(formatOf(data).decodeParts(msg, recordsOf(data)));
     const payload = msg.payloadText.to!string;
-    assert(payload.startsWith("[cut to 65600 bytes] "), payload[0 .. 60]);
+    assert(payload.startsWith("[cut to " ~ msg.maxScratch.to!string ~ " bytes] "), payload[0 .. 60]);
 }

@@ -38,6 +38,6 @@ unittest
     assert(wait.due(100, start + HeldWait.most));
 
     assert(!wait.due(200, start + HeldWait.most), "another message");
-    assert(!wait.due(200, start + HeldWait.most + 999.msecs));
+    assert(!wait.due(200, start + 2 * HeldWait.most - 1.msecs));
     assert(wait.due(200, start + 2 * HeldWait.most));
 }

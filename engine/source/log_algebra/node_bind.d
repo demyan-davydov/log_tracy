@@ -71,7 +71,7 @@ package struct Binder
     }
 
     // Few records are this part of the log at most: those of one tree, and of all the trees a node is left in
-    private enum fewOf = 16;
+    package enum fewOf = 16;
 
     // A set built on this many sets of no room, one on another, is not computed apart: each such try reads records
     // and binds everything under it, which over a long chain of them takes the square of its length

@@ -104,12 +104,39 @@ test("check: a complete and consistent catalog has no problems", () => {
     assert.deepEqual(checkCatalog(catalog, ruTexts), []);
 });
 
+// A problem reads "<what is wrong>: <key>", a form in parentheses after it: [what, about]. The words of what is wrong
+// are free to change; the key, the form and the kind of problem are not, a kind taken from a catalog with that fault only
+const problemsOf = (catalog, texts) => checkCatalog(catalog, texts).map((problem) => {
+    const at = problem.indexOf(": ");
+    return [problem.slice(0, at), problem.slice(at + 2)];
+});
+const plain = (key, source = key) => ({ key, source, plural: false });
+const kindOf = (messages, texts) => problemsOf({ locale: "ru", name: "Русский", messages }, texts)[0][0];
+const kinds = {
+    missing: kindOf({}, [plain("a")]),
+    gone: kindOf({ a: "" }, []),
+    parameters: kindOf({ a: "{x}" }, [plain("a")]),
+    notPlural: kindOf({ a: { one: "x" } }, [plain("a")]),
+    conflict: kindOf({ a: "" }, [plain("a"), plain("a", "b")]),
+    bad: kindOf({ a: null }, [plain("a")]),
+};
+
+test("check: each kind of problem names its own fault", () => {
+    const words = { missing: /missing/, gone: /code/, parameters: /parameter/, notPlural: /plural/,
+        conflict: /conflict/, bad: /entry/ };
+    for (const [kind, word] of Object.entries(words)) assert.match(kinds[kind], word, kind);
+});
+
+test("check: each kind of problem is told apart", () => {
+    assert.equal(new Set(Object.values(kinds)).size, Object.keys(kinds).length, JSON.stringify(kinds));
+});
+
 test("check: texts missing from the catalog or not in the code", () => {
     const catalog = { locale: "ru", name: "Русский", messages: { "Open": "", "Gone": "" } };
-    assert.deepEqual(checkCatalog(catalog, ruTexts), [
-        "missing: Found {count} in {file}",
-        "missing: {n} match",
-        "not in the code: Gone",
+    assert.deepEqual(problemsOf(catalog, ruTexts), [
+        [kinds.missing, "Found {count} in {file}"],
+        [kinds.missing, "{n} match"],
+        [kinds.gone, "Gone"],
     ]);
 });
 
@@ -119,9 +146,9 @@ test("check: the parameters of a translation are those of the source", () => {
         "{n} match": { one: "{n} совпадение", few: "{count} совпадения", many: "{n} совпадений" },
         "Open": "",
     } };
-    assert.deepEqual(checkCatalog(catalog, ruTexts), [
-        "parameters differ: Found {count} in {file}",
-        "parameters differ: {n} match (few)",
+    assert.deepEqual(problemsOf(catalog, ruTexts), [
+        [kinds.parameters, "Found {count} in {file}"],
+        [kinds.parameters, "{n} match (few)"],
     ]);
 });
 
@@ -131,10 +158,13 @@ test("check: a plural translation needs every form of its language, a plain one 
         "{n} match": { one: "{n} совпадение" },
         "Open": "",
     } };
-    assert.deepEqual(checkCatalog(catalog, ruTexts), [
-        "not a plural: Found {count} in {file}",
-        "missing forms few, many: {n} match",
-    ]);
+    const [plural, forms, ...more] = problemsOf(catalog, ruTexts);
+    assert.deepEqual(plural, [kinds.notPlural, "Found {count} in {file}"]);
+    assert.equal(forms[1], "{n} match");
+    assert.match(forms[0], /\bfew\b.*\bmany\b/, "the forms missing");
+    assert.doesNotMatch(forms[0], /\bone\b/);
+    assert.ok(!Object.values(kinds).includes(forms[0]));
+    assert.deepEqual(more, []);
 });
 
 test("check: a catalog names its locale and its language", () => {
@@ -173,7 +203,7 @@ test("check: a text with | of its own is no context", () => {
 test("check: one key used as different texts is a conflict", () => {
     const texts = extractTexts(`tr("{n} file"); trn("{n} file", "{n} files", n); trn("{n} x", "{n} xs", n); trn("{n} x", "{n} xs found", n); tr("same"); tr("same");`).texts;
     const catalog = { locale: "ru", name: "Русский", messages: { "{n} file": "", "{n} x": "", "same": "" } };
-    assert.deepEqual(checkCatalog(catalog, texts), ["conflicting uses: {n} file", "conflicting uses: {n} x"]);
+    assert.deepEqual(problemsOf(catalog, texts), [[kinds.conflict, "{n} file"], [kinds.conflict, "{n} x"]]);
 });
 
 test("check: an entry that is no text and no forms of texts is reported, not a crash", () => {
@@ -184,7 +214,7 @@ test("check: an entry that is no text and no forms of texts is reported, not a c
         { key: "d", source: "d", plural: false },
     ];
     const catalog = { locale: "ru", name: "Русский", messages: { "a": null, "{n} b": null, "{n} c": { one: 1, few: "{n}", many: "{n}" }, "d": ["x"] } };
-    assert.deepEqual(checkCatalog(catalog, texts), ["bad entry: a", "bad entry: {n} b", "bad entry: {n} c", "bad entry: d"]);
+    assert.deepEqual(problemsOf(catalog, texts), [[kinds.bad, "a"], [kinds.bad, "{n} b"], [kinds.bad, "{n} c"], [kinds.bad, "d"]]);
     assert.doesNotThrow(() => mergeCatalog(catalog, texts));
     assert.doesNotThrow(() => mergeCatalog(catalog, []));
 });

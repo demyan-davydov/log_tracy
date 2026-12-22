@@ -472,9 +472,11 @@ unittest
 @("DmesgDetector: lines with a priority are the raw variant")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto d = new DmesgDetector().detect("x.log",
         bytes("<6>[    0.000000] Linux version\n<30>[    4.5] systemd[1]: x\n[    5.0] no prefix\n"));
-    assert(d.score > 0.5f && d.variant == DmesgFormat.Variant.Raw, "most lines have a priority");
+    assert(d.score > PlainTextDetector.fallbackScore && d.variant == DmesgFormat.Variant.Raw, "most lines have a priority");
 }
 
 @("DmesgDetector: takes no memory per sample line")
@@ -526,13 +528,15 @@ unittest
 @("DmesgFormat /dev/kmsg: columns, detection, and lines that don't fit")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     string[] ids;
     foreach (column; new DmesgFormat(DmesgFormat.Variant.Kmsg).columns)
         ids ~= column.id;
     assert(ids == ["time", "facility", "level", "seq", "payload"]);
 
     const d = new DmesgDetector().detect("kmsg", bytes("6,1,100,-;a\n SUBSYSTEM=usb\n4,2,200,-;b\n"));
-    assert(d.score > 0.5f && d.variant == DmesgFormat.Variant.Kmsg);
+    assert(d.score > PlainTextDetector.fallbackScore && d.variant == DmesgFormat.Variant.Kmsg);
 
     LogMessage!wchar msg;
     decodeLine(DmesgFormat.Variant.Kmsg, "6,x,100,-;bad sequence", msg);

@@ -344,7 +344,7 @@ unittest
     make(b, "ab", "c", 1, LogLevel.Info, "text");
     LogMessage!wchar c;
     make(c, "a", "bc", 1, LogLevel.Info, "text");
-    assert(bytesOf(b, ab) != bytesOf(c, ab), "texts split otherwise: a length before each text");
+    assert(bytesOf(b, ab) != bytesOf(c, ab), "texts split otherwise");
 }
 
 @("writeColumnsKey: a number and the same digits as a text are apart; a text can't mimic a tag")
@@ -356,15 +356,21 @@ unittest
     make(a, "5", "y", 5, LogLevel.Info, "t");
     make(b, "5", "y", 5, LogLevel.Info, "t");
     assert(bytesOf(a, testColumns[2 .. 3]) != bytesOf(b, testColumns[0 .. 1]), "the integer 5 and the text 5");
-    // A text holding what would be a tag and a length after it, against two texts
-    make(a, "a\u0004\u0001", "", 1, LogLevel.Info, "t");
-    make(b, "a", "", 1, LogLevel.Info, "t");
-    assert(bytesOf(a, testColumns[0 .. 2]) != bytesOf(b, testColumns[0 .. 2]));
+    // Texts holding the byte of a tag, split so that without their lengths the bytes of the two records would be
+    // the same: the low byte of U+6204, and the high byte of U+0463, is that of KeyTag.text
+    static assert(KeyTag.text == 0x04);
+    make(a, "a\u6204\u6300", "c", 1, LogLevel.Info, "t");
+    make(b, "a", "b\u0463c", 1, LogLevel.Info, "t");
+    assert(a.text(0) == "a\u6204\u6300"w && b.text(1) == "b\u0463c"w, "the texts as given");
+    assert(bytesOf(a, testColumns[0 .. 2]) != bytesOf(b, testColumns[0 .. 2]), "a length before each text");
 }
 
 @("writeColumnsKey: the time on the axis by the offset; the label of an enum, a level, a duration, hex as shown")
 unittest
 {
+    import log_core.rule_filter : levelNames;
+    import std.conv : to;
+
     LogMessage!wchar msg, same;
     foreach (m; [&msg, &same])
     {
@@ -376,7 +382,13 @@ unittest
         m.setNumber(3, 15);
         m.setNumber(1, 255);
     }
-    assert(bytesOf(msg, shownColumns, 500_000) == bytesOf(same, shownColumns, 500_000));
+    KeyBytes shown;
+    shown.time(1_500_000);
+    shown.text(levelNames[LogLevel.Warn].to!wstring);
+    shown.text("on"w);
+    shown.duration(1_500_000); // 15 units of 10 000 a second
+    shown.text("FF"w);
+    assert(bytesOf(msg, shownColumns, 500_000) == shown.bytes);
     assert(bytesOf(msg, shownColumns[0 .. 1], 500_000) != bytesOf(msg, shownColumns[0 .. 1], 0), "the axis");
     same.timeNs = 500_000;
     assert(bytesOf(msg, shownColumns[0 .. 1], 0) == bytesOf(same, shownColumns[0 .. 1], 500_000),

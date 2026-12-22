@@ -374,7 +374,7 @@ unittest
             assert(store.scannedBytes == reference.scannedBytes, label ~ ": the bytes scanned");
             foreach (i; 0 .. store.length)
                 assert(store.records.offsetOf(i) == reference.records.offsetOf(i), label ~ ": the record " ~ i.to!string);
-            assert(source.calls > 0, label ~ ": the bytes are read by readAt");
+            assert(source.total >= corpus.data.length, label ~ ": the bytes are read by readAt, not through the mapping");
         }
     }
 }
@@ -410,6 +410,7 @@ unittest
     auto store = new RecordStore(source, new DltFormat());
     auto window = ScanWindow(source, 256, 64);
     scanThrough(store, window, true);
+    assert(source.total >= data.length, "the long one read by the window, not through the mapping");
     assert(store.length == 3, store.length.to!string);
     assert(store.records.offsetOf(1) == small.bytes.length && store.records.offsetOf(2) == small.bytes.length + big.bytes.length);
 }

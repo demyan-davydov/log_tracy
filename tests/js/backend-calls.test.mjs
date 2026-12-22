@@ -42,9 +42,15 @@ test("every call of backend.js has its case in the window, and every case is cal
 // A call of a function backend.js doesn't export is found only when it runs: in the window
 test("every function of backend.js the script calls is exported by it", () => {
     const exported = new Set([...read("resources/backend.js").matchAll(/^export (?:const|function) (\w+)/gm)].map(m => m[1]));
-    const called = new Set();
-    for (const file of readdirSync(new URL("resources/", root)).filter(name => /\.(js|htm)$/.test(name)))
-        for (const [, name] of read(`resources/${file}`).matchAll(/\bbackend\.(\w+)/g)) if (name !== "js") called.add(name);
-    assert.ok(called.size > 0 && exported.size > 0, "no calls found: the patterns are out of date");
+    const called = new Set(), named = new Set();
+    for (const file of readdirSync(new URL("resources/", root)).filter(name => /\.(js|htm)$/.test(name))) {
+        const text = read(`resources/${file}`);
+        for (const [, name] of text.matchAll(/\bbackend\.(\w+)/g)) if (name !== "js") called.add(name);
+        for (const [, names] of text.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*["'](?:\.\/)?backend\.js["']/g))
+            for (const name of names.split(",").map(part => part.trim().split(/\s+as\s+/)[0]))
+                if (name) named.add(name);
+    }
+    assert.ok(called.size > 0 && named.size > 0 && exported.size > 0, "no calls found: the patterns are out of date");
+    for (const name of named) called.add(name);
     assert.deepEqual(missing(called, exported), []);
 });

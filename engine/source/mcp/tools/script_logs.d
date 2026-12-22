@@ -857,6 +857,9 @@ version (unittest)
     import std.conv : to;
     import std.exception : collectException;
 
+    // What a log still loading is told past its time: asked for by the positive checks and the negative ones
+    private enum runAgain = "run again";
+
     private CoreException openError(ScriptLogs logs, uint id)
     {
         return collectException!CoreException(logs.open(DocumentId(id)));
@@ -974,11 +977,12 @@ unittest
     }
 
     const cancelled = refusedBy(30.seconds, () => true);
-    assert(cancelled.error.message == "the call was cancelled" && cancelled.error.hint is null, cancelled.msg);
+    assert(cancelled.error.message.canFind("cancelled") && !cancelled.error.message.canFind("stopping")
+        && cancelled.error.hint is null, cancelled.msg);
     const stopping = refusedBy(30.seconds, () => false, true);
     assert(stopping.error.message.canFind("stopping") && stopping.error.hint is null, stopping.msg);
     const busy = refusedBy(20.msecs, () => false);
-    assert(busy.error.message.canFind("busy") && busy.error.hint == "run the program again in a moment", busy.msg);
+    assert(busy.error.message.canFind("busy") && busy.error.hint.canFind("again"), busy.msg);
 }
 
 @("ScriptLogs.open: a log loading is read as far as loaded; the answer says so, how to cover all of it, and whileLoading")
@@ -998,10 +1002,11 @@ unittest
         && !logs.whileLoading[0].info.state.loaded);
     auto result = ToolResult("answer", JSONValue(string[string].init));
     logs.mark(result, RunEnd.answered);
-    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #20), as far as it was loaded: loading")
-        && result.text.canFind("log.waitLoaded() first to cover all of it"), result.text);
+    const far = howFar(logs.opened[0].info);
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": ") && result.text.canFind("[#0, #20)") && result.text.canFind(far)
+        && result.text.canFind("log.waitLoaded()"), result.text);
     assert(result.structured["whileLoading"].array.length == 1 && result.structured["whileLoading"][0].integer == id
-        && "partial" !in result.structured.object && notesOf(result).length == 1);
+        && notesOf(result).length == 1);
     assert(result.structured["ranges"][0]["to"].integer == 20, result.text);
 }
 
@@ -1020,12 +1025,13 @@ unittest
     logs.open(DocumentId(id));
     auto failed = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(failed, RunEnd.failed);
-    assert(failed.text.canFind("Log " ~ id.to!string ~ ": read as far as it was loaded: loading"), failed.text);
+    const far = howFar(logs.opened[0].info);
+    assert(failed.text.canFind("Log " ~ id.to!string ~ ": ") && failed.text.canFind(far), failed.text);
     assert(failed.structured["whileLoading"][0].integer == id && "ranges" !in failed.structured.object);
-    assert(!failed.text.canFind("run again once it is loaded"), "not past its time");
+    assert(!failed.text.canFind(runAgain), "not past its time");
     auto late = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(late, RunEnd.timedOut);
-    assert(late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
+    assert(late.text.canFind(runAgain), late.text);
 }
 
 @("ScriptLogs.mark: a stream in its first pass is said read as far as it got, not by a part of a size it has not")
@@ -1043,15 +1049,17 @@ unittest
     logs.open(DocumentId(id));
     auto result = ToolResult("answer", JSONValue(string[string].init));
     logs.mark(result, RunEnd.answered);
-    assert(result.text.canFind("Log " ~ id.to!string ~ ": computed over records [#0, #5), while what the stream had at "
-        ~ "first was still being read") && !result.text.canFind("%"), result.text);
+    const far = howFar(logs.opened[0].info);
+    assert(far.canFind("stream") && !far.canFind("%"), far);
+    assert(result.text.canFind("Log " ~ id.to!string ~ ": ") && result.text.canFind("[#0, #5)") && result.text.canFind(far)
+        && !result.text.canFind("%"), result.text);
     assert(result.structured["whileLoading"][0].integer == id);
     foreach (ended; [RunEnd.failed, RunEnd.timedOut])
     {
         auto failed = ToolResult("error", JSONValue(string[string].init), true);
         logs.mark(failed, ended);
-        assert(failed.text.canFind("Log " ~ id.to!string ~ ": read while what the stream had at first was still being read")
-            && !failed.text.canFind("run again once it is loaded"), failed.text);
+        assert(failed.text.canFind("Log " ~ id.to!string ~ ": ") && failed.text.canFind(far)
+            && !failed.text.canFind(runAgain), failed.text);
     }
 }
 
@@ -1070,6 +1078,7 @@ unittest
     scope (exit)
         logs.close();
     logs.open(DocumentId(id));
+    const far = howFar(logs.opened[0].info);
     const deadline = MonoTime.currTime + 3000.msecs;
     while (!f.logs.info(id).state.loaded && MonoTime.currTime < deadline)
     {
@@ -1079,13 +1088,12 @@ unittest
     assert(f.logs.info(id).state.loaded);
     auto late = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(late, RunEnd.timedOut);
-    assert(late.text.canFind("read as far as it was loaded") && !late.text.canFind("run again once it is loaded"),
-        "loaded by the answer: " ~ late.text);
+    assert(late.text.canFind(far) && !late.text.canFind(runAgain), "loaded by the answer: " ~ late.text);
     logs.open(DocumentId(id)); // read again, loaded
     auto failed = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(failed, RunEnd.failed);
-    assert(failed.text.canFind("Log " ~ id.to!string ~ ": read as far as it was loaded: loading")
-        && failed.text.canFind(", then again once it was loaded"), "what whileLoading names is said: " ~ failed.text);
+    assert(failed.text.canFind("Log " ~ id.to!string ~ ": ") && failed.text.canFind(far) && failed.text.canFind("then again"),
+        "what whileLoading names is said: " ~ failed.text);
     assert(logs.whileLoading.length == 1 && logs.whileLoading[0].info.id == DocumentId(id)
         && logs.whileLoading[0].from == 0 && logs.whileLoading[0].to == 20 && !logs.whileLoading[0].info.state.loaded);
     auto result = ToolResult("answer", JSONValue(string[string].init));
@@ -1096,9 +1104,18 @@ unittest
 @("rangeText: the records computed over, and those the log has now if it has others")
 unittest
 {
-    assert(rangeText(0, 20, 0, 20) == "computed over records [#0, #20)");
-    assert(rangeText(0, 20, 0, 35) == "computed over records [#0, #20); it has [#0, #35) now");
-    assert(rangeText(0, 20, 7, 20) == "computed over records [#0, #20); it has [#7, #20) now");
+    import std.algorithm.searching : count;
+    import std.string : indexOf;
+
+    const same = rangeText(0, 20, 0, 20);
+    assert(same.canFind("[#0, #20)") && same.count("[#") == 1, same);
+    // What was computed over, then what the log has
+    foreach (now; [[0, 35], [7, 20]])
+    {
+        const text = rangeText(0, 20, now[0], now[1]);
+        const computed = text.indexOf("[#0, #20)"), has = text.indexOf("[#" ~ now[0].to!string ~ ", #" ~ now[1].to!string ~ ")");
+        assert(computed >= 0 && has > computed && text.count("[#") == 2, text);
+    }
 }
 
 @("ScriptLogs.wait: of one log a poll at most, however soon what is waited for is there; with no time, at once")
@@ -1333,8 +1350,8 @@ unittest
     logs.open(DocumentId(stream));
     auto result = ToolResult("answer", JSONValue(string[string].init));
     logs.mark(result, RunEnd.answered);
-    assert(result.text.canFind("Log " ~ stream.to!string ~ ": computed over records [#0, #5), a stream: more may come"),
-        result.text);
+    assert(result.text.canFind("Log " ~ stream.to!string ~ ": ") && result.text.canFind("[#0, #5)")
+        && result.text.canFind("stream"), result.text);
     assert("whileLoading" !in result.structured.object, "a stream that goes on is loaded");
 }
 
@@ -1347,15 +1364,20 @@ unittest
     LogInfo info;
     info.id = DocumentId(3);
     info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 97);
-    assert(howFar(info).startsWith("as far as it was loaded: loading 43%") && willLoad(info));
+    const going = howFar(info);
+    assert(going.canFind("43%") && willLoad(info), going);
     info.state.sourceLost = true;
-    assert(howFar(info) == "as far as it was loaded before its file could not be read any more" && !willLoad(info));
+    const lost = howFar(info);
+    assert(lost.canFind("file") && !lost.canFind("%") && !willLoad(info), lost);
     info.state.sourceLost = false;
     info.state.error = TrText("broken");
-    assert(howFar(info) == "as far as it was loaded before its load failed: broken" && !willLoad(info));
+    const failed = howFar(info);
+    assert(failed.canFind("broken") && !failed.canFind("%") && !willLoad(info), failed);
     info.state.error = TrText.init;
     info.state.expectsMore = true;
-    assert(howFar(info) == "while what the stream had at first was still being read" && !willLoad(info));
+    const first = howFar(info);
+    assert(first.canFind("stream") && !first.canFind("%") && !willLoad(info), first);
+    assert(lost != failed && lost != first && failed != first);
     info.state.expectsMore = false;
     info.state.loaded = true;
     assert(!willLoad(info));
@@ -1378,7 +1400,7 @@ unittest
     stopped = true; // past its time: the stop of the run is requested from now on
     auto late = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(late, RunEnd.timedOut);
-    assert(late.text.canFind("the log is still loading: run again once it is loaded"), late.text);
+    assert(late.text.canFind("Log " ~ id.to!string ~ ": ") && late.text.canFind(runAgain), late.text);
 }
 
 @("ScriptLogs.attachments: given up once stopped, before the first bytes of a file are read")
@@ -1394,8 +1416,10 @@ unittest
     auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
     scope (exit)
         logs.close();
-    assert(logs.attachments(DocumentId(id), () => false).length == 4);
-    assert(logs.attachments(DocumentId(id), () => true).length == 0, "the run stops: no file read");
+    size_t batches; // of files opened to be read
+    logs.beforeKinds = () { ++batches; };
+    assert(logs.attachments(DocumentId(id), () => false).length == 4 && batches == 1);
+    assert(logs.attachments(DocumentId(id), () => true).length == 0 && batches == 1, "the run stops: no file read");
 }
 
 @("ScriptLogs.attachments: the log read anew between two reads of the files refuses the list; a log let go is closed")
@@ -1429,8 +1453,8 @@ unittest
         }
     };
     auto e = collectException!CoreException(logs.attachments(DocumentId(id), () => false));
-    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.msg.canFind("was read anew from its file "
-        ~ "meanwhile: list its attachments again"), e is null ? "none" : e.msg);
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "attachments"
+        && e.msg.canFind("log " ~ id.to!string ~ " was read anew"), e is null ? "none" : e.msg);
     logs.beforeKinds = null;
 
     auto closed = collectException!CoreException(logs.openAttachment(DocumentId(id + 50), 0, null, () => false));

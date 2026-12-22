@@ -310,7 +310,10 @@ unittest
     assert(responseHead(200, [["Content-Type", "application/json"], ["Content-Length", "2"]])
         == "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n");
     assert(responseHead(401, null) == "HTTP/1.1 401 Unauthorized\r\n\r\n");
-    assert(responseHead(418, null) == "HTTP/1.1 418 Status\r\n\r\n");
+    import std.algorithm : endsWith, startsWith;
+
+    const unknown = responseHead(418, null); // no reason phrase of its own
+    assert(unknown.startsWith("HTTP/1.1 418 ") && unknown.endsWith("\r\n\r\n"), unknown);
     assert(eventText(`{"id": 1}`) == "event: message\ndata: {\"id\": 1}\n\n");
     assert(eventText("a\nb") == "event: message\ndata: a\ndata: b\n\n");
 }

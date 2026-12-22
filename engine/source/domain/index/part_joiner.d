@@ -536,16 +536,17 @@ unittest
 @("PartJoiner: a message of ranges closes after maxGap by the time of the captures")
 unittest
 {
+    enum gap = RangeJoiner.maxGap / 1_000_000; // in the milliseconds of range()
     PartJoiner j;
     j.add(range('a', 0, 8, false, 0), 0, 0, 0);
-    assert(j.add(range('a', 8, 8, false, 100), 1, 1, 0).kind == StepKind.fragment);
-    // 101 ms after its head
-    assert(j.add(range('b', 0, 8, false, 101), 1, 1, 1).kind == StepKind.head);
+    assert(j.add(range('a', 8, 8, false, gap), 1, 1, 0).kind == StepKind.fragment);
+    // Just past the gap after its head
+    assert(j.add(range('b', 0, 8, false, gap + 1), 1, 1, 1).kind == StepKind.head);
     assert(j.firstOpenRecord == 1, "a closed by its age");
 
     // a record of its own with a time closes it too
     RecordPart tick;
-    tick.time = 500_000_000;
+    tick.time = 5 * RangeJoiner.maxGap;
     assert(j.add(tick, 2, 2, 1).kind == StepKind.record);
     assert(!j.holding);
 }

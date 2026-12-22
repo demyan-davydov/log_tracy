@@ -694,10 +694,13 @@ unittest
 @("sets: a set built of too many steps is a wrong argument that says snapshot()")
 unittest
 {
+    import std.format : format;
+
     foreach (step; [`where(col("tag").contains("N"))`, `after(0)`, `slice(0, 9)`])
     {
-        const error = errorOf(run(`let s = openLogById(1).records(); for (let i = 0; i < 1000; ++i) s = s.` ~ step
-            ~ `; return s;`));
+        // a step past the limit: records() is one itself
+        const error = errorOf(run(format!`let s = openLogById(1).records(); for (let i = 0; i < %s; ++i) s = s.%s; return s;`(
+            ScriptLimits.init.setDepth, step)));
         assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("snapshot()"), step ~ ": " ~ error.message);
     }
     assert(recordsOf(run(`let s = openLogById(1).records(); for (let i = 0; i < 1000; ++i) `

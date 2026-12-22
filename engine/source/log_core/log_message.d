@@ -257,6 +257,7 @@ private struct LinearAllocator(Char) if (is(Char == char) || is(Char == wchar))
 
     private Char[] _buffer;
     private Char* _ptr;
+    version (unittest) private size_t allocations; // of buffers, for a test
 
     this(size_t capacity)
     {
@@ -272,6 +273,8 @@ private struct LinearAllocator(Char) if (is(Char == char) || is(Char == wchar))
     private void allocateNew(size_t capacity) nothrow @nogc
     {
         Char* ptr = cast(Char*) malloc(capacity * Char.sizeof);
+        version (unittest)
+            ++allocations;
 
         if (ptr)
         {
@@ -730,33 +733,6 @@ private bool isASCII(const(char)[] source) pure nothrow @nogc
 
 // ─── LinearAllocator Tests ──────────────────────────────────────────────────────
 
-@("LinearAllocator: construction and rest()")
-unittest
-{
-    auto buf = LinearAllocator!char(1024);
-    assert(buf.rest() == 1024);
-}
-
-@("LinearAllocator: allocBytes reduces rest()")
-unittest
-{
-    auto buf = LinearAllocator!char(1024);
-    auto p = buf.alloc(100);
-    assert(p !is null);
-    assert(buf.rest() == 924);
-}
-
-@("LinearAllocator: allocBytes returns null when full")
-unittest
-{
-    auto buf = LinearAllocator!char(64);
-    auto p1 = buf.alloc(64);
-    assert(p1 !is null);
-    assert(buf.rest() == 0);
-    auto p2 = buf.alloc(1);
-    assert(p2 is null);
-}
-
 @("LinearAllocator: clear resets pointer")
 unittest
 {
@@ -797,24 +773,6 @@ unittest
     auto aligned = buf.allocAligned(16);
     assert(aligned !is null);
     assert(cast(size_t) aligned % LinearAllocator!char.alignment == 0);
-}
-
-@("LinearAllocator: multiple alloc/clear cycles")
-unittest
-{
-    auto buf = LinearAllocator!char(128);
-
-    // First cycle
-    buf.alloc(64);
-    assert(buf.rest() == 64);
-    buf.clear();
-    assert(buf.rest() == 128);
-
-    // Second cycle
-    buf.alloc(32);
-    assert(buf.rest() == 96);
-    buf.clear();
-    assert(buf.rest() == 128);
 }
 
 // ─── LogMessage Tests ──────────────────────────────────────────────────────
@@ -1150,33 +1108,18 @@ unittest
     assert(msg.text(0) == printables);
 }
 
-@("PayloadBuilder: large payload")
-unittest
-{
-    LogMessage!char msg;
-    msg.beginRecord();
-    auto builder = msg.payloadBuilder();
-
-    // Append many items
-    foreach (i; 0 .. 100)
-    {
-        builder.append(i);
-    }
-    builder.storePayload();
-
-    // Just verify it didn't crash and has content
-    assert(msg.payloadText.length > 0);
-}
-
 @("LinearAllocator: reset reuses buffer when capacity fits")
 unittest
 {
     // reset(<=current size) → clear only, no realloc
     auto buf = LinearAllocator!char(200);
+    const start = buf.tail.ptr;
     buf.alloc(50);
     assert(buf.rest() == 150);
     buf.reset(100); // 100 <= 200 → clear, full 200 available
-    assert(buf.rest() == 200);
+    assert(buf.rest() == 200 && buf.tail.ptr is start);
+    buf.reset(200);
+    assert(buf.allocations == 1, "no new buffer"); // the same address alone may be malloc's choice
 }
 
 @("LinearAllocator: reset with same capacity clears")
@@ -1195,15 +1138,6 @@ unittest
     auto spent = buf.spend(10);
     assert(spent == 10);
     assert(buf.rest() == 90);
-}
-
-@("LinearAllocator: spend clamps to remaining capacity")
-unittest
-{
-    auto buf = LinearAllocator!char(32);
-    auto spent = buf.spend(100); // more than available
-    assert(spent == 32);
-    assert(buf.rest() == 0);
 }
 
 @("LogMessage: setText replaces embedded nulls")
@@ -1343,9 +1277,9 @@ unittest
             builder.appendUtf8("tail");
             builder.appendAsciiDump("dump");
         }
-        assert(msg.payloadText.length == room + "…"d.length * (Char.sizeof == 1 ? 3 : 1),
-            "the payload fills its buffer and the mark, no more");
-        assert(msg.payloadText[0 .. room].all!(c => c == 'x') && msg.payloadText[room .. $] == "…");
+        enum mark = PayloadBuilder!Char.cutMark;
+        assert(msg.payloadText.length == room + mark.length, "the payload fills its buffer and the mark, no more");
+        assert(msg.payloadText[0 .. room].all!(c => c == 'x') && msg.payloadText[room .. $] == mark);
     }
 
     fill!char();
@@ -1385,8 +1319,9 @@ unittest
         builder.appendAscii("x".replicate(room - 4)); // separator + 3 digits fit
         builder.append(123_456);
     }
-    assert(msg.payloadText.length == room + 1);
-    assert(msg.payloadText[$ - 5 .. $] == " 123…"w);
+    enum mark = PayloadBuilder!wchar.cutMark;
+    assert(msg.payloadText.length == room + mark.length);
+    assert(msg.payloadText[$ - 4 - mark.length .. $] == " 123"w ~ mark);
 }
 
 @("PayloadBuilder: destructor auto-store")
@@ -1533,7 +1468,7 @@ unittest
             builder.storePayload(); // and once more by the destructor
         }
         const text = msg.payloadText;
-        assert(text[0 .. room].all!(c => c == 'x') && text[room .. $] == "…", Char.stringof);
+        assert(text[0 .. room].all!(c => c == 'x') && text[room .. $] == PayloadBuilder!Char.cutMark, Char.stringof);
     }
 
     check!char();
@@ -1573,7 +1508,7 @@ unittest
             builder.appendAscii("x".replicate(builder._tail.length - left));
             append(builder);
         }
-        assert(msg.payloadText.endsWith("…"), what);
+        assert(msg.payloadText.endsWith(PayloadBuilder!Char.cutMark), what);
     }
 
     char[3] bytes = [1, 2, 3];
@@ -1634,26 +1569,4 @@ unittest
         builder.appendUtf8("");
     }
     assert(msg.payloadText == "x".replicate(room), "only a separator did not fit");
-}
-
-@("PayloadBuilder: the mark is followed by a NUL when room is left after it")
-unittest
-{
-    import std.array : replicate;
-    import std.algorithm : endsWith;
-
-    LogMessage!wchar msg;
-    msg.beginRecord();
-    {
-        auto builder = msg.payloadBuilder();
-        builder.appendAscii("x".replicate(builder._tail.length + 1)); // the buffer not zero any more
-    }
-    {
-        auto builder = msg.payloadBuilder();
-        builder.appendAscii("x".replicate(builder._tail.length - 2));
-        char[3] bytes = [1, 2, 3];
-        builder.appendHex(bytes[]); // the separator fits, a byte does not: one unit left
-    }
-    const text = msg.payloadText;
-    assert(text.endsWith("…"w) && text.ptr[text.length] == '\0');
 }

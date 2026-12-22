@@ -893,7 +893,9 @@ unittest
     initialize(session, sink);
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {}}}`);
-    foreach (sent; sink.take())
+    auto answers = sink.take();
+    assert(answers.length == 2);
+    foreach (sent; answers)
         assert("resultType" !in sent["result"].object && "_meta" !in sent["result"].object, sent.toString);
 }
 
@@ -908,7 +910,9 @@ unittest
         "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "_meta": {
         "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
-    foreach (sent; sink.take(2))
+    auto answers = sink.take(2);
+    assert(answers.length == 2);
+    foreach (sent; answers)
     {
         assert(sent["error"]["code"].integer == ErrorCode.unsupportedProtocolVersion, sent.toString);
         assert(sent["error"]["data"]["supported"][0].str == "2026-07-28" && sent["error"]["data"]["requested"].str
@@ -1025,7 +1029,9 @@ unittest
     session.receive(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nope"}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {}}`);
     session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo", "arguments": [1]}}`);
-    foreach (i, response; sink.take())
+    auto answers = sink.take();
+    assert(answers.length == 3);
+    foreach (i, response; answers)
     {
         assert(response["id"].integer == i + 1);
         assert(response["error"]["code"].integer == ErrorCode.invalidParams);
@@ -1415,6 +1421,7 @@ unittest
     session.receive(taskRequest("2", "tasks/update", `"taskId": "` ~ taskId ~ `", "inputResponses": {}`));
     session.receive(taskRequest("3", "tasks/cancel", `"taskId": "` ~ taskId ~ `"`));
     auto acks = sink.take(2);
+    assert(acks.length == 2, "both acknowledged");
     foreach (ack; acks)
         assert(ack["result"]["resultType"].str == "complete" && ack["result"].object.length == 2, ack.toString);
     auto ended = taskEnded(session, sink, taskId)["result"];
@@ -1434,7 +1441,9 @@ unittest
     {
         session.receive(taskRequest("1", method, `"taskId": "no-such"`));
         session.receive(taskRequest("2", method, ``));
-        foreach (refused; sink.take())
+        auto answers = sink.take();
+        assert(answers.length == 2, method);
+        foreach (refused; answers)
             assert(refused["error"]["code"].integer == ErrorCode.invalidParams, method ~ ": " ~ refused.toString);
     }
     initialize(session, sink);

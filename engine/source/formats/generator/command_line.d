@@ -239,11 +239,18 @@ unittest
     assert(c.options.someipTp.isClose(0.1) && c.options.retransmit.isClose(0.01)
         && c.options.reorder.isClose(0.02) && c.options.acks.isClose(0.3));
 
-    import std.exception : assertThrown;
+    import formats.generator.content : maxSpread, minMtu;
+    import std.conv : to;
+    import std.exception : assertNotThrown, assertThrown;
 
-    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--mtu", "100"]));
-    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--batch", "3..2"]));
-    assertThrown(parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--spread", "10001"]));
+    auto with_(string option, string value) => parseGenCommand(
+        ["gen_log", "x", "--format", "pcap", "--count", "5", option, value]);
+
+    assertNotThrown(with_("--mtu", minMtu.to!string));
+    assertThrown(with_("--mtu", (minMtu - 1).to!string));
+    assertThrown(with_("--batch", "3..2"));
+    assertNotThrown(with_("--spread", maxSpread.to!string));
+    assertThrown(with_("--spread", (maxSpread + 1).to!string));
 
     const apart = parseGenCommand(["gen_log", "x", "--format", "pcap", "--count", "5", "--spread", "100",
         "--drop", "1%", "--other-udp", "50%"]).options;

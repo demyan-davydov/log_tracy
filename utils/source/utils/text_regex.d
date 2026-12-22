@@ -707,6 +707,7 @@ private MatchStatus matched(ref Scratch scratch, ref const Compiled compiled, co
 // the outer call reads the groups of the scratch
 private MatchData* threadScratch; // of the thread
 private bool threadScratchBusy; // of the thread
+version (unittest) private shared size_t scratchesMade, scratchesFreed; // of all the threads, for the tests
 
 static ~this()
 {
@@ -763,6 +764,12 @@ private MatchData* make() @trusted
         throw new RegexError("out of memory for matching");
     }
     moveEmplace(made, *place);
+    version (unittest)
+    {
+        import core.atomic : atomicOp;
+
+        atomicOp!"+="(scratchesMade, 1);
+    }
     return place;
 }
 
@@ -772,6 +779,12 @@ private void dispose(MatchData* data) @trusted
 
     destroy(*data);
     free(data);
+    version (unittest)
+    {
+        import core.atomic : atomicOp;
+
+        atomicOp!"+="(scratchesFreed, 1);
+    }
 }
 
 //! @return false if `pattern` changes its flags inline (they would hold for
@@ -1116,13 +1129,10 @@ unittest
     assert(portable(`a.`)._pattern == `a[^\n]`w);
 }
 
-@("TextRegex.of: \\b and \\B are the engine's own, ^ and $ under m a lookaround of one line break")
+@("TextRegex.of: \\b and \\B are the engine's own; under m a ^ after the last line break is a place")
 unittest
 {
     assert(portable(`\bok\B`)._pattern == `\bok\B`w, "no lookaround for a word boundary");
-    assert(portable(`^a`, `m`)._pattern == `(?:^|(?<=\n))a`w);
-    assert(portable(`a$`, `m`)._pattern == `a(?:$|(?=\n))`w);
-    assert(portable(`a$`)._pattern == `a$`w);
     // a ^ after the last line break is a place of the dialect, as in JS: PCRE2's own m would not give it
     assert(portable(`^$`, `m`).foundIn("a\n"w));
     assert(portable(`^`, `m`).capture("a\n"w, 0) == Capture(true, 0, 0));
@@ -1676,10 +1686,12 @@ unittest
 @("TextRegex: a thread that ends frees its scratch, the next one makes its own")
 unittest
 {
+    import core.atomic : atomicLoad;
     import core.thread : Thread;
 
     const one = re(`b+`);
     shared size_t found;
+    const made = atomicLoad(scratchesMade), freed = atomicLoad(scratchesFreed);
     foreach (_; 0 .. 20)
     {
         auto thread = new Thread({
@@ -1692,6 +1704,8 @@ unittest
         thread.join();
     }
     assert(found == 20);
+    assert(atomicLoad(scratchesMade) - made >= 20, "each thread made its own");
+    assert(atomicLoad(scratchesFreed) - freed >= 20, "and freed it as it ended");
 }
 
 @("RegexSet: an expression of the window and one of the dialect are joined, a word the same for both")

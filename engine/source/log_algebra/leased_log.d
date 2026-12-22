@@ -1421,7 +1421,11 @@ unittest
     const found = t.log.placesOfKeys(allOf(t.log), byTemplate, [plain, seven, none], size_t.max, "topMessages");
     assert(found.length == 3, "every key within no budget");
     assert(found[0].numbers.array == numbers[0].array && found[0].places.filled == "line #", "the plain lines first");
-    assert(found[0].places.varying == "#1: >8 values, 1..49151" && found[0].places.records == numbers[0].length);
+    import std.format : format;
+    import log_algebra.utils.place_values : PlaceSummary;
+
+    assert(found[0].places.varying == format!"#1: >%s values, 1..%s"(PlaceSummary.kept, n - 1)
+        && found[0].places.records == numbers[0].length);
     assert(found[1].numbers.array == numbers[1].array && found[1].places.filled == "line # seven");
     assert(found[1].places.places[0].least == 0 && found[1].places.places[0].most == (n - 1) / 7 * 7);
     assert(found[2].numbers.length == 0 && found[2].places.empty, "a key no record has");
@@ -1445,6 +1449,11 @@ unittest
     const first = t.log.placesOfKeys(allOf(t.log), byTemplate, [seven, plain], sevenBytes + 1, "x");
     assert(first.length == 1 && first[0].numbers.array == both[0].numbers.array, "the plain lines past the budget");
     assert(first[0].places.filled == both[0].places.filled && first[0].places.records == both[0].places.records);
+    // room for both and what the pass builds besides them, a few hundred bytes
+    const plainBytes = both[1].numbers.length * uint.sizeof + both[1].places.memoryBytes;
+    const two = t.log.placesOfKeys(allOf(t.log), byTemplate, [seven, plain], 2 * (sevenBytes + plainBytes), "x");
+    assert(two.length == 2 && two[0].numbers.array == both[0].numbers.array
+        && two[1].numbers.array == both[1].numbers.array, "within the budget: both");
     const one = t.log.placesOfKeys(allOf(t.log), byTemplate, [plain, seven], 1, "x");
     assert(one.length == 1 && one[0].numbers.length == 3 * scanBlockLength - both[0].numbers.length,
         "the first key whole, past the budget alone");
@@ -1690,7 +1699,8 @@ no time
     assert(keyed.length == times.length);
     foreach (one; keyed)
         assert(one.record in times && one.ns == times[one.record]);
-    assert(times.length >= 1 && times.length < 4, "a time of another kind is no time of the column");
+    assert(keyed.length == 2 && keyed[0].record == 0 && keyed[1].record == 3,
+        "a time of another kind, or none, is no time of the column: the records with a zone alone");
 }
 
 @("LeasedLog.mark: the reading the shorter of the base's and the log's; more than 32 filters a fault; stopped as a scan")
@@ -1874,7 +1884,10 @@ unittest
     const set = RecordNode.of(ComputedRecords(reading, RecordNumbers.of([1, 7, 8, 14, 15])));
     assert(t.log.scanTree(RecordNode.intersect(set, found), null, noLimit, Direction.forward, "where").numbers.array
         == [7, 14], "a set leads");
-    assert(t.log.scanTree(RecordNode.subtract(found, set), null, noLimit, Direction.forward, "where").numbers.array[0] == 0);
+    uint[] rest = multiplesOf7(0, 100);
+    rest = rest[0 .. 1] ~ rest[3 .. $]; // but 7 and 14
+    assert(t.log.scanTree(RecordNode.subtract(found, set), null, noLimit, Direction.forward, "where").numbers.array
+        == rest, "the set taken away");
 }
 
 @("LeasedLog.scanTree, countTree: a tree built on a shorter log is run on all of it, unless a frozen set cuts it")
@@ -2226,7 +2239,7 @@ unittest
     const marked = times.log.mark(allOf(times.log), [SearchFilter.fromChips([SearchChip("00")])], key, keys, "blocks");
     assert(marked.rows.length == 6);
     tookTurns("mark");
-    assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array.length > 0);
+    assert(times.log.inTimes(allOf(times.log), seconds(1, 12), "range").numbers.array == [1, 2, 5]);
     tookTurns("inTimes");
 }
 

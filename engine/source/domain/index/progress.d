@@ -83,33 +83,44 @@ private bool moved(ulong told, ulong toldTotal, ulong now, ulong total) pure not
     return now < told || now == total || now - told >= total * positionStep;
 }
 
+version (unittest)
+{
+    //! The move of a position of `total` worth telling
+    private ulong stepOf(ulong total) pure nothrow @nogc @safe
+    {
+        import std.math : ceil;
+
+        return cast(ulong) ceil(total * positionStep);
+    }
+}
+
 @("worthTelling: a position that moved by a step of its total")
 unittest
 {
     auto told = PassProgress(100, 1000, true, 10, 0, 0, 0);
     auto now = told;
-    now.loadedBytes = 109;
+    now.loadedBytes = 100 + stepOf(1000) - 1;
     assert(!worthTelling(told, now), "less than a step");
-    now.loadedBytes = 110;
+    now.loadedBytes = 100 + stepOf(1000);
     assert(worthTelling(told, now));
 
     now = told;
     now.records = 1000; // the total of the filter
-    now.filtered = 9;
+    now.filtered = stepOf(1000) - 1;
     assert(!worthTelling(told, now));
-    now.filtered = 10;
+    now.filtered = stepOf(1000);
     assert(worthTelling(told, now));
 
     now = told;
     now.rows = 100;
-    now.searched = 1;
+    now.searched = stepOf(100);
     assert(worthTelling(told, now));
 }
 
 @("worthTelling: a position that reached its total or went back, the load that caught up")
 unittest
 {
-    auto told = PassProgress(995, 1000, true, 99, 99, 99, 98);
+    auto told = PassProgress(1000 - stepOf(1000) / 2, 1000, true, 99, 99, 99, 98); // less than a step short
     auto now = told;
     now.loadedBytes = 1000;
     assert(worthTelling(told, now), "at its end");
@@ -136,12 +147,12 @@ unittest
     enum ulong gone = 100UL << 30;
     auto told = PassProgress(gone + 100, gone + 1000, true, 0, 0, 0, 0, gone);
     auto now = told;
-    now.loadedBytes = gone + 110;
+    now.loadedBytes = gone + 100 + stepOf(1000);
     assert(worthTelling(told, now), "a step of the 1000 bytes left");
 
     told = PassProgress(gone, gone, false, 1_001_000, 1_000_100, 0, 0, gone, 1_000_000);
     now = told;
-    now.filtered = 1_000_110;
+    now.filtered = 1_000_100 + stepOf(1000);
     assert(worthTelling(told, now), "a step of the 1000 records left");
 }
 
@@ -168,11 +179,12 @@ unittest
     events.dispatch();
     assert(published.length == 1, "the first ones");
 
-    progress.loadedBytes = 5;
+    const little = stepOf(progress.bytes) / 2;
+    progress.loadedBytes = little;
     reporter.report(progress);
     events.dispatch();
     assert(published.length == 1, "not worth telling");
     reporter.report(progress, true);
     events.dispatch();
-    assert(published.length == 2 && published[1].loadedBytes == 5, "forced");
+    assert(published.length == 2 && published[1].loadedBytes == little, "forced");
 }

@@ -744,9 +744,8 @@ unittest
     foreach (uint v; 0 .. 65_536 * 3)
         assert(dense.append(v));
     check(dense, () { uint[] r; foreach (uint v; 0 .. 65_536 * 3) r ~= v; return r; }(), "dense");
-    // Three bitmaps of 8 KB and their counts, and the directory, not 4 bytes a number
-    assert(dense.reservedBytes < 3 * 10_000 + 8 * 1024, "a bitmap a bucket");
-    assert(dense.reservedBytes < 65_536 * 3 * uint.sizeof / 20);
+    // Three buckets, each as heavy as the array but for its counts and its place in the directory
+    assert(dense.reservedBytes < 3 * (arrayBytes + arrayBytes / 8), "a bitmap a bucket");
 }
 
 @("SortedNumbers: a few numbers far apart take a few bytes each and the directory, not a chunk")
@@ -755,8 +754,10 @@ unittest
     SortedNumbers numbers;
     foreach (uint v; 0 .. 100)
         assert(numbers.append(v * 1_000_000)); // over 1 511 buckets
-    // 100 arrays of 4, a directory of 2 048 buckets: 50 KB, where 4 bytes a number took a chunk of 256 KB
-    assert(numbers.reservedBytes <= 100 * 4 * ushort.sizeof + 2048 * 24, "small arrays and the directory");
+    // Small arrays and the directory, where 4 bytes a number took a whole chunk
+    import utils.chunked_array : ChunkedArray;
+
+    assert(numbers.reservedBytes < ChunkedArray!uint.chunkLength * uint.sizeof / 4, "small arrays and the directory");
 }
 
 @("SortedNumbers.insertSorted: in place, a bucket full of an array becomes a bitmap, held numbers stay once")

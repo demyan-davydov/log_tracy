@@ -861,6 +861,7 @@ unittest
     thread.start();
     waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
     atomicStore(reply.gone, true);
+    Thread.sleep(lookEvery * 2); // long enough for a wait that looked for the client to have looked
     atomicStore(*f.release, true);
     thread.join();
     assert(atomicLoad(*f.cancelled) == 0 && reply.status == 200, "2025-11-25: a client gone is no cancel");
@@ -956,9 +957,12 @@ unittest
     Reply waited;
     auto call = f.callWaitApart(id, &waited);
     assert(f.http.endIdle(1.hours, MonoTime.currTime + 2.hours) == 0, "a request waits: not idle");
+    Thread.sleep(50.msecs); // its start and its end apart
+    const released = MonoTime.currTime;
     atomicStore(*f.release, true);
     call.join();
     assert(waited.status == 200, waited.content);
+    assert(f.http.endIdle(1.hours, released + 1.hours) == 0, "counted from its end, not from its start");
     const answered = MonoTime.currTime;
     assert(f.http.endIdle(1.hours, answered + 59.minutes) == 0, "counted from the end of the call");
     assert(f.http.endIdle(1.hours, answered + 61.minutes) == 1);
@@ -1110,6 +1114,17 @@ unittest
 {
     auto f = Fixture.make();
     const id = f.start();
+    Reply slow;
+    auto waiting = f.callWaitApart(id, &slow);
+    scope (failure)
+    {
+        atomicStore(*f.release, true); // a failed test doesn't keep the call waiting
+        waiting.join();
+    }
     assert(f.post(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]}`, id).status == 202);
     assert(f.post(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}`, id).status == 202);
+    atomicStore(*f.release, true);
+    waiting.join();
+    assert(slow.status == 200 && parseJSON(slow.content)["result"]["content"][0]["text"].str == "waited", slow.content);
+    assert(atomicLoad(*f.cancelled) == 0, "the call running saw no cancel");
 }

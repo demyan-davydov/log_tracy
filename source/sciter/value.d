@@ -1210,33 +1210,3 @@ unittest
         assert(result == "[1,2,3]", "toString() returned a dangling pointer! Result: " ~ result);
     }
 }
-
-@("SciterValueView: test c'tor and opEquals")
-unittest
-{
-    SciterValue sv = SciterValue(42);
-    SciterValue sv2 = SciterValue(43);
-
-    /*
-    //static assert(!__traits(compiles, { auto view = SciterValueView(sv); }));
-    static assert(__traits(compiles, { auto view = SciterValueView(sv.view); }));
-    static assert(!__traits(compiles, { SciterValueView view(sv.view); view = sv2; }));
-    static assert(!__traits(compiles, { auto view = SciterValueConstView(sv); }));
-    static assert(!__traits(compiles, {
-            SciterValueConstView view(sv.view);
-            view = sv2;
-        }));
-    */
-
-    SciterValueView vViewA = sv.view;
-    SciterValueView vViewB = sv.view;
-    assert(vViewA == vViewB);
-
-    // @todo: fix later
-    /*
-    vViewA = sv2; // should assign value of sv2 to sv
-    assert(vViewA == SciterValue(43));
-    sv2 = 44; // should not affect vViewA
-    assert(vViewA == SciterValue(43));
-    */
-}

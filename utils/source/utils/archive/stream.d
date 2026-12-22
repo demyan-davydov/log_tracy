@@ -317,7 +317,7 @@ unittest
     auto skipped = new SliceStream([a, none, b]);
     skipped.skip(4);
     assert(skipped.taken == 4 && readAll(skipped) == [5]);
-    assertThrown!ArchiveException(new SliceStream([a, b]).skip(6));
+    assertThrown!ArchiveEndsTooEarly(new SliceStream([a, b]).skip(6));
 }
 
 @("InflateStream: gzip and raw deflate cut anywhere, in pieces of a byte too, read as one")
@@ -352,8 +352,7 @@ unittest
 
     const gz = gzipped(textOf(100_000));
     const pieces = cutAt(gz[0 .. $ / 2], [gz.length / 4]);
-    auto cut = collectException!ArchiveException(readAll(new InflateStream(pieces, Wrapping.gzip)));
-    assert(cut !is null && cut.text.text == "the archive ends too early", cut is null ? "none" : cut.text.text);
+    assert(collectException!ArchiveEndsTooEarly(readAll(new InflateStream(pieces, Wrapping.gzip))) !is null);
 }
 
 @("SliceStream: its bytes in parts, then none")
@@ -376,7 +375,7 @@ unittest
     s.skip(4);
     ubyte[2] b;
     assert(s.taken == 4 && s.read(b[]) == 2 && b == "ef");
-    assertThrown!ArchiveException(s.skip(1));
+    assertThrown!ArchiveEndsTooEarly(s.skip(1));
 }
 
 @("InflateStream.skip: the bytes after those skipped; past its end, the archive ends too early")
@@ -388,7 +387,7 @@ unittest
     auto s = new InflateStream(gzipped(text), Wrapping.gzip);
     s.skip(70_000);
     assert(readAll(s) == text[70_000 .. $]);
-    assertThrown!ArchiveException(new InflateStream(gzipped(text), Wrapping.gzip).skip(100_001));
+    assertThrown!ArchiveEndsTooEarly(new InflateStream(gzipped(text), Wrapping.gzip).skip(100_001));
 }
 
 @("InflateStream.close: nothing more is read")
@@ -434,11 +433,11 @@ unittest
     import std.exception : collectException;
 
     const gz = gzipped(textOf(100_000));
-    auto cut = collectException!ArchiveException(readAll(new InflateStream(gz[0 .. $ / 2], Wrapping.gzip)));
-    assert(cut !is null && cut.text.text == "the archive ends too early", cut is null ? "none" : cut.text.text);
+    assert(collectException!ArchiveEndsTooEarly(readAll(new InflateStream(gz[0 .. $ / 2], Wrapping.gzip))) !is null);
     auto bad = gz.dup;
     bad[20 .. 40] = 0xFF;
-    assert(collectException!ArchiveException(readAll(new InflateStream(bad, Wrapping.gzip))) !is null);
+    auto damaged = collectException!ArchiveException(readAll(new InflateStream(bad, Wrapping.gzip)));
+    assert(damaged !is null && cast(ArchiveEndsTooEarly) damaged is null, damaged is null ? "none" : damaged.msg);
 }
 
 @("readAll: at most the limit")

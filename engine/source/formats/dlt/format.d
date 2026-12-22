@@ -882,13 +882,19 @@ unittest
 @("DltDetector: a storage header at the start is certain, the extension is a hint")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new DltDetector();
     auto msg = buildDltMessage();
     ubyte[] text = cast(ubyte[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n".dup;
 
-    assert(detector.detect("x.log", msg).score == 1.0f);
-    assert(detector.detect("x.log", cast(ubyte[])[0x01, 0x02] ~ msg).score == 0.8f);
-    assert(detector.detect("x.DLT", text).score == 0.04f);
+    const certain = detector.detect("x.log", msg).score;
+    const afterGarbage = detector.detect("x.log", cast(ubyte[])[0x01, 0x02] ~ msg).score;
+    const hint = detector.detect("x.DLT", text).score;
+    assert(certain == 1.0f);
+    assert(afterGarbage < certain && afterGarbage > PlainTextDetector.fallbackScore && afterGarbage > hint);
+    assert(hint > PlainTextDetector.emptyScore, "an empty .dlf stays DLT");
+    assert(hint < PlainTextDetector.fallbackScore, "text in a .dlt file opens as text");
     assert(detector.detect("x.log", text).score == 0);
     assert(detector.detect("x.log", msg).variant == DltDetector.Variant.storageHeader);
 }
@@ -932,13 +938,17 @@ version (unittest)
 @("DltDetector: messages without storage header that follow one another are the variant without it")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     auto detector = new DltDetector();
+    ubyte[] garbage = [0x01, 0x02];
+    const afterGarbage = detector.detect("x", garbage ~ buildDltMessage()).score;
     foreach (data; [headerlessV1(3), headerlessV2(3), headerlessV1(3, 0)])
     {
         const d = detector.detect("tcp://h:3490", data);
         assert(d.score > 0 && d.variant == DltDetector.Variant.noStorageHeader);
-        assert(d.score < 0.8f, "below a storage header after garbage");
-        assert(d.score > 0.05f, "above the plain text fallback");
+        assert(d.score < afterGarbage, "below a storage header after garbage");
+        assert(d.score > PlainTextDetector.fallbackScore, "above the plain text fallback");
     }
     assert(detector.detect("", headerlessV1(3)) == detector.detect("x.log", headerlessV1(3)),
         "the path tells nothing");
@@ -1015,8 +1025,11 @@ unittest
     const d = new DltDetector().detect("tcp://h:3490", data);
     assert(d.variant == DltDetector.Variant.noStorageHeader && d.score > 0);
 
+    import formats.plain_text : PlainTextDetector;
+
     ubyte[] garbage = [0x01, 0x02];
-    assert(new DltDetector().detect("x", garbage ~ buildDltMessage()) == Detection(0.8f),
+    const file = new DltDetector().detect("x", garbage ~ buildDltMessage());
+    assert(file.variant == DltDetector.Variant.storageHeader && file.score > PlainTextDetector.fallbackScore,
         "garbage, then a storage header: still a file");
 }
 
@@ -1055,11 +1068,13 @@ unittest
 @("DltFormat columns: counter, session ID and message ID are shown as DLT viewers commonly show them")
 unittest
 {
-    import std.algorithm : map;
+    import std.algorithm : filter, map;
     import std.array : array;
 
-    assert(new DltFormat().columns.map!(c => c.id).array == ["time", "timestamp", "counter",
-        "ecu", "app", "ctx", "session", "type", "level", "msgid", "payload"]);
+    // docs/formats.md: hidden until turned on, under these titles
+    auto hidden = new DltFormat().columns.filter!(c => !c.shownByDefault).array;
+    assert(hidden.map!(c => c.id).array == ["counter", "session", "msgid"]);
+    assert(hidden.map!(c => c.title).array == ["Cnt", "sId", "Msg"]);
     assert(appColumnId(new DltFormat().columns) == "app");
 }
 
@@ -1232,6 +1247,8 @@ unittest
 @("DltFormat.scanRecords: a version 2 record with reserved values is kept and shown as invalid")
 unittest
 {
+    import std.algorithm : canFind;
+
     auto reserved = sampleV2Message.dup;
     reserved[0] |= 0x03; // CNTI 3: the length is right, the content unknown
     auto data = storageHeaderV2("S") ~ reserved ~ storageHeaderV2("S") ~ sampleV2Message;
@@ -1242,7 +1259,7 @@ unittest
 
     LogMessage!wchar msg;
     assert(format.decode(msg, format.recordAt(data, 0)));
-    assert(msg.payloadText == "[invalid DLT version 2 header]"w);
+    assert(msg.payloadText.canFind("invalid"w) && msg.payloadText.canFind("2"w));
 }
 
 @("findNextStorageHeader: a pattern not followed by a message of a known version is not a header")

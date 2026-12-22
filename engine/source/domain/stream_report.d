@@ -87,7 +87,7 @@ version (unittest)
 @("StreamReport.takeStatus: the first status, then changes; receiving for a while after the bytes grew")
 unittest
 {
-    import core.time : seconds;
+    import core.time : msecs;
 
     auto report = StreamReport(true, 10);
     DocumentState state;
@@ -100,7 +100,7 @@ unittest
 
     state.receivedBytes = 11; // not taken into the log yet: a pass runs, nothing polls
     assert(report.takeStatus(state, start, status) && status.receiving);
-    assert(!report.takeStatus(state, start + 1.seconds, status));
+    assert(!report.takeStatus(state, start + StreamReport.receivingHold - 1.msecs, status), "still receiving");
     assert(report.takeStatus(state, start + StreamReport.receivingHold, status) && !status.receiving);
 }
 

@@ -127,6 +127,8 @@ unittest
 @("dltRecord: a non-verbose message of version 2 has its ID in the header only, its data after it")
 unittest
 {
+    import formats.dlt.header_v2 : HeaderV2, HeaderV2Status, readHeaderV2;
+
     RecordContent r;
     r.text = "raw data".dup;
     r.nonVerbose = true;
@@ -134,6 +136,9 @@ unittest
     auto v1 = dltRecord(r, 0, false);
     assert(v1[$ - 12 .. $ - 8] == [1, 2, 3, 4] && v1[$ - 8 .. $] == cast(const(ubyte)[]) "raw data"); // the ID, big-endian
     auto v2 = dltRecord(r, 0, true);
-    assert(v2[$ - 8 .. $] == cast(const(ubyte)[]) "raw data");
-    assert(v2[$ - 12 .. $ - 8] != [4, 3, 2, 1] && v2[$ - 12 .. $ - 8] != [1, 2, 3, 4]);
+    const message = v2[standardHeaderAt(v2, true) .. $];
+    HeaderV2 header;
+    assert(readHeaderV2(message, header) == HeaderV2Status.ok);
+    assert(header.hasMessageId && header.messageId == r.messageId);
+    assert(message[header.size .. $] == cast(const(ubyte)[]) "raw data", "the data alone, no ID before it");
 }

@@ -133,14 +133,16 @@ version (unittest)
     import core.time : msecs, seconds, MonoTime;
     import std.json : parseJSON;
 
-    //! The news till no read runs (5 s at most)
-    private TextNews[] newsTillIdle(AttachmentTextReads reads)
+    //! The news till no read runs (5 s at most), a failure put by `translate` (english if none)
+    private TextNews[] newsTillIdle(AttachmentTextReads reads, string delegate(TrText) translate = null)
     {
+        if (translate is null)
+            translate = (TrText t) => english(t);
         TextNews[] all;
         const until = MonoTime.currTime + 5.seconds;
         do
         {
-            all ~= reads.take((TrText t) => english(t));
+            all ~= reads.take(translate);
             Thread.sleep(1.msecs);
         }
         while (reads.busy && MonoTime.currTime < until);
@@ -201,14 +203,16 @@ unittest
 @("AttachmentTextReads: a failure is told in the language of the interface")
 unittest
 {
+    import utils.tr_text : marked;
+
     auto reads = new AttachmentTextReads;
     auto failing = new FakeBytes;
     atomicStore(failing.failMidway, true);
     const read = reads.start(DocumentId(1), failing);
-    const news = newsTillIdle(reads);
+    const news = newsTillIdle(reads, (TrText t) => marked(t)); // the language of the interface
     assert(news.length == 1);
     const told = parseJSON(news[0].json);
-    assert(told["read"].integer == read && told["error"].str == "the log is no longer available");
+    assert(told["read"].integer == read && told["error"].str == "«the log is no longer available»", news[0].json);
     assert(!news[0].hasText);
 }
 

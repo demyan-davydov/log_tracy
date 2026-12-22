@@ -432,8 +432,10 @@ unittest
     place.add(long2);
     assert(place.values.length == 2 && place.values[0].text.length == PlaceSummary.shownUnits);
     PlaceSummary digits;
-    digits.add("1234567890123456789"w);
-    assert(!digits.numeric, "19 digits: not read as a number");
+    digits.add("1"w.replicateOf(PlaceSummary.maxDigits));
+    assert(digits.numeric);
+    digits.add("1"w.replicateOf(PlaceSummary.maxDigits + 1));
+    assert(!digits.numeric, "a digit past maxDigits: not read as a number");
 }
 
 @("PlaceSummary: blocks merged in order as one")
@@ -462,22 +464,23 @@ unittest
 unittest
 {
     import std.conv : to;
+    import std.format : format;
 
     MessagePlaces m;
+    static assert(PlaceSummary.kept < 12);
     foreach (n; 0 .. 12)
     {
-        import std.conv : to;
-
         m.add(("Trylock:264 retry " ~ (n % 2 ? "5" : "0") ~ " id=" ~ (100 + n).to!string ~ " ok").to!wstring);
     }
     assert(m.records == 12 && m.placeCount == 3);
     assert(m.filled == "Trylock:264 retry {0|5} id=# ok", m.filled);
-    assert(m.varying == "#3: >8 values, 100..111", m.varying);
+    assert(m.varying == format!"#3: >%s values, 100..111"(PlaceSummary.kept), m.varying);
 }
 
 @("MessagePlaces: a literal # kept, a text of another count of places left out")
 unittest
 {
+    import std.algorithm.searching : canFind;
     import std.conv : to;
 
     MessagePlaces m;
@@ -485,8 +488,10 @@ unittest
     m.add("color #ABCDEF on #2"w);
     assert(m.filled == "color #ABCDEF on #{1|2}", m.filled);
     m.add("color # on #3"w);
-    assert(m.otherShape == 1 && m.records == 2);
-    assert(m.varying == "1 records of another count of places left out");
+    m.add("color # on #4"w);
+    m.add("color # on #5"w);
+    assert(m.otherShape == 3 && m.records == 2);
+    assert(m.varying.canFind("3") && m.varying.canFind("left out"), "how many records are left out: " ~ m.varying);
 }
 
 @("MessagePlaces: no place, places past maxPlaces left in the last piece")
@@ -497,17 +502,20 @@ unittest
     assert(none.filled == "plain text" && none.varying == "");
     assert(none.placeCount == 0 && none.records == 1 && none.places.length == 0);
 
-    import std.array : join;
+    import std.array : join, replicate;
     import std.conv : to;
     import std.range : iota;
     import std.algorithm : map;
+    import std.algorithm.searching : canFind;
 
-    const text = iota(70).map!(n => n.to!string).join(" ").to!wstring;
+    enum past = 6, count = MessagePlaces.maxPlaces + past;
+    const text = iota(count).map!(n => n.to!string).join(" ");
     MessagePlaces wide;
-    wide.add(text);
-    assert(wide.places.length == MessagePlaces.maxPlaces && wide.placeCount == 70);
-    assert(wide.filled == (text[0 .. $ - "64 65 66 67 68 69".length] ~ "# # # # # #").to!string, wide.filled);
-    assert(wide.varying == "places past #64 not summed up");
+    wide.add(text.to!wstring);
+    assert(wide.places.length == MessagePlaces.maxPlaces && wide.placeCount == count);
+    const summed = iota(MessagePlaces.maxPlaces).map!(n => n.to!string).join(" ");
+    assert(wide.filled == summed ~ " #".replicate(past), wide.filled);
+    assert(wide.varying.canFind("#" ~ MessagePlaces.maxPlaces.to!string), "the last place summed up: " ~ wide.varying);
 }
 
 @("MessagePlaces: blocks merged in order as one, a text of another shape left out alone, whatever its block")
@@ -544,7 +552,8 @@ unittest
     MessagePlaces two;
     two.add(("v " ~ long_ ~ "1 a").to!wstring);
     two.add(("v " ~ long_ ~ "2 a").to!wstring);
-    assert(two.filled == "v {" ~ long_[0 .. 40] ~ "…|" ~ long_[0 .. 40] ~ "…} a", two.filled);
+    const cut = long_[0 .. PlaceSummary.shownUnits] ~ "…";
+    assert(two.filled == "v {" ~ cut ~ "|" ~ cut ~ "} a", two.filled);
     MessagePlaces whole;
     whole.add(("v " ~ long_[0 .. PlaceSummary.shownUnits]).to!wstring);
     assert(whole.filled == "v " ~ long_[0 .. PlaceSummary.shownUnits], "a value as long as kept is whole");

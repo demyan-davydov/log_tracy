@@ -579,12 +579,14 @@ unittest
 @("SyslogDetector: recognises the variants, not other logs")
 unittest
 {
+    import formats.plain_text : PlainTextDetector;
+
     alias Kind = SyslogFormat.Kind;
     auto detector = new SyslogDetector();
     void expect(string sample, Kind kind, bool priority)
     {
         const d = detector.detect("syslog", bytes(sample));
-        assert(d.score > 0.5f, sample);
+        assert(d.score > PlainTextDetector.fallbackScore, sample);
         assert(d.variant == SyslogFormat.variantOf(kind, priority), sample);
     }
 
@@ -627,11 +629,14 @@ unittest
 @("SyslogFormat RFC 5424: the structured data must be followed by a space or the end")
 unittest
 {
+    import std.conv : to;
+
     LogMessage!wchar msg;
     foreach (line; [`<14>1 - host app - - -oops`, `<14>1 - host app - - [a x="1"]junk`])
     {
         decodeLine(SyslogFormat.Kind.Rfc5424, line, msg);
-        assert(!msg.hasField(SyslogField.Host), line ~ ": a malformed line is text");
+        assert(!msg.hasField(SyslogField.Host) && msg.payloadText == line.to!wstring,
+            line ~ ": a malformed line is text");
     }
 }
 

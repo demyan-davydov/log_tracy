@@ -1342,6 +1342,75 @@ version (unittest)
     //! Breaks the contract of LogFilter on purpose (`matches` changes it, with
     //! atomics and a mutex) to count: not a pattern for a real filter
 
+    //! Accepts the lines "line <i>" of an even i; holds the threads that ask it about the lines from
+    //! `held` on until it is opened (after 10 seconds by itself: a test that never opens it fails
+    //! instead of hanging). Tells the lowest line asked about since forget()
+    private final class HalfFilter : Filter
+    {
+        private size_t _held;
+        private shared bool _open;
+        private shared size_t _lowest = size_t.max;
+
+        this(size_t held)
+        {
+            _held = held;
+        }
+
+        void open()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_open, true);
+        }
+
+        void forget()
+        {
+            import core.atomic : atomicStore;
+
+            atomicStore(_lowest, size_t.max);
+        }
+
+        size_t lowestAsked() const
+        {
+            import core.atomic : atomicLoad;
+
+            return atomicLoad(_lowest);
+        }
+
+        override bool matches(scope ref const(Message) item) const
+        {
+            import core.atomic : atomicLoad, cas;
+            import core.thread : Thread;
+            import core.time : MonoTime, msecs, seconds;
+            import std.conv : to;
+
+            auto self = cast() this;
+            const line = item.payloadText["line ".length .. $].to!size_t;
+            for (size_t lowest = atomicLoad(self._lowest); line < lowest; lowest = atomicLoad(self._lowest))
+                if (cas(&self._lowest, lowest, line))
+                    break;
+            const deadline = MonoTime.currTime + 10.seconds;
+            while (line >= _held && !atomicLoad(self._open) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            return line % 2 == 0;
+        }
+
+        override Nullable!uint matchIndex(scope ref const(Message) item) const
+        {
+            return Nullable!uint.init;
+        }
+
+        override immutable(Filter) idup() const pure
+        {
+            assert(false);
+        }
+
+        override Filter dup() const pure
+        {
+            assert(false);
+        }
+    }
+
     private final class CountingFilter : Filter
     {
         import core.sync.mutex : Mutex;
@@ -1552,11 +1621,14 @@ version (unittest)
     }
 }
 
-@("LogIndex.sourceLostText: of a stream it says the stream")
+@("LogIndex.sourceLostText: of a stream it is another text than of a file")
 unittest
 {
-    assert(LogIndex.sourceLostText(true) == trText("the stream is no longer available"));
-    assert(LogIndex.sourceLostText() == trText("the file is no longer available"));
+    import std.algorithm.searching : canFind;
+    import utils.tr_text : english;
+
+    const stream = english(LogIndex.sourceLostText(true)), file = english(LogIndex.sourceLostText());
+    assert(stream.canFind("stream") && !file.canFind("stream") && stream != file, stream ~ " | " ~ file);
 }
 
 @("LogIndex: the indexes take memory as they fill, not for the whole file")
@@ -1665,21 +1737,23 @@ unittest
     // The views show their rows while an operation fills them: what is there
     // when it is started must be its own, not what the worker hasn't cleared yet
     auto nothing = SearchFilter.fromChips([SearchChip("no such text")]);
-    while (!index.runBuildFilterIndex(nothing, Anchors.init))
-    {
-    }
+    index.setViewFilter(nothing, Anchors.init); // asked, no pass started yet
     assert(index.mainViewItemsCount == 0, "the view shows the rows of before while the filter starts");
-    waitForOperation(index, () => true);
+    waitForOperation(index, () => index.runPass());
 
+    // Over the rows of another filter too
     auto every = SearchFilter.fromChips([SearchChip("line")]);
+    waitForOperation(index, () => index.runBuildFilterIndex(every, Anchors.init));
+    assert(index.mainViewItemsCount == lines);
+    index.setViewFilter(nothing, Anchors.init);
+    assert(index.mainViewItemsCount == 0, "the view shows the rows of the filter before");
+    waitForOperation(index, () => index.runPass());
+
     waitForOperation(index, () => index.runBuildFilterIndex(null, Anchors.init));
     waitForOperation(index, () => index.runBuildSearchIndex(every, Anchors.init));
     assert(index.searchViewItemsCount == lines);
-    while (!index.runBuildSearchIndex(null, Anchors.init))
-    {
-    }
+    index.setSearchFilter(null, Anchors.init);
     assert(index.searchViewItemsCount == 0, "the results of before are listed while the search is reset");
-    waitForOperation(index, () => true);
 }
 
 @("LogIndex: a file with a line cut by its end is complete, the line waits for its rest")
@@ -1843,10 +1917,16 @@ unittest
     scope (exit)
         remove(path);
 
-    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    auto events = new EventBusAsync();
+    size_t told;
+    events.subscribe((const AttachmentsChanged e) { ++told; });
+    auto index = LogIndex(new FileSource(path), new DltFormat(), events);
     waitForOperation(index, () => true);
+    endingOf(events);
     assert(index.messageCount == 3, "the cut record waits");
     assert(index.complete);
+    assert(index.attachments.length == 1 && told > 0, "the file was told");
+    assert(index.attachmentsState != 0);
     assert(index._toldAttachments == index.attachmentsState,
         "what the files were told as is what the log is at the end of the pass");
 }
@@ -1977,7 +2057,7 @@ unittest
     assert(index.searchViewItemsCount == 1);
     // The search view is shown as ready once the filter is done: what it
     // lists after that must be told, or its table never counts it
-    assert(told.countUntil("grown") > told.countUntil("filter done"), format("%s", told));
+    assert(told.canFind("filter done") && told.countUntil("grown") > told.countUntil("filter done"), format("%s", told));
 }
 
 @("LogIndex: an anchor in indexes a stopped pass left half built goes only where they cover it")
@@ -2073,6 +2153,9 @@ unittest
 @("LogIndex: a pass that was cancelled leaves what it did, the next one goes on from there")
 unittest
 {
+    import core.thread : Thread;
+    import core.time : MonoTime, msecs, seconds;
+    import domain.index.block_loop : scanBlockLength;
     import utils.event_bus.event_bus_async : EventBusAsync;
     import formats.plain_text : PlainTextFormat;
     import log_core.search_filter : SearchChip, SearchFilter;
@@ -2088,18 +2171,32 @@ unittest
     auto index = LogIndex(new FileSource(path), new PlainTextFormat(), events);
     waitForOperation(index, () => true);
 
-    // Cancelled by the first record it is asked about
-    auto indexPtr = &index;
-    auto every = SearchFilter.fromChips([SearchChip("line")]);
-    auto filter = new CountingFilter(() { indexPtr.cancelCurrentOperation(); });
-    waitForOperation(index, () => index.runBuildFilterIndex(filter, Anchors.init));
+    // Cancelled half way: the first block of records is delivered, the others are held
+    auto filter = new HalfFilter(scanBlockLength);
+    scope (exit)
+        filter.open();
+    while (!index.runBuildFilterIndex(filter, Anchors.init))
+    {
+    }
+    const deadline = MonoTime.currTime + 10.seconds;
+    while (index.mainViewItemsCount == 0 && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    index.cancelCurrentOperation();
+    filter.open();
+    waitForOperation(index, () => true);
     assert(endingOf(events).result == OperationFinished.Result.Cancelled);
     assert(index.behind, "the filter doesn't cover the file");
+    const covered = index._view.scanned;
+    assert(covered > 0 && covered < lines);
+    assert(index.mainViewItemsCount == (covered + 1) / 2, "the even lines of what it covered stay");
 
     // A search is asked for meanwhile: the pass goes on with both
+    auto every = SearchFilter.fromChips([SearchChip("line")]);
+    filter.forget();
     waitForOperation(index, () => index.runBuildSearchIndex(every, Anchors.init));
     assert(endingOf(events).result == OperationFinished.Result.Completed);
-    assert(index.mainViewItemsCount == 0 && index.searchViewItemsCount == 0, "the filter matches nothing");
+    assert(filter.lowestAsked >= covered, "asked again about the records it had covered");
+    assert(index.mainViewItemsCount == lines / 2 && index.searchViewItemsCount == lines / 2);
     assert(index._view.scanned == lines && !index.behind);
 }
 
@@ -2280,6 +2377,7 @@ unittest
     import utils.event_bus.event_bus_async : EventBusAsync;
     import formats.dlt.format : DltFormat;
     import formats.dlt.testing_utils : VerboseArgs, buildDltMessage;
+    import std.algorithm : canFind;
     import std.conv : to;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -2316,12 +2414,13 @@ unittest
         index.openAttachment(0);
     catch (TrTextException e)
         refused = e.msg;
-    assert(refused == "the start of this file is no longer in the log", "a file the ring let go: " ~ refused);
+    assert(refused.canFind("no longer in the log"), "a file the ring let go: " ~ refused);
+    refused = null;
     try
         index.openAttachment(7);
     catch (TrTextException e)
         refused = e.msg;
-    assert(refused == "no such file in the log", "a number no file has");
+    assert(refused.canFind("no such file"), "a number no file has: " ~ refused);
 }
 
 @("LogIndex.openAttachment: the head of the log from the start of the file stays till it is closed; its packets as they were")
@@ -2511,6 +2610,7 @@ unittest
 unittest
 {
     import formats.plain_text : PlainTextFormat;
+    import std.algorithm : canFind;
     import std.file : remove;
     import std.format : format;
     import utils.event_bus.event_bus_async : EventBusAsync;
@@ -2553,7 +2653,8 @@ unittest
         assert(index.runBuildFilterIndex(new Broken, Anchors.init));
         ending = endingOf(events);
     });
-    assert(fatals.length == 1 && fatals[0].where == "a pass of the index" && fatals[0].error.msg == "a bug");
+    assert(fatals.length == 1 && fatals[0].error.msg == "a bug");
+    assert(fatals[0].where.canFind("pass") && !fatals[0].where.canFind("end"), fatals[0].where);
     assert(ending.result == OperationFinished.Result.Failed);
 }
 
@@ -2564,6 +2665,7 @@ unittest
     import core.thread : Thread;
     import core.time : MonoTime, msecs, seconds;
     import formats.plain_text : PlainTextFormat;
+    import std.algorithm : canFind;
     import std.file : remove;
     import std.format : format;
     import utils.event_bus.event_bus_interface : EventOps;
@@ -2594,5 +2696,6 @@ unittest
         waitForOperation(index, () => index.runPass());
         index._backgroundSlot.shutdown(); // the end is told after the slot is idle: its thread joined
     });
-    assert(fatals.length == 1 && fatals[0].where == "the end of a pass of the index" && fatals[0].error.msg == "a bug");
+    assert(fatals.length == 1 && fatals[0].error.msg == "a bug");
+    assert(fatals[0].where.canFind("pass") && fatals[0].where.canFind("end"), fatals[0].where);
 }

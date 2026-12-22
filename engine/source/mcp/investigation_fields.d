@@ -453,6 +453,7 @@ unittest
 {
     import core.time : MonoTime, seconds;
     import std.conv : to;
+    import std.format : format;
 
     auto fields = new InvestigationFields;
     const investigation = InvestigationId(1);
@@ -461,7 +462,8 @@ unittest
         many ~= put("f" ~ i.to!string, numberOf(i));
     const started = MonoTime.currTime;
     const refused = fields.commit(investigation, writing(many));
-    assert(!refused.ok && refused.why.canFind("at most 100") && fields.count == 0, refused.why);
+    assert(!refused.ok && refused.why.canFind(format!"at most %s"(InvestigationFields.defaultFields)) && fields.count == 0,
+        refused.why);
     assert(MonoTime.currTime - started < 1.seconds, "no work for each pair of names");
 }
 
@@ -520,7 +522,7 @@ unittest
     const seen = versionOf(fields, investigation, "x"); // both runs read x
     assert(fields.commit(investigation, writing([put("x", numberOf(2))], ["x": seen])).ok, "the first run");
     const late = fields.commit(investigation, writing([put("x", numberOf(3)), put("y", numberOf(4))], ["x": seen]));
-    assert(!late.ok && late.why.canFind(`"x"`) && late.why.canFind("another run") && late.why.canFind("again"), late.why);
+    assert(!late.ok && late.why.canFind(`"x"`) && late.why.canFind("again"), late.why);
     InvestigationField x;
     assert(fields.read(investigation, "x", x) && numberIn(x) == 2 && !fields.read(investigation, "y", x), "none of its writes");
 
@@ -565,8 +567,8 @@ unittest
     auto fields = new InvestigationFields(3);
     assert(fields.commit(InvestigationId(1), writing([put("a", numberOf(1)), put("b", numberOf(1))])).ok);
     const full = fields.commit(InvestigationId(2), writing([put("c", numberOf(1)), put("d", numberOf(1))]));
-    assert(!full.ok && full.why.canFind("the server would keep 4 fields, at most 3") && full.why.canFind("delete investigation.") && full.why.canFind("close_investigation")
-        && full.why.canFind("list_investigations"), full.why);
+    assert(!full.ok && full.why.canFind("4 fields") && full.why.canFind("at most 3") && full.why.canFind("delete investigation.")
+        && full.why.canFind("close_investigation") && full.why.canFind("list_investigations"), full.why);
     assert(fields.count == 2 && fields.names(InvestigationId(2)).length == 0);
     assert(fields.commit(InvestigationId(1), writing([put("a", numberOf(2))], ["a": versionOf(fields, InvestigationId(1), "a")])).ok,
         "a field written again takes no room for another");
@@ -646,7 +648,8 @@ unittest
     fields.commit(InvestigationId(1), writing([put("cut", ScriptResult.of(EngineValue(Datum(slice))))]));
     InvestigationField found;
     assert(fields.read(InvestigationId(1), "cut", found));
-    assert(found.bytes < 2 * (slice.bytes + EngineValue.sizeof + "cut".length), "not the array of the whole");
+    const alone = ComputedRecords(whole.reading, RecordNumbers.of([2, 3, 4]));
+    assert(found.bytes == alone.bytes + "cut".length, "as a set of these numbers alone, not of the whole");
     found.value.value.value.match!((const ComputedRecords r) {
         assert(r.numbers.array == [2, 3, 4] && r.numbers.array.ptr !is slice.numbers.array.ptr, "a copy of its own");
     }, (_) { assert(false); });
@@ -669,13 +672,13 @@ unittest
     }, (_) { assert(false); });
 }
 
-@("InvestigationFields.checkName: a letter or _, then letters, digits and _, at most 32")
+@("InvestigationFields.checkName: a letter or _, then letters, digits and _, at most maxName")
 unittest
 {
     import std.array : replicate;
 
-    foreach (good; ["a", "errors", "_x", "r1", "A_b_9", "a".replicate(32)])
+    foreach (good; ["a", "errors", "_x", "r1", "A_b_9", "a".replicate(maxName)])
         InvestigationFields.checkName(good);
-    foreach (bad; ["", "1a", "a b", "a-b", "é", "a".replicate(33), "a.b", "a\n"])
+    foreach (bad; ["", "1a", "a b", "a-b", "é", "a".replicate(maxName + 1), "a.b", "a\n"])
         assert(errorOf({ InvestigationFields.checkName(bad); }).canFind("name"), bad);
 }

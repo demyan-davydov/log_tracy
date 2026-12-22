@@ -118,18 +118,21 @@ version (unittest)
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : msecs, seconds, MonoTime;
+    import std.algorithm.searching : endsWith, startsWith;
     import std.file : exists, rmdirRecurse;
     import std.json : parseJSON;
     import std.path : buildPath;
 
-    //! The news till its end (5 s at most)
-    private SaveNews[] newsTillEnd(AttachmentSaves saves)
+    //! The news till its end (5 s at most), a failure put by `translate` (english if none)
+    private SaveNews[] newsTillEnd(AttachmentSaves saves, string delegate(TrText) translate = null)
     {
+        if (translate is null)
+            translate = (TrText t) => english(t);
         SaveNews[] all;
         const until = MonoTime.currTime + 5.seconds;
         while (saves.busy && MonoTime.currTime < until)
         {
-            all ~= saves.take((TrText t) => english(t));
+            all ~= saves.take(translate);
             Thread.sleep(1.msecs);
         }
         return all;
@@ -168,8 +171,8 @@ unittest
     saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
     bytes.waitAtGate();
     const first = saves.take((TrText t) => english(t));
-    assert(first.length == 1 && first[0] == SaveNews("onAttachmentSaveProgress", DocumentId(1),
-        `{"id":0,"packets":3,"written":1}`));
+    assert(first.length == 1 && first[0].name == "onAttachmentSaveProgress" && first[0].docId == DocumentId(1));
+    assert(parseJSON(first[0].json) == parseJSON(`{"id":0,"packets":3,"written":1}`), first[0].json);
     assert(saves.take((TrText t) => english(t)).length == 0, "not again while it doesn't change");
     atomicStore(bytes.gate, true);
     newsTillEnd(saves);
@@ -178,6 +181,8 @@ unittest
 @("AttachmentSaves: a cancel and a failure are told in the language of the interface")
 unittest
 {
+    import utils.tr_text : marked;
+
     const dir = testDir("saves_cancel");
     scope (exit)
         rmdirRecurse(dir);
@@ -193,8 +198,10 @@ unittest
     auto failing = new FakeBytes;
     atomicStore(failing.failMidway, true);
     saves.start(DocumentId(1), 0, buildPath(dir, "b.bin"), failing);
-    news = newsTillEnd(saves);
-    assert(parseJSON(news[$ - 1].json)["error"].str == "Can't save the file: the log is no longer available");
+    news = newsTillEnd(saves, (TrText t) => marked(t)); // the language of the interface
+    const why = parseJSON(news[$ - 1].json)["error"].str;
+    enum reason = "the log is no longer available»»"; // a reason within the template
+    assert(why.startsWith("«") && why.endsWith(reason) && why.length > "«".length + reason.length, why);
 }
 
 @("AttachmentSaves: stop cancels the save running and waits for it: no file is left")

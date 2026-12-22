@@ -295,6 +295,7 @@ unittest
     assert(unsub == true);
 
     bus.publish(2);
+    bus.dispatch();
     assert(calls == 1);
 }
 
@@ -342,8 +343,8 @@ unittest
     bus.publish(1);
     bus.dispatch();
 
-    assert(calls >= 2);
-    assert(calls <= 4);
+    // Both events are dispatched after both subscriptions
+    assert(calls == 4);
 }
 
 @("EventBusAsync: chained exceptions")

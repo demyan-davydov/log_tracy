@@ -625,8 +625,11 @@ struct MappedFile
         static assert(0, "MappedFile: unsupported platform");
 }
 
+//! The least room a file has to grow into, past its size
+private enum ulong leastRoom = 64UL << 30;
+
 //! The address space reserved for a file of `size` bytes to grow into: a few times its size,
-//! and 64 GiB more at least, in whole 64K pieces (a placeholder of Windows of another size
+//! and `leastRoom` more at least, in whole 64K pieces (a placeholder of Windows of another size
 //! isn't made, and the file then doesn't grow); 0 where addresses are too few (a 32-bit build)
 private size_t roomFor(size_t size) pure nothrow @nogc @safe
 {
@@ -634,10 +637,9 @@ private size_t roomFor(size_t size) pure nothrow @nogc @safe
         return 0;
     else
     {
-        enum size_t least = 64UL << 30;
         enum size_t piece = 64 << 10; // the allocation granularity of Windows, whole pages anywhere
         const times = size <= size_t.max / 4 ? size * 4 : size_t.max - piece;
-        const room = times > size + least ? times : size + least;
+        const room = times > size + leastRoom ? times : size + leastRoom;
         return (room + piece - 1) & ~(piece - 1);
     }
 }
@@ -995,7 +997,7 @@ unittest
         foreach (size; [0, 5, 65_535, 65_536, 1_000_003])
         {
             const room = roomFor(size);
-            assert(room % 65_536 == 0 && room >= size + (64UL << 30));
+            assert(room % 65_536 == 0 && room >= size + leastRoom);
         }
 }
 
@@ -1376,7 +1378,7 @@ unittest
     scope (exit)
         file.close();
     static if (size_t.sizeof >= 8)
-        assert(file.room >= 4 + (64UL << 30), "room to grow for a file that is written");
+        assert(file.room >= 4 + leastRoom, "room to grow for a file that is written");
 }
 
 @("MappedFile: no slot left in the table of the guard, an error for the user, the other files mapped still read")
@@ -1384,7 +1386,7 @@ unittest
 {
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
-    import utils.tr_text : TrTextException, trText;
+    import utils.tr_text : TrTextException;
 
     auto path = buildPath(tempDir(), "mapped_file_no_slot.bin");
     write(path, "hello");
@@ -1404,7 +1406,10 @@ unittest
         if (e !is null)
             break;
     }
-    assert(e !is null && e.text == trText("too many files are open at once: close some of the logs"),
-        e is null ? "none" : e.msg);
+    assert(e !is null, "an error for the user past the slots of the table");
     assert(cast(const(char)[]) files[0].data == "hello");
+    // It was the slots: one let go is enough to map again
+    files[1].close();
+    files[1] = MappedFile.fixed(path);
+    assert(cast(const(char)[]) files[1].data == "hello");
 }

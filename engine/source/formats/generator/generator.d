@@ -348,13 +348,30 @@ unittest
 @("generateLog: DLT junk between records and broken times hide no record")
 unittest
 {
+    import formats.generator.dlt : lengthOf, standardHeaderAt;
+
     foreach (format; [GenFormat.dlt, GenFormat.dltV2])
     {
         auto o = optionsOf(format, 2000);
         o.corrupt = 0.1;
         o.corruptions = [Corruption.garbage, Corruption.timeBackwards];
-        const read = readAll(generated(o), format);
+        GenStats stats;
+        const data = generated(o, stats);
+        const read = readAll(data, format);
         assert(read.records == 2000 && read.decoded == 2000, genFormatNames[format]);
+        // The junk is in the bytes: between a record and the next one found
+        const v2 = format == GenFormat.dltV2;
+        auto log = detectFormat("generated.dlt", data);
+        auto offsets = new size_t[2000];
+        assert(log.scanRecords(data, 0, offsets, true).count == offsets.length);
+        size_t end, junks;
+        foreach (offset; offsets)
+        {
+            junks += offset > end;
+            const record = data[offset .. $];
+            end = offset + standardHeaderAt(record, v2) + lengthOf(record, v2);
+        }
+        assert(junks > 0 && junks == stats.corrupted[Corruption.garbage], genFormatNames[format]);
     }
 }
 

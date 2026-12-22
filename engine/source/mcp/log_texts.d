@@ -336,6 +336,7 @@ string bytesText(ulong bytes)
 unittest
 {
     import core.time : seconds;
+    import std.algorithm.searching : canFind;
     import domain.document : DocumentState;
     import domain.document_id : DocumentId;
     import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
@@ -348,10 +349,10 @@ unittest
     info.state = DocumentState(loadedBytes: 37_000_000, totalBytes: 100_000_000, records: 97_412);
     info.state.attachments = 1;
     info.elapsed = 12.seconds;
-    assert(summaryText(info) == "Log 3: case2.dlt (/logs/case2.dlt), 95.4 MB, format DLT (dlt)\n"
-        ~ "Loading: 37%, 97,412 records so far, 12 s elapsed, about 20 s left\n"
-        ~ "Columns: time, payload (log.columns() describes them)\n"
-        ~ "Attachments: 1 (log.attachments() lists them)");
+    const text = summaryText(info);
+    foreach (part; ["Log 3", "case2.dlt", "(/logs/case2.dlt)", "95.4 MB", "format DLT (dlt)", "\nLoading: 37%", "97,412 records",
+            "12 s elapsed", "20 s left", "\nColumns: time, payload", "log.columns()", "\nAttachments: 1", "log.attachments()"])
+        assert(text.canFind(part), part ~ " in: " ~ text);
 }
 
 @("summaryText: a log loaded, lost or failed")
@@ -378,7 +379,7 @@ unittest
     assert(summaryText(LogInfo(info.id, "/a", info.format, null, DocumentState(0, 1_048_550))).canFind("1.0 MB"));
     info.state.loaded = true;
     info.state.sourceLost = true;
-    assert(summaryText(info).canFind("\nLost: the file can't be read any more"));
+    assert(summaryText(info).canFind("\nLost:"));
     info.state.sourceLost = false;
     info.state.error = trText("the disk failed");
     assert(summaryText(info).canFind("\nFailed: the disk failed"));
@@ -396,10 +397,10 @@ unittest
     info.path = "tcp://host:1";
     info.state = DocumentState(loadedBytes: 2048, totalBytes: 2048, records: 5000, loaded: true);
     info.state.expectsMore = true;
-    assert(summaryText(info).canFind("\nStream: 5,000 records so far, more may come"), summaryText(info));
+    assert(summaryText(info).canFind("\nStream: 5,000 records"), summaryText(info));
     assert(logData(info)["live"].boolean && "goneBefore" !in logData(info).object);
     info.state.firstRecord = 1200;
-    assert(summaryText(info).canFind("\nRecords before #1200 are gone: the stream keeps only its latest ones"));
+    assert(summaryText(info).canFind("before #1200") && summaryText(info).canFind("gone"), summaryText(info));
     assert(logData(info)["goneBefore"].integer == 1200);
     info.state.expectsMore = false; // it ended
     assert(summaryText(info).canFind("\nLoaded: 5,000 records") && "live" !in logData(info).object);
@@ -411,6 +412,7 @@ unittest
     import domain.document : DocumentState;
     import domain.document_id : DocumentId;
     import log_core.log_format : FormatInfo;
+    import std.algorithm.searching : canFind;
 
     LogInfo info;
     info.id = DocumentId(4);
@@ -419,9 +421,17 @@ unittest
     info.state = DocumentState(loadedBytes: 10, totalBytes: 20, records: 1500);
     const data = logData(info);
     assert(data["kind"].str == "log" && data["logId"].integer == 4 && "log" !in data.object);
-    assert(logLine(info) == "log 4: a.dlt, format dlt, 1,500 records so far", logLine(info));
+    void named(string line)
+    {
+        foreach (part; ["log 4", "a.dlt", "format dlt", "1,500 records"])
+            assert(line.canFind(part), part ~ " in: " ~ line);
+    }
+
+    named(logLine(info));
+    assert(logLine(info).canFind("so far"), logLine(info));
     info.state.loaded = true;
-    assert(logLine(info) == "log 4: a.dlt, format dlt, 1,500 records");
+    named(logLine(info));
+    assert(!logLine(info).canFind("so far"), "loaded: " ~ logLine(info));
 }
 
 @("realText: the shortest text of a fraction that reads back as it")
@@ -435,7 +445,7 @@ unittest
 unittest
 {
     import domain.document_id : DocumentId;
-    import std.algorithm.searching : canFind;
+    import std.algorithm.searching : canFind, endsWith;
 
     LogInfo info;
     info.id = DocumentId(7);
@@ -445,9 +455,13 @@ unittest
     assert(logLineData(info)["attachmentOf"]["logId"].integer == 3);
     info.attachedFrom.whole = false;
     info.attachedFrom.bytes = 6;
-    assert(attachedText(info.attachedFrom) == "attachment 4 of log 3, incomplete: bytes [0, 6) of 9");
+    const sized = attachedText(info.attachedFrom);
+    assert(sized.canFind("attachment 4 of log 3") && sized.canFind("incomplete") && sized.canFind("[0, 6)")
+        && sized.endsWith("9"), sized);
     info.attachedFrom.size = 0;
-    assert(attachedText(info.attachedFrom) == "attachment 4 of log 3, incomplete: bytes [0, 6)");
+    const unsized = attachedText(info.attachedFrom);
+    assert(unsized.canFind("attachment 4 of log 3") && unsized.canFind("incomplete") && unsized.endsWith("[0, 6)"),
+        unsized);
 }
 
 @("summaryText, logData: a log that is a file sent in another is named so, not by the file it was written to")
@@ -471,11 +485,12 @@ unittest
 {
     import core.time : seconds;
     import domain.document : DocumentState;
+    import std.algorithm.searching : canFind;
 
     LogInfo info;
     info.state = DocumentState(loadedBytes: 43, totalBytes: 100, records: 5000);
     info.elapsed = 43.seconds;
-    assert(loadStatus(info) == "loading 43%, about 57 s left");
+    assert(loadStatus(info).canFind("43%") && loadStatus(info).canFind("57 s"), loadStatus(info));
     info.state.loadedBytes = 0;
     assert(loadStatus(info) == "loading 0%");
     assert(secondsText(0.42) == "0.4 s" && secondsText(200) == "3 min 20 s");
@@ -486,54 +501,75 @@ unittest
 {
     import core.time : seconds;
     import domain.document : DocumentState;
+    import std.algorithm.searching : canFind, startsWith;
+    import std.conv : to;
 
     LogInfo info;
+    // What the text of the file `file` of log 2, of `count` files, names; `wait`: the call it says to wait by,
+    // null: it says of none
+    void says(size_t file, size_t count, string wait, string[] parts = null, int line = __LINE__)
+    {
+        const said = noAttachmentText(file, 2, 0, count, info);
+        const where = " (line " ~ line.to!string ~ "): " ~ said;
+        foreach (part; ["log 2", count ? "attachment " ~ file.to!string : "no attachments"] ~ parts)
+            assert(said.canFind(part), part ~ where);
+        assert(count ? said.canFind("[0, " ~ count.to!string ~ ")") : !said.canFind("[0,"), "the list" ~ where);
+        foreach (call; ["log.waitLoaded()", "log.waitRecords("])
+            assert(said.canFind(call) == (wait !is null && wait.startsWith(call)), call ~ where);
+        assert(wait is null || said.canFind(wait), "the call whole, with its number" ~ where);
+    }
+
     info.state = DocumentState(loaded: true, records: 40);
-    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments");
-    assert(noAttachmentText(9, 2, 0, 4, info) == "log 2 has no attachment 9; its attachments: [0, 4)");
+    says(0, 0, null);
+    says(9, 4, null);
 
     info.state = DocumentState(loadedBytes: 99, totalBytes: 100, records: 40);
     info.elapsed = 99.seconds;
-    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments so far: it is loading 99%, about 1 s "
-        ~ "left; log.waitLoaded() first", noAttachmentText(0, 2, 0, 0, info));
-    assert(noAttachmentText(9, 2, 0, 4, info) == "log 2 has no attachment 9 so far, its attachments: [0, 4): it is "
-        ~ "loading 99%, about 1 s left; log.waitLoaded() first", noAttachmentText(9, 2, 0, 4, info));
+    says(0, 0, "log.waitLoaded()", ["so far", "99%", "1 s"]);
+    says(9, 4, "log.waitLoaded()", ["so far", "99%", "1 s"]);
 
     info.state = DocumentState(loaded: true, expectsMore: true, records: 40); // a stream that goes on
-    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments so far: a stream sends more later: "
-        ~ "log.waitRecords(41) waits for more of it, then try again", noAttachmentText(0, 2, 0, 0, info));
+    says(0, 0, "log.waitRecords(41)", ["so far"]);
 
     info.state = DocumentState(sourceLost: true, records: 40); // lost while loading: nothing more comes
-    assert(noAttachmentText(0, 2, 0, 0, info) == "log 2 has no attachments");
+    says(0, 0, null);
 }
 
 @("pastText: a log let go by close_log, of a file, of a file sent in a log")
 unittest
 {
     import domain.document_id : DocumentId;
+    import std.algorithm.searching : canFind;
 
     IdEvent closed = {kind: IdEvent.Kind.closed, investigation: "boot", path: "/logs/a.dlt"};
-    assert(pastText(3, closed, true) == `log 3 was let go by close_log of investigation "boot"; open it again by its path`,
-        pastText(3, closed, true));
+    const ofFile = pastText(3, closed, true);
+    assert(ofFile.canFind("log 3") && ofFile.canFind("close_log") && ofFile.canFind(`"boot"`) && ofFile.canFind("path")
+        && !ofFile.canFind("openAttachment"), ofFile);
     closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, whole: true);
-    assert(pastText(3, closed, true) == `log 3 (attachment 0 of log 2) was let go by close_log of investigation "boot"; open `
-        ~ `it again from its log: openLogById(2).openAttachment(0)`, pastText(3, closed, true));
+    const attached = pastText(3, closed, true);
+    assert(attached.canFind("log 3") && attached.canFind("close_log") && attached.canFind(`"boot"`)
+        && attached.canFind("attachment 0 of log 2") && attached.canFind("openLogById(2).openAttachment(0)"), attached);
 }
 
 @("sendingText: how much of a file still sending came")
 unittest
 {
+    import std.algorithm.searching : canFind;
+
     Attachment a;
     a.id = 2;
     a.inTurn = 32_590;
     a.received = 32_590;
     a.packets = 116_681;
-    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 32,590 of 116,681 packets so far; "
-        ~ "log.waitLoaded() first", sendingText(a, 3));
+    const loading = sendingText(a, 3);
+    assert(loading.canFind("attachment 2 of log 3") && loading.canFind("32,590 of 116,681")
+        && loading.canFind("log.waitLoaded()") && !loading.canFind("log.waitRecords("), loading);
     a.packets = 0; // its start is not in the log
     a.received = 3;
-    assert(sendingText(a, 3) == "attachment 2 of log 3 is still sending: 3 packets so far; log.waitLoaded() first");
+    const unsized = sendingText(a, 3);
+    assert(unsized.canFind("3 packets") && !unsized.canFind("116,681") && unsized.canFind("log.waitLoaded()"), unsized);
     a.lastRecord = 40;
-    assert(sendingText(a, 3, true) == "attachment 2 of log 3 is still sending: 3 packets so far; a stream sends "
-        ~ "the rest later: log.waitRecords(42) waits for more of it, then try again", sendingText(a, 3, true));
+    const stream = sendingText(a, 3, true);
+    assert(stream.canFind("attachment 2 of log 3") && stream.canFind("3 packets") && stream.canFind("log.waitRecords(42)")
+        && !stream.canFind("log.waitLoaded()"), stream);
 }

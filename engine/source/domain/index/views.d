@@ -318,6 +318,8 @@ unittest
     assert(views.appendMain([1u]) && views.appendSearch([1u]));
     views.filterMain(false);
     assert(views.mainLength(3) == 3 && views.searchLength == 0);
+    views.filterMain(true);
+    assert(views.mainLength(3) == 0, "the rows of the filter before are not those of the new one");
 }
 
 @("ViewIndexes: the anchors of a range of the main view are listed in the search view")

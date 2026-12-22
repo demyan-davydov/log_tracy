@@ -744,7 +744,9 @@ unittest
     auto filters = toDlf([rule], warnings);
     assert(filters.length == 1 && filters[0].enableApp && filters[0].appId == "APP");
     assert(!filters[0].enableCtx, "ctx equals: a .dlf only finds a part");
-    assert(warnings.length == 2 && english(warnings[0]).canFind("Wide"));
+    assert(warnings.length == 2);
+    foreach (i, column; ["session", "ctx"])
+        assert(english(warnings[i]).canFind("Wide") && english(warnings[i]).canFind(column), english(warnings[i]));
 }
 
 @("parseDlfFilters: all the conditions of a filter, every one applies to DltFormat")

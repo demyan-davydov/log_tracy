@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
 
-import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchStem, benchUsage, compareAnswers, compareRuns,
+import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchSideFiles, benchUsage, compareAnswers, compareRuns,
     defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
 import { dSourceRoots } from "./utils/source-roots.mjs";
@@ -958,10 +958,10 @@ function benchAgainst(toolArgs, callerDir) {
         // the same benchmark on both sides: the working tree's (it builds against older code too)
         copyFileSync(benchFile, join(base.tree, benchFile));
         sides.forEach((side, i) => {
-            const id = `${benchStem(options.bench)}_${i === 0 ? "base" : "change"}`;
-            side.program = resolve("build/tools", `${id}${process.platform === "win32" ? ".exe" : ""}`);
+            const files = benchSideFiles(options.bench, process.platform === "win32" ? ".exe" : "")[i];
+            side.program = resolve(files.program);
             const args = benchCompileArgs(dubCompilerFlags(side.tree), options.bench, side.program,
-                resolve("build/tools/obj", id));
+                resolve(files.objects));
             console.log(`Building ${benchFile} of ${side.name}`);
             if (run("ldc2", args, { echo: false, cwd: side.tree }).status !== 0)
                 throw new BuildError(`Building ${benchFile} of ${side.name} failed.`);

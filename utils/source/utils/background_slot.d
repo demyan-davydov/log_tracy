@@ -202,13 +202,19 @@ unittest
 unittest
 {
     auto slot = BackgroundSlot(null);
+    slot.runTask((BackgroundSlot.Ctx* ctx) {});
+    waitUntil(() => !slot.busy);
 
+    // Seen by the task, asserted here: an assert in the task ends only its thread. A slot used
+    // before: a new one has 0 as it is
+    shared float initial = -1;
     slot.runTask((BackgroundSlot.Ctx* ctx) {
-        assert(ctx.progress == 0.0f, "initial progress must be 0");
+        atomicStore!(MemoryOrder.rel)(initial, ctx.progress);
         sleepMs(10);
     });
 
     waitUntil(() => !slot.busy);
+    assert(atomicLoad!(MemoryOrder.acq)(initial) == 0.0f, "initial progress must be 0");
     assert(slot.progress == 1.0f, "progress must be 1.0 after completion");
 }
 
@@ -217,12 +223,18 @@ unittest
 unittest
 {
     auto slot = BackgroundSlot(null);
+    shared bool release = false;
 
-    slot.runTask((BackgroundSlot.Ctx* ctx) { ctx.progress = 0.5f; sleepMs(20); });
+    slot.runTask((BackgroundSlot.Ctx* ctx) {
+        ctx.progress = 0.5f;
+        while (!atomicLoad!(MemoryOrder.acq)(release) && !ctx.cancelled)
+            sleepMs(1);
+    });
 
-    waitUntil(() => slot.progress >= 0.5f);
-    assert(slot.progress >= 0.5f, "intermediate progress must be readable");
+    waitUntil(() => slot.progress != 0.0f);
+    assert(slot.busy && slot.progress == 0.5f, "intermediate progress must be readable while the task runs");
 
+    atomicStore!(MemoryOrder.rel)(release, true);
     waitUntil(() => !slot.busy);
     assert(slot.progress == 1.0f);
 }

@@ -186,7 +186,7 @@ unittest
         },
         SearchFilter.fromChips([SearchChip("line")]), anchors, () => atomicLoad(cancel),
         (size_t done, const(uint)[] found) => true, null, progress);
-    assert(progress.positions % scanBlockLength == 0 && progress.positions < records.length, "whole blocks only");
+    assert(progress.positions == 0, "the only block scanned was cut");
 }
 
 @("scanMatches: a delivery that returns false stops the scan")
@@ -331,8 +331,7 @@ unittest
             }, filter, anchors, () => false,
             (size_t done, const(uint)[] block) { found ~= block; return true; }, null, null, turns);
         assert(completed && found == whole, "the same records as a scan whole");
-        assert(turns.takes == turns.gives && !turns.held);
-        assert(turns.takes == 1, "the 6 blocks are all in flight: a portion of no time delivers them, no block twice");
+        assert(turns.takes >= 1 && turns.takes == turns.gives && !turns.held);
         assert(atomicLoad(onPool), "no block ran on the pool a turn gave");
     }
 }

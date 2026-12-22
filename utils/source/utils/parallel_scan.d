@@ -443,14 +443,20 @@ unittest
 {
     import core.atomic : atomicOp, atomicLoad;
 
+    auto pool = new TaskPool(3);
+    scope (exit)
+        pool.finish(true);
+
     shared size_t scanned = 0;
     size_t delivered = 0;
     const completed = parallelScan!size_t(1_000_000, 10,
         (size_t lo, size_t hi, size_t[] found, ScanStop stop) { atomicOp!"+="(scanned, 1); return 0; },
-        (size_t done, const(size_t)[] found) { return ++delivered < 3; });
+        (size_t done, const(size_t)[] found) { return ++delivered < 3; }, pool);
     assert(!completed);
     assert(delivered == 3, "nothing is delivered after a stop");
-    assert(atomicLoad(scanned) < 100_000, "the blocks after the stop are not scanned");
+    assert(inFlightOn(pool, 1_000_000, 10) < 1_000_000 / 10, "not every block at once");
+    assert(atomicLoad(scanned) <= delivered + inFlightOn(pool, 1_000_000, 10),
+        "the blocks after the stop, but those in flight, are not scanned");
 }
 
 @("parallelScan: an exception of a block reaches the caller")
@@ -826,8 +832,9 @@ unittest
             assert(all == iota(length).filter!(i => i % 3 == 0).array, "the same records as a scan whole");
             assert(turns.takes == turns.gives && !turns.held, "every turn given back");
             const blocks = (length + 99) / 100;
-            // A portion of no time delivers the blocks in flight (16 on this pool), a long one is the scan
-            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + 15) / 16 : 1),
+            const inFlight = inFlightOn(pool, length, 100);
+            // A portion of no time delivers the blocks in flight, a long one is the scan
+            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + inFlight - 1) / inFlight : 1),
                 "a portion of no time is the blocks in flight, a long one is the scan");
         }
 }
@@ -946,7 +953,8 @@ unittest
         (size_t lo, size_t hi, size_t[] found, ScanStop stop) => 0,
         (size_t done, const(size_t)[] found) { lastDone = done; return true; }, null, Portions(turns));
     assert(!completed);
-    assert(lastDone == 240, "two portions of the 12 blocks in flight, the third never had its turn");
+    assert(lastDone == 2 * inFlightOn(pool, 1000, 10) * 10,
+        "two portions of the blocks in flight, the third never had its turn");
     assert(turns.takes == 2 && turns.gives == 2);
 }
 
@@ -1033,7 +1041,8 @@ unittest
             assert(sum == length * (length - 1) / 2, "the same sum as a fold whole");
             assert(turns.takes == turns.gives && !turns.held);
             const blocks = (length + 99) / 100;
-            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + 15) / 16 : 1));
+            const inFlight = inFlightOn(pool, length, 100);
+            assert(turns.takes == (length == 0 ? 0 : slice == Duration.zero ? (blocks + inFlight - 1) / inFlight : 1));
         }
 }
 

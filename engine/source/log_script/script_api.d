@@ -1233,13 +1233,15 @@ unittest
 @("options: a name a call does not take is a wrong argument naming those it takes (an old name too: timeout)")
 unittest
 {
-    foreach (code, where; [`openLogById(1).waitLoaded({timeout: 100})`: "waitLoaded",
-            `openLogById(1).records().topMessages(5, {lest: true})`: "topMessages",
-            `text("a", {ignorecase: true})`: "text", `openLogById(1).records().groupBy("tag").sortBy("count", {desc: true})`: "sortBy"])
+    static struct Call { string code, where, takes; }
+    foreach (call; [Call(`openLogById(1).waitLoaded({timeout: 100})`, "waitLoaded", "timeoutMs"),
+            Call(`openLogById(1).records().topMessages(5, {lest: true})`, "topMessages", "least"),
+            Call(`text("a", {ignorecase: true})`, "text", "ignoreCase"),
+            Call(`openLogById(1).records().groupBy("tag").sortBy("count", {desc: true})`, "sortBy", "descending")])
     {
-        const error = errorOf(run(code ~ "; return 1;"));
-        assert(error.kind == ScriptErrorKind.badArgument && error.where == where && error.message.canFind("{"),
-            code ~ ": " ~ error.message);
+        const error = errorOf(run(call.code ~ "; return 1;"));
+        assert(error.kind == ScriptErrorKind.badArgument && error.where == call.where
+            && error.message.canFind(call.takes), call.code ~ ": " ~ error.message);
     }
     assert(numberOf(run(`return openLogById(1).records().topMessages(5, {least: true, from: 0}).count();`)) > 0,
         "those it takes");
@@ -1340,8 +1342,9 @@ unittest
             `return openLogById(1).records().firstWhere(function (r) { return true; });`])
     {
         const error = errorOf(run(code));
-        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("function of JavaScript")
-            && error.hint.canFind(`col("level").eq("fatal")`), code ~ ": " ~ error.message ~ " | " ~ error.hint);
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("function")
+            && error.hint.canFind(`col("level").eq("fatal")`),
+            code ~ ": " ~ error.message ~ " | " ~ error.hint);
     }
 }
 
@@ -1454,9 +1457,10 @@ unittest
 unittest
 {
     assert(numberOf(run(`try { col(5); } catch (e) { return e.where === "col" && e.hint ? 1 : 0; } return 2;`)) == 1);
+    const uncaught = errorOf(run(`return col(5);`));
     const again = errorOf(run(`try { col(5); } catch (e) { throw e; }`));
     assert(again.kind == ScriptErrorKind.badArgument && again.where == "col" && again.hint.length
-        && again.message == "it takes strings", again.message);
+        && again.message == uncaught.message && again.hint == uncaught.hint, again.message);
     const copied = errorOf(run(`try { col(5); } catch (e) { throw new Error(e.message); }`));
     assert(copied.kind == ScriptErrorKind.script, copied.message);
 }
@@ -1471,11 +1475,18 @@ unittest
 @("col, re, eq: a string past its limit is a wrong argument")
 unittest
 {
-    foreach (code; [`return col("a".repeat(5000));`, `return re("a".repeat(5000));`, `return re("a", "i".repeat(5000));`,
-            `return col("tag").eq("a".repeat(5000));`, `return col("tag").contains("я".repeat(3000));`])
+    import std.conv : to;
+    import std.format : format;
+
+    enum limit = ScriptLimits.init.stringBytes, past = limit + 1;
+    foreach (code; [format!`return col("a".repeat(%s));`(past), format!`return re("a".repeat(%s));`(past),
+            format!`return re("a", "i".repeat(%s));`(past), format!`return col("tag").eq("a".repeat(%s));`(past),
+            // past the limit in bytes, not in characters: 2 bytes each
+            format!`return col("tag").contains("я".repeat(%s));`(limit / 2 + 1)])
     {
         const error = errorOf(run(code));
-        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind("long"), code ~ ": " ~ error.message);
+        assert(error.kind == ScriptErrorKind.badArgument && error.message.canFind(limit.to!string),
+            code ~ ": " ~ error.message);
     }
 }
 

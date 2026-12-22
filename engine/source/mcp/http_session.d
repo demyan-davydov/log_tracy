@@ -260,7 +260,8 @@ unittest
 @("HttpSession: idle once no request waits for the limit and its MCP session keeps no work; counted from the last request")
 unittest
 {
-    import core.time : hours, minutes;
+    import core.thread : Thread;
+    import core.time : hours, msecs;
 
     auto session = new HttpSession("s");
     MonoTime workUntil;
@@ -269,5 +270,10 @@ unittest
     workUntil = start + 3.hours; // a task of MCP runs, then its result is kept
     assert(!session.idle(1.hours, start + 2.hours), "it keeps work");
     assert(session.idle(1.hours, start + 3.hours), "its work done, idle at once: its limit passed meanwhile");
-    assert(!session.idle(1.hours, start + 59.minutes), "counted from its last request");
+
+    workUntil = start;
+    Thread.sleep(5.msecs);
+    assert(session.open("1") == Opened.yes);
+    session.close("1");
+    assert(!session.idle(1.hours, start + 1.hours), "counted from its last request, not from its start");
 }

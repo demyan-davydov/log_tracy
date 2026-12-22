@@ -3,15 +3,19 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { parseBenchArgs, parseMetrics, compareRuns, formatComparison, benchCompileArgs, benchUsage, runOrder,
-    benchFile, benchStem, defaultBenchArgs, compareAnswers, formatAnswerDifference }
+    benches, benchFile, benchSideFiles, benchStem, defaultBenchArgs, compareAnswers, formatAnswerDifference }
     from "../../scripts/utils/bench.mjs";
 
-test("bench measures bench_rows against master three times by default, on a generated log", () => {
+test("bench measures bench_rows against master several times by default, on a generated log", () => {
+    const { runs } = parseBenchArgs([]);
+    assert.ok(runs > 1, "several runs: a spread to tell chance by");
+    assert.ok(benchUsage.includes(`(${runs})`), "told by the usage");
     assert.deepEqual(parseBenchArgs([]),
-        { log: null, benchArgs: [], against: "master", bench: "rows", runs: 3, json: null, help: false });
+        { log: null, benchArgs: [], against: "master", bench: "rows", runs, json: null, help: false });
     assert.deepEqual(parseBenchArgs(["big.dlt", "failed", "value"]),
-        { log: "big.dlt", benchArgs: ["failed", "value"], against: "master", bench: "rows", runs: 3, json: null,
+        { log: "big.dlt", benchArgs: ["failed", "value"], against: "master", bench: "rows", runs, json: null,
             help: false });
 });
 
@@ -96,6 +100,9 @@ test("a benchmark is compiled optimized with the flags of dub.sdl, each side in 
     assert.ok(args.includes("-of=/p/build/tools/bench_rows_master"));
     assert.ok(args.includes("-od=/p/build/tools/obj/bench_rows_master"));
     assert.ok(benchCompileArgs([], "index", "x", "y").includes("scripts/utils/bench_index.d"));
+    const [base, change] = benchSideFiles("rows");
+    assert.notEqual(base.program, change.program, "a program a side");
+    assert.notEqual(base.objects, change.objects, "objects of a side are not taken for the other's");
 });
 
 test("the sides take turns going first, so neither always meets a cold cache or a cold machine", () => {
@@ -136,6 +143,11 @@ test("a difference that rounds to nothing has no sign", () => {
 });
 
 test("the benchmarks of the record sets are named with dashes, their files with underscores", () => {
+    for (const bench of benches) {
+        assert.ok(existsSync(new URL(`../../${benchFile(bench)}`, import.meta.url)), benchFile(bench));
+        // build.mjs spreads them when the command gives none
+        assert.ok(Array.isArray(defaultBenchArgs[bench]), `the default arguments of ${bench}`);
+    }
     for (const [bench, file] of [["exact-keys", "bench_exact_keys.d"], ["group-extract", "bench_group_extract.d"],
         ["rows", "bench_rows.d"],
         ["time-summary", "bench_time_summary.d"]]) {
@@ -145,9 +157,6 @@ test("the benchmarks of the record sets are named with dashes, their files with 
     }
     assert.ok(benchCompileArgs([], "exact-keys", "x", "y").includes("scripts/utils/bench_exact_keys.d"));
     assert.equal(benchStem("exact-keys"), "bench_exact_keys");
-    assert.deepEqual(defaultBenchArgs["exact-keys"], ["template"]);
-    assert.deepEqual(defaultBenchArgs["group-extract"], []);
-    assert.deepEqual(defaultBenchArgs["time-summary"], ["build"]);
 });
 
 const exactKeysRun = (ms, answer) => `template, 9 threads: ${ms} ms, peak 9400 MB, loaded 1000 MB\n`
@@ -174,12 +183,13 @@ test("an answer that differs is told by its side, its run and its header, agains
     assert.deepEqual(difference, { side: "change", run: 2, expected: "template, 9 threads › answer: 77 groups",
         got: "template, 9 threads › answer: 78 groups" });
     const text = formatAnswerDifference(difference, "master");
-    assert.match(text, /answers differ/);
-    assert.match(text, /this tree, run 2/);
+    assert.match(text, /this tree, run 2/, "the side, by its name in the table, and the run that differs");
+    assert.match(text, /master, run 1/, "against the first run of the ref");
     assert.match(text, /77 groups/);
     assert.match(text, /78 groups/);
     assert.deepEqual(compareAnswers(["a: 1 ms\n  answer: 1\n", "a: 1 ms\n"], ["a: 1 ms\n  answer: 1\n"]),
         { side: "base", run: 2, expected: "a › answer: 1", got: null }, "an answer missing differs too");
-    assert.match(formatAnswerDifference({ side: "base", run: 2, expected: "a › answer: 1", got: null }, "master"),
-        /master, run 2[\s\S]*none/);
+    const missing = formatAnswerDifference({ side: "base", run: 2, expected: "a › answer: 1", got: null }, "master");
+    assert.match(missing, /master, run 2[\s\S]*a › answer: 1/);
+    assert.doesNotMatch(missing, /null|undefined/, "told as missing, not as a value of the script");
 });

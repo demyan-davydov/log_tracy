@@ -133,6 +133,9 @@ function madeUpSource() {
     };
 }
 
+/// The lines or records of a burst; a source counted in KiB (a DLT file sent in pieces) bursts 10 MiB instead
+export const burstUnits = 100_000;
+
 /// What goes to the clients: `send(n)` the next n units of `source`, `burst()` many at once,
 /// `half()` half a unit now and its rest later. `gone(client)` when one disconnects. `clients`
 /// is the set of those connected, `say` tells the person, `later` runs the rest of a half
@@ -169,7 +172,7 @@ export function createFeed(source, clients, say, later = run => setTimeout(run, 
         burst() {
             if (!clients.size) return say("no client");
             if (waiting) return say("half a line is out: its rest first");
-            const count = source.unit === "KiB" ? 10 << 10 : 100_000;
+            const count = source.unit === "KiB" ? 10 << 10 : burstUnits;
             next(count);
             say(`a burst of ${count} ${source.unit}`);
         },

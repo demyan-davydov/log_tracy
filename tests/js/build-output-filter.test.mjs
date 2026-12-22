@@ -3,7 +3,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterBuildOutput, filterLimit } from "../../scripts/build-output-filter.mjs";
+import { filterBuildOutput, filterLimit, tailLines } from "../../scripts/build-output-filter.mjs";
 
 const root = "/p/dlt";
 
@@ -202,7 +202,7 @@ test("a failed step none of whose lines is known: its last lines, so a failure n
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
     lines.splice(5, 0, "");
     assert.deepEqual(filterBuildOutput(lines.join("\n") + "\n", { failed: true, root }),
-        Array.from({ length: 15 }, (_, i) => `line ${i + 16}`));
+        Array.from({ length: tailLines }, (_, i) => `line ${30 - tailLines + i + 1}`));
     // the same output of a step that went well: nothing
     assert.deepEqual(filterBuildOutput(lines.join("\n"), { root }), []);
 });

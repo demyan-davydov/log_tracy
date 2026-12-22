@@ -172,6 +172,28 @@ unittest
         override void close() nothrow @nogc {}
     }
 
+    // Bytes from 0 to 10, its head gone, its tail before their end
+    static final class Ring : ByteSource
+    {
+        override const(ubyte)[] data() const pure nothrow @nogc
+        {
+            static immutable ubyte[10] bytes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+            return bytes[];
+        }
+
+        override bool isStream() const pure nothrow @nogc => true;
+
+        override State state() const nothrow @nogc
+        {
+            auto state = State(7, Flow.expectsMore, Link.online);
+            state.head = 3;
+            return state;
+        }
+
+        override void close() nothrow @nogc {}
+    }
+
+    assert(liveBytes(new Ring) == [3, 4, 5, 6]);
     assert(liveBytes(new Closed).length == 0);
 }
 

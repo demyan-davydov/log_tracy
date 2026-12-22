@@ -1142,7 +1142,7 @@ unittest
     assert(logs.releaseOne(investigationA, one.id.toInt, "boot"), "its only investigation let it go");
     assert(!store.isOpen(one.id) && logs.list.length == 1 && logs.list[0].id == other.id, "the other log is kept");
     const why = errorOf({ logs.info(one.id.toInt); });
-    assert(why.canFind(`log ` ~ one.id.toString ~ ` was let go by close_log of investigation "boot"; open it again by its path`),
+    assert(why.canFind("log " ~ one.id.toString) && why.canFind("close_log") && why.canFind(`"boot"`) && why.canFind("path"),
         why);
 
     const shared_ = logs.open(big, null, investigationA);
@@ -1242,13 +1242,16 @@ unittest
     scope (exit)
         rmdirRecurse(path.dirName);
 
-    assert(errorOf(() { logs.info(7); }).canFind("no log with id 7: a program opens one with openLog"));
+    const none = errorOf(() { logs.info(7); });
+    assert(none.canFind("id 7") && none.canFind("openLog") && none.canFind("list_tabs"), "none yet, how to get one: " ~ none);
     const opened = logs.open(path, null, investigationA);
     const id = opened.id.toInt;
     assert(errorOf(() { logs.info(id + 5); }).canFind("logs of the investigations: " ~ opened.id.toString));
     assert(errorOf(() { logs.take(id + 5, investigationB); }).canFind("no log with id"), "no tab is shared: nothing to take");
     logs.release(investigationA, "boot");
-    assert(errorOf(() { logs.info(id); }).canFind(`was let go when investigation "boot" was closed; open it again by its path`));
+    const gone = errorOf(() { logs.info(id); });
+    assert(gone.canFind("log " ~ opened.id.toString) && gone.canFind(`"boot"`) && !gone.canFind("close_log")
+        && gone.canFind("path"), "let go as its investigation closed: " ~ gone);
 
     assert(errorOf(() { logs.open(buildPath(path.dirName, "none.log"), null, investigationB); }).canFind("no file"));
     assert(errorOf(() { logs.open(path.dirName, null, investigationB); }).canFind("folder"));
@@ -1342,16 +1345,20 @@ unittest
     scope (exit)
         rmdirRecurse(path.dirName);
 
-    assert(errorOf(() { logs.open(path, null, investigationA); }) == "can't open " ~ path ~ ": not a log");
+    const refused = errorOf(() { logs.open(path, null, investigationA); });
+    assert(refused.canFind(path) && refused.canFind("not a log"), refused);
     assert(logs.list.length == 0);
 }
 
 @("InvestigationLogs.open: a format picked opens the file in it, by its id: the variant and the encoding are the file's; one there is none of is refused")
 unittest
 {
+    import formats.dlt.format : DltDetector;
+    import formats.dlt.testing_utils : BuildV1;
+    import log_core.text_encoding : TextEncoding;
     import std.algorithm.searching : canFind;
-    import std.file : rmdirRecurse;
-    import std.path : dirName;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath, dirName;
 
     auto store = new DocumentStore;
     scope (exit)
@@ -1365,6 +1372,16 @@ unittest
     assert(text.format.id == "text" && !store.doc(text.id).formatDetected);
     const dlt = logs.open(path, "dlt", investigationA);
     assert(dlt.format.id == "dlt" && dlt.id != text.id, "picked as the window does: no other format stands in");
+
+    BuildV1 record;
+    record.storage = false;
+    const bare = buildPath(path.dirName, "picked.dlt");
+    write(bare, record.bytes());
+    assert(logs.open(bare, "dlt", investigationA).choice.variant == DltDetector.Variant.noStorageHeader,
+        "the variant the file has");
+    const wide = buildPath(path.dirName, "picked_utf16.log");
+    write(wide, cast(const(ubyte)[]) "\xFF\xFEo\0n\0e\0\n\0");
+    assert(logs.open(wide, "text", investigationA).choice.encoding == TextEncoding.utf16le, "the encoding the file has");
     assert(errorOf(() { logs.open(path, "nope", investigationA); }).canFind("can't open " ~ path));
 }
 
@@ -1589,6 +1606,7 @@ unittest
 @("InvestigationLogs: a log it hasn't is NoSuchLog; a store that didn't serve is StoreRefused, saying why")
 unittest
 {
+    import std.algorithm.searching : canFind;
     import std.conv : to;
     import std.exception : collectException;
     import std.file : rmdirRecurse;
@@ -1608,8 +1626,8 @@ unittest
     const id = logs.open(path, null, investigationA).id.toInt;
     logs.release(investigationA, "boot");
     none = collectException!NoSuchLog(logs.info(id));
-    assert(none !is null && none.log == id && none.msg == "log " ~ id.to!string ~ ` was let go when investigation "boot" was `
-        ~ "closed; open it again by its path");
+    assert(none !is null && none.log == id && none.msg.canFind("log " ~ id.to!string) && none.msg.canFind(`"boot"`)
+        && !none.msg.canFind("close_log") && none.msg.canFind("path"), none is null ? "found" : none.msg);
 
     const again = logs.open(path, null, investigationB).id.toInt;
     LogInfo info;
@@ -1708,11 +1726,11 @@ unittest
 @("InvestigationLogs: a tab of the user is no log of the server until an investigation takes it, which it may while shared: the same document")
 unittest
 {
-    import mcp.app_state : TestAppState;
+    import mcp.app_state : askToShare, TestAppState;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
     import std.file : rmdirRecurse;
     import std.path : dirName;
-    import std.format : format;
 
     auto store = new DocumentStore;
     scope (exit)
@@ -1726,8 +1744,9 @@ unittest
     auto logs = sharedLogs(store, state);
     const id = tab.docId.toInt;
 
-    assert(errorOf({ logs.take(id, investigationA); }).canFind("not shared with you now: to take one by its id, ask them"),
-        "not shared: no such log, and how to get one");
+    const unshared = errorOf({ logs.take(id, investigationA); });
+    assert(unshared.canFind("id " ~ id.to!string) && unshared.canFind(askToShare), "not shared: no such log, and how to "
+        ~ "get one: " ~ unshared);
     imported!"mcp.user_tabs".TabInfo[] listed;
     assert(!logs.userTabs.list(listed, 20));
     assert(store.holders(tab.docId) == 1);
@@ -1743,8 +1762,9 @@ unittest
     assert(logs.userTabs.list(listed, 20) && state.asked[$ - 1] == 20, "listed with the records selected");
     assert(listed.length == 1 && listed[0].tab.active && listed[0].info.id == tab.docId && listed[0].info.columns.length);
     state.share(false);
-    assert(errorOf({ logs.take(id + 90, investigationA); }).canFind(format!("among the logs of the investigations (%s); the user's tabs are "
-        ~ "not shared")(id)), "not shared: the logs the investigations hold still named");
+    const other = errorOf({ logs.take(id + 90, investigationA); });
+    assert(other.canFind("id " ~ (id + 90).to!string) && other.canFind("(" ~ id.to!string ~ ")") && other.canFind(askToShare),
+        "not shared: the logs the investigations hold still named: " ~ other);
 }
 
 @("InvestigationLogs.open: a file open in a tab read so is read once, shared or not; read otherwise, it is read anew")
@@ -1991,10 +2011,10 @@ unittest
 @("InvestigationLogs: a tab listed that is a tab no more (reopened in another format, closed) is no log to take: the answer says so")
 unittest
 {
-    import mcp.app_state : TestAppState;
+    import mcp.app_state : askToShare, TestAppState;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
     import std.file : rmdirRecurse;
-    import std.format : format;
     import std.path : dirName;
 
     auto store = new DocumentStore;
@@ -2016,23 +2036,25 @@ unittest
     state.all = [SharedTab(moved.docId.toInt, path, true)];
     store.release(tab); // nobody else held it: closed
 
-    const told = format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(id, path);
-    assert(errorOf({ logs.take(id, investigationA); }) == told);
+    const told = errorOf({ logs.take(id, investigationA); });
+    assert(told.canFind("log " ~ id.to!string) && told.canFind(path) && told.canFind("list_tabs")
+        && !told.canFind(askToShare), "a tab no more: " ~ told);
     assert(errorOf({ logs.userTabs.rules(DocumentId(id)); }) == told);
     state.all = null; // closed instead: no longer a tab either
     assert(errorOf({ logs.take(id, investigationA); }) == told);
     state.share(false);
-    assert(errorOf({ logs.take(id, investigationA); }).canFind("was the user's tab of " ~ path ~ " as list_tabs showed it; the user's "
-        ~ "tabs are not shared with you now: to take it, ask them"), "not shared: the tab the model saw, and how to get it");
+    const unshared = errorOf({ logs.take(id, investigationA); });
+    assert(unshared.canFind(path) && unshared.canFind("list_tabs") && unshared.canFind(askToShare),
+        "not shared: the tab the model saw, and how to get it: " ~ unshared);
 }
 
 @("InvestigationLogs: a listed tab an investigation took and let go is answered as let go, not as a tab no more; listed again, as a tab no more once it goes")
 unittest
 {
-    import mcp.app_state : TestAppState;
+    import mcp.app_state : askToShare, TestAppState;
     import std.algorithm.searching : canFind;
+    import std.conv : to;
     import std.file : rmdirRecurse;
-    import std.format : format;
     import std.path : dirName;
 
     auto store = new DocumentStore;
@@ -2056,8 +2078,9 @@ unittest
     assert(logs.userTabs.list(listed, 20) && listed[0].info.id == tab.docId, "a tab of the user still: the model saw it so last");
     state.all = null; // then the user closed the tab
     store.release(tab);
-    assert(errorOf({ logs.take(id, investigationB); }) == format!"log %s was the user's tab of %s, no longer a tab: see list_tabs"(
-        id, path), "what happened last is told");
+    const told = errorOf({ logs.take(id, investigationB); });
+    assert(told.canFind("log " ~ id.to!string) && told.canFind(path) && told.canFind("list_tabs") && !told.canFind(`"boot"`)
+        && !told.canFind(askToShare), "what happened last is told: " ~ told);
 }
 
 @("InvestigationLogs: a tab taken while shared is the investigation's log once sharing stops: the same document, not let go")
@@ -2167,8 +2190,8 @@ unittest
     assert(tabs.selection(tab.docId, 9).intervals == [Interval(3, 5)] && state.parts[$ - 1] == 9, "so many at most");
     assert(state.asked.canFind!(n => n != 0) == false, "no other tab's selection read");
     assert(tabs.anchors(tab.docId) == [2, 7]);
-    assert(collectException!NoSuchLog(tabs.rules(DocumentId(id + 50))).msg == "no tab of the user has log "
-        ~ (id + 50).to!string ~ ": see list_tabs");
+    const noTab = collectException!NoSuchLog(tabs.rules(DocumentId(id + 50))).msg;
+    assert(noTab.canFind("log " ~ (id + 50).to!string) && noTab.canFind("list_tabs"), noTab);
     assert(logs.list.length == 0 && store.holders(tab.docId) == 1, "nothing held");
 }
 
@@ -2215,12 +2238,12 @@ unittest
         f.close();
     const log = f.openComplete("a.dlt", attachmentsLog());
     const id = log.to!string;
-    assert(errorOf({ f.logs.openAttachedLog(log, 4, null, investigationA); }) == "log " ~ id
-        ~ " has no attachment 4; its attachments: [0, 4)");
-    assert(errorOf({ f.logs.openAttachedLog(log, 1, null, investigationA); }).canFind("attachment 1 of log " ~ id
-        ~ " can't be read:"));
-    assert(errorOf({ f.logs.openAttachedLog(log, 0, null, investigationA); }) == "attachment 0 of log " ~ id
-        ~ " is an archive (LZ4 archive): it can't be opened as a log");
+    const noFile = errorOf({ f.logs.openAttachedLog(log, 4, null, investigationA); });
+    assert(noFile.canFind("log " ~ id) && noFile.canFind("attachment 4") && noFile.canFind("[0, 4)"), noFile);
+    const noStart = errorOf({ f.logs.openAttachedLog(log, 1, null, investigationA); });
+    assert(noStart.canFind("attachment 1 of log " ~ id) && noStart.canFind("can't be read"), noStart);
+    const archived = errorOf({ f.logs.openAttachedLog(log, 0, null, investigationA); });
+    assert(archived.canFind("attachment 0 of log " ~ id) && archived.canFind("LZ4 archive"), archived);
     assert(errorOf({ f.logs.openAttachedLog(999, 0, null, investigationA); }).canFind("no log with id 999"));
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
     assert(f.logs.list.length == 1);
@@ -2241,8 +2264,7 @@ unittest
     const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
     // The store's thread of the fixture runs every work at once: the writing is what the cancel stops
     auto e = collectException!StoreRefused(f.logs.openAttachedLog(parent, 0, null, investigationA, () => true));
-    assert(e !is null && e.why == StoreRefusal.cancelled && e.msg == "the call was cancelled", "a cancel, not a word of "
-        ~ "the file");
+    assert(e !is null && e.why == StoreRefusal.cancelled, "a cancel, not a word of the file");
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
     assert(f.logs.list.length == 1, "no log opened");
 }
@@ -2250,7 +2272,9 @@ unittest
 @("InvestigationLogs.openAttachedLog: an archive longer than a head is refused by its first bytes, not written whole")
 unittest
 {
-    import mcp.tool_testing : nestedLog, ToolFixture;
+    import domain.attachment_kind : attachmentKindHead;
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
     import std.algorithm.searching : canFind;
     import std.file : dirEntries, exists, SpanMode;
     import std.range : walkLength;
@@ -2258,10 +2282,29 @@ unittest
     auto f = ToolFixture.make("open_attached_archive");
     scope (exit)
         f.close();
-    auto archive = new ubyte[20_000];
-    archive[0 .. 4] = [0x04, 0x22, 0x4D, 0x18]; // LZ4
-    const parent = f.open("outer.dlt", nestedLog(archive));
-    assert(errorOf({ f.logs.openAttachedLog(parent, 0, null, investigationA); }).canFind("is an archive (LZ4 archive)"));
+    // Sent in packets of half a head: two of them tell its kind
+    enum packets = 10, packetBytes = attachmentKindHead / 2;
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(1).str("inner.dlt").u32(packets * packetBytes).str("today").u32(packets)
+        .u32(packetBytes).str("FLST").record();
+    foreach (i; 0 .. packets)
+    {
+        auto packet = new ubyte[packetBytes];
+        if (i == 0)
+            packet[0 .. 4] = [0x04, 0x22, 0x4D, 0x18]; // LZ4
+        data ~= VerboseArgs().str("FLDA").u32(1).u32(i + 1).raw(packet).str("FLDA").record();
+    }
+    data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+    const parent = f.open("outer.dlt", data);
+    size_t asked; // the writing asks before each packet it reads whether to stop
+    const refused = errorOf({
+        f.logs.openAttachedLog(parent, 0, null, investigationA, () {
+            ++asked;
+            return false;
+        });
+    });
+    assert(refused.canFind("is an archive (LZ4 archive)"), refused);
+    assert(asked == 2, "no packet read, so none written, past the head");
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
 }
 

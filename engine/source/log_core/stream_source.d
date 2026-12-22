@@ -769,7 +769,7 @@ unittest
     auto source = new StreamSource(transport);
     scope (exit)
         source.close();
-    assert(source.limit == StreamSource.spoolLimit && source.limit == 1UL << 30);
+    assert(source.limit == StreamSource.spoolLimit);
 
     enum size_t mib = 1 << 20;
     transport.feed("a".replicate(3 * mib));
@@ -881,12 +881,12 @@ unittest
     import std.exception : collectException;
     import utils.tr_text : TrTextException;
 
-    import std.algorithm : canFind, startsWith;
+    import std.algorithm : canFind;
 
     auto transport = new FakeTransport;
     const e = collectException(new StreamSource(transport, "/log_tracy/no/such/folder"));
     assert(cast(const TrTextException) e !is null, e is null ? "nothing thrown" : e.msg);
-    assert(e.msg.startsWith("can't make a temporary file of a stream in /log_tracy/no/such/folder: "), e.msg);
+    assert(e.msg.canFind("/log_tracy/no/such/folder"), "the folder named: " ~ e.msg);
     assert(!e.msg.canFind("Can't make"), "the reason is the system's, not a sentence of its own: " ~ e.msg);
 }
 

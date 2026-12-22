@@ -901,7 +901,9 @@ unittest
     assert(said("boot").canFind(`investigation "boot" was closed by close_investigation at 2026-12-11T10:01:00`)
         && said("boot").canFind("create_investigation"), said("boot"));
     assert(said("net").canFind("after 60 minutes without a call"), said("net"));
-    assert(said("disk").canFind("as the MCP session that called it last ended"), said("disk"));
+    assert(said("disk").canFind(`"disk" was closed`) && said("disk").canFind("2026-12-11T10:01:00")
+        && said("disk").canFind("MCP session") && !said("disk").canFind("by close_investigation")
+        && !said("disk").canFind("without a call"), said("disk"));
     assert(errorOf({ f.investigations.begin("net"); }) == said("net"), "a run is told the same");
     assert(f.investigations.closedNames.length == 3 && f.investigations.closedNames[0].by == ClosedBy.model);
 
@@ -932,8 +934,9 @@ unittest
     assert(closed.found && closed.logsAfterRun && run.stopped && !other.stopped, "its runs only");
     assert(f.investigations.closing[0].name == "boot" && f.investigations.closing[0].running == 1);
     const said = errorOf({ f.investigations.check("boot", Caller.init); });
-    assert(said.canFind(`The user closed investigation "boot" in Log Tracy at 2026-12-11T10:00:00`)
-        && said.canFind("Do not create it again or go on with its question unless the user asks you to"), said);
+    assert(said.canFind("user closed") && said.canFind(`"boot"`) && said.canFind("2026-12-11T10:00:00"), said);
+    foreach (text; [said, userClosedText("boot")]) // the running program and a later call alike
+        assert(text.canFind("not create it again") && text.canFind("unless the user asks"), text);
     assert(f.investigations.closedByUser("boot") && !f.investigations.closedByUser("net"));
     f.investigations.end(run);
     f.investigations.end(other);

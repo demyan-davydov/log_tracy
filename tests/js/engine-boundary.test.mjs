@@ -5,32 +5,18 @@
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withoutComments } from "../../scripts/utils/i18n-extract.mjs";
+import { dFiles, importsOf } from "./d-imports.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-
-function dFiles(dir) {
-    return readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".d"))
-        .map((entry) => join(entry.parentPath ?? entry.path, entry.name));
-}
 
 // The names of the modules of a folder of sources: utils/fsm.d → utils.fsm, a/package.d → a
 function modulesOf(sourceRoot) {
     const dir = join(root, sourceRoot);
     return new Set(dFiles(dir).map((file) => relative(dir, file).slice(0, -".d".length).split(sep).join(".")
         .replace(/\.package$/, "")));
-}
-
-// The modules a D file imports: `import a.b, c.d : x;`, `static import`, `import x = a.b;`
-export function importsOf(text) {
-    return [...withoutComments(text, "d").matchAll(/\bimport\s+([\w.\s,=:]+?);/g)]
-        .flatMap((match) => match[1].split(":")[0].split(","))
-        .map((part) => part.trim().replace(/^\w+\s*=\s*/, ""))
-        .filter((name) => /^[\w.]+$/.test(name));
 }
 
 // "file: module" for each import of a file of `from` naming a module of the folders `forbidden`
@@ -41,9 +27,10 @@ function offenders(from, forbidden) {
         .map((name) => `${relative(root, file).split(sep).join("/")}: ${name}`));
 }
 
-test("the imports of a D file: lists, static and renamed imports, names taken after a colon left out", () => {
-    const text = `import a.b, c.d : x, y;\nstatic import e;\nimport f = g.h;\n// import i.j;\nimport k.l : m = n;`;
-    assert.deepEqual(importsOf(text), ["a.b", "c.d", "e", "g.h", "k.l"]);
+test("the imports of a D file: lists, static, renamed and private imports, wherever they stand", () => {
+    const text = `import a.b, c.d : x, y;\nstatic import e;\nimport f = g.h;\n// import i.j;\nimport k.l : m = n;\n`
+        + `    public import o;\nversion (unittest) import p.q;\n    private import r;\nstatic if (s) { import t; }`;
+    assert.deepEqual(importsOf(text), ["a.b", "c.d", "e", "g.h", "k.l", "o", "p.q", "r", "t"]);
 });
 
 test("the engine imports nothing of the program", () => {

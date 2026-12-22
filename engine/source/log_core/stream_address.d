@@ -436,6 +436,7 @@ unittest
 @("parseStreamAddress: a UDP address with a host or options is refused, a group by its own reason")
 unittest
 {
+    import std.algorithm.searching : canFind;
     import std.exception : collectException;
 
     StreamAddress a;
@@ -443,11 +444,11 @@ unittest
             "udp://224.0.0.1:3490", "udp://:3490?if=192.168.1.5", "udp://: 3490"])
         assert(cast(TrTextException) collectException(parseStreamAddress(bad, a)) !is null, bad);
     const group = collectException(parseStreamAddress("udp://225.0.0.37:3491", a));
-    assert(group !is null && group.msg == "\"udp://225.0.0.37:3491\" is not a good address of a stream: "
-            ~ "a multicast group is not supported yet", group is null ? "" : group.msg);
+    assert(group !is null && group.msg.canFind("udp://225.0.0.37:3491") && group.msg.canFind("multicast"),
+        group is null ? "" : group.msg);
     const host = collectException(parseStreamAddress("udp://127.0.0.1:3490", a));
-    assert(host !is null && host.msg == "\"udp://127.0.0.1:3490\" is not a good address of a stream: "
-            ~ "UDP listens on every address: udp://:port", host is null ? "" : host.msg);
+    assert(host !is null && host.msg.canFind("udp://127.0.0.1:3490") && host.msg.canFind("udp://:port"),
+        host is null ? "" : host.msg);
 }
 
 @("byPort: a UDP and a serial stream are had from a port, a tcp one and a file not")
@@ -501,9 +502,10 @@ unittest
 @("parseStreamAddress: the refusal says which address and why, in english")
 unittest
 {
+    import std.algorithm.searching : canFind;
     import std.exception : collectException;
 
     StreamAddress a;
     const e = collectException(parseStreamAddress("tcp://host", a));
-    assert(e !is null && e.msg == "\"tcp://host\" is not a good address of a stream: the port is missing", e is null ? "" : e.msg);
+    assert(e !is null && e.msg.canFind("tcp://host") && e.msg.canFind("port"), e is null ? "" : e.msg);
 }

@@ -174,14 +174,14 @@ unittest
     auto j = walked(["fan"], ["tick #", "low #", "hot #", "retry #", "retry #"], programOf, messageOf);
     assert(j.programTemplates.length == 4, "the two levels of retry one template");
     const c = j.changedRows(10);
-    import std.algorithm.searching : canFind;
+    import std.algorithm.searching : canFind, countUntil;
     import std.algorithm.iteration : map;
 
     auto names = c.map!(r => r.template_);
     assert(names.canFind("low #") && names.canFind("hot #"), "far apart: rows of their own");
-    foreach (ref r; c)
-        if (r.template_ == "retry #")
-            assert(r.count == 80, "both levels counted");
+    const retry = names.countUntil("retry #");
+    assert(retry >= 0, "a row of the two levels");
+    assert(c[retry].count == 80, "both levels counted");
 }
 
 @("changes, changed: a burst ranks above a few records all at one place, sure as both are to depart")

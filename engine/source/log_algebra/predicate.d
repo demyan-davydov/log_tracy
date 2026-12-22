@@ -541,7 +541,8 @@ unittest
     const level = Predicate.range("level", text("warn"), text("warn"));
     foreach (node; [compile(Predicate.allOf(regex, level), t.columns)._root,
             compile(Predicate.anyOf(regex, level), t.columns)._root])
-        assert(node.children[0].cost < node.children[1].cost, "the level before the regex");
+        assert(node.children[0].kind == PredicateKind.condition && node.children[1].kind == PredicateKind.regex,
+            "the level before the regex");
 }
 
 @("compile: the rules of a tab filter as the window's filter does: any include, all if none, no exclude; markers and rules switched off don't")

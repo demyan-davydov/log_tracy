@@ -122,6 +122,7 @@ private Value fileValue(ref Context context, in AttachedFile file)
 version (unittest)
 {
     import log_script.script_run : errorOf, numberOf, runScript, ScriptErrorKind, ScriptOutcome, testHost, testStores;
+    import std.algorithm.searching : canFind;
 
     // The files of a test: two in log 1, none in the others; file 0 opens as log 3
     private final class TestAttachments : AttachmentHost
@@ -129,10 +130,13 @@ version (unittest)
         size_t listed; // the calls of attachments()
         string formatAsked;
         bool stopSeen; // stopped() was asked and was true
+        bool stopping; // the run is cancelled while attachments() reads
+        bool cancelled; // what the stop of the run reads
 
         AttachedFile[] attachments(DocumentId log, scope bool delegate() stopped)
         {
             ++listed;
+            cancelled = cancelled || stopping;
             stopSeen = stopped();
             if (log != DocumentId(1))
                 return null;
@@ -163,7 +167,7 @@ version (unittest)
         import log_script.script_stop : ScriptStop;
 
         auto t = TestEvaluation(testStores());
-        auto host = testHost(t.evaluation, new ScriptStop(10.seconds));
+        auto host = testHost(t.evaluation, new ScriptStop(10.seconds, () => files !is null && files.cancelled));
         host.attachments = files;
         return runScript(code, host);
     }
@@ -172,14 +176,21 @@ version (unittest)
 @("attachments: an object a file in order, with the fields known of it only; none of a log without files")
 unittest
 {
+    import std.json : parseJSON;
+
     auto files = new TestAttachments;
     const listed = runFiles(`return JSON.stringify(openLogById(1).attachments());`, files);
     assert(listed.ok, listed.error.message);
-    assert(listed.result.text == `[{"id":0,"name":"logs/a.tar.lz4","date":"today","size":7,"packets":3,"received":3,`
-        ~ `"inTurn":3,"state":"complete","firstRecordNumber":1,"lastRecordNumber":6,"serial":7,"kind":"LZ4 archive"},`
-        ~ `{"id":1,"received":1,"inTurn":0,"state":"failed","firstRecordNumber":7,"lastRecordNumber":7,"error":-400,"osError":5,`
-        ~ `"logFormat":"dlt"}]`, listed.result.text);
-    assert(!files.stopSeen, "the host is told whether the run stops");
+    // the names and values of the fields, in whatever order
+    assert(parseJSON(listed.result.text) == parseJSON(`[{"id":0,"name":"logs/a.tar.lz4","date":"today","size":7,`
+        ~ `"packets":3,"received":3,"inTurn":3,"state":"complete","firstRecordNumber":1,"lastRecordNumber":6,"serial":7,`
+        ~ `"kind":"LZ4 archive"},{"id":1,"received":1,"inTurn":0,"state":"failed","firstRecordNumber":7,`
+        ~ `"lastRecordNumber":7,"error":-400,"osError":5,"logFormat":"dlt"}]`), listed.result.text);
+    assert(!files.stopSeen, "the run goes on");
+    auto stopping = new TestAttachments;
+    stopping.stopping = true;
+    runFiles(`return openLogById(1).attachments().length;`, stopping);
+    assert(stopping.listed == 1 && stopping.stopSeen, "the host is told that the run stops");
 
     const plain = runFiles(`return openLogById(1).attachments().filter(a => a.state === "complete").length;`, files);
     assert(plain.ok && numberOf(plain) == 1, "an array of JS");
@@ -187,13 +198,18 @@ unittest
     assert(none.ok && numberOf(none) == 0);
 }
 
-@("attachments: no arguments; a run whose host reads none refuses; a log the run has not stops it")
+@("attachments: no arguments; a run whose host reads or opens none refuses")
 unittest
 {
     auto files = new TestAttachments;
     assert(errorOf(runFiles(`return openLogById(1).attachments(0);`, files)).kind == ScriptErrorKind.badArgument);
-    assert(errorOf(runFiles(`return openLogById(1).attachments();`, null)).message == "this run reads no attachments");
-    assert(errorOf(runFiles(`return openLogById(1).openAttachment(0);`, null)).message == "this run opens no attachments");
+    foreach (op, code; ["attachments": `return openLogById(1).attachments();`,
+            "openAttachment": `return openLogById(1).openAttachment(0);`])
+    {
+        const refused = errorOf(runFiles(code, null));
+        assert(refused.kind == ScriptErrorKind.badArgument && refused.where == op
+            && refused.message.canFind("attachments"), op ~ ": " ~ refused.message);
+    }
 }
 
 @("openAttachment: the log of a file, its format detected or given; a wrong id or format refused")

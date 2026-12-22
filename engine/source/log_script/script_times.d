@@ -272,7 +272,7 @@ unittest
         const code = `const w = openLogById(1).records().around(2000, 1000)` ~ part ~ `; openLogById(1).setTimeZone(120); `
             ~ `return openLogById(2).records().within(w);`;
         const error = errorOf(runOver(twoLogs, code));
-        assert(error.where == "within" && error.message.canFind("set anew"), part ~ ": " ~ error.message);
+        assert(error.kind == ScriptErrorKind.logClosed && error.where == "within", part ~ ": " ~ error.message);
     }
 }
 
@@ -348,7 +348,9 @@ unittest
 {
     ScriptLimits limits;
     limits.valueBytes = 1024;
-    const made = runOver(twoLogs, `for (let k = 0; k < 100; ++k) openLogById(1).records().around(0, 1); return 1;`, limits);
+    // one set for all of them: a set of records counts in the memory of values too
+    const made = runOver(twoLogs, `const s = openLogById(1).records(); for (let k = 0; k < 100; ++k) s.around(0, 1); return 1;`,
+        limits);
     assert(!made.ok && made.error.kind == ScriptErrorKind.memory, "3 windows of 16 bytes, 100 times");
 }
 

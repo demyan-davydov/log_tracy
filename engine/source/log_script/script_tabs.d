@@ -219,11 +219,12 @@ unittest
     const byHand = runTabs(`return openLogById(1).records().where(col("tag").eq("Net"));`, tabs);
     assert(recordsOf(asWindow).length && recordsOf(asWindow) == recordsOf(byHand), asWindow.error.message);
 
-    tabs.sets = [FilterSet("mine", "", true, [FilterRule("ecu", RuleKind.Include, true, "",
+    tabs.sets = [FilterSet("mine", "", true, [FilterRule("by unit", RuleKind.Include, true, "",
         [Condition("ecu", Check.Equals, "ECU1")])])]; // a column of DLT: the test log has none
     const refused = errorOf(runTabs(`return openLogById(1).records().where(tab(1).filter());`, tabs));
-    assert(refused.kind == ScriptErrorKind.badArgument && refused.message.canFind(`rule "ecu" of tab 1 can't filter`)
-        && refused.hint.canFind("switch it off in the tab"), refused.message ~ " / " ~ refused.hint);
+    assert(refused.kind == ScriptErrorKind.badArgument && refused.where == "where"
+        && refused.message.canFind(`"by unit"`) && refused.message.canFind("tab 1") && refused.hint.canFind("switch it off in the tab"),
+        refused.message ~ " / " ~ refused.hint);
 }
 
 @("tab: selected() and anchored() give the intervals as pairs [from, to) with hasMore and count, read once a run")

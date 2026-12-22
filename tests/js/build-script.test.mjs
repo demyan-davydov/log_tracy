@@ -2,9 +2,10 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseCommand, dubArgs, testRunners, filterReaches, distArches, distArchName, lipoArgs, dubEnv, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
     compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
@@ -266,7 +267,17 @@ test("only the Sciter library of the build is pulled, past the exclusion of .lfs
 });
 
 test("the JS tests are named by a pattern: node 22 takes no folder", () => {
-    assert.deepEqual(jsTestArgs, ["--test", "--test-reporter=spec", "tests/js/*.test.mjs"]);
+    const root = new URL("../../", import.meta.url);
+    assert.equal(jsTestArgs[0], "--test");
+    // --brief reads the failed tests from this report (build-output-filter.mjs); node 22 writes TAP to a pipe
+    assert.ok(jsTestArgs.includes("--test-reporter=spec"));
+    const pattern = jsTestArgs.at(-1);
+    assert.match(pattern, /\*/, "a pattern, not a folder");
+    const tests = readdirSync(new URL("tests/js/", root)).filter((name) => name.endsWith(".test.mjs"))
+        .map((name) => `tests/js/${name}`);
+    assert.ok(tests.length > 0);
+    assert.deepEqual(globSync(pattern, { cwd: fileURLToPath(root) }).map((path) => path.replaceAll("\\", "/")).sort(),
+        tests.sort(), "every test file and nothing else");
 });
 
 test("the compiler arguments dub describes, separated by zeros", () => {
@@ -297,14 +308,18 @@ test("--help or -h asks for the help, whatever else is given", () => {
 
 test("the help names every command and option", () => {
     assert.ok(commands.length >= 4);
-    for (const command of commands) assert.match(buildUsage, new RegExp(`\\b${command}\\b`), command);
+    // an entry of its own, a line of the list: a mention in another's text is not one
+    const entry = (name) => new RegExp(`^  ${name}(?![\\w-])`, "m");
+    for (const command of commands) assert.match(buildUsage, entry(command), command);
     for (const usage of [buildUsage, runUsage]) {
-        assert.match(usage, /--release/);
-        assert.match(usage, /--arch x64\|arm64/);
-        assert.match(usage, /--help/);
+        for (const option of ["--release", "--arch x64\\|arm64", "--brief", "-h, --help"])
+            assert.match(usage, entry(option), option);
     }
+    assert.match(buildUsage, entry("--debug-channel"));
     assert.match(runUsage, /run\.mjs/);
-    assert.doesNotMatch(runUsage, /check-windows/);
+    // run.mjs takes options only: a command listed there is one it doesn't have
+    const entries = runUsage.split("\n").filter((line) => /^  \S/.test(line));
+    assert.deepEqual(entries.filter((line) => !line.startsWith("  -")), []);
 });
 
 test("gen-log passes everything after it to the generator, its --help too", () => {
@@ -373,12 +388,35 @@ test("bench passes everything after it to scripts/utils/bench.mjs, its --help to
     assert.deepEqual(parseCommand(["bench", "big.dlt", "--runs", "5"]),
         { command: "bench", release: false, arch: null, toolArgs: ["big.dlt", "--runs", "5"] });
     assert.deepEqual(parseCommand(["bench", "--help"]), { command: "bench", release: false, arch: null, toolArgs: ["--help"] });
-    assert.throws(() => parseCommand(["--release", "bench"]), /bench comes first/);
+    assert.throws(() => parseCommand(["--release", "bench"]), /build\.mjs bench/, "told how to write it");
 });
 
 test("the notices of the licenses are in the repository, with every library and font built into the program", () => {
-    const notices = readFileSync(noticesFile, "utf8");
-    for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "pcre2-d", "dxml",
-        "JetBrains Mono Project Authors", "SIL OPEN FONT LICENSE"])
+    const root = new URL("../../", import.meta.url);
+    const notices = readFileSync(new URL(noticesFile, root), "utf8");
+    // a section a work, headed by its name, then its version or what it is in parentheses
+    const sections = notices.split(/^={70,}$/m).map((text) => text.trim())
+        .map((text) => ({ name: text.split("\n")[0].split(/\s+\d+\.\d+|\s*\(/)[0], text }))
+        .filter((section) => section.name);
+    // every font of resources/fonts, by the family its file is named by
+    const fonts = readdirSync(new URL("resources/fonts/", root)).filter((name) => name.endsWith(".ttf"))
+        .map((name) => name.split(/[-.]/)[0]);
+    assert.ok(fonts.length > 0);
+    for (const font of fonts) {
+        const notice = sections.find((section) => font.startsWith(section.name.replaceAll(" ", "")));
+        assert.ok(notice, `no notice of the font ${font}`);
+        assert.match(notice.text, /^Copyright /m, font);
+    }
+    // every package of the program (unit-threaded is of its tests only), by its name or as the D binding of a library
+    const { versions } = JSON.parse(readFileSync(new URL("dub.selections.json", root), "utf8"));
+    const packages = Object.keys(versions).filter((name) => name !== "unit-threaded");
+    assert.ok(packages.length > 0);
+    for (const name of packages) {
+        const notice = sections.find((section) => section.name === name || section.name === `${name}-d`);
+        assert.ok(notice, `no notice of the package ${name}`);
+        assert.match(notice.text, /^Copyright /m, name);
+    }
+    // the C libraries the packages compile in
+    for (const name of ["PCRE2", "University of Cambridge", "Zoltan Herczeg", "QuickJS-NG", "SIL OPEN FONT LICENSE"])
         assert.match(notices, new RegExp(name), name);
 });

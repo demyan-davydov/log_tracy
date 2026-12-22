@@ -163,7 +163,8 @@ unittest
     auto stateless = requests(&made);
     const first = stateless.admit(), second = stateless.admit();
     assert(first.session is second.session && made == 1 && stateless.sessions == 1);
-    assert(first.ownId.str == "request-1" && first.key == `"request-1"` && second.ownId.str == "request-2");
+    assert(first.ownId.str != second.ownId.str && first.key != second.key);
+    assert(first.key == first.ownId.toString && second.key == second.ownId.toString);
 }
 
 @("StatelessRequests: a session let go is made anew for the next request; after endingAll none is")

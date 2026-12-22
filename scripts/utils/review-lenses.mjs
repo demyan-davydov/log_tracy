@@ -57,11 +57,17 @@ const isComposition = (path) => path === "source/app.d" || /(^|\/)dub\.sdl$/.tes
 // Sciter, sciter-capi) and the script of the window
 const scriptPaths = /^resources\/.*\.js$/;
 
+// The painted table (ptable, its text columns, its log and Sciter layers, the behavior and the script
+// glue that join them): its rows are read and painted for every row on screen, and it is what the user
+// sees and handles
+const tableModules = [/^(ptable|ptable_text)\//, /^ui\/(log_table|sciter_table)\//, /^ui\/(log_table_behavior|table_script)\.d$/];
+
 // The indexing and its threads, the formats and the filters (called from several threads, for
 // every record), the rows of the log tables (rendered for every row on screen while scrolling)
 const hotModules = [
     /^(domain|formats|log_core|utils)\//,
-    /^ui\/(main_window|app_session)\.d$/
+    /^ui\/(main_window|app_session)\.d$/,
+    ...tableModules
 ];
 const hotFiles = [
     /^resources\/(log-table-view|log-table-look|log-table-gesture|row-selection|rule-colors)\.js$/,
@@ -69,8 +75,9 @@ const hotFiles = [
     /^scripts\/utils\/bench_/
 ];
 
-// What the user sees and does: the pages, styles and scripts of the window, their texts, the menu
-const seenModules = [/^ui\/app_menu\.d$/];
+// What the user sees and does: the pages, styles and scripts of the window, their texts, the menu,
+// the painted table
+const seenModules = [/^ui\/app_menu\.d$/, ...tableModules];
 const seenFiles = /^resources\/.*\.(htm|css|js|json)$/;
 // Bridges with no look of their own
 const notUxPaths = [/^resources\/(backend|platform)\.js$/];

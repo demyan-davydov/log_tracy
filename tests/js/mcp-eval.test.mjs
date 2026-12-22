@@ -1,11 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { agentQuestion, answerProblems, attemptRows, claudeArgs, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
+import { agentQuestion, answerProblems, attemptRows, claudeArgs, evalUsage, investigatorAgent, marksScript, marksVerdict, nameProblems, pairLogs, parseEvalArgs,
     readStream, resultCounts, resultLine, reportSchema, sandboxProfile, scoreReport, sandboxVerdict, serverConfig, strayPaths } from "../../scripts/utils/mcp-eval.mjs";
 
+// What a run costs and how long it may take: picked by hand and changed with every model, so not pinned here
+const { model, effort, budget, timeout } = parseEvalArgs(["run"]);
 const defaults = { logs: "test_data/mcp/logs", answers: "test_data/mcp-answers", program: null, help: false,
-    model: "claude-sonnet-5-5", effort: "medium", runs: 1, only: [], budget: 5, timeout: 30, out: null, delegate: false, goal: false, series: [], entries: false };
+    model, effort, runs: 1, only: [], budget, timeout, out: null, delegate: false, goal: false, series: [], entries: false };
+
+test("a run is bounded in money and time, by a model and an effort the usage tells", () => {
+    assert.ok(budget > 0 && budget < Infinity && timeout > 0 && timeout < Infinity);
+    assert.match(model, /^claude-/);
+    for (const value of [model, effort, budget, timeout])
+        assert.ok(evalUsage.includes(`(default: ${value})`), `(default: ${value})`);
+});
 
 test("parseEvalArgs: check with the folders and the program; help; anything else refused", () => {
     assert.deepEqual(parseEvalArgs(["check"]), { ...defaults, command: "check" });
@@ -23,13 +32,19 @@ test("pairLogs: a log and its answer by name; a log without one, an answer witho
     const { pairs, problems } = pairLogs(["kestrel.dlt", "plover.log", "smew.dlt", "notes.txt"],
         ["kestrel.json", "plover.json", "linnet.json", "names.json"]);
     assert.deepEqual(pairs, [{ log: "kestrel.dlt", answer: "kestrel.json" }, { log: "plover.log", answer: "plover.json" }]);
-    assert.deepEqual(problems, ["smew.dlt has no answer", "notes.txt is not a log (.dlt or .log)",
-        "linnet.json answers no log"]);
+    // a problem a file, named first; what is wrong with each differs
+    assert.deepEqual(problems.map((p) => p.split(" ")[0]), ["smew.dlt", "notes.txt", "linnet.json"]);
+    assert.equal(new Set(problems.map((p) => p.slice(p.indexOf(" ")))).size, 3, problems.join("; "));
+    assert.match(problems[0], /\bno answer\b/);
+    assert.match(problems[1], /\.dlt\b.*\.log\b/, "what a log is named");
+    assert.match(problems[2], /\bno log\b/);
 });
 
 test("nameProblems: a name that tells what is in the log is refused", () => {
     assert.deepEqual(nameProblems("kestrel.dlt"), []);
-    assert.deepEqual(nameProblems("normal-1.log"), ["normal-1.log: the name says \"normal\""]);
+    const told = nameProblems("normal-1.log");
+    assert.equal(told.length, 1);
+    assert.match(told[0], /normal-1\.log.*"normal"/, "the name and the word of it that tells");
     assert.equal(nameProblems("ErrorCase.dlt").length, 1, "in any case");
     assert.equal(nameProblems("s-hang.dlt").length, 1, "a name of a scenario");
 });
@@ -52,12 +67,13 @@ test("answerProblems: an entry with neither records nor a window, a record past 
     broken.entries[0].last = 100;
     broken.violations = ["net silent 70 s before record 5"];
     broken.entries[2].runs = [[20, 22]];
-    assert.deepEqual(answerProblems(broken), [
-        "entry 1 marks record 100, past the 100 records of the log",
-        "entry 2 has neither records nor a window",
-        "entry 3 has 1 records, its runs 2",
-        "the background broke a promise: net silent 70 s before record 5",
-    ]);
+    const problems = answerProblems(broken);
+    assert.equal(problems.length, 4, problems.join("; "));
+    assert.match(problems[0], /^entry 1 .*\brecord 100\b.*\b100 records\b/);
+    assert.match(problems[1], /^entry 2 /);
+    assert.match(problems[2], /^entry 3 .*\b1 records\b.*\b2\b/);
+    assert.ok(problems[3].includes(broken.violations[0]), problems[3]);
+    assert.equal(new Set(problems.map((p) => p.replace(/\d+/g, ""))).size, 4, "each fault told as its own");
 });
 
 test("marksScript: opens the log, waits for it, reads the text of every record marked once", () => {
@@ -72,11 +88,11 @@ test("marksScript: opens the log, waits for it, reads the text of every record m
 test("marksVerdict: the count, the format and every text marked as the log has them", () => {
     const data = { count: 100, format: "dlt", texts: [[10, "a"], [20, "b"]] };
     assert.deepEqual(marksVerdict(answer, data), []);
-    assert.deepEqual(marksVerdict(answer, { count: 99, format: "text", texts: [[10, "a"], [20, "c"]] }), [
-        "the log has 99 records, the answer 100",
-        "the log is read as text, the answer says dlt",
-        "record 20 is \"c\", the answer says \"b\"",
-    ]);
+    const problems = marksVerdict(answer, { count: 99, format: "text", texts: [[10, "a"], [20, "c"]] });
+    assert.equal(problems.length, 3, problems.join("; "));
+    assert.match(problems[0], /\b99\b.*\b100\b/, "as the log has it, then as the answer says");
+    assert.match(problems[1], /\btext\b.*\bdlt\b/);
+    assert.match(problems[2], /\brecord 20\b.*"c".*"b"/);
 });
 
 test("sandboxProfile: everything of the user and the temporary folders closed but the folder of the run", () => {
@@ -86,19 +102,22 @@ test("sandboxProfile: everything of the user and the temporary folders closed bu
         assert.ok(profile.includes(`(subpath "${root}")`), root);
     assert.ok(profile.indexOf("(deny file-read* file-write*") < profile.indexOf("(allow file-read* file-write* (subpath \"/private/var/folders/x/T/mcp-eval-1\"))"),
         "the folder of the run allowed after the denial: the later rule wins");
-    assert.throws(() => sandboxProfile("/tmp/x"), /a real path/);
-    assert.throws(() => sandboxProfile("relative"), /a real path/);
+    assert.throws(() => sandboxProfile("/tmp/x"), (e) => e.message.includes("/tmp/x"));
+    assert.throws(() => sandboxProfile("relative"), (e) => e.message.includes("relative"));
 });
 
 test("sandboxVerdict: the log of the run opens, nothing else does", () => {
     const ok = { log: { opened: true }, answer: { opened: false }, planted: { opened: false } };
     assert.deepEqual(sandboxVerdict(ok), []);
+    const log = sandboxVerdict({ ...ok, log: { opened: false, text: "no file" } });
+    const answered = sandboxVerdict({ ...ok, answer: { opened: true } });
+    const planted = sandboxVerdict({ ...ok, planted: { opened: true } });
+    assert.deepEqual([log.length, answered.length, planted.length], [1, 1, 1]);
+    assert.match(log[0], /no file/, "with what the open said");
+    assert.match(answered[0], /\banswer\b/);
+    assert.match(planted[0], /\btemporary\b/);
     assert.deepEqual(sandboxVerdict({ log: { opened: false, text: "no file" }, answer: { opened: true },
-        planted: { opened: true } }), [
-        "the log of the run doesn't open in the sandbox: no file",
-        "the answer of the log opens in the sandbox",
-        "a file of another temporary folder opens in the sandbox",
-    ]);
+        planted: { opened: true } }), [...log, ...answered, ...planted]);
 });
 
 test("parseEvalArgs: run with its model, effort, runs, logs, budget, time and folder", () => {
@@ -114,8 +133,8 @@ test("parseEvalArgs: run with its model, effort, runs, logs, budget, time and fo
 test("parseEvalArgs: score with the folders of series, its entries by id on asking; a folder of another command refused", () => {
     assert.deepEqual(parseEvalArgs(["score", "build/a", "build/b", "--entries"]),
         { ...defaults, command: "score", series: ["build/a", "build/b"], entries: true });
-    assert.throws(() => parseEvalArgs(["score"]), /score takes the folders of series/);
-    assert.throws(() => parseEvalArgs(["run", "build/a"]), /one command at a time: build\/a/);
+    assert.throws(() => parseEvalArgs(["score"]), /\bscore\b/);
+    assert.throws(() => parseEvalArgs(["run", "build/a"]), /build\/a/);
 });
 
 test("agentQuestion: the same question for every log, the path of the log, records numbered from 0", () => {
@@ -268,7 +287,11 @@ test("readStream: each result the agent set of its investigation, a refused one 
     assert.deepEqual(resultCounts([{ given: { outcome: "found" }, refusal: null }]),
         { taken: 1, refused: 0, unanswered: 0, outcome: "found" }, "of a run kept before the state was");
     assert.deepEqual(resultCounts([]), { taken: 0, refused: 0, unanswered: 0, outcome: null });
-    assert.equal(resultLine(resultCounts(read.results)), "; result suspected, refused 1, not answered 1");
+    const line = resultLine(resultCounts(read.results));
+    assert.match(line, /\bresult suspected\b/, "the outcome of the last one taken");
+    assert.match(line, /\brefused 1\b/);
+    assert.match(line, /\banswered 1\b/, "one not answered");
+    assert.doesNotMatch(line, /times/, "taken once");
     assert.equal(resultLine(resultCounts([])), "");
 });
 
