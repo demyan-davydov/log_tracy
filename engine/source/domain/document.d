@@ -259,13 +259,17 @@ interface Document
     //! way again; unset for a document without one
     FormatChoice formatChoice() const;
 
-    //! Whether the format is a guess made before the bytes came (a log empty when opened): it
-    //! is not the format to remember for the log, its first bytes tell it
+    //! Whether the format is a guess: detected before the bytes came (a log empty when opened), or by too few lines
+    //! (registry.linesToTell). It is not the format to remember for the log: more of it tells better
     bool formatTentative() const;
 
     //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
     //! asks to detect it again may take this document
     bool formatDetected() const;
+
+    //! Whether more lines told a better format than the one shown (BetterFormatFound) and the log is still shown in this
+    //! one: an open that asks to detect the format is to detect it anew, not to take this document
+    bool formatOutdone() const;
 
     //! @brief What the bytes taken of a stream tell of its format, whatever format it is open
     //! in; DetectedFormat.init before the first of them and for a
@@ -279,6 +283,13 @@ interface Document
     //! goes as far as both let it go (SharedSource)
     //! @throws Exception if the format can't read it
     Document reopenedOver(FormatChoice choice, ChoiceOrigin origin);
+
+    //! @brief Whether a log opened anew is still this one: a rotation may have put another file at the path
+    //! @param other - of the same path: opened while the source of this one is not lost, over it (reopenedOver) if that
+    //!   gives a document (one source: the same log, nothing is compared)
+    //! @returns true if it has no fewer bytes and the same first ones: those a format is detected by
+    //!   (formats/registry.detectionHeadSize), a difference after them is not seen
+    bool isSameLog(Document other);
 
     //! @brief Its holder follows it no more (it asked to be opened anew, ReopenWanted, and that
     //! failed): its source is lost to it from then on (sourceLost, SourceLost with the next
@@ -472,7 +483,7 @@ struct AttachmentsChanged
 }
 
 //! The format choice of the document is to be remembered anew: it took other descriptions
-//! (Document.loadDescriptions), or the first bytes confirmed a guessed format (the same choice,
+//! (Document.loadDescriptions), or its bytes confirmed a guessed format (the same choice,
 //! no guess any more)
 struct FormatReplaced
 {
@@ -481,6 +492,14 @@ struct FormatReplaced
     //! decoded anew: a document that can't be read, or descriptions dropped that the records
     //! weren't decoded by (remembered, not read)
     bool decodedAnew;
+}
+
+//! Enough lines came to a log whose format was detected by few of them (Document.formatTentative), and they tell another:
+//! `choice`, to open it anew by. Published once, for a log whose records are shown: the holder may leave it, the document
+//! goes on as it is (unlike ReopenWanted)
+struct BetterFormatFound
+{
+    FormatChoice choice;
 }
 
 //! What Document.descriptions tells is other than told before: a read started, failed or

@@ -97,14 +97,11 @@ LogFormat detectFormat(string path, const(ubyte)[] data)
 //! @param path - name of the source, a hint for the detectors (its extension)
 LogFormat detectStructuredFormat(string path, const(ubyte)[] data)
 {
-    import formats.custom_text.format : customTextFormatInfo;
-    import formats.plain_text : plainTextFormatInfo;
-
     try
     {
         FormatChoice choice;
         auto format = detectFormat(path, data, choice);
-        return choice.id == plainTextFormatInfo.id || choice.id == customTextFormatInfo.id ? null : format;
+        return isAnyText(choice.id) ? null : format;
     }
     catch (Exception)
         return null;
@@ -174,15 +171,36 @@ LogFormat createFormat(FormatChoice choice, const(ubyte)[] data)
     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format \"{format}\"", "format", choice.id));
 }
 
-//! @returns true if `choice`, detected by `data`, is no more than what a log of so few lines tells: plain text
-//!   whose next lines may have columns. Not to be remembered
-bool isTooShortToTell(in FormatChoice choice, const(ubyte)[] data)
+// Whether the format reads any text: plain text, or by columns its lines tell. How sure it is depends on how many there were
+private bool isAnyText(string id)
 {
-    import formats.custom_text.template_guess : isTooShort;
+    import formats.custom_text.format : customTextFormatInfo;
     import formats.plain_text : plainTextFormatInfo;
 
-    const head = utf8Head(data[0 .. min(data.length, detectionHeadSize)], choice.encoding);
-    return choice.id == plainTextFormatInfo.id && isTooShort(cast(const(char)[]) head);
+    return id == plainTextFormatInfo.id || id == customTextFormatInfo.id;
+}
+
+//! Whether a log has the lines to detect its format again by
+enum LinesToTell
+{
+    tooFew, //!< not yet: too few to find columns by, or columns found already, which only `enough` lines tell better
+    early, //!< more may tell another one, but the log shows no columns and has lines to look for them: worth a try if no more come
+    enough, //!< more tell nothing new: lines enough, all the bytes detection looks at, or a format with signs of its own
+}
+
+//! @param choice - the format the log is shown in, detected by `data` or by fewer bytes of it
+//! @param data - the first bytes of the log there are now
+//! @returns whether they have the lines to detect it again by
+LinesToTell linesToTell(in FormatChoice choice, const(ubyte)[] data)
+{
+    import formats.custom_text.template_guess : enoughLines, lineCount, minLines;
+
+    if (!isAnyText(choice.id) || data.length >= detectionHeadSize)
+        return LinesToTell.enough;
+    const lines = lineCount(cast(const(char)[]) utf8Head(data, choice.encoding));
+    if (lines >= enoughLines)
+        return LinesToTell.enough;
+    return lines >= minLines && !choice.lineTemplate.length ? LinesToTell.early : LinesToTell.tooFew;
 }
 
 //! What the first bytes of a log tell for the choice of its format by hand ("Open as")
@@ -526,8 +544,9 @@ unittest
     // Few lines tell nothing yet; an empty one is told by its name
     FormatChoice few;
     detectFormat("a.log", cast(const(ubyte)[]) "2026-10-24 07:56:46 [main] INFO up\n", few);
-    assert(isTooShortToTell(few, cast(const(ubyte)[]) "2026-10-24 07:56:46 [main] INFO up\n"));
-    assert(!isTooShortToTell(few, cast(const(ubyte)[]) "a note\nof a few\nlines\n"));
+    assert(few.id == "text");
+    detectFormat("a.log", null, few);
+    assert(few.id == "text");
     // Lines of spaces between the others
     FormatChoice table;
     detectFormat("a.log", cast(const(ubyte)[]) "a; b; c\n \n \n \nd; e; f\n \n \n \ng; h; i\n \n", table);
@@ -538,6 +557,32 @@ unittest
     assertThrown!FormatException(createFormat(choiceFor(customTextFormatInfo.id, "a.txt", notes), notes));
     assertThrown!FormatException(createFormat(FormatChoice(customTextFormatInfo.id, 0, TextEncoding.utf8, null,
             "{time:ymd} {rest}"), notes));
+}
+
+@("linesToTell: by the whole lines that hold anything, of a text without signs of a format only")
+unittest
+{
+    import log_core.text_encoding : utf16Bytes;
+    import std.array : replicate;
+
+    enum line = "2026-10-24 07:56:46 [main] INFO up\n";
+    static LinesToTell of(const(ubyte)[] data)
+    {
+        FormatChoice choice;
+        detectFormat("a.log", data, choice);
+        return linesToTell(choice, data);
+    }
+
+    foreach (encoded; [(string s) => cast(const(ubyte)[]) s, (string s) => utf16Bytes(s, TextEncoding.utf16le)])
+    {
+        assert(of(encoded(line ~ line)) == LinesToTell.tooFew);
+        assert(of(encoded(line ~ line ~ "\n \n" ~ line[0 .. 9])) == LinesToTell.tooFew, "blank lines, a cut one");
+        assert(of(encoded("a note\nof a few\nlines\n")) == LinesToTell.early);
+        assert(of(encoded(line.replicate(3))) == LinesToTell.tooFew, "columns already: only enough lines tell better");
+        assert(of(encoded(line.replicate(50))) == LinesToTell.enough && of(encoded("a note\n".replicate(50))) == LinesToTell.enough);
+    }
+    assert(of(cast(const(ubyte)[]) "11-03 14:22:01.123  1234  1250 I Tag: text\n") == LinesToTell.enough, "a format of its own");
+    assert(of(cast(const(ubyte)[]) "a".replicate(detectionHeadSize)) == LinesToTell.enough, "one long line: no more is looked at");
 }
 
 @("detectFormat: a web server access log")

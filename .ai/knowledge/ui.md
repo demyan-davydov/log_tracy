@@ -203,8 +203,8 @@ behaviour: `.ai/knowledge/sciter.md`.
 - The row the user selects in one table is shown in the other (rule 28): D tells the row chosen (`logTableRowChosen`, with `delayed` for a drag and
   the keys), `SelectionFollower` (`row-selection.js`) waits where it must, `jumpStep` decides where to scroll, `scrollTo` and the quiet
   `pickRow` do it (`ViewTable.showMessage`). Go to Message is `MainViewTable.goToMessage`.
-- A document opened anew in its tab (Retry, a file truncated or of a format its first bytes
-  tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`; told that the log is the same, read another way (its first bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
+- A document opened anew in its tab (Retry, a file truncated or of a format its first bytes or
+  more lines tell: the backend's `onDocumentReopened`) resets the tab by `DocumentPane.reopened()`, the history of Go to Message too; told that the log is the same, read another way (its bytes told the format), it runs the search again (`SearchBar.rerun`). The progress and Cancel of a filter or a search filling a table
   are in the strip under it (`.view-progress`, `showProgress` of `status-view.js`).
 
 ## Table Columns

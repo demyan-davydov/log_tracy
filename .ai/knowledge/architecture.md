@@ -1300,7 +1300,7 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
   `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
   closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
-  guessed before the first bytes (`Document.formatTentative`) is not remembered for the log; a
+  guessed before the first bytes, or by few lines (`Document.formatTentative`), is not remembered for the log; a
   format chosen (by hand, or remembered) for a source with no byte yet is, but its variant is a
   guess till the first bytes tell it, each time the source is opened empty (`domain/first_bytes`). The
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
@@ -1334,11 +1334,22 @@ The text code (wrapping, line layout, text hit tests, column styles) is in `ptab
   variant too), is opened anew: the document publishes
   `ReopenWanted` (with the format the bytes tell) and builds nothing more, going on as it is, so
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
-  capture, above; the script's `onDocumentReopened`). First bytes that confirm the guess publish
-  `FormatReplaced`, so the format is remembered; of a format whose creation reads the head
+  capture, above; the script's `onDocumentReopened`). First bytes that confirm the format of a log
+  chosen publish `FormatReplaced`; of a format whose creation reads the head
   (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
   instead, so the format is made by the head and its descriptions are read the usual way (a format
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
+  A format detected by few lines (plain or custom text: `registry.linesToTell`) stays a guess (`formatTentative`), and
+  `LogDocument` detects it again as lines come (`domain/format_recheck.FormatRecheck`, which waits for lines while the records are
+  shown; `FirstBytes` waits by time before there are any): by enough of them for good, before that once a log shown as plain text went
+  quiet. The same answer by enough lines publishes `FormatReplaced` (to be remembered), another one `BetterFormatFound`,
+  which the holder may leave: the document goes on as it is, unlike after `ReopenWanted`. `AppSession.takeBetterFormat` opens
+  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, the
+  source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
+  No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
+  detects the format, and no guess is joined for a format remembered (`AppSession.documentReading`).
+  A guess makes the file forget the format it had, but is remembered with the anchors of a file, whose numbers are of its
+  records: from the first to the last of them (`AppSession.rememberedChoice`, `rememberFormat`: only a tab changes it).
   `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)
   is read anew into the same document (`reopen` over `DocumentStore.replace`, as Retry); other
   records are another document, in the place of the tab (`DocumentTabs.replace`: its place and

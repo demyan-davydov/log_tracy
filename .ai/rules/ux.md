@@ -286,8 +286,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     away from the end (the wheel, the bar, the keys, a jump) ends it too. Reaching the end by
     scrolling (End, the wheel, the bar) does not turn it on, and a new list (another filter or search,
     a file opened anew), however short, starts at its top and not following: a load never starts it
-    by chance. The same log read anew (a file opened empty, opened again once its first bytes tell
-    its format) is no new list: a table that followed its end follows on. The selection has nothing to do with it. The other table doesn't follow these moves. A
+    by chance. The same log read anew (a file opened empty or with few lines, opened again once its first
+    bytes, or more lines, tell its format) is no new list: a table that followed its end follows on. The selection has nothing to do with it. The other table doesn't follow these moves. A
     file emptied by a rotation is opened anew in its tab.
 
 ## Search
@@ -366,7 +366,8 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
     was shown; the reason disappears after a successful open or "+".
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
-    time, not by detection; with no saved format it is detected and then remembered. The
+    time, not by detection; with no saved format it is detected and then remembered, unless it was
+    told by too few lines: such a file is detected at each open till it has enough (or an anchor). The
     format is shown left of the name as a badge; all badges look uniform (three-letter
     abbreviations of the same shape). A file with no saved format has the same square, dashed
     and empty (user, 2026-12-17), not an empty place.
@@ -548,7 +549,7 @@ are in `docs/ui-guidelines.md`; code rules in `.ai/rules/ui.md`.
     out (so does the last record of a format whose record ends where the next begins: kmsg), and
     nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
 55. **A log read another way keeps its search.** When a log opens anew by itself because its first
-    bytes told another format (a stream, a log empty when opened), the query it was searched by
+    bytes, or the lines that came since, told another format (a stream, a log empty or short when opened), the query it was searched by
     runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks
     for or a rotation makes (Retry, Reopen as, a file truncated) start with no search, as before.
 56. **The tab of a stream shows its state by a mark before its name.** A shape and a color:

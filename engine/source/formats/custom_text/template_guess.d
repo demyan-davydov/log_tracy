@@ -52,12 +52,17 @@ TemplateGuess guessTemplate(const(char)[] head)
     return guess;
 }
 
-private enum size_t minLines = 3;
+//! The fewest lines that tell columns
+enum size_t minLines = 3;
 
-//! @returns true if `head` has too few lines to tell columns: more of them may
-bool isTooShort(const(char)[] head)
+//! The lines that tell nearly as well as the whole head does: of 296 real logs 257 are told as by the head by 3 lines, 272 by 20, and
+//! more add little (docs/experiments/2026-12-22-few-lines.md)
+enum size_t enoughLines = 20;
+
+//! @returns the lines of `head` a guess looks at: the whole ones that hold anything
+size_t lineCount(const(char)[] head)
 {
-    return linesOf(head).length < minLines;
+    return linesOf(head).length;
 }
 
 // How many of `n` lines are nearly all: 9 of 10
