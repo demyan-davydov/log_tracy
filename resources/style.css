@@ -308,42 +308,64 @@ body > header {
     outline: none;
 }
 
-.tab {
-    position: relative;
+/* What the tabs of the documents (.tab) and of the bottom panel (.bottom-tab) share; each adds its
+   place, size and rounding below */
+.tab,
+.bottom-tab {
+    position: relative; /* for .tab-sep */
     flow: horizontal;
-    vertical-align: middle;
-    /* As wide as the full name; when the strip is short, the tabs share it
-       (long names are cut first), down to a stub */
-    width: *;
     max-width: max-content;
-    min-width: 44dip;
-    height: 30dip;
-    padding: 0 6dip 0 10dip;
-    margin-bottom: -1dip;
     border: 1dip solid transparent;
-    border-bottom: none;
-    border-radius: 7dip 7dip 0 0;
     color: var(--tab-text);
-    background: transparent;
     cursor: default;
-    transition: background-color linear 120ms;
 }
 
-/* Separators between inactive tabs, hidden next to the active/hovered one.
+.tab.active,
+.bottom-tab.active {
+    color: var(--text-main);
+    border-color: var(--border-strong);
+}
+
+/* Separators between inactive tabs, hidden next to the active one.
    A real element: Sciter doesn't size/position a :before like this */
-.tab > .tab-sep {
+.tab > .tab-sep,
+.bottom-tab > .tab-sep {
     position: absolute;
     left: -1dip; /* centered on the boundary between the tabs */
-    top: 8dip;
-    bottom: 8dip;
     width: 2dip; /* same as #tab-drop-marker */
     border-radius: 1dip;
     background: var(--tab-separator);
 }
 
-#btn-add-tab + .tab > .tab-sep,
 .tab.active > .tab-sep,
 .tab.active + .tab > .tab-sep,
+.bottom-tab.active > .tab-sep,
+.bottom-tab.active + .bottom-tab > .tab-sep {
+    background: transparent;
+}
+
+.tab {
+    vertical-align: middle;
+    /* As wide as the full name; when the strip is short, the tabs share it
+       (long names are cut first), down to a stub */
+    width: *;
+    min-width: 44dip;
+    height: 30dip;
+    padding: 0 6dip 0 10dip;
+    margin-bottom: -1dip;
+    border-bottom: none;
+    border-radius: 7dip 7dip 0 0;
+    background: transparent;
+    transition: background-color linear 120ms;
+}
+
+.tab > .tab-sep {
+    top: 8dip;
+    bottom: 8dip;
+}
+
+/* Also hidden at the start of the strip, next to a hovered tab and to a dragged one */
+#btn-add-tab + .tab > .tab-sep,
 .tab:hover > .tab-sep,
 .tab:hover + .tab > .tab-sep,
 .tab.dragging > .tab-sep,
@@ -358,9 +380,7 @@ body > header {
 /* The active tab has the color of what is under it: its table's header, the
    start screen under the New Tab */
 .tab.active {
-    color: var(--text-main);
     background: var(--bg-tab-active);
-    border-color: var(--border-strong);
 }
 
 .tab .tab-name {
@@ -637,44 +657,21 @@ frameset > splitter:active {
 }
 
 .bottom-tab {
-    position: relative; /* for .tab-sep */
-    flow: horizontal;
     height: *;
-    max-width: max-content;
     padding: 0 8pt;
     margin-top: -1dip;
-    border: 1dip solid transparent;
     border-top: none;
     border-radius: 0 0 5pt 5pt;
-    color: var(--tab-text);
-    cursor: default;
 }
 
-/* The same separators as between the top tabs, hidden next to the active one */
 .bottom-tab > .tab-sep {
-    position: absolute;
-    left: -1dip;
     top: 4pt;
     bottom: 6pt;
-    width: 2dip;
-    border-radius: 1dip;
-    background: var(--tab-separator);
-}
-
-.bottom-tab.active > .tab-sep,
-.bottom-tab.active + .bottom-tab > .tab-sep {
-    background: transparent;
 }
 
 /* Pushes the tabs of the application (MCP Server) to the right end */
 .bottom-tabs-gap {
     width: *;
-}
-
-.bottom-tab.active {
-    color: var(--text-main);
-    background: var(--bg-main);
-    border-color: var(--border-strong);
 }
 
 .bottom-tab .bottom-tab-name {
@@ -687,31 +684,11 @@ frameset > splitter:active {
 .bottom-page,
 .bottom-tab.active { background: var(--bg-table); }
 
-/* The mark of the tabs of Search, Filters and File Info (markTab): a query is run, some rule works on the
-   log, files are sent in it; of MCP Server (markMcpTab): the server runs. A dot under the name, out of the
-   flow so the tab keeps its width. Always there: a faint grey of the focus color (so it follows the
-   theme) while off, the focus color with a glow while on */
-.bottom-tab-mark {
-    position: absolute;
-    left: 50%;
-    bottom: 3dip;
-    width: 3dip;
-    height: 3dip;
-    margin-left: -1dip; /* centred under the name */
-    border-radius: 2dip; /* half the size: round */
-    transition: box-shadow ease-out 150ms, opacity linear 150ms;
-}
-
-.bottom-tab .bottom-tab-mark {
-    background: morph(var(--border-focus), saturation:0%);
-    opacity: 0.3;
-    box-shadow: 0dip 0dip 0dip 0dip var(--border-focus);
-}
-
-.bottom-tab.marked .bottom-tab-mark {
-    background: var(--border-focus);
-    opacity: 1;
-    box-shadow: 0dip 0dip 1dip 0dip var(--border-focus);
+/* A marked tab: its page holds something worth attention (markTab: a query is run, some rule works on
+   the log, files are sent in it; markMcpTab: the MCP server runs). Its name in the accent of a text,
+   also while the tab is active; a color only, so the tab keeps its width */
+.bottom-tab.marked {
+    color: var(--text-link);
 }
 
 /* The icons of the buttons (resources/icons/): a file has the shape only, the stroke of

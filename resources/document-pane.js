@@ -179,29 +179,25 @@ function renderPane(splitters) {
             <div class="bottom-tabs">
                 {/* Collapses the panel to this strip, expands it again: its icon and title by renderCollapsed */}
                 <div class="btn-bottom-panel" />
-                {/* Its mark: a query is run (markTab) */}
+                {/* Marked while a query is run (markTab) */}
                 <div class="bottom-tab active" data-page="search">
                     <span class="bottom-tab-name" data-tr="Search" data-tr-context="noun" />
-                    <span class="bottom-tab-mark" />
                 </div>
-                {/* Its mark: some rule works on the log (markTab) */}
+                {/* Marked while some rule works on the log (markTab) */}
                 <div class="bottom-tab" data-page="filters">
                     <span class="tab-sep" />
                     <span class="bottom-tab-name" data-tr="Filters" />
-                    <span class="bottom-tab-mark" />
                 </div>
-                {/* Its mark: files are sent in the log (markTab) */}
+                {/* Marked while files are sent in the log (markTab) */}
                 <div class="bottom-tab" data-page="file-info">
                     <span class="tab-sep" />
                     <span class="bottom-tab-name" data-tr="File Info" />
-                    <span class="bottom-tab-mark" />
                 </div>
                 {/* The tabs of the document on the left, those of the application on the right */}
                 <div class="bottom-tabs-gap" />
+                {/* Marked while the MCP server runs (markMcpTab) */}
                 <div class="bottom-tab" data-page="mcp">
                     <span class="bottom-tab-name" data-tr="MCP Server" />
-                    {/* Its mark: the MCP server runs (markMcpTab) */}
-                    <span class="bottom-tab-mark" />
                 </div>
             </div>
         </section>

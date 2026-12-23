@@ -653,7 +653,7 @@ was removed with the move to 6.0.5.7.
   `var()` as its base, in a variable too. A
   text on a color set by the script takes its color from the script too (`contrastText`
   of `resources/rule-colors.js`, the marks of the rules on the Filters page).
-- A grey of a theme color is `morph(var(--x), saturation:0%)` (the mark of the Filters tab):
+- A grey of a theme color is `morph(var(--x), saturation:0%)`:
   `filter: saturate(0)` on the element did nothing (the samples of the SDK write a filter's
   argument in percent, `saturate(50%)`).
 - An empty element as a space in a line of text (the gaps of the Index): `display: inline`
