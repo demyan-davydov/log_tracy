@@ -1,6 +1,8 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
-//! its content, the filter rules of a document changed, the columns changed, and the head of a stream's log gone; and the list of the
-//! listeners, each of one document. Knows no table: what a table makes of it is ui/log_table/view_events. The rule of the version is
+//! its content (and whether it is the content before reordered: `ViewVersion.reordering`), the filter rules of a document changed, the
+//! columns changed, the head of a stream's log gone, the same log read anew (`reread`), the order the views show (`OrderShown`: the
+//! sort marks of the tables, ui/log_table/order_marks); and the list of the
+//! listeners, each of one document. Knows no table: what a table makes of the views is ui/log_table/view_events, of the order ui/log_table/order_marks. The rule of the version is
 //! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; the ring of a
 //! stream lets rows go from its top under the same version (the document's HeadTrimmed, told at once, before the views shown of its
 //! round: `headTrimmed`). Free of Sciter.
@@ -9,6 +11,7 @@ module ui.view_listeners;
 import domain.document_id : DocumentId;
 import std.sumtype : match;
 import ui.main_view_fsm : MainViewModel;
+import ui.reordering : Reorder, Reordering;
 import ui.search_view_fsm : SearchViewModel;
 
 /// The content version of a view shown; a view without content (cancelled, failed, lost) has none
@@ -16,6 +19,9 @@ struct ViewVersion
 {
     bool has;
     uint value;
+    /// how the content is that of the version before, its records in another order (ReadyView.reordering of
+    /// ui.main_view_fsm)
+    Reordering reordering;
 }
 
 /// The version of the content a view shows
@@ -30,12 +36,46 @@ ViewVersion versionOf(in SearchViewModel vm)
     return vm.match!((in v) => versionOfView(v));
 }
 
+// The fields of the type Reordering of a view
+private enum size_t reorderingFields(V) = () {
+    size_t n;
+    static foreach (F; typeof(V.tupleof))
+        static if (is(F == Reordering))
+            ++n;
+    return n;
+}();
+
+// The version of a view with content, and how it is reordered: its field of the type Reordering, whatever its name
 private ViewVersion versionOfView(V)(in V view)
 {
     static if (is(typeof(view.dataVersion)))
-        return ViewVersion(true, view.dataVersion);
+    {
+        auto shown = ViewVersion(true, view.dataVersion);
+        static assert(reorderingFields!V <= 1, V.stringof ~ ": one field of the type Reordering at most");
+        static foreach (i, F; typeof(V.tupleof))
+            static if (is(F == Reordering))
+                shown.reordering = view.tupleof[i];
+        return shown;
+    }
     else
         return ViewVersion(false, 0);
+}
+
+/// The order the views of a document show, and whether a change of it is under way: what of its OrderState
+/// (Document.orderState) the tables read, their sort marks (ui/log_table/order_marks)
+struct OrderShown
+{
+    import domain.document : OrderChangePhase, OrderState, OrderUnavailable, ViewOrder;
+
+    ViewOrder shown;
+    OrderChangePhase phase; /// none exactly when no change is under way (OrderState.phase)
+    OrderUnavailable unavailable; /// alreadyByTime: the records go by time already
+
+    /// What of `state` the tables read
+    static OrderShown of(in OrderState state) pure nothrow @nogc @safe
+    {
+        return OrderShown(state.shown, state.phase, state.unavailable);
+    }
 }
 
 /// What a listener to the views of a document hears
@@ -50,6 +90,9 @@ struct ViewListener
     /// the same log was opened anew in its tab, read another way (the format its first bytes tell): the views shown next are its
     /// rows read anew, not another list. Told before them
     void delegate() reread;
+    /// the order the views show, or the change of it under way, may be another one (AppSession.lastOrderShown has it): told in the
+    /// round after the views shown, so a reorder comes after the rows reordered; and once for a document opened in its tab
+    void delegate(in OrderShown order) orderChanged;
 }
 
 /// The listeners to the views, each of one document: a view shown is told to those of its document, a change of the columns to all.
@@ -113,6 +156,15 @@ struct ViewListeners
         });
     }
 
+    /// The order the views of `doc` show, or the change of it under way, may be another one
+    void orderChanged(DocumentId doc, in OrderShown order)
+    {
+        tell((ref Entry e) {
+            if (e.doc == doc && e.listener.orderChanged !is null)
+                e.listener.orderChanged(order);
+        });
+    }
+
     /// The filter rules of `doc` changed
     void rulesChanged(DocumentId doc)
     {
@@ -156,6 +208,36 @@ struct ViewListeners
                 return true;
         return false;
     }
+}
+
+@("ViewListeners: the order shown is heard by the listeners of its document that hear it")
+unittest
+{
+    import domain.document : ViewOrder;
+
+    ViewListeners listeners;
+    OrderShown[] heard;
+    ViewListener ears;
+    ears.orderChanged = (in OrderShown order) { heard ~= order; };
+    listeners.subscribe(DocumentId(1), ears);
+    listeners.subscribe(DocumentId(1), ViewListener((bool search, ViewVersion v) {})); // hears no order: not told
+    listeners.subscribe(DocumentId(2), ears);
+    listeners.orderChanged(DocumentId(1), OrderShown(ViewOrder.byTime));
+    assert(heard == [OrderShown(ViewOrder.byTime)], "only the listener of the document");
+}
+
+@("OrderShown.of: what of the state of the order the tables read")
+unittest
+{
+    import domain.document : OrderChangePhase, OrderState, OrderUnavailable, ViewOrder;
+
+    OrderState state;
+    state.shown = ViewOrder.file;
+    state.asked = ViewOrder.byTime;
+    state.phase = OrderChangePhase.runs;
+    state.done = 0.5;
+    state.unavailable = OrderUnavailable.none;
+    assert(OrderShown.of(state) == OrderShown(ViewOrder.file, OrderChangePhase.runs, OrderUnavailable.none));
 }
 
 @("ViewListeners: a view shown is heard by the listeners of its document, a change of the columns by all")
@@ -256,5 +338,7 @@ unittest
     assert(versionOf(MainViewModel(FilteringView(0.5, 3))) == ViewVersion(true, 3));
     assert(!versionOf(MainViewModel(FilterCancelledView())).has);
     assert(versionOf(SearchViewModel(SearchResultsView(2))) == ViewVersion(true, 2));
+    assert(versionOf(MainViewModel(ReadyView(7, Reordering(Reorder.sameRows)))) == ViewVersion(true, 7, Reordering(Reorder.sameRows)), "reordered: told the tables");
+    assert(versionOf(SearchViewModel(SearchResultsView(2, Reordering(Reorder.sameRows)))) == ViewVersion(true, 2, Reordering(Reorder.sameRows)));
     assert(!versionOf(SearchViewModel(SearchWaitingView())).has);
 }

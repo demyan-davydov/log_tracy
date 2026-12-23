@@ -70,9 +70,9 @@
   layout is one per format id); of custom text Payload only, each log tells its own (`layoutKey`).
 - A format with a Time column is a `TimedFormat` (`log_core/log_format`): `timeOf` tells the
   time of a record found by `scanRecords` without decoding it, exactly what `decode` puts into
-  `timeNs` and `timeKind` (false: none). The index asks it of every record of a log whose time
-  summary is asked for, in parallel, a stage of its own (`.ai/knowledge/architecture-indexing.md`):
-  keep it cheap. A joined message (`PartedFormat`) has the time of its
+  `timeNs` and `timeKind` (false: none). The index asks it of every record of a file as it loads
+  them, in parallel, the last stage of its pass (`.ai/knowledge/architecture-indexing.md`): keep it
+  cheap, a short reader of the time (`dltTimeOf` reads a storage header in place, logcat the head of a line). A joined message (`PartedFormat`) has the time of its
   first part. The `timeKind` of the Time column is that of the times of its records: a time of
   another kind is none to all that reads the log by time (`TimeColumn.timeOf`), with no error, so
   lines whose times differ in kind are variants of the format (`LogcatFormat.Variant`: with a
@@ -267,8 +267,9 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 - Parsing helpers (numbers, times, dates) live in `log_core/text/text_parsing`.
 - `TextFormat` is a `TimedFormat` once for all: `timeOf` gives the first line of a record (its
   continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't
-  forget it. A format reads the time there by the same parsing of the line as `decodeText`
-  (the line parsed whole: a line that doesn't parse has no time, as `decode` gives it); a
+  forget it. A format reads the time there as `decodeText` decides of the line: a line
+  `decodeText` keeps as text has no time, one it takes has its time. A short reader may read less of the line
+  (logcat reads its head and the end of its tag, not the message), never decide otherwise; a
   format of no time says so (`PlainTextFormat`). It is a `ScanTimedFormat` too (the scan gives the times of the records, for a
   log whose times have no date): a format whose `isRecordStart` reads the time overrides `readRecordStart`, to read it once. One
   whose dates have no year and whose `isRecordStart` reads nothing gives the bytes of the date (`givesDateKeys`,

@@ -23,6 +23,12 @@ struct PeriodList
         {
             return _turns == 0 && _undecided == size_t.max;
         }
+
+        //! @returns the first record whose period may turn out another; size_t.max: none
+        size_t undecided() const pure nothrow @nogc @safe
+        {
+            return _undecided;
+        }
     }
 
     private static struct Turn

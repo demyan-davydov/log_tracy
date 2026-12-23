@@ -1,6 +1,6 @@
 //! The time summary of a log: the times of its records by blocks of records in a row (the
 //! least and the most, the first and the last, how many have one, whether they never go
-//! back), the blocks built by a stage of the index on request (domain/index/time_scan), for
+//! back), the blocks built by a stage of the index as the records load (LogIndex.runPass, domain/index/time_scan), for
 //! the time search to skip whole blocks (domain/time_search) and the least and the most time of
 //! a record set to take them from the summary (BlockSpan: the whole blocks among some records).
 module domain.index.time_summary;
@@ -96,6 +96,23 @@ struct TimeBlocks
         return _summary is null || _summary.ordered(_length);
     }
 
+    //! @brief The time of the last record with one among the records of the blocks (the `last` of the
+    //! last block with a time)
+    //! @returns false if none of them has a time (or there is no block)
+    bool lastTime(out long time) const pure nothrow @nogc
+    {
+        foreach_reverse (i; 0 .. _length)
+        {
+            const b = (*_summary)[i];
+            if (b.timed != 0)
+            {
+                time = b.last;
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! TimeSummary.firstReaching of the blocks
     size_t firstReaching(long t, bool after) const pure nothrow @nogc
     {
@@ -183,6 +200,9 @@ struct TimeSummary
     private TimeSummaryOptions _options;
     private ptrdiff_t _column = -1; // -1: no summary
     private bool _failed; // a block could not be kept: of no use from then on
+    private size_t _backAt = size_t.max; // the first block whose times go back (within it or at its seam), max if none
+    private bool _anyTime; // a block appended had a time
+    private long _lastTime; // the `last` of the last block appended with a time
 
     @disable this(this); // owns its memory
 
@@ -231,8 +251,18 @@ struct TimeSummary
     {
         if (!usable)
             return false;
+        const at = _blocks.length;
         _failed = _blocks.length == _options.maxBlocks || !_blocks.append(block);
-        return !_failed;
+        if (_failed)
+            return false;
+        if (block.timed != 0)
+        {
+            if (_backAt == size_t.max && (!block.ordered || (_anyTime && block.first < _lastTime)))
+                _backAt = at;
+            _anyTime = true;
+            _lastTime = block.last;
+        }
+        return true;
     }
 
     //! @returns the blocks a reader of the first `records` records reads: those of them built
@@ -258,22 +288,11 @@ struct TimeSummary
     }
 
     //! @returns true if the times of the records of blocks [0, blocks) never decrease: within
-    //!   each and at the seams (a block of no time leaves the seam to the next one)
+    //!   each and at the seams (a block of no time leaves the seam to the next one). O(1): the first
+    //!   block going back is kept as they are appended
     bool ordered(size_t blocks) const pure nothrow @nogc
     {
-        bool any; // a block with a time before
-        long last; // of the last one
-        foreach (i; 0 .. blocks)
-        {
-            const b = _blocks[i];
-            if (b.timed == 0)
-                continue;
-            if (!b.ordered || (any && b.first < last))
-                return false;
-            any = true;
-            last = b.last;
-        }
-        return true;
+        return blocks <= _backAt;
     }
 
     //! @returns the first of blocks [0, blocks) whose records reach `t` (a time not before it,
@@ -494,4 +513,19 @@ unittest
     assert(summary.records == 0 && summary.blockCount(2) == 0);
     fill(summary, [7, 8]);
     assert(summary.blockCount(2) == 1 && summary[0].first == 7);
+}
+
+@("TimeBlocks.lastTime: the last time of the last block that has one")
+unittest
+{
+    auto summary = summaryOf(2);
+    fill(summary, [5, 3, 9, 7, none, none]);
+    long time;
+    assert(summary.blocks(6).lastTime(time) && time == 7, "a block of no time skipped");
+    assert(summary.blocks(2).lastTime(time) && time == 3, "only the blocks read");
+    assert(!summary.blocks(1).lastTime(time), "no full block");
+    auto timeless = summaryOf(2);
+    fill(timeless, [none, none]);
+    assert(!timeless.blocks(2).lastTime(time), "no time");
+    assert(!TimeBlocks.init.lastTime(time), "no summary");
 }

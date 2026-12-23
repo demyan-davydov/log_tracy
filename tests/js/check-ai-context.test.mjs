@@ -60,6 +60,14 @@ test("an identifier or an option is found as a word of the code", () => {
     assert.match(staleReason("--fast", code), /not in the code/);
 });
 
+test("a dotted identifier: its last part, and a type before it, are words of the code", () => {
+    const code = indexCode([], "enum PassNow { views, order }\nauto e = event; e.tailMerged;");
+    assert.equal(staleReason("PassNow.order", code), null);
+    assert.equal(staleReason("e.tailMerged", code), null); // a variable before it is left alone
+    assert.match(staleReason("PassKind.order", code), /PassKind is not in the code/);
+    assert.match(staleReason("PassNow.sort", code), /sort is not in the code/);
+});
+
 test("a member of a module (`ui/filter_commands.DocumentFilters`) is its module and its name", () => {
     const code = indexCode(["source/ui/filter_commands.d", "resources/i18n/dom.js"], "struct DocumentFilters {}\nfunction translateTree() {}");
     assert.equal(staleReason("ui/filter_commands.DocumentFilters", code), null);

@@ -390,7 +390,8 @@ class MainWindow : SciterWindow
             _session.cancelMainView(docParam());
             return true;
         case "cancelSearchView":
-            _session.cancelSearchView(docParam());
+            // cancelSearchView(docId) -> the chips of the search kept (JSON) if one that waited for the sort was dropped, "" if not
+            answer(_session.cancelSearchView(docParam()));
             return true;
 
         // ── Search ──────────────────────────────────────────────────────────
@@ -399,15 +400,31 @@ class MainWindow : SciterWindow
             answer(_session.startChipSearch(docParam(), param!string(1)));
             return true;
         case "getViewCounts":
-            // getViewCounts(docId) -> {total, filtered, shown, searched, found}, null if not open
+            // getViewCounts(docId) -> {total, filtered, shown, searched, found, unshown}, null if not open
             answer(_session.viewCountsJson(docParam()));
             return true;
         case "getDocumentInfo":
             // getDocumentInfo(docId) -> {name, path, format, bytes, records, descriptions}, null if not open
             answer(_session.documentInfoJson(docParam()));
             return true;
+        case "startTimeSort":
+            // startTimeSort(docId): its views show the records by time, once sorted (onOrderChangeEnded)
+            _session.startTimeSort(docParam());
+            return true;
+        case "showFileOrder":
+            // showFileOrder(docId): its views show the records in the order of the file again
+            _session.showFileOrder(docParam());
+            return true;
+        case "cancelOrderChange":
+            // cancelOrderChange(docId): the change of the order under way is given up (a sort, or the way back)
+            _session.cancelOrderChange(docParam());
+            return true;
+        case "getOrderState":
+            // getOrderState(docId) -> {shown, asked, phase, waitsFor?, done?, unavailable}, null if not open
+            answer(_session.orderStateJson(docParam()));
+            return true;
         case "getTimeRange":
-            // getTimeRange(docId) -> {from, to, ms}, null if not known or not open; asks for the time summary
+            // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
         case "loadDescriptions":

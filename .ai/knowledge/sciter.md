@@ -470,6 +470,8 @@ was removed with the move to 6.0.5.7.
 - A space at an edge of an inline span is dropped: `<span>{", "}</span>` between two spans draws ","
   and the names touch (measured in 6.0.5.8, 2026-12-17). A separator is a text node between the
   spans (`", "` in the JSX array), which keeps its space and lets the line break there.
+- A `<progress>` with its `value` attribute removed is drawn still, not running with no end (6.0.5.8, macOS,
+  2026-12-16, seen by the user): a bar of no known share is hidden instead.
 - The size of a window is set by the attributes of its `<html>` (`window-width`, `window-height`,
   `window-min-width`, `window-min-height`, `window-resizable`; `Window.this.minSize` from the
   script), not by CSS: `width`, `min-height` on `html` or `body` lay out the document inside the

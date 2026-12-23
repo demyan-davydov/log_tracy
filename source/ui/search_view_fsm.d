@@ -1,6 +1,6 @@
 //! @brief State machine of the search view of one document: the search
-//! results, the running search, a cancelled or failed one, the wait for the
-//! main view and the loss of the file.
+//! results, a search that waits for the change of the order (OperationWaits) or runs,
+//! a cancelled or failed one, the wait for the main view and the loss of the file.
 //!
 //! The search runs over the main view: while the file loads or a filter
 //! rebuilds the main view there is no result to show, and the document repeats
@@ -13,10 +13,13 @@ module ui.search_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
 import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    OperationWaits, OrderReplaced,
     SourceLost;
 
 import std.json : JSONValue;
-import utils.tr_text : plainText, say, TextForUser, TrText;
+import ui.reordering : Reorder, Reordering, reorderingOf;
+import ui.view_state_json : ForTablesOnly, viewStateJson;
+import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -36,6 +39,9 @@ struct SearchResultsView
     /// the main view is rebuilt), the table reloads then. Under one version
     /// the content only grows, see ReadyView.dataVersion of ui.main_view_fsm
     uint dataVersion;
+    /// How the results are those of the version before, in another order: see ReadyView.reordering of
+    /// ui.main_view_fsm
+    @ForTablesOnly Reordering reordering;
 }
 
 /// A search is running
@@ -47,6 +53,8 @@ struct SearchingView
     /// The content the view is being filled with, see SearchResultsView.dataVersion:
     /// what the search found so far is shown
     uint dataVersion;
+    /// It waits for the change of the order to end (OperationWaits): the results there were are shown, no progress yet
+    bool waiting;
 }
 
 /// The search was cancelled: no result until the next search
@@ -81,7 +89,8 @@ interface SearchViewSink
 /// Requests of the search view to its document
 interface SearchViewCommands
 {
-    /// Cancels the running search. Returns: true if it was asked to stop
+    /// Cancels the search that runs, or drops the one that waits for the sort (Document.requestCancel). Returns: false if there was
+    /// none
     bool cancelSearch();
 }
 
@@ -90,21 +99,7 @@ interface SearchViewCommands
 /// english if none is given.
 JSONValue toJson(in SearchViewModel vm, scope TextForUser text = null)
 {
-    import std.traits : FieldNameTuple, Unqual;
-
-    return vm.match!((v) {
-        alias T = Unqual!(typeof(v));
-        auto json = JSONValue(["status": JSONValue(T.status)]);
-        json["canCancel"] = __traits(hasMember, T, "canCancel");
-        static foreach (name; FieldNameTuple!T)
-        {
-            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
-                json[name] = say(text, __traits(getMember, v, name));
-            else
-                json[name] = JSONValue(__traits(getMember, v, name));
-        }
-        return json;
-    });
+    return vm.match!((v) => viewStateJson(v, text));
 }
 
 // ─── Machine ───────────────────────────────────────────────────────────────
@@ -126,11 +121,31 @@ struct SearchViewContext
     SearchViewSink view;
     SearchViewCommands commands;
     uint dataVersion; // see SearchResultsView.dataVersion
+    uint reorderedVersion; // the version whose content is that of the one before, reordered; 0 if none (MainViewContext.reorderedVersion)
+    Reordering reordering; // of reorderedVersion: how (ui.reordering.reorderingOf)
     bool filterRuns; // the main view is built by a filter, not only by the load
     TrText error; // of the failed search, set before the transition to SearchFailed
+    // The view a search that waits for the change of the order (SearchWaits) came over: its cancel goes back to it, as
+    // it was
+    SearchWaitsOver waitsOver;
 }
 
-alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, Searching,
+/// The view a search that waits for the change of the order came over (SearchViewContext.waitsOver)
+enum SearchWaitsOver
+{
+    results, /// the results of the search before (ShowingResults)
+    waitingForView, /// the wait for the main view a filter left incomplete
+    cancelled, /// a search cancelled
+    failed, /// a search failed, its error in the context
+}
+
+// The results complete, as the context has them now
+private SearchResultsView resultsView(in SearchViewContext c)
+{
+    return SearchResultsView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
+}
+
+alias SearchViewFsm = Fsm!(SearchViewContext, ListingAnchors, WaitingForView, ShowingResults, SearchWaits, Searching,
     SearchCancelled, SearchFailed, SearchLost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
@@ -171,7 +186,7 @@ struct ListingAnchors
     void onEnter(ref SearchViewContext c)
     {
         ++c.dataVersion; // the results shown before are gone with the main view
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
@@ -182,7 +197,7 @@ struct ListingAnchors
     /// An anchor was listed: the table counts it
     void on(in ContentGrown e, ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationFinished e, ref SearchViewContext c)
@@ -232,6 +247,15 @@ struct WaitingForView
         return onSearchOrFilterStarted(e, c);
     }
 
+    /// A search asked while the sort runs over the view left (it may be sorted so): it waits as from the results
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.waitsOver = SearchWaitsOver.waitingForView;
+        return To!SearchWaits;
+    }
+
     Transition on(in SourceLost e, ref SearchViewContext c)
     {
         return To!SearchLost;
@@ -243,7 +267,7 @@ struct ShowingResults
 {
     void onEnter(ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
     }
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
@@ -254,7 +278,90 @@ struct ShowingResults
     /// The source of the document got more: the view may show more rows
     void on(in ContentGrown e, ref SearchViewContext c)
     {
-        c.show(SearchResultsView(c.dataVersion));
+        c.show(resultsView(c));
+    }
+
+    /// The same results in another order (a sort by time, done only while they are complete): new content
+    void on(in OrderReplaced e, ref SearchViewContext c)
+    {
+        c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e.tailMerged, e.searchFrom);
+        c.show(resultsView(c));
+    }
+
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.waitsOver = SearchWaitsOver.results;
+        return To!SearchWaits;
+    }
+
+    Transition on(in SourceLost e, ref SearchViewContext c)
+    {
+        return To!SearchLost;
+    }
+}
+
+// The search waits for the change of the order: no share of it yet, the results the view has
+private SearchingView waitingView(in SearchViewContext c)
+{
+    SearchingView view = {dataVersion: c.dataVersion, waiting: true};
+    return view;
+}
+
+/// A search asked while the order of the views changes waits for its end (OperationWaits): the results there were stay,
+/// the change may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a
+/// search that runs, but leaves the view as it was (waitsOver): the results of the search before, no status
+struct SearchWaits
+{
+    void onEnter(ref SearchViewContext c)
+    {
+        c.show(waitingView(c));
+    }
+
+    /// The sort ended before it: the same results in another order, new content (ShowingResults.on(OrderReplaced))
+    void on(in OrderReplaced e, ref SearchViewContext c)
+    {
+        c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e.tailMerged, e.searchFrom);
+        c.show(waitingView(c));
+    }
+
+    Transition on(in OperationStarted e, ref SearchViewContext c)
+    {
+        return onSearchOrFilterStarted(e, c);
+    }
+
+    Transition on(in OperationFinished e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        if (e.result == OperationFinished.Result.Failed)
+        {
+            c.error = e.error;
+            return To!SearchFailed;
+        }
+        if (e.result == OperationFinished.Result.Completed)
+            return To!ShowingResults; // done with no Started: not told so by LogDocument (Started first), complete
+        // Cancelled: it never began, the view is as it was (the results of the search before, no status: the user's,
+        // 2026-12-16)
+        final switch (c.waitsOver)
+        {
+        case SearchWaitsOver.results:
+            return To!ShowingResults;
+        case SearchWaitsOver.waitingForView:
+            return To!WaitingForView;
+        case SearchWaitsOver.cancelled:
+            return To!SearchCancelled;
+        case SearchWaitsOver.failed:
+            return To!SearchFailed; // its error is still in the context
+        }
+    }
+
+    void on(in SearchCancelPressed e, ref SearchViewContext c)
+    {
+        c.commands.cancelSearch(); // the transition follows on OperationFinished(Cancelled)
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -318,6 +425,14 @@ struct SearchCancelled
         return onSearchOrFilterStarted(e, c);
     }
 
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.waitsOver = SearchWaitsOver.cancelled;
+        return To!SearchWaits;
+    }
+
     Transition on(in SourceLost e, ref SearchViewContext c)
     {
         return To!SearchLost;
@@ -334,6 +449,14 @@ struct SearchFailed
     Transition on(in OperationStarted e, ref SearchViewContext c)
     {
         return onSearchOrFilterStarted(e, c);
+    }
+
+    Transition on(in OperationWaits e, ref SearchViewContext c)
+    {
+        if (e.operation != searchOperation)
+            return NoTransition;
+        c.waitsOver = SearchWaitsOver.failed;
+        return To!SearchWaits;
     }
 
     Transition on(in SourceLost e, ref SearchViewContext c)
@@ -504,6 +627,31 @@ unittest
     assert(f.shownCount == count + 1 && f.sink.last == vm(SearchResultsView(1)));
 }
 
+@("SearchViewFsm: the results shown in another order are a new content of the view")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    f.process(OrderReplaced());
+    assert(f.sink.last == vm(SearchResultsView(2, Reordering(Reorder.sameRows))), "a new version, of the same results reordered");
+    f.process(ContentGrown());
+    assert(f.sink.last == vm(SearchResultsView(2, Reordering(Reorder.sameRows))), "shown again, the same version: still reordered");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+}
+
+@("SearchViewFsm: results merged into the order as the log grew are reordered content whose tables keep their scroll")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    OrderReplaced merged = {tailMerged: true, mainFrom: 7, searchFrom: 3};
+    f.process(merged);
+    assert(f.sink.last.match!((SearchResultsView v) => v.reordering == Reordering(Reorder.tailMerged, 3), _ => false),
+        "the rows of the search view from 3 on replaced");
+}
+
 @("SearchViewFsm: a failed load leaves the view waiting")
 unittest
 {
@@ -551,6 +699,65 @@ unittest
 
     f.start(searchOperation);
     assert(f.sink.last == vm(SearchingView(0, 3)), "the next search starts over");
+}
+
+@("SearchViewFsm: a search that waits for the change of the order shows its progress waiting over the results there are, then runs")
+unittest
+{
+    import domain.document : OperationWaits, OrderReplaced;
+
+    auto f = Fixture.ready();
+    const v = f.sink.last.match!((SearchResultsView r) => r.dataVersion, _ => uint.max);
+    f.process(OperationWaits(searchOperation));
+    assert(f.sink.last == vm(SearchingView(0, v, true)), "the results there are stay");
+    assert(toJson(f.sink.last)["waiting"].boolean, "the script is told it waits");
+    f.process(OperationWaits(filterOperation));
+    assert(f.sink.last == vm(SearchingView(0, v, true)), "a filter that waits is the main view's");
+    f.process(OrderReplaced());
+    assert(f.sink.last == vm(SearchingView(0, v + 1, true)), "the sort shown: new content, still waiting");
+    f.start(searchOperation);
+    assert(f.sink.last == vm(SearchingView(0, v + 2)), "it runs: it fills the view anew");
+}
+
+@("SearchViewFsm: a search that waits is cancelled, fails or is lost as one that runs; one asked over a main view left waits too")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.ready();
+    const results = f.sink.last;
+    f.process(OperationWaits(searchOperation));
+    f.process(SearchCancelPressed());
+    assert(f.commands.cancelCalls == 1);
+    f.finish(searchOperation, Result.Cancelled);
+    assert(f.sink.last == results, "it never began: the results of the search before, no status (the user's)");
+    f.process(OperationWaits(searchOperation));
+    f.finish(searchOperation, Result.Failed, "no pass");
+    assert(f.sink.last == vm(SearchFailedView(plainText("no pass"))));
+    f.process(OperationWaits(searchOperation));
+    f.process(SourceLost());
+    assert(f.sink.last == vm(SearchLostView()));
+
+    auto left = Fixture.ready();
+    left.start(filterOperation);
+    left.finish(filterOperation, Result.Cancelled); // the main view left incomplete
+    assert(left.sink.last == vm(SearchWaitingView()));
+    left.process(OperationWaits(searchOperation));
+    assert(left.sink.last.match!((SearchingView s) => s.waiting, _ => false));
+    left.finish(searchOperation, Result.Cancelled);
+    assert(left.sink.last == vm(SearchWaitingView()), "back to the wait for the main view");
+
+    auto cancelled = Fixture.searching();
+    cancelled.finish(searchOperation, Result.Cancelled);
+    cancelled.process(OperationWaits(searchOperation));
+    cancelled.finish(searchOperation, Result.Cancelled);
+    assert(cancelled.sink.last == vm(SearchCancelledView()), "the view a cancel left, as it was");
+
+    auto failed = Fixture.searching();
+    failed.finish(searchOperation, Result.Failed, "read error");
+    failed.process(OperationWaits(searchOperation));
+    failed.finish(searchOperation, Result.Cancelled);
+    assert(failed.sink.last == vm(SearchFailedView(plainText("read error"))));
 }
 
 @("SearchViewFsm: a failed search waits for the next one")
@@ -691,7 +898,7 @@ unittest
 
     check(SearchWaitingView(), `{"status": "waitingForView", "canCancel": false}`);
     check(SearchResultsView(3), `{"status": "ready", "canCancel": false, "dataVersion": 3}`);
-    check(SearchingView(0.25, 2), `{"status": "searching", "canCancel": true, "progress": 0.25, "dataVersion": 2}`);
+    check(SearchingView(0.25, 2), `{"status": "searching", "canCancel": true, "progress": 0.25, "dataVersion": 2, "waiting": false}`);
     check(SearchCancelledView(), `{"status": "searchCancelled", "canCancel": false}`);
     check(SearchFailedView(plainText("e")), `{"status": "searchFailed", "canCancel": false, "error": "e"}`);
     check(SearchLostView(), `{"status": "sourceLost", "canCancel": false}`);

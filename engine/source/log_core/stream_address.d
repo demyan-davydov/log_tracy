@@ -210,15 +210,9 @@ bool isStreamAddress(string path) pure nothrow @safe
 //! Whether `text` starts with `scheme` (lower case), in any case: bytes only, nothing is decoded
 private bool hasScheme(string text, string scheme) pure nothrow @nogc @safe
 {
-    if (text.length < scheme.length)
-        return false;
-    foreach (i, c; scheme)
-    {
-        const t = text[i];
-        if ((t >= 'A' && t <= 'Z' ? cast(char)(t + ('a' - 'A')) : t) != c)
-            return false;
-    }
-    return true;
+    import utils.ascii_text : equalsLower;
+
+    return text.length >= scheme.length && equalsLower(text[0 .. scheme.length], scheme);
 }
 
 @("isStreamAddress: the scheme of a stream, in any case, a bad address too; a path of a file is not")

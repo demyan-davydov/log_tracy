@@ -64,9 +64,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   text columns of the log table over it; the log table of the application on both is in
   `ui/log_table/`. All of it: `.ai/knowledge/architecture-table.md`.
 - `utils/`: what knows nothing of logs and could move to another project as it is: chunked
-  array, a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
+  array, big blocks on pages of their own that go back to the system once freed (`utils/big_memory`), a set of numbers as intervals (`utils/interval_set`), sorted numbers read by position,
   in buckets of a sorted array or a bitmap (`utils/sorted_numbers`), mapped file, lock guard, background slot, state machines (`utils/fsm`), event buses
-  (`utils/event_bus/`), parallel scan, single instance, `tr_text`, regular expressions and texts
+  (`utils/event_bus/`), parallel scan, single instance, `tr_text`, a text equal to a word in any case of ASCII (`utils/ascii_text`), regular expressions and texts
   found as they are (`utils/text_regex`: `TextRegex`, `RegexSet`, `PlainText`; the only module that
   uses PCRE2; no `std.regex` outside unittests),
   the portable dialect of expressions (`utils/portable_regex`), substrings by code units for a text too long for the engine (`utils/text_search`),
@@ -221,7 +221,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 ## Views and Their Rows
 
 - A view shows its rows while an operation fills it. The contract is `dataVersion` of the
-  view models: it changes when the content is replaced (a load, a filter, a search starts);
+  view models: it changes when the content is replaced (a load, a filter, a search starts, the order of the
+  records changes: `OrderReplaced`);
   under one version the content only grows at its end, rows appended in order, none moved, so
   the table keeps its rows, scroll and selection and counts the new ones. The end of an operation keeps
   the version. The script grows a table on any view event of the same version, `ready` too:
@@ -274,6 +275,13 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   MCP call once it is answered (`RunningCalls.run`: a `RecordHold` let go on its thread). The one
   way to die on an `Error`: a new place calls `dieOn`, not `abort`. Tests catch it (`fatalsOf`):
   `dieOn` returns there, and the caller goes on as if its work had failed.
+- Memory a pass of `LogIndex` can't take for the indexes of the views (the filter, the search, the
+  anchors listed) and the order by time (`sortByTime`, the translation of `orderViews`) is fatal the
+  same way: the app ends, the reason in its log. Its caller throws `onOutOfMemoryError()` off the
+  lock (the types under it, `SortedNumbers`, `RecordOrder`, `bigAlloc` of `utils/big_memory`, say false or
+  null; `BigBuffer` throws it, so it is of what runs off the lock only).
+  Tests make every allocation of `utils/big_memory` and `SortedNumbers` fail
+  (`withAllocationsFailing`).
 - The other `BackgroundSlot`s (the works over files sent in a log, the descriptions, the listings
   of archives) hold no lock of the documents and live through an `Error`: they end failed, told
   whatever ended them (a `scope (exit)` or `onFinished`).

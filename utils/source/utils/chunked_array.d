@@ -196,76 +196,10 @@ size_t lowerBoundBy(alias key, Array, Value)(ref const Array array, size_t from,
 }
 
 // ─── Pages ──────────────────────────────────────────────────────────────────
-// Zeroed read-write memory straight from the system: the pages are taken from
-// physical memory only once they are written to.
+// Zeroed read-write memory straight from the system (utils/big_memory): the pages are taken from physical memory
+// only once they are written to.
 
-version (Windows)
-{
-    //! @returns null if the memory can't be taken
-    private void* mapPages(size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE;
-
-        return VirtualAlloc(null, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    }
-
-    //! Address space only: commitPages() before writing to it
-    //! @returns null if the address space can't be taken
-    private void* reservePages(size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualAlloc, MEM_RESERVE, PAGE_READWRITE;
-
-        return VirtualAlloc(null, bytes, MEM_RESERVE, PAGE_READWRITE);
-    }
-
-    //! Commits the pages of reserved memory that hold [address, address + bytes).
-    //! Committing a page again does nothing.
-    private bool commitPages(void* address, size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualAlloc, MEM_COMMIT, PAGE_READWRITE;
-
-        return VirtualAlloc(address, bytes, MEM_COMMIT, PAGE_READWRITE) !is null;
-    }
-
-    //! Frees memory of mapPages() or reservePages()
-    private void unmapPages(void* pages, size_t bytes) nothrow @nogc
-    {
-        import core.sys.windows.windows : VirtualFree, MEM_RELEASE;
-
-        VirtualFree(pages, 0, MEM_RELEASE); // the whole allocation: the size must be 0
-    }
-}
-else version (Posix)
-{
-    //! @returns null if the memory can't be taken
-    private void* mapPages(size_t bytes) nothrow @nogc
-    {
-        import core.sys.posix.sys.mman : mmap, MAP_ANON, MAP_FAILED, MAP_PRIVATE, PROT_READ, PROT_WRITE;
-
-        void* pages = mmap(null, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        return pages == MAP_FAILED ? null : pages;
-    }
-
-    //! Pages of mmap are taken only once written to: reserving is mapping
-    private void* reservePages(size_t bytes) nothrow @nogc
-    {
-        return mapPages(bytes);
-    }
-
-    private bool commitPages(void* address, size_t bytes) nothrow @nogc
-    {
-        return true;
-    }
-
-    private void unmapPages(void* pages, size_t bytes) nothrow @nogc
-    {
-        import core.sys.posix.sys.mman : munmap;
-
-        munmap(pages, bytes);
-    }
-}
-else
-    static assert(false, "ChunkedArray: no page allocation for this platform");
+import utils.big_memory : commitPages, mapPages, reservePages, unmapPages;
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
 

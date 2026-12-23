@@ -45,8 +45,9 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
     protected abstract bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc;
 
     //! @brief The time of a record by the first line of its text (its continuation lines
-    //! hold none): what decodeText puts into LogMessage.timeNs and timeKind, read by the
-    //! same parsing of the line; a format of no time says so
+    //! hold none): what decodeText puts into LogMessage.timeNs and timeKind, of the lines it takes
+    //! alike (a short reader may read less of the line than decodeText, never decide otherwise:
+    //! the contract test of formats/registry); a format of no time says so
     //! @param line - the first line of a record, without its line break
     //! @returns false if decodeText gives the record no time
     protected abstract bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc;

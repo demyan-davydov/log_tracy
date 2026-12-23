@@ -1,6 +1,7 @@
 //! The time of a record in a time column of a log: the time of a Time column (when the
 //! record's is of the column's kind), the number of a Duration column. What reads time from
-//! records (the time ranges of the MCP tools, the record sets) finds its column here.
+//! records (the time ranges of the MCP tools, the record sets) finds its column here, and the one a sort by time goes
+//! by (timeSortColumnId).
 module domain.time_column;
 
 import domain.index.record_store : Records;
@@ -81,6 +82,16 @@ struct TimeColumn
     }
 }
 
+//! @brief The id of the column a sort by time goes by: the first Time column of `columns` (the time summary and the
+//! order of the records read its times: domain/index/record_store, timeOrderOf); empty if there is none
+string timeSortColumnId(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    import log_core.column_lookup : firstTimeColumn;
+
+    const at = firstTimeColumn(columns);
+    return at < 0 ? "" : columns[at].id;
+}
+
 version (unittest)
 {
     import log_core.log_format : ColumnKind;
@@ -111,6 +122,15 @@ unittest
     assert(TimeColumn.find(testColumns[0 .. 1], "", column) == NoTimeColumn.noTimeColumn);
     assert(TimeColumn.find(testColumns, "nope", column) == NoTimeColumn.unknownColumn);
     assert(TimeColumn.find(testColumns, "tag", column) == NoTimeColumn.notTime);
+}
+
+@("timeSortColumnId: the id of the first Time column, not a duration; empty without one")
+unittest
+{
+    assert(timeSortColumnId(testColumns) == "time");
+    assert(timeSortColumnId(testColumns[2 .. $]) == "local", "a duration is no Time column");
+    assert(timeSortColumnId(testColumns[0 .. 1]) == "");
+    assert(timeSortColumnId(null) == "");
 }
 
 @("TimeColumn.moment: an absolute or local time, not a time since boot or a duration")

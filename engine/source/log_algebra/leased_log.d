@@ -1,9 +1,10 @@
 //! A log of domain as the record sets see it (LogSource): the records of a lease taken for one
 //! evaluation, scanned in parallel blocks (domain/index/match_scan) on the pool the evaluation
 //! is given, and read by time (domain/time_search, domain/index/time_scan). The lease and the
-//! generation of its log are taken together by the caller, on the thread of the store, with
-//! the time summary asked for (as mcp/logs.InvestigationLogs.lease does): the lease can't
-//! tell its generation, and without the summary a read by time reads every record. Its
+//! generation of its log are taken together by the caller, on the thread of the store (as
+//! mcp/logs.InvestigationLogs.lease does): the lease can't tell its generation. It reads by the time
+//! summary of the log as far as it is built (the passes of a file build it as they load it): without
+//! it a read by time reads every record. Its
 //! length is the snapshot of the evaluation, its first record the first of every read: a set made
 //! before the head of a stream went is cut by it.
 module log_algebra.leased_log;

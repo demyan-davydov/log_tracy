@@ -33,6 +33,7 @@ import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, TimeTai
 import log_core.log_format : lineStartOf;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind, timeKindName;
+import utils.ascii_text : equalsLower;
 
 enum RuleKind : ubyte
 {
@@ -279,7 +280,7 @@ bool readLevel(ref const(char)[] s, out LogLevel level) pure nothrow @nogc @safe
     if (n == 0 || n > 11 || (n < s.length && (isDigit(s[n]) || s[n] == '_')))
         return false;
     foreach (ref known; names)
-        if (known.name.length == n && sameLetters(s[0 .. n], known.name))
+        if (equalsLower(s[0 .. n], known.name))
         {
             level = known.level;
             s = s[n .. $];
@@ -314,14 +315,6 @@ size_t numberEnd(const(char)[] s) pure nothrow @nogc @safe
 }
 
 private enum size_t none = size_t.max;
-
-private bool sameLetters(const(char)[] s, string lower) pure nothrow @nogc @safe
-{
-    foreach (i, c; s)
-        if ((c | 0x20) != lower[i])
-            return false;
-    return true;
-}
 
 private bool isOf(char c, const(char)[] signs) pure nothrow @nogc @safe
 {

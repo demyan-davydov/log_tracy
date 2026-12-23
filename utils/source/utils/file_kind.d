@@ -4,6 +4,8 @@
 //! (formats/registry.detectFormat), not this one's.
 module utils.file_kind;
 
+import utils.ascii_text : equalsLower;
+
 //! The bytes of its start fileKind looks at, at most
 enum size_t fileKindHead = 512;
 
@@ -66,18 +68,9 @@ private string extensionKind(const(char)[] name) pure nothrow @safe
         return null;
     const extension = name[dot .. $];
     foreach (ref e; extensions)
-        if (extension.length == e[0].length && equalsLower(extension, e[0]))
+        if (equalsLower(extension, e[0]))
             return e[1];
     return null;
-}
-
-// `text` is `lower` in any case of ASCII letters
-private bool equalsLower(const(char)[] text, string lower) pure nothrow @nogc @safe
-{
-    foreach (i, c; text)
-        if ((c >= 'A' && c <= 'Z' ? cast(char)(c + 32) : c) != lower[i])
-            return false;
-    return true;
 }
 
 @("fileKind: by the magic bytes of the start")

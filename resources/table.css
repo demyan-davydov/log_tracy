@@ -146,6 +146,11 @@ popup.notice.below {
     margin-bottom: 12dip;
 }
 
+/* Under its element, out of it (a tab): its top a little under the element's bottom */
+popup.notice.under {
+    margin-top: 4dip;
+}
+
 /* Slides out of its element, from left to right */
 popup.notice.right {
     padding: 3dip 9dip;

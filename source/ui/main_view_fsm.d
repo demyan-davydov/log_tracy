@@ -1,6 +1,6 @@
 //! @brief State machine of the main view of one document: what the user sees
-//! while the file loads, a filter runs, after a failure or the loss of the file, and why a
-//! stream with no record waits.
+//! while the file loads, a filter waits for the change of the order (OperationWaits) or runs, after a
+//! failure or the loss of the file, and why a stream with no record waits.
 //!
 //! Input: the operation events of the document (StreamWaitChanged too), where a document open for
 //! long is when the view joins it (MainViewJoined), and the user's intents (CancelPressed).
@@ -10,15 +10,19 @@
 //!
 //! Transitions follow the facts reported by the document, not the requests:
 //! a filter request may wait in the document's queue, so the view becomes
-//! Filtering on OperationStarted, not when the user applies the filter.
+//! Filtering on OperationStarted, not when the user applies the filter; one that waits
+//! for the change of the order is told so first (FilterWaits on OperationWaits).
 module ui.main_view_fsm;
 
 import utils.fsm : Fsm, NoTransition, To, Transition;
 import domain.document : ContentGrown, Document, DocumentState, OperationFinished, OperationProgress, OperationStarted,
+    OperationWaits, OrderReplaced,
     SourceLost, StreamWait, StreamWaitChanged;
 
 import std.json : JSONValue;
-import utils.tr_text : plainText, say, TextForUser, TrText;
+import ui.reordering : Reorder, Reordering, reorderingOf;
+import ui.view_state_json : ForTablesOnly, viewStateJson;
+import utils.tr_text : plainText, TextForUser, TrText;
 import std.sumtype : SumType, match;
 
 // ─── Output ────────────────────────────────────────────────────────────────
@@ -51,6 +55,10 @@ struct ReadyView
     /// its rows, scroll and selection and only counts the new ones. A view of
     /// a source that never ends stays ready and grows.
     uint dataVersion;
+    /// How the content is that of the version before, its records in another order (a sort by time, or records
+    /// merged into the order as the log grew: OrderReplaced): a table keeps its place and its current record by them.
+    /// Not for the script
+    @ForTablesOnly Reordering reordering;
 }
 
 /// A filter is being applied
@@ -62,6 +70,8 @@ struct FilteringView
     /// The content the view is being filled with, see ReadyView.dataVersion:
     /// the records the filter found so far are shown
     uint dataVersion;
+    /// It waits for the change of the order to end (OperationWaits): the rows there were are shown, no progress yet
+    bool waiting;
 }
 
 /// The filter was cancelled: the view has no complete content until the next one
@@ -120,7 +130,8 @@ interface MainViewSink
 /// Requests of the main view to its document
 interface MainViewCommands
 {
-    /// Cancels the running filter. Returns: true if it was asked to stop
+    /// Cancels the filter that runs, or drops the one that waits for the sort (Document.requestCancel). Returns: false if there was
+    /// none
     bool cancelOperation();
 }
 
@@ -129,21 +140,7 @@ interface MainViewCommands
 /// english if none is given.
 JSONValue toJson(in MainViewModel vm, scope TextForUser text = null)
 {
-    import std.traits : FieldNameTuple, Unqual;
-
-    return vm.match!((v) {
-        alias T = Unqual!(typeof(v));
-        auto json = JSONValue(["status": JSONValue(T.status)]);
-        json["canCancel"] = __traits(hasMember, T, "canCancel");
-        static foreach (name; FieldNameTuple!T)
-        {
-            static if (is(typeof(__traits(getMember, v, name)) : const TrText))
-                json[name] = say(text, __traits(getMember, v, name));
-            else
-                json[name] = JSONValue(__traits(getMember, v, name));
-        }
-        return json;
-    });
+    return vm.match!((v) => viewStateJson(v, text));
 }
 
 // ─── Machine ───────────────────────────────────────────────────────────────
@@ -165,15 +162,36 @@ struct MainViewContext
     MainViewSink view;
     MainViewCommands commands;
     uint dataVersion; // see ReadyView.dataVersion
+    // The version whose content is that of the version before, reordered (OrderReplaced), 0 if none: every view of it says so, the tables hear the
+    // last one shown of a round (ReadyView.reordering)
+    uint reorderedVersion;
+    Reordering reordering; // of reorderedVersion: how (reorderingOf)
     float loadProgress = 0; // of the file being loaded, 0..1
     bool filterRuns; // a filter runs with the load of the file
     bool sameContent; // Filtering is entered for the filter that fills the view already
     TrText error; // of the failed operation, set before the transition to the failed state
+    // The view a filter that waits for the change of the order (FilterWaits) came over: its cancel goes back to it, the
+    // view as it was
+    WaitsOver waitsOver;
     StreamWait wait; // why a stream shows no record, none otherwise (StreamWaitChanged)
     bool byPort; // the stream is had from a port: only carried to its views, which word it so
 }
 
-alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, Filtering, FilterCancelled, FilterFailed,
+/// The view a filter that waits for the change of the order came over (MainViewContext.waitsOver)
+enum WaitsOver
+{
+    ready, /// complete
+    cancelled, /// left incomplete by a cancel (FilterCancelled)
+    failed, /// left incomplete by a failure (FilterFailed, its error in the context)
+}
+
+// The content complete, as the context has it now
+private ReadyView readyView(in MainViewContext c)
+{
+    return ReadyView(c.dataVersion, c.dataVersion == c.reorderedVersion ? c.reordering : Reordering.init);
+}
+
+alias MainViewFsm = Fsm!(MainViewContext, Loading, Ready, FilterWaits, Filtering, FilterCancelled, FilterFailed,
     LoadFailed, Lost);
 
 /// Creates the machine of a document whose file is being loaded; call start() on it.
@@ -308,13 +326,13 @@ struct Ready
 {
     void onEnter(ref MainViewContext c)
     {
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
     }
 
     void on(in StreamWaitChanged e, ref MainViewContext c)
     {
         c.wait = e.wait;
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
     }
 
     Transition on(in OperationStarted e, ref MainViewContext c)
@@ -322,10 +340,100 @@ struct Ready
         return e.operation == filterOperation ? To!Filtering : NoTransition;
     }
 
+    Transition on(in OperationWaits e, ref MainViewContext c)
+    {
+        if (e.operation != filterOperation)
+            return NoTransition;
+        c.waitsOver = WaitsOver.ready;
+        return To!FilterWaits;
+    }
+
     /// The source of the document got more: the view shows more rows
     void on(in ContentGrown e, ref MainViewContext c)
     {
-        showContent(c, ReadyView(c.dataVersion));
+        showContent(c, readyView(c));
+    }
+
+    /// The same records in another order (a sort by time, done only while the view is complete), or the rows from
+    /// one on replaced as records were merged into the order by time: new content
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e.tailMerged, e.mainFrom);
+        showContent(c, readyView(c));
+    }
+
+    Transition on(in SourceLost e, ref MainViewContext c)
+    {
+        return To!Lost;
+    }
+}
+
+// The filter waits for the change of the order: no share of it yet, the rows the view has
+private FilteringView waitingView(in MainViewContext c)
+{
+    FilteringView view = {dataVersion: c.dataVersion, waiting: true};
+    return view;
+}
+
+/// A filter asked while the order of the views changes waits for its end (OperationWaits): the rows the view had stay,
+/// the change may show them in another order meanwhile; its Started fills the view anew. Its Cancel is asked as that of a
+/// filter that runs, but leaves the view as it was (the filter never began): ready, or cancelled or failed (waitsOver);
+/// its failure and the loss are as of one that runs
+struct FilterWaits
+{
+    /// Kept for the view once this state is left
+    void on(in StreamWaitChanged e, ref MainViewContext c)
+    {
+        c.wait = e.wait;
+    }
+
+    void onEnter(ref MainViewContext c)
+    {
+        c.show(waitingView(c));
+    }
+
+    /// The sort ended before it: the same records in another order, new content (Ready.on(OrderReplaced))
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        c.reorderedVersion = ++c.dataVersion;
+        c.reordering = reorderingOf(e.tailMerged, e.mainFrom);
+        c.show(waitingView(c));
+    }
+
+    Transition on(in OperationStarted e, ref MainViewContext c)
+    {
+        return e.operation == filterOperation ? To!Filtering : NoTransition;
+    }
+
+    Transition on(in OperationFinished e, ref MainViewContext c)
+    {
+        if (e.operation != filterOperation)
+            return NoTransition;
+        if (e.result == OperationFinished.Result.Failed)
+        {
+            c.error = e.error;
+            return To!FilterFailed;
+        }
+        if (e.result == OperationFinished.Result.Completed)
+            return To!Ready; // done with no Started: not told so by LogDocument (Started first), the view complete
+        // Cancelled: it never began, the view is as it was (ready: the rows of the filter before, no status; the user's,
+        // 2026-12-16)
+        final switch (c.waitsOver)
+        {
+        case WaitsOver.ready:
+            return To!Ready;
+        case WaitsOver.cancelled:
+            return To!FilterCancelled;
+        case WaitsOver.failed:
+            return To!FilterFailed; // its error is still in the context
+        }
+    }
+
+    /// The transition follows on OperationFinished(Cancelled)
+    void on(in CancelPressed e, ref MainViewContext c)
+    {
+        c.commands.cancelOperation();
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -399,9 +507,24 @@ struct FilterCancelled
         c.show(FilterCancelledView());
     }
 
+    /// Records merged into the order by time moved the rows the view keeps: shown again, its rows read anew
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        ++c.dataVersion;
+        c.show(FilterCancelledView());
+    }
+
     Transition on(in OperationStarted e, ref MainViewContext c)
     {
         return e.operation == filterOperation ? To!Filtering : NoTransition;
+    }
+
+    Transition on(in OperationWaits e, ref MainViewContext c)
+    {
+        if (e.operation != filterOperation)
+            return NoTransition;
+        c.waitsOver = WaitsOver.cancelled;
+        return To!FilterWaits;
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -424,9 +547,24 @@ struct FilterFailed
         c.show(FilterFailedView(c.error));
     }
 
+    /// As FilterCancelled.on(OrderReplaced)
+    void on(in OrderReplaced e, ref MainViewContext c)
+    {
+        ++c.dataVersion;
+        c.show(FilterFailedView(c.error));
+    }
+
     Transition on(in OperationStarted e, ref MainViewContext c)
     {
         return e.operation == filterOperation ? To!Filtering : NoTransition;
+    }
+
+    Transition on(in OperationWaits e, ref MainViewContext c)
+    {
+        if (e.operation != filterOperation)
+            return NoTransition;
+        c.waitsOver = WaitsOver.failed;
+        return To!FilterWaits;
     }
 
     Transition on(in SourceLost e, ref MainViewContext c)
@@ -683,6 +821,84 @@ unittest
     assert(f.sink.last == MainViewModel(FilteringView(0, 3)), "the next filter starts over");
 }
 
+@("MainViewFsm: a cancelled or failed filter shows its view again when records merged by time moved its rows")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    foreach (result; [Result.Cancelled, Result.Failed])
+    {
+        auto f = Fixture.filtering();
+        f.finish(filterOperation, result);
+        const shown = f.sink.shown.length;
+        const last = f.sink.last;
+        f.process(OrderReplaced());
+        assert(f.sink.shown.length == shown + 1 && f.sink.last == last, "the same view, its rows read anew");
+        f.start(filterOperation);
+        assert(f.sink.last.match!((FilteringView v) => !v.waiting, _ => false), "the next filter as before");
+    }
+}
+
+@("MainViewFsm: a filter that waits for the change of the order shows its progress waiting over the rows there are, then runs")
+unittest
+{
+    import domain.document : OperationWaits, OrderReplaced;
+
+    auto f = Fixture.ready();
+    const v = f.sink.last.match!((ReadyView r) => r.dataVersion, _ => uint.max);
+    f.process(OperationWaits(filterOperation));
+    assert(f.sink.last == MainViewModel(FilteringView(0, v, true)), "the rows there are stay");
+    assert(toJson(f.sink.last)["waiting"].boolean, "the script is told it waits");
+    f.process(OrderReplaced());
+    assert(f.sink.last == MainViewModel(FilteringView(0, v + 1, true)), "the sort shown: new content, still waiting");
+    f.start(filterOperation);
+    assert(f.sink.last == MainViewModel(FilteringView(0, v + 2)), "it runs: it fills the view anew");
+}
+
+@("MainViewFsm: a filter cancelled while it waits leaves the rows as they were, ready; it fails or is lost as one that runs")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.ready();
+    const v = f.sink.last.match!((ReadyView r) => r.dataVersion, _ => uint.max);
+    f.process(OperationWaits(filterOperation));
+    f.process(CancelPressed());
+    assert(f.commands.cancelCalls == 1);
+    f.finish(filterOperation, Result.Cancelled);
+    assert(f.sink.last == MainViewModel(ReadyView(v)), "it never began: the rows are those of the filter before");
+    f.process(OperationWaits(filterOperation));
+    f.finish(filterOperation, Result.Failed, "no pass");
+    assert(f.sink.last == MainViewModel(FilterFailedView(plainText("no pass"))));
+    f.process(OperationWaits(filterOperation));
+    f.process(SourceLost());
+    assert(f.sink.last.match!((SourceLostView _) => true, _ => false));
+}
+
+@("MainViewFsm: a filter that waits over a view a cancel or a failure left goes back to it at its cancel")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.ready();
+    f.start(filterOperation);
+    f.finish(filterOperation, Result.Cancelled);
+    f.process(OperationWaits(filterOperation));
+    f.finish(filterOperation, Result.Cancelled);
+    assert(f.sink.last == MainViewModel(FilterCancelledView()), "the view is still incomplete");
+
+    f.start(filterOperation);
+    f.finish(filterOperation, Result.Failed, "no pass");
+    f.process(OperationWaits(filterOperation));
+    f.finish(filterOperation, Result.Cancelled);
+    assert(f.sink.last == MainViewModel(FilterFailedView(plainText("no pass"))));
+
+    // Done with no Started (no Document tells it so now): the view is complete, whatever it came over
+    f.process(OperationWaits(filterOperation));
+    f.finish(filterOperation, Result.Completed);
+    assert(f.sink.last.match!((ReadyView v) => true, _ => false));
+}
+
 @("MainViewFsm: a failed filter waits for the next one")
 unittest
 {
@@ -771,7 +987,7 @@ unittest
     check(LoadingFileView(0.5, 1), `{"status": "loadingFile", "canCancel": false, "progress": 0.5, "dataVersion": 1}`);
     check(LoadFailedView(plainText("e")), `{"status": "loadFailed", "canCancel": false, "error": "e"}`);
     check(ReadyView(3), `{"status": "ready", "canCancel": false, "dataVersion": 3}`);
-    check(FilteringView(0.25, 2), `{"status": "filtering", "canCancel": true, "progress": 0.25, "dataVersion": 2}`);
+    check(FilteringView(0.25, 2), `{"status": "filtering", "canCancel": true, "progress": 0.25, "dataVersion": 2, "waiting": false}`);
     check(FilterCancelledView(), `{"status": "filterCancelled", "canCancel": false}`);
     check(FilterFailedView(plainText("e")), `{"status": "filterFailed", "canCancel": false, "error": "e"}`);
     check(SourceLostView(), `{"status": "sourceLost", "canCancel": false}`);
@@ -806,6 +1022,37 @@ unittest
     assert(f.sink.last.match!((StreamWaitingView v) => true, _ => false));
     f.process(StreamWaitChanged(StreamWait.none));
     assert(f.sink.last.match!((ReadyView v) => v.dataVersion == ready, _ => false), "the same content");
+}
+
+@("MainViewFsm: records merged into the order as the log grew are reordered content whose tables keep their scroll")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    OrderReplaced merged = {tailMerged: true, mainFrom: 7, searchFrom: 3};
+    f.process(merged);
+    assert(f.sink.last.match!((ReadyView v) => v.reordering == Reordering(Reorder.tailMerged, 7), _ => false),
+        "the rows of the main view from 7 on replaced");
+    f.process(OrderReplaced());
+    assert(f.sink.last.match!((ReadyView v) => v.reordering.how == Reorder.sameRows, _ => false), "a sort: the rows seen stay");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only");
+}
+
+@("MainViewFsm: the records shown in another order are a new content of the view")
+unittest
+{
+    import domain.document : OrderReplaced;
+
+    auto f = Fixture.ready();
+    const before = f.sink.last.match!((ReadyView v) => v.dataVersion, _ => uint.max);
+    f.process(OrderReplaced());
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordering.how == Reorder.sameRows, _ => false),
+        "a new version, of the same records reordered");
+    assert("reordering" !in toJson(f.sink.last).object, "for the tables only: the script is not told");
+    f.process(ContentGrown());
+    assert(f.sink.last.match!((ReadyView v) => v.dataVersion == before + 1 && v.reordering.how == Reorder.sameRows, _ => false),
+        "shown again in the same round, the same version: still reordered (the tables hear the last one shown)");
 }
 
 @("MainViewFsm: a stream had from a port says so in both of its waits, others don't")

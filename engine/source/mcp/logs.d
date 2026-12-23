@@ -458,21 +458,10 @@ final class InvestigationLogs
         return infoOf(_logs[indexOf(id)], null, cancelled);
     }
 
-    //! @brief info(id) for a reader by time that reads no record yet: the time summary of the
-    //! log is asked for (Document.wantTimeSummary), as lease
-    //! @param cancelled - as of lease
-    LogInfo describe(uint id, scope bool delegate() cancelled = null)
-    {
-        _lock.lock();
-        scope (exit)
-            _lock.unlock();
-        return infoOf(_logs[indexOf(id)], (Document doc) { doc.wantTimeSummary(); }, cancelled);
-    }
-
     //! @returns a lease of the records of the log `id` loaded so far, to read on this thread: let it go (a scope,
     //!   destroy()) once read; `info`, the log at the same moment (`info.state` tells of the records leased). The
-    //!   time summary of the log is asked for too (Document.wantTimeSummary), in the same work on the store's thread:
-    //!   the lease has what of it is built; a later one, more
+    //!   lease has what of the time summary of the log is built (a file's passes build it as they load); a later one,
+    //!   more
     //! @throws ToolError if the server has no such log
     //! @param cancelled - checked while it waits for the store's thread: once true, it stops
     //!   waiting (StoreRefused, cancelled); null: never
@@ -482,10 +471,7 @@ final class InvestigationLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        info = infoOf(_logs[indexOf(id)], (Document doc) {
-            doc.wantTimeSummary();
-            lease = doc.leaseRecords();
-        }, cancelled);
+        info = infoOf(_logs[indexOf(id)], (Document doc) { lease = doc.leaseRecords(); }, cancelled);
         return lease;
     }
 

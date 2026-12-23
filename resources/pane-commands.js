@@ -4,6 +4,7 @@
 import { tr, trn } from "./i18n/i18n.js";
 import { allFiles } from "./file-types.js";
 import { lostTitle } from "./status-view.js";
+import { makeChip } from "./search-query.js";
 
 // ── Search ───────────────────────────────────────────────────────────────────
 // The query is committed only by Enter or the Search button; editing it doesn't
@@ -39,6 +40,17 @@ export function rerunSearch(search, start) {
     if (!searchActive(search)) return { search: noSearch, message: "" };
     const run = runSearch(noSearch, JSON.parse(search.committed), () => search.colors ?? [], () => "", start);
     return { search: run.search, message: run.message };
+}
+
+// The search a Cancel left when it dropped one that waited for the sort: `kept` is its chips as the backend tells
+// them (backend.cancelSearchView), each with its color. @returns { search: as runSearch commits it, chips: for the
+// editor, in the colors their matches are shown in }
+export function keptSearch(kept) {
+    if (kept.length === 0) return { search: noSearch, chips: [] };
+    const query = kept.map(chip => makeChip(chip.text, chip));
+    const colors = kept.map(chip => chip.color);
+    return { search: Object.freeze({ committed: JSON.stringify(query), colors }),
+        chips: query.map((chip, i) => ({ ...chip, color: colors[i] })) };
 }
 
 // Whether the chips typed aren't those the results were found by

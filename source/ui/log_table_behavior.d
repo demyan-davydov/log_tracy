@@ -28,16 +28,14 @@ import ui.log_table.log_table : LogTable, TableSource;
 import ui.log_table.log_tables : detachedOf;
 import sciter.element : attributeOf;
 import ui.log_table.marks : marksOf;
-import ui.log_table.log_columns : indexColumnId;
 import ui.log_table.log_look : LogLook;
-import ui.log_table.sort_mark : SortMark;
 import ui.sciter_table.frame_request : FrameRequest;
 import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOurEvent, isSelectAll, keyPickMode, pickMode, startsPickPress, tableKey, wheelPixels;
 
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, pickedRunsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -119,15 +117,21 @@ final class LogTableBehavior : SciterEventHandler
     {
         _host = new SciterHost(he, _look.text);
         _log = new LogTable(_source, _look, _host.measurer);
-        _log.setSortMark(indexColumnId, SortMark.sorted); // the rows stand in the order of the log
         _log.beforeMetrics = () { _host.setLook(_look.text); };
         _log.events.invalidate = &_host.repaint;
         _log.events.invalidateArea = &_host.repaintArea;
-        _log.events.capture = &_host.capture;
+        _log.events.capture = &capture;
         _log.events.needFrame = &requestFrame;
         _log.events.pointer = &pointer;
         _log.events.rowSelected = &rowChosen;
         _log.events.copyCut = &copyCut;
+    }
+
+    // A press or a drag needs the mouse: the host captures it, and the table holds the merges of its document
+    private void capture(bool on)
+    {
+        _host.capture(on);
+        _log.captured(on);
     }
 
     // The clipboard is the script's. An empty text leaves it as it was
@@ -370,7 +374,11 @@ final class LogTableBehavior : SciterEventHandler
 
         void pickRow(size_t row) { _log.table.pickRow(row); }
 
-        void pickRows(size_t first, size_t last) { _log.table.pickRows(first, last); }
+        long pickRecords(size_t recordFirst, size_t recordLast)
+        {
+            size_t row;
+            return _log.pickRecords(recordFirst, recordLast, row) ? cast(long) row : -1;
+        }
 
         void reveal(size_t row, bool smooth) { _log.table.reveal(row, smooth ? nowMs() : double.nan); }
 
@@ -385,7 +393,10 @@ final class LogTableBehavior : SciterEventHandler
 
         PickedRecords pickedRecords(size_t max)
         {
-            auto picked = pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf);
+            // Rows of records that rise: the runs found by their ends; else the view tells them
+            auto picked = _log.recordsRise
+                ? pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf)
+                : pickedRunsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.recordRunsOf);
             long row;
             picked.hasCurrent = _log.table.currentRow(row) && _log.messageOf(cast(size_t) row, picked.current);
             return picked;

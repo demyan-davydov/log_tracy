@@ -4,6 +4,9 @@ module utils.sorted_numbers;
 
 import utils.chunked_array : lowerBoundBy;
 
+version (unittest)
+    import utils.big_memory : allocationFails;
+
 //! @brief Distinct uint numbers in ascending order, the n-th read by its position, in about a bit
 //! each when they are dense and 2 bytes each when they are sparse, and a directory of 24 bytes per
 //! 65 536 of the range up to the highest number (most of what far-apart numbers take). The numbers that share their upper
@@ -13,10 +16,13 @@ import utils.chunked_array : lowerBoundBy;
 //! The head may be let go (releaseBefore): the numbers before first() are gone, the others keep
 //! their positions.
 //!
-//! Not thread-safe: a writer (append, insertSorted, removeSorted, releaseBefore, clear) may
+//! Not thread-safe: a writer (append, insertSorted, removeSorted, releaseBefore, replaceFrom, clear) may
 //! move what a bucket holds, so readers on other threads run only while nobody writes (the
 //! holder's lock, or a phase with no writer). Readers alone may run at the same time, each with
 //! a Cursor of its own (at moves the one it is given).
+//!
+//! Its memory is malloc's; in tests it fails as that of utils/big_memory does (allocationFails,
+//! withAllocationsFailing).
 struct SortedNumbers
 {
     alias Type = uint;
@@ -33,7 +39,7 @@ struct SortedNumbers
     private size_t _first; // the numbers before it are gone (releaseBefore)
     private size_t _firstBucket; // the buckets before it are let go, its own is the bucket of _first
     private size_t _bytes; // what the buckets hold takes
-    private size_t _changes; // the changes that moved positions (Cursor): inserted, removed, let go, cleared
+    private size_t _changes; // the changes that moved positions (Cursor): inserted, removed, let go, cut, cleared
 
     @disable this(this); // owns its memory
 
@@ -248,6 +254,52 @@ struct SortedNumbers
         ++_changes;
     }
 
+    //! The first number of the bucket of `value`: what a tail for replaceFrom(value) starts with
+    static Type bucketStart(Type value) pure nothrow @nogc @safe
+    {
+        return value & ~Type(0xFFFF);
+    }
+
+    //! @brief Replaces the numbers from bucketStart(value) on by those of `tail`, all from there on (built off the
+    //! holder's lock): takes its buckets, which leaves it empty, and gives back those it had there. Costs the
+    //! buckets, no number; takes no memory but that of the directory, when `tail` reaches further. So the numbers of
+    //! the bucket before `value` are the tail's to hold too: the bucket goes whole, and keeping its head here would take
+    //! memory, which the lock it is called under has none for. Not after a releaseBefore past the bucket of `value`.
+    //! @return false if memory can't be taken; unchanged then
+    bool replaceFrom(Type value, ref SortedNumbers tail) nothrow @nogc
+    {
+        const key = value >> 16;
+        assert(tail._first == 0 && (tail._length == 0 || tail[0] >= bucketStart(value)),
+            "the tail holds numbers from the bucket of value on");
+        assert(key >= _firstBucket || _length == _first, "not among those let go");
+        const last = tail._buckets.length > key + 1 ? tail._buckets.length : key + 1;
+        if (!reachBucket(last - 1))
+            return false;
+        size_t count = _buckets[key].before;
+        foreach (b; key .. _buckets.length)
+        {
+            _buckets[b].free(_bytes);
+            if (b < tail._buckets.length)
+            {
+                auto from = &tail._buckets[b];
+                const bytes = from.bytesHeld;
+                _buckets[b].data = from.data;
+                _buckets[b].count = from.count;
+                _buckets[b].capacity = from.capacity;
+                _bytes += bytes;
+                tail._bytes -= bytes;
+                from.data = null;
+                from.count = from.capacity = 0;
+            }
+            _buckets[b].before = count;
+            count += _buckets[b].count;
+        }
+        _length = count;
+        ++_changes;
+        tail.clear();
+        return true;
+    }
+
     //! Removes every number and gives the memory back
     void clear() nothrow @nogc
     {
@@ -301,6 +353,9 @@ struct SortedNumbers
         auto at = _buckets.ptr;
         if (capacity > old)
         {
+            version (unittest)
+                if (allocationFails)
+                    return false;
             at = cast(Bucket*) realloc(at, capacity * Bucket.sizeof);
             if (at is null)
                 return false;
@@ -463,6 +518,12 @@ private struct Bucket
         --count;
     }
 
+    //! The bytes its numbers take
+    size_t bytesHeld() const pure nothrow @nogc
+    {
+        return data is null ? 0 : isBitmap ? Bitmap.sizeof : capacity * ushort.sizeof;
+    }
+
     //! @brief Gives its memory back: empty from now on, its numbers counted as before it, so that the
     //! positions of the buckets after it stay. @param bytes - counts what it gave
     void free(ref size_t bytes) nothrow @nogc
@@ -492,6 +553,9 @@ private struct Bucket
             uint grown = capacity == 0 ? 4 : capacity; // doubled from 4: arrayLimit at most
             while (grown < count + extra)
                 grown *= 2;
+            version (unittest)
+                if (allocationFails)
+                    return false;
             auto moved = realloc(data, grown * ushort.sizeof);
             if (moved is null)
                 return false;
@@ -500,6 +564,9 @@ private struct Bucket
             capacity = grown;
             return true;
         }
+        version (unittest)
+            if (allocationFails)
+                return false;
         auto map = cast(Bitmap*) calloc(1, Bitmap.sizeof);
         if (map is null)
             return false;
@@ -1017,6 +1084,52 @@ unittest
             const v = uniform(0u, 7u * 65_536, rnd);
             const bound = expected.countUntil!(e => e >= v);
             assert(numbers.lowerBound(v) == (bound < 0 ? expected.length : bound));
+        }
+    }
+}
+
+@("SortedNumbers.replaceFrom: the numbers from the bucket of a value on replaced by another's buckets; no memory but the directory's")
+unittest
+{
+    import std.algorithm : filter;
+    import std.array : array;
+    import std.format : format;
+    import std.random : Random, uniform, uniform01;
+    import utils.big_memory : withAllocationsFailing;
+
+    auto rnd = Random(9);
+    foreach (density; [0.001, 0.06, 0.5, 0.999])
+    {
+        uint[] all;
+        foreach (uint v; 0 .. 4 * 65_536)
+            if (uniform01(rnd) < density)
+                all ~= v;
+        uint[] cuts = [65_536 + 300, 2 * 65_536, 0, 5 * 65_536];
+        foreach (step; 0 .. 6)
+            cuts ~= uniform(0u, 4u * 65_536, rnd);
+        foreach (cut; cuts)
+        {
+            // The tail: the numbers of the bucket of `cut` below it as they were, then others
+            const start = SortedNumbers.bucketStart(cut);
+            uint[] more = all.filter!(v => v >= start && v < cut).array;
+            foreach (uint v; cut .. cut + 3 * 65_536)
+                if (uniform01(rnd) < density)
+                    more ~= v;
+            SortedNumbers numbers, tail;
+            assert(numbers.append(all) && tail.append(more));
+            SortedNumbers.Cursor cursor;
+            if (numbers.length)
+                numbers.at(numbers.length - 1, cursor);
+            if (more.length)
+                assert(numbers.reachBucket(more[$ - 1] >> 16), "the directory: what alone takes memory");
+            withAllocationsFailing({ assert(numbers.replaceFrom(cut, tail)); });
+            auto expected = all.filter!(v => v < start).array ~ more;
+            check(numbers, expected, format("density %s, from %s", density, cut));
+            assert(tail.length == 0 && tail.reservedBytes == 0, "its buckets taken");
+            if (expected.length)
+                assert(numbers.at(expected.length - 1, cursor) == expected[$ - 1], "a cursor read anew");
+            assert(numbers.append(cut + 4 * 65_536), "appended after it");
+            check(numbers, expected ~ (cut + 4 * 65_536), "appended");
         }
     }
 }

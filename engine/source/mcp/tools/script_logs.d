@@ -128,7 +128,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //!   didn't serve, or a call cancelled
     DescribedLog describe(DocumentId log)
     {
-        const info = served(log, () => _logs.describe(log.toInt, _cancelled));
+        const info = served(log, () => _logs.info(log.toInt, _cancelled));
         _described[log.toInt] = info;
         return DescribedLog(info.columns, clockOf(info.path));
     }

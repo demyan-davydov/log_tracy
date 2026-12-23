@@ -214,8 +214,9 @@ memory it can't.
 
 ## The time summary of the records: `record-sets` stage 6 against master at f3e49fe (2026-11-23)
 
-The summary is now a stage of its own, built on request (the last subsection); what follows
-first measured it inside the pass of offsets, which led to that.
+The summary was then made a stage of its own, built on request (the last subsection); since `time-sort` it is built
+with the load again, as the last stage of each round of the pass ("The time summary in the load" below). What follows
+first measured it inside the pass of offsets, which led to the stage of its own.
 
 The pass of offsets also read the time of each record (`TimedFormat.timeOf`, by the headers or
 the first line, no decoding) and keeps the times by blocks of 4096 records (`TimeSummary`,
@@ -260,7 +261,7 @@ record. The pass was +42.9 % (350.8 ms), then +31.9 % (319.9 ms) before them.
 Memory: 40 bytes a block, about 2 200 blocks for this log, taken by chunks of 1024 blocks: about
 120 KB (by the arithmetic: not measured), against about 36 MB of the offset index.
 
-### The summary as a stage of its own, on request
+### The summary as a stage of its own, on request (until `time-sort`)
 
 The load reads no time again; the summary is built by a pass of its own once asked for
 (`LogIndex.wantTimes`), in parallel (`domain/index/time_scan`), after the load, the filter and
@@ -326,3 +327,68 @@ search view of `e`); each view keeps where its rows were read last (`SortedNumbe
 the next row is a step and the rows cost as on master. The found mark of the main view is a bit
 now, not a binary search of the whole index. On a log of 85 M records a filter
 that shows almost every record takes about 11 MB instead of about 340 MB (by the arithmetic).
+
+## The sort by time: `time-sort` stage 2a, no comparison (2026-12-15)
+
+The order of a log's records by time (`domain/index/record_order`, `domain/index/time_sort`), not wired into
+the index yet: `master` has no such code to compare with, `bench --bench time-sort --against` only works
+against a commit of the branch. The details: `docs/experiments/2026-12-15-time-sort.md`.
+
+- **Machine:** Apple M1 Pro, 10 cores, macOS; LDC 1.43.0, `-O3 -release`.
+- **Logs:** written by the generator, DLT, 1 GB, seed 1, `--time-order` of each line (8.94 M records); the best
+  of 3; the peak is of malloc, sampled every 256 records.
+
+| Log | Sort | Spans | Order | Peak | Rank to record in a row | Record to rank |
+|---|---|---|---|---|---|---|
+| in-order | 0 ms | identity | 0 | 0 | 0.14 ns | 0.6 ns |
+| jitter | 682 ms | 6.50 M | 74 MB | 129 MB | 2.7 ns | 52 ns |
+| jumps (9 runs over the same time) | 388 ms | 8.41 M | 96 MB | 128 MB | 1.6 ns | 62 ns |
+| shuffled | 6 279 ms | 8.94 M | 102 MB | 245 MB | 1.2 ns | 151 ns |
+
+The index of a filter of every 10th record goes to ranks in 9–88 ms and back in 9–18 ms.
+
+
+## The time summary in the load: `time-sort` against master (2026-12-16)
+
+The summary is the last stage of each round of the pass of the views (`LogIndex.runPass`): the load goes in parts of
+`followRecords` while it follows, and the summary of a part reads its records while their pages are in the cache; it
+has no pass of its own any more. The times come from short readers behind `TimedFormat.timeOf` (`dltTimeOf` reads a
+storage header of version 1 in place; logcat threadtime reads the time of the usual line by its fixed places), and
+`Records.timeOf` finds the time column once (`FormatFacets.timeKind`). Measured by the stand of
+`docs/experiments/2026-12-16-time-in-load.md` and by `bench --bench index --against master` (master 9ce6dfc: the load,
+then `wantTimes` and the pass of the summary; this tree: the load with the summary), the median of 3, M1 Pro, a hot
+page cache, the machine busy:
+
+| Step | master | this tree | Difference |
+|---|---|---|---|
+| DLT 1 GB: offset index | 249.9 ms | 261 ms (with the summary) | +4.4 % |
+| DLT 1 GB: offset index and the time summary | 269.2 ms | 261 ms | -3.0 % (noise) |
+| logcat 512 MB: offset index | 132.4 ms | 177.6 ms (with the summary) | +34.1 % |
+| logcat 512 MB: offset index and the time summary | 191.2 ms | 177.7 ms | -7.1 % |
+
+Measured again on master 70867262 (read-window: the offset stage reads the file in blocks, not through its mapping),
+the same way, the DLT median of 3, logcat of 5:
+
+| Step | master | this tree | Difference |
+|---|---|---|---|
+| DLT 1 GB: offset index | 263.6 ms | 308.6 ms (with the summary) | +17.1 % |
+| DLT 1 GB: offset index and the time summary | 300.2 ms | 308.7 ms | +2.8 % (noise) |
+| logcat 512 MB: offset index | 144.7 ms | 197.8 ms (with the summary) | +36.7 % |
+| logcat 512 MB: offset index and the time summary | 204.7 ms | 197.9 ms | -3.3 % (noise) |
+
+On read-window the gain of DLT is gone: the summary reads the times through the mapping of the file, which the load
+doesn't touch any more, so the pages of a part are in the page cache but not mapped yet, as for a pass of its own
+after the load (suspected, not profiled). The summary is ready about as soon as before, the end of the load is told
+later. The stand `bench --bench load-times` reads the mapping in its load and shows no such change.
+
+The load of a file is told before the summary of its last part, which follows in the same pass; the summaries of the
+parts before it come before the end of the load, so its end is told later (logcat: about 90 ms a GB on this
+machine). Work is added to every file of a format with times: master built the summary only when asked (the File
+Info page, an agent's lease), this tree for every file as it loads it (the user's decision, so that the sort and
+the File Info have it at once). The summary of a file never asked for is the price; one asked for is ready sooner.
+
+It also reads every page of the mapping of the file, which both sides map, so they all become resident: `bench --bench rows --against master` (DLT 256 MB, the
+median of 3) tells the resident memory after the load at 16.5 MB on master 70867262 and 272.6 MB on this tree, the
+footprint 14.3 and 15.0 MB. The pages are clean pages of the file, which the OS takes back for free; after the
+first search both sides hold them (275 MB). A file larger than the memory was not measured. A file read cold (one
+that doesn't fit the page cache) was not measured: there the summary in the load saves a second read of the file.

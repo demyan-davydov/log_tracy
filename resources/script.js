@@ -10,6 +10,7 @@ import {
 import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
 import { openAsListItems } from "open-as-menu.js";
+import { OrderWatch, orderEndMessage, orderEndNoticeMs, orderMenuItems } from "time-sort.js";
 import { DocumentPane } from "document-pane.js";
 import { attachmentListWidth, attachmentSaveEnded, attachmentSaveProgress, setAttachmentListWidth } from "attachment-panel.js";
 import { McpPage } from "mcp-page.js";
@@ -315,6 +316,39 @@ function showListingLater(archive) {
     }, listingDialogDelay);
 }
 
+// The items of the order of the tab `docId` in its menu, after a line (time-sort.js orderMenuItems): a check at
+// the right of what is true of the order shown; no items for a log that never can be sorted; a checked one is off, and
+// all are, with the reason in their tooltip (`title`), while it can't be sorted yet or its order changes (the text of the
+// strip, as the menu opens)
+function orderMenuElements(docId, state) {
+    const items = orderMenuItems(state);
+    if (!items.length) return [];
+    return [<hr />, ...items.map(item => {
+        const check = item.checked ? <span class="menu-check"></span> : [];
+        if (item.enabled) return <li command="change-order" order={item.order} docid={docId}>{item.label}{check}</li>;
+        // No empty tooltip for an item off only for being checked
+        return item.why ? <li disabled title={item.why}>{item.label}{check}</li> : <li disabled>{item.label}{check}</li>;
+    })];
+}
+
+// A change of the order of a document that takes long shows its strip under its table, with Cancel, polled till it
+// ends (time-sort.js OrderWatch); one done sooner shows none
+const orderWatch = new OrderWatch({
+    state: docId => backend.orderState(docId),
+    show: (docId, strip) => panes.get(docId)?.showOrderChange(strip),
+});
+
+// Native: a change of the order of the document `docId` ended. json: its end, "shown" | "cancelled" | "noTimes" |
+// "inOrder" (source/ui/order_json.d): one that could not be done, or a sort of records in order
+// already, is told by a notice under its tab
+// (none if the tab is closed meanwhile)
+globalThis.onOrderChangeEnded = function (docId, json) {
+    orderWatch.ended(docId);
+    const message = orderEndMessage(JSON.parse(json));
+    const tab = tabStrip.tabOf(docId);
+    if (message && tab) showNotice(tab, message, { at: "under", ms: orderEndNoticeMs });
+};
+
 // Native: an archive opened was listed. json: { archive, and files (the paths of its logs, as if it were
 // a folder), or cancelled, or failure (as of a file that can't be opened) }. One log is opened at once;
 // of more, those the user checks, in the order of the tree: the last one's tab is shown
@@ -561,6 +595,7 @@ function setupEvents() {
             <li class="copy-tab-name" docid={tab.id}>{stream ? tr("Copy Name") : tr("Copy File Name")}</li>
             {info?.format ? <hr /> : []}
             {info?.format ? openAsMenuItem(tr("Reopen as"), backend.formats(), info.formatId, info.detectedId, info.unfit, tab.id) : []}
+            {info?.format ? orderMenuElements(tab.id, backend.orderState(parseInt(tab.id))) : []}
         </menu>);
         return true;
     });
@@ -574,6 +609,17 @@ function setupEvents() {
         setTimeout(() => {
             switchTab(docId);
             panes.get(docId)?.reopenAs(format);
+        }, 0);
+    });
+    // Sort by Time, Show in File Order of a tab: asked on the next turn (not under the click handled inside the
+    // menu), its strip shown if the change takes long
+    document.on("click", "menu.context li[command=change-order]", (evt, li) => {
+        const docId = parseInt(li.getAttribute("docid"));
+        const byTime = li.getAttribute("order") === "byTime";
+        setTimeout(() => {
+            if (byTime) backend.startTimeSort(docId);
+            else backend.showFileOrder(docId);
+            orderWatch.watch(docId);
         }, 0);
     });
     document.on("click", "menu.context > li.copy-tab-path, menu.context > li.copy-tab-name", (evt, item) => {
@@ -640,6 +686,7 @@ function tryPendingJump() {
         status: pane.main.view?.status, tableShown: pane.main.shown.loaded,
         exact: pane.main.positionOf(record), exactLast: last > record ? pane.main.positionOf(last) : null,
         records: info?.records ?? 0, firstRecord: info?.firstRecord ?? 0,
+        unshown: backend.viewCounts(docId)?.unshown ?? 0,
     }, record, last);
     if (step === "wait") return;
     pendingJump = null;

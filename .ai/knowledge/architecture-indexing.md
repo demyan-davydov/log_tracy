@@ -28,8 +28,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `architecture.md`, Fatal Errors). A pass brings the
   indexes up to date, each over the range it doesn't cover yet: the offset index over the new
   bytes of the source, the filter index over the new records, the search index over the new
-  rows of the main view; the stages take turns until none has anything left, a part at a time
-  (`followRecords`) while another follows. A rebuild is the same pass from zero
+  rows of the main view, then the time summary over the full blocks of records the round added (the last
+  stage); the stages take turns until none has anything left, a part at a time (`followRecords`) while another
+  follows or the summary follows the load (`partOf`). A rebuild is the same pass from zero
   (`setViewFilter`, `setSearchFilter` clear and reset). A cancelled pass leaves what it did:
   a request that comes while one runs stops it and the next pass goes on, so a filter and a
   search asked for while the file loads run with the load. With the source lost no pass comes
@@ -77,6 +78,25 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   The anchors a file had last time (`importAnchors`, at open) are listed so too: a `quiet`
   search request (`PendingRequest`) builds the search stage anew with no operation told, so the
   view shows them as they come (`ContentGrown`) instead of a "Searching" it wasn't asked for.
+- A filter or a search asked while the sort by time runs waits for its end and is told so first
+  (`OperationWaits`, once; the told mark is the request's, `PendingRequest.told`;
+  `LogDocument.tellWaiting`): the machines show it waiting (`FilterWaits`, `SearchWaits`:
+  `FilteringView`/`SearchingView.waiting`, the rows there were kept), its Cancel drops it at
+  once (`cancelWaiting`: Finished(Cancelled); the main view goes back to what it was,
+  `MainViewContext.waitsOver`, `SearchViewContext.waitsOver`), no pass coming ends it failed
+  (`endRunning`). A format asked meanwhile waits for the sort untold. A filter dropped so is
+  dropped alone: a search asked with it still runs after the sort, over the view as it was. A
+  search dropped leaves the one before it, its results and its query (`cancelSearchView` answers
+  the chips of the search kept with their colors, the bar shows them: `keptSearch`,
+  `SearchBar.restoreKept`).
+- `Document.requestCancel` tells what it did (`CancelOutcome`: none, stopped, dropped): the
+  session puts the filter sets back whole to the view's (`DocumentFilters.restoreShown`: boxes,
+  rules edited, sets added or removed: the panel says what the table shows) and filters anew
+  only a view a stopped filter left incomplete (`restoreShownAndFilter`). Sets changed back to the
+  filter the complete view shows while another waits (`DocumentFilters.asShown`: boxes and
+  rules as `markShown` copied them, names aside) are told so (its `dropWaiting` delegate:
+  `dropWaitingFilter`, not over a view left incomplete) instead of filtering; `DocumentUi.builtNow`
+  takes no waiting view for one built.
 - The operations the views see (`OperationStarted / Progress / Finished` of the load, the
   filter, the search) overlap. They are the document's: `LogIndex` reports only its own
   facts, `PassProgress` (its positions: bytes split, records the filter covers, rows the
@@ -269,8 +289,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   shown; `FirstBytes` waits by time before there are any): by enough of them for good, before that once a log shown as plain text went
   quiet. The same answer by enough lines publishes `FormatReplaced` (to be remembered), another one `BetterFormatFound`,
   which the holder may leave: the document goes on as it is, unlike after `ReopenWanted`. `AppSession.takeBetterFormat` opens
-  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, the
-  source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
+  the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, it is
+  sorted by time or being sorted (the order would be lost), the source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
   No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
   detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
   Custom text chosen stays chosen, but columns told by few lines are a guess too (`Document.columnsTentative`): detected again
@@ -285,7 +305,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   added), else one opened now (`openAnew`: over the capture of a stream or of a file still
   unpacked, `reopenedOver`, which works beside a document still held). The tab before is let go
   by the code of closing it (`letTabGo`: its UI side, its hold, the window told the id closed; on a
-  document that lives on, what it filtered and searched goes, `Document.filterAnew(null, null)`,
+  document that lives on, what it filtered and searched goes, `Document.filterAnew(null, null)`, and its order by time (`showFileOrder`),
   amid a load and on a stream too, where `requestCancel` leaves a filter running with the load); a save of a file sent in the
   log goes on for the new id (`AttachmentSaves.moved`). It answers the id the tab shows then
   (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
@@ -363,8 +383,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     with the number and offset of the record. A format with a Time column (a `TimedFormat`)
     may have the times of its records summarized by blocks (`time_summary.TimeSummary`, of the
     first Time column, `TimeSummaryOptions`), kept by the store (its life is the store's, its
-    readers' the leases') and built by its holder on request (below: the time summary stage);
-    the load reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
+    readers' the leases') and built by its holder as it loads the records (below: the time summary stage),
+    of a file only. The load itself reads no time, but of a log whose times have no date or no year (`TimeKind.LocalNoDate`, `LocalNoYear`): the store counts the
     days or years of its records as they are appended (`counted_periods.CountedPeriods` by the rules of `clock_days.ClockDays` and
     `calendar_years.CalendarYears`, over a `period_list.PeriodList`; one writer, in order), by the times the scan itself gives
     (`ScanTimedFormat.scanTimes`) or those read where the bytes of the date change (`DatedFormat.dateKeysOf`: syslog, logcat; `times_to_count.CountedTimes` chooses, off the lock),
@@ -419,7 +439,30 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     one may be waiting for the thread that closes it. A scan checks the mark with a cancel
     and a lost file, and whether the ring of a stream needs the room of the lease
     (`Records.yields`: it stops halfway);
-  - `ViewIndexes` (`views`): the filter and search indexes, the rows of the two views;
+  - `ViewIndexes` (`views`): the filter and search indexes, the rows of the two views, and the order they show the
+    records in (`RecordOrder` of `record_order`: the order of the file, or by time). Three numbers: a position is a
+    row of a view, a record its number in the file, a rank its place in the order shown; both indexes hold ranks
+    (in the order of the file a rank is the record). `ViewIndexes` takes and gives records and positions: ranks
+    stay in it, in `RecordOrder` and in the pass (the filter scans ranks, `MatchStage` counts them; `scanMatches`
+    with `Found.offsets` delivers places in the range, the search's turned into ranks by `mainRanksOf`). Records added
+    while sorted (`recordsInOrder`: the length of the views, of what the filter covers; those past it are unshown)
+    join the order in the first stage of each round of the pass of the views (`LogIndex.growOrder`): those that go on
+    in time at once (`order_growth.inOrderEnd`), up to the first whose day isn't told yet (`Records.timesDecided`: times with no
+    date), the rest wait for a batch (`domain/batch_wait`: 65 536 records or
+    a second, and 20 times as long as the last merge took, `LogIndex.lastMergeTime`: trial values; asked by the
+    document while neither the filter nor the search of the user runs nor a table holds a press,
+    `Document.holdMerges` by `AppSession.tableHolds`; after a hold the wait counts anew, `BatchWait.restart`, `LogIndex.markBatchDue`), merged off the lock
+    (`mergeIntoTail`: the old tail from `firstMovedRank` and the batch, the filter and the search of the batch
+    scanned by `LogIndex.batchMatches`). A batch shows records of a day not told yet as known then; if their day turns out
+    another (`time_sort.SortedTimes`, kept by `ViewIndexes` with the order and changed with it only), the next batch takes them out of the order and
+    merges them anew (`kept` of `mergeIntoTail`), and nothing joins the order before it. Whatever costs is worked out off the lock, and only put in under it: the
+    order's tail (`domain/index/order_tail`: `planTail`, then `applyTail`, which copies it in or takes a block made for it, a
+    quarter larger, a trial value: 12 bytes a span, and a quarter more of room once it grew; left of one span, the identity, its block freed with
+    the plan off the lock) and
+    the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.appendOrderTail`
+    and `replaceOrderTail`. `IndexGrown.tailMerged` → `OrderReplaced(tailMerged)` with the first row replaced of each
+    view, whose tables reorder keeping their scroll, and what is picked if it is all above that row
+    (`ModelChange.Kind.tailReplaced`, `Table.replaceTail`);
   - `MatchStage` (`match_stage`): how far the filter or the search of a pass has got;
   - `scanMatches` (`match_scan`): the parallel scan of a range for the anchored and
     matching records, over `Records` only: what another reader of the records (a search
@@ -451,36 +494,68 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (a time unset, `log_message.timeSet`: a moment of 0, as a DLT record without a storage time, is no
     time there, in `TimeColumn.timeOf` and in the values of a record, `column_values.writeColumnValues`:
     "-" in a cell, no value in the answers of MCP and the keys of the engine),
-    delivered in order, a block of a lost file never). Only once asked for
-    (`Document.wantTimeSummary` → `LogDocument`, told to `LogIndex.wantTimes` between passes:
-    the MCP tool run_script asks it with its lease, `InvestigationLogs.lease`; the File Info page
-    asks it for the time range of the log, `AppSession.timeRangeJson` over `time_search.timeRangeOf`), and only in a
-    pass started with nothing else behind (`LogIndex.onlyTimesBehind`, decided by `runPass`:
-    `buildsTimesOnly`): a pass of its own after theirs ended, so their end is told at once; the
-    document keeps the kind of the pass running (`LogDocument.PassKind`). No operation of the
-    user: no progress, no operation told; its end, however it ended, is told by
-    `TimeSummaryPassEnded` (the File Info page shows the range anew); a summary that can't grow ends it,
-    only a lost file fails the pass. A poll of the source due goes first: such a pass doesn't start until the source
-    was polled, and one running is stopped by it while the source isn't ended (a file never
-    is, written or not: only a poll tells whether it got bytes, so each due poll stops the
-    pass), the next pass of the summary going on from its blocks. The summary grows with the
-    log a pass of its own after each load of new bytes, by whole blocks; a reader reads the
-    records after them by their time alone (`domain/time_search.summaryTail`, past it a
-    sample and decoding).
+    delivered in order, a block of a lost file never). The store keeps a summary of a file of a timed format
+    (`RecordStore.timesUsable`; never of a stream, its records come and go), and the passes build it as they load: the stage is the last of each
+    round of a pass of the views, after the ends of the load and the filter were told, and builds every full block the
+    round added; the load goes in parts while it follows (`LogIndex.summaryFollowsLoad`, `partOf`), so the summary reads
+    the records of a part while their pages are still in the cache, not the file once more after the load. It sets no
+    `worked`: it builds all it has to. A pass with only the summary behind (after a cancel) runs that stage alone, no
+    operation. No progress and no operation of its own; a pass that grew it, or after which it is of no use, says so
+    (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
+    summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
+    (`time_search.timeOrderOf`, the menu of the order below), by the MCP tool run_script with its lease
+    (`InvestigationLogs.lease`), and by the File Info page, the time range of the log, `AppSession.timeRangeJson`,
+    and whether its times go in order, both by `time_search.timeFactsOf` (`FactsBy`: what it reads) in one read of the
+    records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks
+    alone, while it loads, only a record that goes back is told, and a lost source's blocks are all there is). The
+    times come from `Records.timeOf` over `TimedFormat.timeOf`: short readers of the time alone (`dltTimeOf` reads a
+    storage header of version 1 in place; logcat threadtime its head, `readThreadtimeHead`), held to the time `decode`
+    gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
+    reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
+    decoding).
+  - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
+    `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
+    asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` (`domain/order_request`) → `LogIndex.wantOrder`
+    between passes), in a pass of its
+    own (`buildsOrderOnly`, `PassNow.order`), after the views have nothing left
+    (`viewsBehind`) and the time summary covers their full blocks (`timesBehind`; the summary may tell they go by time
+    already, the sort takes the blocks known in order). The pass of the views builds the summary as its last stage, so
+    it is behind them only after a pass cut amid it whose records came with no new byte (ranges closed, the end of the
+    source): a pass of the summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
+    last part too, waits for its end (`OrderWait.otherPass`).
+    It runs no operation and is not stopped by a cancel of the pass: what is
+    asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only
+    `cancelOrder`, a lost file, closing and `Records.yields` stop it (`Records.givesUp`). The order and the indexes
+    are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
+    `OrderReplaced` (a new `dataVersion` of both views, marked by its `reordering` (`ui/reordering`): the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
+    from them) and `OrderChangeEnded`, the state is `orderState` (JSON `ui/order_json`; the script hears the end
+    as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
+    nor a log of no time (`noTimeRead`: the time summary tells it, `TimeOrder.noTime`, or a sort found none,
+    `OrderChangeEnd.noTimes`, until it has more records), nor records the time summary tells go by time already
+    (`OrderUnavailable.alreadyByTime`; both by `time_search.timeOrderOf`: exact while the summary covers their full
+    blocks, the records after them read; both items of the menu off; a sort asked still, from a menu opened before,
+    ends at once, `inOrder` or `noTimes`, `OrderRequest.endedAtOnce`). A sort of
+    records in order already ends `inOrder` (not shown: the order is the identity, nothing translated, the views stay
+    in the order of the file and the records added to a file being written are shown at once; the window says so, the
+    progress ends whole: `sortByTime` counts the merge it needs not); records added while sorted join the
+    order as above (`LogIndex.growOrder`). The order
+    and the buffers of the sort are of `utils/big_memory` (`bigAlloc`: pages of their own from 1 MB, a trial
+    value), which go back to the system once freed: malloc keeps what it freed (macOS keeps even a block of
+    128 MB), which the process would count as its own.
 - The offset index grows over `utils/chunked_array` (`domain/index/`):
-  - it grows by chunks (mmap / VirtualAlloc) up to 2^32 entries;
+  - it grows by chunks (mmap / VirtualAlloc, the pages of `utils/big_memory`) up to 2^32 entries;
   - entries never move, which is what lets the indexing thread read the offset index without
     the mutex while the UI thread reads under it;
   - its head may be let go (`releaseBefore`, whole chunks), the numbers of the entries left
     staying: only a ring's trim does, while the readers that hold the log read the entries after
     the cut (the chunk of the cut stays; `first` is read by them only in the asserts of a debug build);
   - the filter and search indexes (`FilterIndex`, `SearchIndex`) are `utils/sorted_numbers`
-    (`SortedNumbers`): the record numbers found, in buckets of 65 536 records, each a sorted
+    (`SortedNumbers`): the ranks of the records found (their places in the order shown: their numbers in the order of the file), in buckets of 65 536, each a sorted
     array of their lower 16 bits (2 bytes a record) up to `arrayLimit` and a bitmap of 8 KB past
     it, never back. A change may move what a bucket holds: another thread reads them only under
     the mutex of `LogIndex`, or while nothing writes them (the blocks of the search stage read the
-    filter index, which only the filter stage, done before it, and anchors with no pass running
-    write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
+    filter index, which only the stages done before it, the order's growth and the filter's, the pass of the
+    order, `exchange`, and anchors with no pass running write). The n-th number is a search (`opIndex`), a step from where a `SortedNumbers.Cursor` read last (each view keeps
     one in `ViewIndexes`, so the table's rows read one after another are cheap; reading a row moves it,
     a write: `mainRecordAt` / `searchRecordAt` only under the mutex, even with no writer): a scan over the rows of a view reads them a
     run at a time (`ViewIndexes.mainRecordsAt`, `copyTo`; the `recordsOf` form of `scanMatches`

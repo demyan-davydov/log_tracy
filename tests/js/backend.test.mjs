@@ -30,6 +30,10 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.removeSearch(3, query), true),
         { call: ["removeSearch", 3, JSON.stringify(query)], value: true });
     assert.equal(callOf(() => backend.removeSearch(3, query), false).value, false);
+    const kept = [{ text: "a", isRegex: false, matchCase: true, color: 3 }];
+    assert.deepEqual(callOf(() => backend.cancelSearchView(3), JSON.stringify(kept)),
+        { call: ["cancelSearchView", 3], value: kept });
+    assert.equal(callOf(() => backend.cancelSearchView(3), "").value, null, "nothing dropped");
 });
 
 test("the names of the variables of the least widths come parsed, none when the backend gives none", () => {
@@ -203,4 +207,13 @@ test("a FIBEX is loaded and unloaded, the error for the user comes back", () => 
     assert.equal(callOf(() => backend.loadDescriptions(3, "/fibex"), "not open").value, "not open");
     assert.deepEqual(callOf(() => backend.unloadDescriptions(3), ""),
         { call: ["unloadDescriptions", 3], value: "" });
+});
+
+test("the order of a document: asked by its id, its state parsed, null for none open", () => {
+    assert.deepEqual(callOf(() => backend.startTimeSort(3)).call, ["startTimeSort", 3]);
+    assert.deepEqual(callOf(() => backend.showFileOrder(3)).call, ["showFileOrder", 3]);
+    assert.deepEqual(callOf(() => backend.cancelOrderChange(3)).call, ["cancelOrderChange", 3]);
+    assert.deepEqual(callOf(() => backend.orderState(3), `{"phase": "runs", "done": 0.5}`),
+        { call: ["getOrderState", 3], value: { phase: "runs", done: 0.5 } });
+    assert.equal(callOf(() => backend.orderState(3), "null").value, null);
 });

@@ -114,7 +114,11 @@
    the table shows what was found so far. A row of its own, so no row of the
    table is covered: text, thin progress bar, Cancel ---- */
 
+/* Over a status view of its table (.status-view.overlay covers the whole .tab-content): a sort may run while the table
+   says "Filter cancelled", its strip and Cancel stay seen and pressed */
 .view-progress {
+    position: relative;
+    z-index: 1;
     flow: horizontal;
     width: *;
     padding: 2pt 6pt;
@@ -138,4 +142,12 @@
 
 .view-progress>button {
     margin: * 0;
+}
+
+/* No share known (status-view.js stackStrip): the text takes the room of the bar, Cancel stays at the right; a text too
+   long for it is cut with an ellipsis (Sciter shows it whole as a tooltip) */
+.view-progress[nobar]>.view-progress-text {
+    width: *;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
 }

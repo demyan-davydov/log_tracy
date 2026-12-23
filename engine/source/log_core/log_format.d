@@ -263,7 +263,8 @@ interface PartedFormat : MarkedFormat
 }
 
 //! A LogFormat that tells the time of a record without decoding it, for the time summary the
-//! index builds on request (domain/index/time_summary). Every format with a Time column is
+//! index builds as it loads the records (domain/index/time_summary), asked of every record: a short reader of the
+//! time, no decoding. Every format with a Time column is
 //! one (the contract test of formats/registry); one of none may be (every text format is),
 //! and is asked nothing: the index asks a format with a Time column only. Asked of a format
 //! by a cast; immutable like the LogFormat it is.

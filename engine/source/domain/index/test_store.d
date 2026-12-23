@@ -1,6 +1,6 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
 //! grows and may be lost, one that keeps only its last bytes (a stream's ring), a store of lines
-//! of any format scanned to its end. Compiled for the unittests only.
+//! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes). Compiled for the unittests only.
 module domain.index.test_store;
 
 version (unittest):
@@ -305,4 +305,93 @@ RecordStore canStoreUnsummarized(TestSource source)
 RecordStore canStoreUnsummarized(const(double)[] seconds)
 {
     return canStoreUnsummarized(new TestSource(canLines(seconds)));
+}
+
+//! @brief Candump whose times, once armed, hold the thread reading them till it is opened: a pass that reads them
+//! (the time summary, the sort of a pass of the order) is held so, and a cancel or a loss comes while it runs. Not the
+//! thread that armed it (a document's: orderState reads the times after the time summary, timeOrderOf)
+import log_core.log_format : ColumnInfo, FormatInfo, ScanResult, TimedFormat;
+import log_core.log_message : LogMessage;
+
+final class GatedTimes : LogFormat, TimedFormat
+{
+    import formats.can.candump : CandumpFormat;
+    import log_core.log_message : TimeKind;
+
+    private CandumpFormat _candump;
+    private shared bool _armed, _scanArmed, _reached, _open;
+    private static bool armedHere; // thread-local, for every GatedTimes: a thread that armed one is never held
+
+    this()
+    {
+        _candump = new CandumpFormat();
+    }
+
+    void arm()
+    {
+        import core.atomic : atomicStore;
+
+        armedHere = true;
+        atomicStore(_armed, true);
+    }
+
+    //! The records read from the file hold the thread too (a pass of the views over what the file got)
+    void armScan()
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_scanArmed, true);
+    }
+
+    void open()
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_open, true);
+    }
+
+    bool reached() const
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(_reached);
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => _candump.info;
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _candump.columns;
+    override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
+    {
+        import core.atomic : atomicLoad;
+
+        if (atomicLoad(_scanArmed))
+            hold();
+        return _candump.scanRecords(data, from, offsets, final_);
+    }
+    override const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc
+        => _candump.recordAt(data, offset);
+    override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
+        => _candump.decode(msg, record);
+
+    override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        if (atomicLoad(_armed) && !armedHere)
+            hold();
+        return _candump.timeOf(data, offset, ns, kind);
+    }
+
+    // The thread here waits till the gate is opened
+    private void hold() const nothrow @nogc
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        atomicStore(cast(shared) _reached, true);
+        while (!atomicLoad(_open))
+            Thread.sleep(1.msecs);
+    }
 }

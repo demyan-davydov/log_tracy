@@ -84,14 +84,16 @@ final class LogcatFormat : TextFormat
         }
     }
 
+    //! The time of a line decodeText takes, by its head and the end of its tag, nothing built: asked of every
+    //! record. A line of brief has none
     protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
     {
-        LogcatLine parsed;
-        if (!parse(line, parsed))
+        ThreadtimeHead head;
+        if (_variant == Variant.Brief || !readThreadtimeHead(line, head) || tagEnd(line[head.tagAt .. $]) == noTag)
             return false;
-        ns = parsed.timeNs;
-        kind = parsed.timeKind;
-        return kind != TimeKind.None;
+        ns = head.timeNs;
+        kind = head.timeKind;
+        return true;
     }
 
     override bool givesDateKeys() const pure nothrow @nogc
@@ -130,7 +132,7 @@ final class LogcatFormat : TextFormat
         return true;
     }
 
-    //! Parses a line of the variant: decodeText and timeOfText read it alike
+    //! Parses a line of the variant (decodeText); timeOfText reads the same head and tag of threadtime
     private bool parse(const(char)[] text, out LogcatLine line) const nothrow @nogc
     {
         return _variant == Variant.Brief ? parseBrief(text, line) : parseThreadtime(text, line);
@@ -236,50 +238,154 @@ private bool levelOf(char c, out LogLevel level) pure nothrow @nogc @safe
     }
 }
 
-//! Splits "Tag   : message" at the first ": "; the tag loses its padding
+//! tagEnd of a line with no ": " after its tag
+private enum size_t noTag = size_t.max;
+
+//! @returns where the tag of "Tag   : message" ends: its first ':' followed by a space or by the end of the
+//!   line, noTag if none
+private size_t tagEnd(const(char)[] s) pure nothrow @nogc @trusted
+{
+    import core.stdc.string : memchr;
+
+    size_t from = 0;
+    while (from < s.length)
+    {
+        const found = cast(const(char)*) memchr(s.ptr + from, ':', s.length - from);
+        if (found is null)
+            return noTag;
+        const i = found - s.ptr;
+        if (i + 1 == s.length || s[i + 1] == ' ')
+            return i;
+        from = i + 1;
+    }
+    return noTag;
+}
+
+//! Splits "Tag   : message" at the first ": " (tagEnd); the tag loses its padding
 private bool splitTag(const(char)[] s, out const(char)[] tag, out const(char)[] message) pure nothrow @nogc @safe
 {
-    foreach (i; 0 .. s.length)
+    const end = tagEnd(s);
+    if (end == noTag)
+        return false;
+    size_t padded = end;
+    while (padded > 0 && s[padded - 1] == ' ')
+        --padded;
+    tag = s[0 .. padded];
+    message = end + 2 <= s.length ? s[end + 2 .. $] : s[$ .. $];
+    return true;
+}
+
+//! What a threadtime line has before its tag: "[YYYY-]MM-DD HH:MM:SS.mmm  PID  TID L "
+private struct ThreadtimeHead
+{
+    long timeNs;
+    TimeKind timeKind;
+    uint pid;
+    uint tid;
+    LogLevel level;
+    size_t tagAt; //!< where the tag starts in the line
+}
+
+//! @brief Reads the head of a threadtime line: what parseThreadtime and LogcatFormat.timeOfText take a line by
+//! @returns false if the line has none
+private bool readThreadtimeHead(const(char)[] line, out ThreadtimeHead head) pure nothrow @nogc @safe
+{
+    const(char)[] s = line;
+    if (!readThreadtimeTime(s, head.timeNs, head.timeKind))
+        return false;
+    if (!skipSpaces(s) || !readNumber(s, head.pid) || !skipSpaces(s) || !readNumber(s, head.tid)
+        || !skipSpaces(s) || s.length < 2 || !levelOf(s[0], head.level) || s[1] != ' ')
+        return false;
+    s = s[2 .. $];
+    skipSpaces(s);
+    head.tagAt = line.length - s.length;
+    return true;
+}
+
+//! @brief Reads the time at the start of a threadtime line, "[YYYY-]MM-DD HH:MM:SS.mmm", and moves past it: the
+//! usual "MM-DD HH:MM:SS.mmm " by its fixed places (readUsualTime), any other by the readers of text_parsing
+private bool readThreadtimeTime(ref const(char)[] s, out long ns, out TimeKind kind) pure nothrow @nogc @safe
+{
+    bool valid;
+    if (readUsualTime(s, ns, valid))
     {
-        if (s[i] == ':' && (i + 1 == s.length || s[i + 1] == ' '))
+        kind = TimeKind.LocalNoYear;
+        return valid;
+    }
+    return readAnyTime(s, ns, kind);
+}
+
+//! @brief Reads "MM-DD HH:MM:SS.mmm " by its fixed places, the time of most lines
+//! @param valid - the time is one (no month 13, no hour 24): what readAnyTime tells of the same line
+//! @returns true if the line has this shape, digits in all of its places: `s` moved past it, `valid` telling if it
+//!   is a time; false: another shape, `s` as it was (readAnyTime reads it)
+private bool readUsualTime(ref const(char)[] s, out long ns, out bool valid) pure nothrow @nogc @safe
+{
+    if (s.length > 18 && s[2] == '-' && s[5] == ' ' && s[8] == ':' && s[11] == ':' && s[14] == '.' && s[18] == ' ')
+    {
+        static uint digits(const(char)[] d) pure nothrow @nogc @safe
         {
-            size_t tagEnd = i;
-            while (tagEnd > 0 && s[tagEnd - 1] == ' ')
-                --tagEnd;
-            tag = s[0 .. tagEnd];
-            message = i + 2 <= s.length ? s[i + 2 .. $] : s[$ .. $];
-            return true;
+            uint value = 0;
+            foreach (c; d)
+            {
+                const digit = cast(uint)(c - '0');
+                if (digit > 9)
+                    return uint.max;
+                value = value * 10 + digit;
+            }
+            return value;
         }
+
+        const month = digits(s[0 .. 2]), day = digits(s[3 .. 5]), hours = digits(s[6 .. 8]);
+        const minutes = digits(s[9 .. 11]), seconds = digits(s[12 .. 14]), millis = digits(s[15 .. 18]);
+        // A place not of digits: another shape (a fraction cut short reads as a shorter one there)
+        foreach (value; [month, day, hours, minutes, seconds, millis])
+            if (value == uint.max)
+                return false;
+        // As readTimeOfDay takes them (60: a leap second)
+        valid = hours <= 23 && minutes <= 59 && seconds <= 60 && isValidDate(noYear, month, day);
+        if (valid)
+            ns = toEpochNs(noYear, month, day, ((hours * 60L + minutes) * 60 + seconds) * 1_000_000_000L
+                + millis * 1_000_000L);
+        s = s[18 .. $];
+        return true;
     }
     return false;
 }
 
-//! "[YYYY-]MM-DD HH:MM:SS.mmm  PID  TID L Tag: message"
-private bool parseThreadtime(const(char)[] s, out LogcatLine line) pure nothrow @nogc @safe
+//! @brief Reads the time of a threadtime line of any shape, "[YYYY-]MM-DD HH:MM:SS[.fraction]", and moves past it
+private bool readAnyTime(ref const(char)[] s, out long ns, out TimeKind kind) pure nothrow @nogc @safe
 {
+    kind = TimeKind.LocalNoYear;
     int year = noYear;
-    line.timeKind = TimeKind.LocalNoYear;
     uint value, month, day;
     if (s.length > 4 && s[4] == '-')
     {
         if (!readDigits(s, 4, value) || !readChar(s, '-'))
             return false;
         year = value;
-        line.timeKind = TimeKind.Local;
+        kind = TimeKind.Local;
     }
-
     long timeOfDay;
     if (!readDigits(s, 2, month) || !readChar(s, '-') || !readDigits(s, 2, day)
         || !skipSpaces(s) || !readTimeOfDay(s, timeOfDay) || !isValidDate(year, month, day))
         return false;
-    line.timeNs = toEpochNs(year, month, day, timeOfDay);
+    ns = toEpochNs(year, month, day, timeOfDay);
+    return true;
+}
 
-    if (!skipSpaces(s) || !readNumber(s, line.pid) || !skipSpaces(s) || !readNumber(s, line.tid)
-        || !skipSpaces(s) || s.length < 2 || !levelOf(s[0], line.level) || s[1] != ' ')
+//! "[YYYY-]MM-DD HH:MM:SS.mmm  PID  TID L Tag: message"
+private bool parseThreadtime(const(char)[] s, out LogcatLine line) pure nothrow @nogc @safe
+{
+    ThreadtimeHead head;
+    if (!readThreadtimeHead(s, head))
         return false;
-    s = s[2 .. $];
-    skipSpaces(s);
-    return splitTag(s, line.tag, line.message);
+    line.timeNs = head.timeNs;
+    line.timeKind = head.timeKind;
+    line.pid = head.pid;
+    line.tid = head.tid;
+    line.level = head.level;
+    return splitTag(s[head.tagAt .. $], line.tag, line.message);
 }
 
 //! "L/Tag( PID): message"
@@ -428,6 +534,32 @@ unittest
         }
 }
 
+@("LogcatDetector: a line of threadtime that decode takes counts, a broken one doesn't, of any width of time")
+unittest
+{
+    auto detector = new LogcatDetector();
+    // Two lines of each: decode takes the first ones, the second ones it keeps as text
+    const good = ["11-03 14:22:01.123  1234  1250 I Tag: usual", "11-03 14:22:01.1234567  1 2 I Tag: a long fraction",
+        "11-03 14:22:01  1 2 I Tag: no fraction", "11-03  14:22:01.5 1 2 D T: two spaces", "2026-11-03 14:22:01.123  1 2 W Tag: a year",
+        "11-03 14:22:01.123 1234 1250 I Tag:"];
+    const broken = ["11-03 14:22:01.123  12a4  1250 I Tag: a pid not a number",
+        "11-03 14:22:01.123  1234  1250 X Tag: no level", "11-03 14:22:01.123  1234  1250 I no tag ends",
+        "11-03 14:22:01.123", "13-03 14:22:01.123  1234  1250 I Tag: no month",
+        "02-30 14:22:01.123  1234  1250 I Tag: no day", "11-03 24:22:01.123  1234  1250 I Tag: no hour",
+        "11-03 14:22:01.12a  1234  1250 I Tag: not a digit", "11-03 14:22:01.5 1 2 D T:x"];
+    string head;
+    foreach (line; good ~ broken)
+        head ~= line ~ "\n";
+    const d = detector.detect("x.log", bytes(head));
+    const expected = detectionByShare(good.length, good.length + broken.length, LogcatFormat.Variant.Threadtime);
+    assert(d.score == expected.score && d.variant == expected.variant);
+    LogcatLine line;
+    foreach (text; good)
+        assert(parseThreadtime(text, line), text);
+    foreach (text; broken)
+        assert(!parseThreadtime(text, line), text);
+}
+
 @("LogcatFormat brief: a message right after the colon keeps its first character")
 unittest
 {
@@ -461,4 +593,31 @@ unittest
     LogMessage!wchar msg;
     assert(decodeLine(format, line, msg));
     assert(msg.timeKind == TimeKind.None && msg.payloadText == line ~ ""w);
+}
+
+
+@("readUsualTime: the time readAnyTime reads of a line of the usual shape")
+unittest
+{
+    foreach (line; ["11-03 14:22:01.123  1234", "02-29 00:00:00.000 x", "12-31 23:59:60.999 x", "13-03 14:22:01.123 x",
+            "02-30 14:22:01.123 x", "00-03 14:22:01.123 x", "11-00 14:22:01.123 x", "11-03 24:22:01.123 x",
+            "11-03 14:60:01.123 x", "11-03 14:22:61.123 x"])
+    {
+        const(char)[] usual = line, any = line;
+        long fast, slow;
+        bool valid;
+        TimeKind kind;
+        assert(readUsualTime(usual, fast, valid), line);
+        const read = readAnyTime(any, slow, kind);
+        assert(valid == read && (!valid || fast == slow && kind == TimeKind.LocalNoYear), line);
+        assert(!valid || usual == any, line);
+    }
+    const(char)[] other = "2026-11-03 14:22:01.123 x";
+    long ns;
+    bool valid;
+    assert(!readUsualTime(other, ns, valid) && other.length == 25, "a year: another shape, not moved past");
+    other = "11-03 14:22:01.1234 x";
+    assert(!readUsualTime(other, ns, valid), "another width of the fraction");
+    other = "11-03 14:22:01.12a x";
+    assert(!readUsualTime(other, ns, valid), "not digits: readAnyTime tells");
 }

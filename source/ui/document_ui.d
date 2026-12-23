@@ -11,6 +11,7 @@ import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
 import log_core.stream_address : byPort, isStreamAddress;
 import ui.stream_indicator : StreamMark;
+import ui.view_listeners : OrderShown;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
 import domain.document : StreamStatusChanged, StreamWaitChanged;
@@ -26,7 +27,9 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     private MainViewFsm _mainView;
     private SearchViewFsm _searchView;
     private DocumentFilters _filters;
-    private bool _filterCancelAsked; // set by cancelOperation, read by pressMainCancel
+    // Of the cancel the machine asked (cancelOperation, cancelSearch), for pressMainCancel / pressSearchCancel: the
+    // machine asks it synchronously inside process, the outcome comes back so
+    private Document.CancelOutcome _filterCancel, _searchCancel;
 
     MainViewModel mainViewShown; // the latest view shown by the machine
     bool mainViewChanged; // shown since it was last sent to JS
@@ -36,6 +39,10 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     bool fileInfoChanged; // its descriptions or format choice changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
     StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
+    // The order its views show may be another one since its tables were told (AppSession.takeScriptCalls): set from the
+    // start, so a document opened in a tab (a reopen too) tells its tables once
+    bool orderChanged = true;
+    OrderShown lastOrderShown; // what its tables were told last (ViewListener.orderChanged)
 
     this(DocumentStore documents, DocumentId docId)
     {
@@ -87,7 +94,9 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         if (_filters is null)
         {
             auto doc = _documents.doc(_docId);
-            _filters = new DocumentFilters(doc.format, (filter) { doc.applyViewFilter(filter); });
+            // Sets back to the filter the view shows while another waits for the sort: that one is dropped
+            _filters = new DocumentFilters(doc.format, (filter) { doc.applyViewFilter(filter); },
+                    () => doc.dropWaitingFilter());
         }
         return _filters;
     }
@@ -105,17 +114,21 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         return _filters is null ? "" : _filters.colorOf(id);
     }
 
-    /// Returns: true if a running filter was asked to stop
-    bool pressMainCancel()
+    /// Returns: what the cancel did, as the document tells it (none if the view had nothing to cancel): the
+    /// filter sets go back to the view's, and only a view a stopped filter left incomplete is filtered anew
+    Document.CancelOutcome pressMainCancel()
     {
-        _filterCancelAsked = false;
+        _filterCancel = Document.CancelOutcome.none;
         _mainView.process(CancelPressed());
-        return _filterCancelAsked;
+        return _filterCancel;
     }
 
-    void pressSearchCancel()
+    /// Returns: what the cancel did, as the document tells it (none if the view had nothing to cancel)
+    Document.CancelOutcome pressSearchCancel()
     {
+        _searchCancel = Document.CancelOutcome.none;
         _searchView.process(SearchCancelPressed());
+        return _searchCancel;
     }
 
     //! Whether `now` shows complete the content that `before` showed being built (a load, a
@@ -123,7 +136,8 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     private static bool builtNow(in MainViewModel before, in MainViewModel now)
     {
         // A wait of a stream is shown instead of the content: it says whether that is built yet
-        const building = before.match!((in FilteringView _) => true, (in LoadingFileView _) => true,
+        // A filter that waits for the sort builds nothing: dropped, the view is as it was
+        const building = before.match!((in FilteringView v) => !v.waiting, (in LoadingFileView _) => true,
             (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading,
             (in StreamUnkeptView v) => v.loading, (in _) => false);
         const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
@@ -139,7 +153,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         mainViewShown = vm;
         mainViewChanged = true;
         if (built && _filters !is null)
-            _filters.markApplied();
+            _filters.markShown();
     }
 
     void show(in SearchViewModel vm)
@@ -152,13 +166,14 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     // filter is stopped with it, the search alone
     bool cancelOperation()
     {
-        _filterCancelAsked = _documents.doc(_docId).requestCancel(Document.Operation.BuildFilterIndex);
-        return _filterCancelAsked;
+        _filterCancel = _documents.doc(_docId).requestCancel(Document.Operation.BuildFilterIndex);
+        return _filterCancel != Document.CancelOutcome.none;
     }
 
     bool cancelSearch()
     {
-        return _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
+        _searchCancel = _documents.doc(_docId).requestCancel(Document.Operation.BuildSearchIndex);
+        return _searchCancel != Document.CancelOutcome.none;
     }
 }
 
@@ -180,4 +195,6 @@ unittest
     assert(built(MainViewModel(StreamUnkeptView(true)), MainViewModel(StreamUnkeptView(false))),
         "the load of a stream that can't be kept");
     assert(!built(MainViewModel(LoadingFileView()), MainViewModel(StreamUnkeptView(true))), "still loading");
+    assert(!built(MainViewModel(FilteringView(0, 1, true)), MainViewModel(ReadyView(1))),
+        "a filter that waited, dropped: the view is as it was, its boxes not those asked");
 }

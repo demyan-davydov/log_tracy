@@ -133,6 +133,15 @@ void main(string[] args)
     }
 
     writefln("offsets: %s records in %.1f ms", index.messageCount, msSince(start));
+    // The time summary: the pass of the load builds it, or a pass of its own after it (a tree with wantTimes)
+    static if (__traits(hasMember, LogIndex, "wantTimes"))
+    {
+        index.wantTimes();
+        if (index.runPass())
+            waitEnd();
+    }
+    writefln("offsets and time summary: %s blocks in %.1f ms", index.leaseRecords.records.timeBlocks.length,
+        msSince(start));
 
     static if (!hasCounts)
         if (fold.length || agentFold.length)

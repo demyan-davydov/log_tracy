@@ -84,6 +84,27 @@ immutable(Corruption)[] corruptionsOf(GenFormat format) pure nothrow @nogc @safe
     return format == GenFormat.text ? text : dlt;
 }
 
+//! How the times of the records go (GenOptions.timeOrder): in order, or out of it as a sort by time meets it
+enum TimeOrder : ubyte
+{
+    inOrder, // never back
+    jitter, // a record up to jitterSteps steps before the clock: times of a few records in a row out of order
+    jumps, // the clock goes back to the start every jumpEvery records: a program started again
+    shuffled, // any time of a day from the start: no order at all
+}
+
+//! The names of TimeOrder on the command line, in its order
+immutable string[] timeOrderNames = ["in-order", "jitter", "jumps", "shuffled"];
+
+//! @throws Exception for a name that is not of a time order
+TimeOrder parseTimeOrder(string name)
+{
+    return parseName!TimeOrder(timeOrderNames, "time order", name);
+}
+
+//! The most a record of TimeOrder.jitter is before the clock, in steps (GenOptions.stepMicroseconds)
+enum uint jitterSteps = 4;
+
 //! What log to generate. Shares are of the records, 0 to 1.
 struct GenOptions
 {
@@ -109,6 +130,8 @@ struct GenOptions
 
     long startSeconds = 1_767_225_600; // the time of the first record: 2026-01-01 00:00 UTC
     uint stepMicroseconds = 1000; // the mean time between records
+    TimeOrder timeOrder; // how the times go
+    ulong jumpEvery = 1_000_000; // TimeOrder.jumps: records between two jumps of the clock back
 
     // Captures (isCapture): how the messages go over the network (formats/generator/pcap)
     double tcp = 0; // messages sent over TCP, the others over UDP
@@ -152,6 +175,7 @@ struct GenOptions
         // a DLT storage header of version 1 holds the seconds in 32 bits (up to 2106): years
         // are left for the records after the start
         check(startSeconds >= 0 && startSeconds < latestStart, "the start time: from 1970 to 2099");
+        check(jumpEvery >= 1, "the records between jumps of the clock: 1 at least");
         check(corruptionKinds().length > 0 || (corrupt == 0 && corruptions.length == 0),
             "no corruption asked is of this format");
     }
@@ -245,7 +269,9 @@ struct ContentSource
     private GenOptions _options;
     Rng rng; // shared with the format writer and the corruption: one stream for a seed
     private long _startUs;
-    private long _timeUs;
+    private long _timeUs; // the clock: never back
+    private ulong _records; // given so far
+    private long _jumpedUs; // TimeOrder.jumps: the clock at the last jump, the time of the start since
     private ubyte[maxIds] _counters;
     private bool _multiline;
     private uint _levelTotal;
@@ -264,8 +290,9 @@ struct ContentSource
     void next(ref RecordContent r)
     {
         _timeUs += rng.below(2 * cast(ulong) _options.stepMicroseconds + 1);
-        r.timeUs = _timeUs;
-        r.uptimeUs = _timeUs - _startUs;
+        r.timeUs = timeOfRecord();
+        r.uptimeUs = r.timeUs - _startUs;
+        ++_records;
         r.ecu = cast(uint) rng.below(_options.ecus);
         r.app = cast(uint) rng.below(_options.apps);
         r.context = cast(uint) rng.below(_options.contexts);
@@ -276,6 +303,26 @@ struct ContentSource
         r.withNumber = rng.chance(0.3);
         r.number = cast(uint) rng.below(100_000);
         makeText(r.text);
+    }
+
+    // The time of the next record by the clock and the TimeOrder asked; inOrder takes no random number,
+    // so a log in order is the same as before there were orders
+    private long timeOfRecord()
+    {
+        final switch (_options.timeOrder)
+        {
+        case TimeOrder.inOrder:
+            return _timeUs;
+        case TimeOrder.jitter:
+            const back = cast(long) rng.below(cast(ulong) jitterSteps * _options.stepMicroseconds + 1);
+            return _timeUs - back > _startUs ? _timeUs - back : _startUs;
+        case TimeOrder.jumps:
+            if (_records > 0 && _records % _options.jumpEvery == 0)
+                _jumpedUs = _timeUs - _startUs;
+            return _timeUs - _jumpedUs;
+        case TimeOrder.shuffled:
+            return _startUs + cast(long) rng.below(86_400UL * 1_000_000);
+        }
     }
 
     private LogLevel pickLevel()
@@ -393,4 +440,84 @@ unittest
             first = r.timeUs;
     }
     assert(previous > first, "the time grows");
+}
+
+version (unittest)
+{
+    // The times of the first `count` records of `options`, in microseconds
+    private long[] timesOf(GenOptions options, size_t count)
+    {
+        auto source = ContentSource(options, false);
+        RecordContent r;
+        long[] times;
+        foreach (_; 0 .. count)
+        {
+            source.next(r);
+            assert(r.uptimeUs == r.timeUs - options.startSeconds * 1_000_000, "the uptime goes with the time");
+            times ~= r.timeUs;
+        }
+        return times;
+    }
+
+    private bool inOrder(const(long)[] times)
+    {
+        import std.algorithm : isSorted;
+
+        return times.isSorted;
+    }
+}
+
+@("ContentSource: TimeOrder.inOrder gives the times of before, the jitter keeps them near the clock")
+unittest
+{
+    GenOptions o;
+    o.count = 1;
+    const plain = timesOf(o, 2000);
+    assert(inOrder(plain));
+    o.timeOrder = TimeOrder.jitter;
+    const jittered = timesOf(o, 2000);
+    assert(!inOrder(jittered), "some go back");
+    long most = long.min;
+    foreach (t; jittered)
+    {
+        assert(t >= o.startSeconds * 1_000_000, "never before the start");
+        assert(most == long.min || t >= most - jitterSteps * o.stepMicroseconds, "a few steps back at most");
+        if (t > most)
+            most = t;
+    }
+}
+
+@("ContentSource: TimeOrder.jumps takes the clock back to the start every jumpEvery records")
+unittest
+{
+    GenOptions o;
+    o.count = 1;
+    o.timeOrder = TimeOrder.jumps;
+    o.jumpEvery = 100;
+    const times = timesOf(o, 350);
+    const start = o.startSeconds * 1_000_000;
+    foreach (run; 0 .. 4)
+    {
+        const part = times[run * 100 .. run == 3 ? $ : (run + 1) * 100];
+        assert(inOrder(part), "in order between the jumps");
+        assert(part[0] - start < 3 * o.stepMicroseconds, "each run starts at the start");
+    }
+}
+
+@("ContentSource: TimeOrder.shuffled spreads the times over a day from the start, in no order")
+unittest
+{
+    GenOptions o;
+    o.count = 1;
+    o.timeOrder = TimeOrder.shuffled;
+    const times = timesOf(o, 1000);
+    const start = o.startSeconds * 1_000_000;
+    size_t back;
+    foreach (i, t; times)
+    {
+        assert(t >= start && t < start + 86_400L * 1_000_000, "within a day");
+        if (i > 0 && t < times[i - 1])
+            ++back;
+    }
+    assert(back > 300, "about every second goes back");
 }

@@ -12,9 +12,9 @@ Background: `.ai/knowledge/formats.md`.
    their record. Parsing helpers: `log_core/text/text_parsing`. `scanRecords`, `recordAt`
    and `decode` are final: UTF-16 logs are read past them (`inEncoding`), and a format that
    doesn't derive from `TextFormat` gets no UTF-16.
-   Implement `timeOfText` too (abstract): the time of a record by its first line, by the same
-   parsing of the line as `decodeText` (a line that doesn't parse has no time); a format of no
-   time returns false.
+   Implement `timeOfText` too (abstract): the time of a record by its first line, as
+   `decodeText` decides of the line (a line it keeps as text has no time); read no more of the line than that
+   decision needs: it is asked of every record of the load. A format of no time returns false.
 3. One module in `formats/` (`formats/logcat.d`), or a package when it has several
    (`formats/syslog/`).
 4. Declare the format's `FormatInfo`: a stable `id` (never changed later: settings refer to

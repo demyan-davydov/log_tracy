@@ -8,7 +8,7 @@
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
 // onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText, onArchiveListed,
-// onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, getAppState),
+// onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, onOrderChangeEnded, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
 
@@ -203,7 +203,13 @@ export const columns = docId => parsed(xcall("getColumns", docId), []);
 export const setAnchor = (docId, messageIndex, value) =>
     parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
-export const cancelSearchView = docId => xcall("cancelSearchView", docId);
+// Cancel of the search view. A search that waited for the sort dropped: the chips of the search kept, whose results
+// the view shows, each with its color ([] for none), for the bar to take back; null if nothing was dropped
+// (source/ui/app_session.d cancelSearchView)
+export const cancelSearchView = docId => {
+    const kept = xcall("cancelSearchView", docId);
+    return kept ? JSON.parse(kept) : null;
+};
 
 // ── Search ───────────────────────────────────────────────────────────────────
 
@@ -221,11 +227,27 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else
 // {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
-// The time range of the log of the document for its File Info page: {from, to, ms}, from and to the
+// The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
+// end "shown" | "cancelled" | "noTimes" | "inOrder" (source/ui/order_json.d). A log that can't be sorted
+// (orderState.unavailable) ends at once "inOrder" (alreadyByTime) or "noTimes" (noTimeRead), else nothing comes;
+// nothing comes either if the change is dropped while it waits (cancelOrderChange)
+export const startTimeSort = docId => xcall("startTimeSort", docId);
+// The views of the document show its records in the order of the file again, as startTimeSort
+export const showFileOrder = docId => xcall("showFileOrder", docId);
+// The change of the order under way is given up: a sort, and the way back to the order of the file too. One that
+// waits is dropped and nothing is told; one that runs ends as onOrderChangeEnded(docId, "cancelled"), or "shown"
+// if it was about to be shown (its views built already)
+export const cancelOrderChange = docId => xcall("cancelOrderChange", docId);
+// The order of the document's views and the change of it under way: { shown, asked ("file" | "byTime"), phase
+// ("none" | "waitsForPass" | "runs"), waitsFor ("filter" | "search" | "otherPass", while it waits), done (0..1, while
+// a sort runs), unavailable ("none" | "loading" | "stream" | "noTimeColumn" | "noTimeRead" | "alreadyByTime" |
+// "lost") }; null if it isn't open (source/ui/order_json.d)
+export const orderState = docId => parsed(xcall("getOrderState", docId), null);
+// The time range of the log of the document for its File Info page: {from, to, ms, inOrder?}, from and to the
 // earliest and the latest time to the second as its tables write them, ms the milliseconds between
-// them; null if it isn't known or the document isn't open. Asks for the time summary of the log: it
-// is built from then on, for the life of the document, and onFileInfoChanged tells when it grew
-// (source/ui/app_session.d, timeRangeJson)
+// them, and `inOrder` while the time summary tells whether the times of the log never go back (absent while it
+// doesn't); null if it isn't known or the document isn't open. Asks for nothing: the passes of a file build its
+// time summary as they load it, and onFileInfoChanged tells when it grew (source/ui/app_session.d, timeRangeJson)
 export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 
 // The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open

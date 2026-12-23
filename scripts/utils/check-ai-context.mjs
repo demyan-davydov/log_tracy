@@ -27,6 +27,7 @@ export const allowed = new Map([
     ["MouseEvent", "an API of the platform"],
     ["getComputedStyle", "an API of the platform"],
     ["CGEvent", "an API of the platform"],
+    ["NSApp.windows", "an API of the platform (AppKit)"],
     ["notifyWindowPaint", "a function inside Sciter, seen in a sample of its stack"],
     [".edit.selectRange/selectionStart/insertText", "an API of Sciter"],
     ["GtkPopover", "a widget of GTK, in its warnings"],
@@ -107,8 +108,11 @@ export function staleReason(span, code) {
         return `no file or folder ${path}`;
     }
     if (kind === "identifier") {
-        const last = span.replace(/\(\)$/, "").split(".").at(-1);
-        return code.words.has(last) ? null : `${last} is not in the code`;
+        // its last part, and the types before it (capitalized; a variable before it, `e.tailMerged`, is left alone)
+        const parts = span.replace(/\(\)$/, "").split(".");
+        const checked = parts.filter((part, i) => i === parts.length - 1 || /^[A-Z]/.test(part));
+        const missing = checked.find((part) => !code.words.has(part));
+        return missing === undefined ? null : `${missing} is not in the code`;
     }
     if (kind === "option") {
         const name = span.replace(/=.*$/, "");

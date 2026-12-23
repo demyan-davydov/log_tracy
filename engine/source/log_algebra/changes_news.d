@@ -194,6 +194,9 @@ string sharedTemplate(string shared_, string other) pure
 {
     import std.algorithm.iteration : splitter;
 
+    // An empty template is one word, empty, as Near counts it: splitter gives none for it
+    if (shared_.length == 0 || other.length == 0)
+        return shared_ == other ? shared_ : "*";
     string starred;
     size_t at; // of the word in shared_
     size_t copied; // of shared_, up to it in starred
@@ -731,6 +734,8 @@ unittest
     assert(sharedTemplate("answer * A #", "answer c.com A #") == "answer * A #");
     assert(sharedTemplate("answer * A #", "answer a.com MX #") == "answer * * #", "each a word apart from the head");
     assert(sharedTemplate(" up", "eth0 up") == "* up", "a word may be empty: two spaces");
+    assert(sharedTemplate("ready", "") == "*" && sharedTemplate("", "ready") == "*", "an empty message is a word, empty");
+    assert(sharedTemplate("*", "") == "*" && sharedTemplate("", "") == "");
     const same = "link down";
     assert(sharedTemplate(same, "link down") is same, "the same message at another level");
 }

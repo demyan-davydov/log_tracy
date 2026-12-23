@@ -344,11 +344,31 @@ private void appendSegment(Builder)(ref Builder builder, ref const HeaderV2 h) n
 }
 
 //! @brief The time of a DLT record by its headers alone: what parseDltItem gives it
-//! (TimeKind.Absolute), for DltFormat.timeOf
+//! (TimeKind.Absolute), for DltFormat.timeOf. The usual record, a storage header of version 1 over a message of
+//! version 1, is read in place (its stored time); any other by its headers (findHeaders)
 //! @param data - from the start of a record as DltFormat.scanRecords found it (sound: its
-//!   length covers its headers), as far as the data goes or to its end (recordAt)
+//!   length covers its headers), as far as the data goes or to its end (recordAt). A record shorter than a storage
+//!   and a standard header goes by its headers: the way in place checks the length, nothing more
 //! @returns false if parseDltItem gives it no time or doesn't read it
 bool dltTimeOf(const(ubyte)[] data, bool hasStorageHeader, out long ns) pure nothrow @nogc
+{
+    // The usual record, read in place: a storage header of version 1 and a message of version 1 whose
+    // standard header is there (findHeaders' `standard`); its time is the stored one. Asked of every record
+    enum size_t message = StorageHeader.sizeof;
+    if (hasStorageHeader && data.length >= message + StandardHeader.sizeof && data[0 .. 4] == DLT_PATTERN
+        && protocolVersion(data[message .. $]) != 2)
+    {
+        import std.bitmanip : littleEndianToNative;
+
+        const seconds = littleEndianToNative!uint(data[4 .. 8]);
+        const microseconds = littleEndianToNative!uint(data[8 .. 12]);
+        return toTimeNs(seconds, microseconds * 1000UL, ns);
+    }
+    return dltTimeOfHeaders(data, hasStorageHeader, ns);
+}
+
+// dltTimeOf of any record: by readStorageHeader and the headers of its message
+private bool dltTimeOfHeaders(const(ubyte)[] data, bool hasStorageHeader, out long ns) pure nothrow @nogc
 {
     StorageInfo storage;
     const(ubyte)[] message = data;
@@ -2436,7 +2456,33 @@ unittest
     assert(msg.timeKind == TimeKind.None, "a time out of range is no time");
 }
 
-@("dltTimeOf: the time parseDltItem gives, by the headers alone")
+@("dltTimeOf: a storage header of version 1 read in place gives what the headers give")
+unittest
+{
+    import formats.dlt.testing_utils : BuildV1, BuildV2, sampleV2Message;
+
+    BuildV1 plain, extras, beyond, unset, cut;
+    extras.ecuId = "ECU1";
+    extras.withSessionId = extras.withTimestamp = true;
+    extras.extended = false;
+    beyond.storageMicroseconds = 5_242_880; // beyond a second
+    unset.storageSeconds = 0;
+    BuildV2 v2;
+    v2.seconds = 1_800_000_000;
+    auto v2UnderV1 = plain.bytes()[0 .. 16] ~ v2.bytes(); // the storage header of version 1, a message of version 2
+    foreach (i, record; [plain.bytes(), extras.bytes(), beyond.bytes(), unset.bytes(), v2UnderV1,
+            plain.bytes()[0 .. 16] ~ sampleV2Message, cut.bytes()[0 .. 19], cut.bytes()[0 .. 20]])
+    {
+        long fast, full;
+        const has = dltTimeOf(record, true, fast);
+        assert(has == dltTimeOfHeaders(record, true, full) && (!has || fast == full));
+    }
+    long ns;
+    assert(dltTimeOf(beyond.bytes(), true, ns) && ns == 1000 * 1_000_000_000L + 5_242_880_000L);
+    assert(dltTimeOf(v2UnderV1, true, ns) && ns == 1_800_000_000 * 1_000_000_000L, "version 2: its UTC time");
+}
+
+@("dltTimeOf: the time parseDltItem gives, in place or by the headers")
 unittest
 {
     import formats.dlt.testing_utils : buildDltMessage;

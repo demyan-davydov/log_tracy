@@ -115,15 +115,19 @@ of the past), else who called last or why it was closed. The page hears the pres
   all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
   jump selects the range: `record`..`last` (`goToMcpFinding` gives the document alone). A jump waits in `script.js` (`pendingJump`) until its
   first record is in the main view and, of a range, its last too or the view is ready (`findingJumpStep` of `mcp-page-model.js`:
-  else the range would be cut where the load or the filter is), dropped when another
+  else the range would be cut where the load or the filter is; a record a sorted log doesn't show yet waits too,
+  `unshown` of `backend.viewCounts`), dropped when another
   panel is shown; then `DocumentPane.goToMessage(record, last)` (the keys to the table; the jump remembered by its first), a notice if the
-  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects up to the last row shown not
-  after `last` (`LogTableView.lastRowUpTo`: `rowOf` with `RowOf.lastUpTo`, `DocumentRows.lastRowUpTo`), quietly by `pickRows`
-  (`Table.pickRows`, `RowPicks.range`: the first current, the anchor the last). The state of the app is shared with the AI clients from the start: the page has no switch
+  first record is filtered out (the nearest row) or not in the log. `MainViewTable.goToMessage` selects the rows of the records of
+  the range the table shows (`LogTableView.pickRecords`: `LogTable.pickRecords`, `DocumentRows.rowRunsOf`,
+  `DocumentView.positionRunsOf`), quietly by `Table.pickRanges` (`RowPicks.assign`: the first row current, the last the anchor): one
+  piece in the order of the file, several when the records are sorted by time apart; the table goes to the topmost of them (a virtual
+  one picks nothing: one row is gone to then, as `showRow`). The state of the app is shared with the AI clients from the start: the page has no switch
   (`backend.setMcpSharing` is left, unused; never saved; docs/backlog.md); the records selected are asked of the
   log tables in D (`LogTables.pickedIn`) when an AI client reads the tabs: intervals of records, a row's record
   found without reading it (`DocumentView.recordAt`), the end of a run of rows by steps 1, 2, 4… then halves
-  (`pickedRecordsOf`), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
+  (`pickedRecordsOf`; sorted by time, the records don't rise with the rows: `DocumentView.recordRunsOf` tells the runs, sorted
+  and joined then), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
   (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
   the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
   `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
@@ -238,6 +242,21 @@ of the past), else who called last or why it was closed. The page hears the pres
     copied never. A part of the label copies as the label; the cell selected whole on Cmd+C, its row, the cell from the menu copy the
     record's text, as a time cell gives its date. No search highlight inside it (no fragments asked). Glyphs: U+1F5CE for a file,
     U+1F5CB for a packet (a trial).
+- The records shown in another order (a sort by time, `OrderReplaced`): the machine of each view shows a new version marked by its
+  `reordering` (`ui/reordering`: `Reorder.sameRows`, or `tailMerged` of records merged into a sorted log as it grew, with the first
+  position replaced; `ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
+  `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
+  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows or more from the same
+  first (more: records that waited for a batch come with the order of the file; `tailMerged` is told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
+  `Table.replaceTail` keeps the window where it was, a scroll under way goes on, and all that is picked if none of it is at
+  that row or below, else the current row alone; a table that captures the mouse, a press or a drag, holds the merges of
+  its document till it lets go, and they wait anew after it: `LogTable.captured` (`PressHold`) → `AppSession.tableHolds`,
+  `tableLetsGo` → `Document.holdMerges`, `releaseMerges`; the press lets go of the document it held, and
+  asks nothing if it is gone meanwhile: destroyed by a tab closed or a document opened anew in its place), else `everything` (a filter that waited for the sort, in the same round). The table (`Table.reorder`) keeps the current row
+  by its id (`RowData.id`, read by `PickPorts.moved` whenever it moves), alone, not shown and not told the host (it would take it
+  for a pick of the user's: the other table would follow), and puts the row the user saw first
+  (`firstSeenAnchor`: seen whole, else its top seen, else the first) where it stood; following the end goes on. The rest of the
+  selection is let go (docs/backlog.md).
 - Text is selected across cells and rows by the table (`ptable`), not by Sciter: a plain drag selects text, a plain click selects the row,
   Shift/Cmd work on rows (rule 29). Positions are (row, cell, caret).
 - Drawing a row is hot: see `.ai/rules/ui.md`; the table keeps no content of a row from one frame to the next.
@@ -268,13 +287,21 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`Table.setHeaderNote`). The header is as high as the note's font needs from the start. The element keeps the note (`header-note`)
   for a table attached later. The panel of a document writes the numbers there (`view-counts.js` over `backend.viewCounts`, on
   every change of a view): the total, or what the filter shows of it and the percent; found (or anchored) of the main table's rows and the percent.
-- Sort marks on the titles (`LogTable.setSortMark(columnId, SortMark)`, `SortMark.none` for none): any number of columns, all drawn
+- Sort marks on the titles (`LogTable.showOrder(OrderShown)`): any number of columns, all drawn
   alike: a corner, a right triangle (`Canvas.fillPolygon`) in the top right corner of the part of the title seen, inside the header,
   so the title is no wider; nothing while a sort goes on (`SortMark.sorting`, user, 2026-12-17) (`--bg-table-header-sort`,
   `LogPalette.headerSortMark`). The marks are the `LogTable`'s, by the ids of the columns: the columns ask them (`TextColumn.sortMarkOf`,
   given through `LogColumnLook`), so columns made anew show them. They are drawn over the titles (`TableColumn.drawOverTitle`) over all
-  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). The table sets none itself: the behavior that builds it
-  (`ui/log_table_behavior`) gives the Index `sorted`, the order of the log, to the main table and the search's.
+  but the shadows of the pinned strips: the date's plate over the Time title, the rows; a change repaints the header (`Table.updateHeader`). They show the order the views of the document show
+  (`ui/log_table/order_marks`, `orderMarksOf`): the order of the file marks the Index, by time the column a sort by time goes by
+  (`Document.timeSortColumnId`, the first Time column of the format), records that go by time already both
+  (`OrderUnavailable.alreadyByTime`, the one fact the menu's checks and the File Info read too); a change asked marks the column of
+  the order to come `sorting` from the moment it is asked, waiting too (nothing is drawn for it), while the rows keep theirs. Each `LogTable`, the main and the
+  search table alike, hears it itself (`ViewListener.orderChanged`, its own subscription) and starts from
+  `AppSession.lastOrderShown`; a tell replaces the whole set (no mark left on a column of another format). The session reads
+  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, a change asked or
+  cancelled, its end, `OrderReplaced`, `TimeSummaryChanged`, `OperationFinished`, `SourceLost`, `ContentGrown` only while the
+  records went by time or had no time: `alreadyByTime`, `noTimeRead`) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
 
 ## Menu
 
@@ -318,6 +345,32 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`document-pane.js`), the menu of a tab and the menu of a recent file (`script.js`,
   `recent-file-menu.js`: when the item is on)
 - Tabs: `tabs.js`, `drag-strip.js`, `drag-order.js`
+- Sorting a log by time (the backend: `startTimeSort`, `showFileOrder`, `cancelOrderChange`, `orderState`, the event
+  `onOrderChangeEnded`): the two items of the menu of a tab (`script.js` `orderMenuElements`; a check at the right of the one shown;
+  hidden for a log that never can be sorted (a stream, no Time column) or is lost, off with their reason in a tooltip while it
+  can't yet), the decisions in `time-sort.js` (Sciter-free: the items, whether a change is under way, the text and
+  share of its strip, `OrderWatch`, the notice of its end). A change still under way after `orderStripDelay` shows its
+  strip under the main table (`.order-progress`, `DocumentPane.showOrderChange`; one watch for a document, polling
+  `orderState` every `orderPollPeriod` till it ends, null once the tab or the window closes; Cancel cancels it; no
+  share known: no bar, the text only); the strips under a table go in the order they began (`status-view.js`
+  `stackStrip`, rule 21a). The window stays live: a filter, a search or a format asked meanwhile waits for the sort
+  (only its own cancel or the closing stops it); a filter and a search are told waiting (`OperationWaits`): their
+  strip says "Filtering: waiting" / "Searching: waiting" with no bar (`nobar`: Cancel stays at the right), under the
+  sort's, which goes above a strip that waits (`waiting`); the sort's says "Sorting by time: waiting" while it waits
+  ("Showing in file order: waiting" for the way back to the order of the file), whatever it waits for (the pass of
+  the load building the time summary of its last part too); a text too long for a `nobar` strip is cut with an ellipsis (`tab-content.css`);
+  the strips are drawn over the status view of the table (`.view-progress` `z-index`); a Cancel of a filter that
+  waits leaves the table as it was, the filter sets put back whole to it (`DocumentFilters.restoreShown`: boxes, rules,
+  sets; their names and files as they are now), nothing filtered anew (sets changed back so drop it too), a search
+  asked with it still waits; a Cancel of a search that waits keeps the search before, its results and its query in
+  the bar in its colors (`cancelSearchView` gives its chips, `pane-commands.js` `keptSearch`), no status, or the status of one stopped before
+  with its query to run again (`Document.stoppedSearch`); the items of the order are off while a change runs or
+  waits, the strip's text as their tooltip, and both off for records that go by time already (`unavailable`
+  "alreadyByTime": the time summary tells it, both items checked, the text of the `inOrder` notice as their
+  tooltip; a checked item is off (`checked` of `orderMenuItems`, `.menu-check` of `main-menu.css`); a "Sort by Time" from a menu opened before that ends `inOrder` at once, with the notice); a format waits
+  untold; one that could not be done, or a sort that found the records in order (`inOrder`: "The records are already
+  in time order.", the table in the order of the file), is
+  told by a notice under its tab (`showNotice` at "under", the tab by `TabStrip.tabOf`). How the tables keep their place: the log table, below.
 - Opening an archive (`script.js` `opened`, `onArchiveListed`, the decisions in `archive-open.js`:
   one window of progress per archive, its files opened as it was, one at once, of more a choice):
   the window of progress of a long listing `archive-progress.htm` (shown after
@@ -368,7 +421,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
   their lists made anew only when they change; the last line is the time range of the log:
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
-  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration;
+  column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration, then "times in order" or "times out of order" (`inOrder` of the answer, absent while the time summary doesn't tell it);
   no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
   is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection

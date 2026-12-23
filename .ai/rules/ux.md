@@ -125,7 +125,8 @@ modules stay: without them an agent makes its own.
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
     has exactly the width of the drop marker). An overlay covers what it replaces
-    completely: no pixel may peek out. Controls are centred where they sit.
+    completely: no pixel may peek out (the strips of progress under a table are not covered:
+    they stay over its status view, rule 21a). Controls are centred where they sit.
 13. **Smooth, rounded shapes.** Rounded corners (the radii: `docs/ui-guidelines.md`), subtle hover backgrounds,
     thin low-contrast separators hidden next to the active/hovered item.
 14. **Popups continue their owner.** A tooltip over an element looks like its continuation: a
@@ -176,7 +177,27 @@ modules stay: without them an agent makes its own.
     (`.view-progress`), no row covered; before the first row is found too, the table empty:
     the progress of a filter or a search is always under the table, never over it (a file
     whose anchors or matches come at once and one where they don't look the same). After
-    a cancel or a failure: the status view.
+    a cancel or a failure: the status view. A cancel of a filter or a search that only waited
+    (for the sort by time) leaves no status: the view as it was, the search before kept with
+    its query in the bar, the filter panel put back to what the table shows (its boxes, rules
+    and sets; the names and the files of the sets as they are now) (the user's, 2026-12-16).
+    The strips under a table stay seen over its status view: a sort under "Filter cancelled"
+    keeps its Cancel. A sort by time, which shows nothing until it
+    ends, shows its progress and Cancel in a strip under the table too when it takes long,
+    the window live meanwhile (the user's, 2026-12-16: a modal window froze the rest); its
+    commands are in the menu of the tab. Several strips under a table: in the order they
+    began, the one running on top, one that began later (waiting for it) under it (the
+    user's, 2026-12-16).
+21b. **A sorted log grows without noise.** Records written to a log shown sorted by time that
+    come in time are shown at once; those that go back wait unshown and are merged a batch at
+    a time, with no message about them. So do, in a log whose times have no date, those whose
+    day the next records are yet to tell; once the day of rows shown turns out another, all
+    that is added waits for the batch that moves them (2026-12-22). A merge keeps the table's window and its scroll bar
+    where they were, and a scroll under way; what is picked stays if the merge touched none of
+    it, else only the current row stays. A press or a drag in a table holds the merges until
+    it is let go, and they wait anew after it, so that what it picked stays a while. A
+    keyboard pick (Shift+arrows) holds nothing. A clock that jumps back recomputes the rows
+    after it, the window stays (the user's, 2026-12-16).
 22. **Empty states are useful and calm.** Centered; an accented title, a one-line hint with the
     shortcut, then something actionable (recent files that open on click); no decorative
     emoji, muted secondary text via theme variables. A title that only names the state ("No
@@ -440,7 +461,7 @@ modules stay: without them an agent makes its own.
     are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
     as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
     whole in the tooltip. The second line is the time range of the log: the earliest time, the latest
-    and the duration between them; no line while it is not known or the log has no time. The third
+    and the duration between them; no line while it is not known or the log has no time. Its last piece, one that never breaks, tells whether the times of the log go in order (" · times in order", " · times out of order"; no count: it would depend on the size of the blocks of the summary), only once the time summary tells it, also for a log of one time. The third
     line has the pieces below, separated by " · ", each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
     The pieces: the size (physical size with the record count next to it, of what is kept;
@@ -512,7 +533,7 @@ modules stay: without them an agent makes its own.
     recent list ("Open as", a submenu: the file is not open). One action in three places is on
     purpose: each is where the user is looking at that log or file. The list is the same in all
     three: "Detect automatically" first, then the formats by their own names, the one the log is
-    open in bold (the menus have no check), the one detection picks for the file marked
+    open in bold (no check here), the one detection picks for the file marked
     "auto-detected" at the right, in the grey of a shortcut. Custom text is disabled where no
     columns are found in the lines of the log, a binary one too (user, 2026-12-21), and says
     why in its tooltip, not in the item (user, 2026-12-21); not where nothing is known of the log (no byte yet, a file of
@@ -634,3 +655,11 @@ modules stay: without them an agent makes its own.
     and its history, an editable list) draws its arrow inside its own frame, on its ground, as a
     part of it: not a button beside it. The focus ring goes round the whole field, the arrow too,
     and the list drops as wide as the field (user, 2026-12-17).
+77. **A switch of two menu items shows a check and turns the applied one off.** Sort by Time and
+    Show in File Order: a check at the right of what is true of the log as shown, both for a log
+    whose file order goes by time already; a checked item is disabled, drawn as any disabled item,
+    check and all; no bold (user, 2026-12-16).
+78. **The sort marks of the titles show the order of the log as shown.** The order of the file
+    marks the Index, a sort by time the Time column; records that go by time already (the two checks
+    of rule 77) mark both; a change asked or going on draws no mark on the column of the order to come,
+    the rows shown keep theirs (user, 2026-12-17).

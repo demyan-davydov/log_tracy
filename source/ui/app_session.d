@@ -35,7 +35,7 @@ import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.table_script : PickedRecords;
-import ui.view_listeners : versionOf, ViewListener, ViewListeners, ViewVersion;
+import ui.view_listeners : OrderShown, versionOf, ViewListener, ViewListeners, ViewVersion;
 import ui.translations : Catalog, CatalogFile, parseCatalog, Translation, findTranslations,
     catalogLanguagesJson = languagesJson, catalogTranslationJson = translationJson;
 import ui.main_view_fsm : toJson;
@@ -50,7 +50,6 @@ import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
 import utils.interval_set : Interval;
-import domain.time_search : TimeRange;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 static import utils.file_manager;
@@ -283,7 +282,8 @@ final class AppSession
 
     /// The log of a tab is opened anew in the format `choice`, told by more lines than the one it is shown in: the same
     /// log read another way, its filters and search kept. Not if anything holds the numbers of its records: an anchor,
-    /// or another holder (an investigation of an agent). It stays as it is then, for good (Reopen as detects it), as it
+    /// or another holder (an investigation of an agent); nor if it is sorted by time or being sorted: opened anew, it
+    /// would be in the order of the file. It stays as it is then, for good (Reopen as detects it), as it
     /// does if it can't be opened anew or its path has another file by now. One opened that fails in its place
     /// (Replaced.taken) is given up: lost, with Retry
     private void takeBetterFormat(DocumentId docId, FormatChoice choice)
@@ -294,6 +294,9 @@ final class AppSession
             return;
         auto current = _documents.doc(docId);
         if (current.sourceLost || current.exportAnchors.length)
+            return;
+        const order = current.orderState;
+        if (order.shown == ViewOrder.byTime || order.asked == ViewOrder.byTime)
             return;
         const openStart = MonoTime.currTime;
         Document fresh;
@@ -359,7 +362,8 @@ final class AppSession
     /// of the save of a file (onAttachmentSaved), the ends of the reads of the
     /// text of a file (onAttachmentText), then the documents opened and
     /// the anchors applied (onAnchorApplied), as they came, then the views that
-    /// changed. An anchor comes before the views of
+    /// changed, each followed by the order its views show (to the tables drawn by D, ViewListener.orderChanged: a
+    /// reorder after the rows reordered). An anchor comes before the views of
     /// its round: the table edits the row of the anchor in place before it
     /// counts the rows its view grew by, which take that row in already
     ScriptCall[] takeScriptCalls()
@@ -386,6 +390,8 @@ final class AppSession
                 _scriptCalls ~= ScriptCall("onSearchViewChanged", idOf(docId),
                     toJson(ui.searchViewShown, &textForUser).toString());
             }
+            if (ui.orderChanged)
+                tellOrder(docId, ui);
             if (ui.attachmentsChanged)
             {
                 ui.attachmentsChanged = false;
@@ -410,8 +416,10 @@ final class AppSession
     }
 
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
-    /// through the script), the head of its log gone at the dispatch of the trim (before the views of the round), and a change of
-    /// the columns of any document. Returns the handle for `unsubscribeViews`.
+    /// through the script), the order its views show after them (once for a document opened in its tab, then as it may change:
+    /// a change asked or cancelled, its end, the records reordered, the load or a pass done, the source lost, the log grown while
+    /// its records went by time or had none), the head of its log gone at the dispatch of the trim (before the views of the round), and a
+    /// change of the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
         return _viewListeners.subscribe(docId, listener);
@@ -426,6 +434,32 @@ final class AppSession
     private void tellViewShown(DocumentId docId, bool search, ViewVersion shown)
     {
         _viewListeners.viewShown(docId, search, shown);
+    }
+
+    // The order the views of the document show may be another one (DocumentUi.orderChanged): read once, told to its tables
+    private void tellOrder(DocumentId docId, DocumentUi ui)
+    {
+        ui.orderChanged = false;
+        auto document = _documents.doc(docId);
+        if (document is null)
+            return;
+        ui.lastOrderShown = OrderShown.of(document.orderState);
+        _viewListeners.orderChanged(docId, ui.lastOrderShown);
+    }
+
+    /// The order the views of the document showed when its tables were told last (ViewListener.orderChanged): what a
+    /// table made later starts with; the order of the file before the first tell, or if it isn't open
+    OrderShown lastOrderShown(DocumentId docId)
+    {
+        auto ui = _documentUis.get(docId, null);
+        return ui is null ? OrderShown.init : ui.lastOrderShown;
+    }
+
+    // The order the views of the document show may change: told to its tables in the round (takeScriptCalls)
+    private void orderMayChange(DocumentId docId)
+    {
+        if (auto ui = _documentUis.get(docId, null))
+            ui.orderChanged = true;
     }
 
     private void tellColumnsChanged()
@@ -1242,15 +1276,50 @@ final class AppSession
     void cancelMainView(DocumentId docId)
     {
         if (auto ui = _documentUis.get(docId, null))
-            // The cancelled filter isn't applied: the boxes go back to what the view shows
-            if (ui.pressMainCancel())
-                filterCommand(docId, (DocumentFilters filters) => filters.restoreApplied());
+        {
+            // The cancelled filter isn't applied: the boxes go back to what the view shows; one that waited for the sort
+            // never touched the view, one stopped left it incomplete, built anew
+            final switch (ui.pressMainCancel())
+            {
+            case Document.CancelOutcome.none:
+                break;
+            case Document.CancelOutcome.dropped:
+                filterCommand(docId, (DocumentFilters filters) { filters.restoreShown(); return TrText.init; });
+                break;
+            case Document.CancelOutcome.stopped:
+                filterCommand(docId, (DocumentFilters filters) => filters.restoreShownAndFilter());
+                break;
+            }
+        }
     }
 
-    void cancelSearchView(DocumentId docId)
+    // The search whose query the bar shows for the view: the one its results are of, or one stopped (Document.stoppedSearch)
+    private static auto searchInBar(Document document)
     {
-        if (auto ui = _documentUis.get(docId, null))
-            ui.pressSearchCancel();
+        const search = document.searchFilter;
+        return search is null ? document.stoppedSearch : search;
+    }
+
+    /// Cancel pressed in the search view of the document: its machine decides what it means.
+    /// Returns: a search that waited for the sort dropped, the query of the search kept, whose results the view shows:
+    /// its chips with their colors as the script sends them (`[]` for none), for the bar to take back; "" if nothing
+    /// was dropped (a search stopped keeps the query it ran by). The search kept may be one stopped before, whose view
+    /// offers to run it again
+    string cancelSearchView(DocumentId docId)
+    {
+        import log_core.search_filter : SearchFilter;
+        import ui.search_chips : chipsToJson;
+
+        auto ui = _documentUis.get(docId, null);
+        if (ui is null || ui.pressSearchCancel() != Document.CancelOutcome.dropped)
+            return "";
+        const kept = searchInBar(_documents.doc(docId));
+        auto search = cast(const(SearchFilter)) kept;
+        auto chips = chipsToJson(search is null ? null : search.chips);
+        const colors = ui.searchColors.of(kept);
+        foreach (i, ref chip; chips.array)
+            chip["color"] = i < colors.length ? colors[i] : cast(uint) i; // a chip not told takes its place
+        return chips.toString();
     }
 
     // ── Search ───────────────────────────────────────────────────────────────
@@ -1275,7 +1344,7 @@ final class AppSession
             auto doc = _documents.doc(docId);
             doc.applySearchFilter(filter); // null clears the search
             if (auto ui = _documentUis.get(docId, null))
-                ui.searchColors.told(filter, query.colors, doc.searchFilter); // the search that runs keeps its own till the new starts
+                ui.searchColors.told(filter, query.colors, searchInBar(doc)); // the search that runs keeps its own till the new starts
             // the history of the file, remembered as its filters are (the
             // latest query again changes nothing)
             if (filter !is null)
@@ -1332,7 +1401,8 @@ final class AppSession
             "filtered": JSONValue(counts.filtered),
             "shown": JSONValue(counts.shown),
             "searched": JSONValue(document.searchFilter !is null),
-            "found": JSONValue(counts.found)
+            "found": JSONValue(counts.found),
+            "unshown": JSONValue(counts.unshown)
         ]).toString();
     }
 
@@ -1384,30 +1454,110 @@ final class AppSession
         ]).toString();
     }
 
+    /// The views of the document are to show its records by time (Document.startTimeSort); nothing if it isn't open
+    /// or the session is closing
+    void startTimeSort(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+        {
+            document.startTimeSort();
+            orderMayChange(docId);
+        }
+    }
+
+    /// The views of the document are to show its records in the order of the file (Document.showFileOrder)
+    void showFileOrder(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+        {
+            document.showFileOrder();
+            orderMayChange(docId);
+        }
+    }
+
+    /// The change of the order of the document's views asked for is given up (Document.cancelOrderChange): also the
+    /// one back to the order of the file
+    void cancelOrderChange(DocumentId docId)
+    {
+        if (auto document = orderedDocument(docId))
+        {
+            document.cancelOrderChange();
+            orderMayChange(docId);
+        }
+    }
+
+    /// A table of the document's views holds a press (Document.holdMerges): the tables drawn by D tell it as they
+    /// capture the mouse (ui/log_table PressHold). Also while the window closes, so that the holds and the lets go pair.
+    /// Returns: the document held, for tableLetsGo (the null document if none is open: it holds nothing)
+    Document tableHolds(DocumentId docId)
+    {
+        auto document = _documents.doc(docId);
+        if (document !is null)
+            document.holdMerges();
+        return document;
+    }
+
+    /// The press of tableHolds on the document `docId` is let go (Document.releaseMerges). `held` is what tableHolds gave
+    /// (null: none), maybe destroyed by now (its tab closed, or another opened anew in its place, which held nothing): it is
+    /// only compared with the document `docId` is now, and asked nothing unless it is that one
+    void tableLetsGo(DocumentId docId, Document held)
+    {
+        if (held !is null && held is _documents.doc(docId))
+            held.releaseMerges();
+    }
+
+    /// The order of the document's views and the change of it under way (ui.order_json.stateJson), null if
+    /// it isn't open or the window closes. Its end comes as onOrderChangeEnded
+    string orderStateJson(DocumentId docId)
+    {
+        import ui.order_json : stateJson;
+
+        auto doc = orderedDocument(docId);
+        return doc is null ? "null" : stateJson(doc.orderState); // closing too: the strip of a change stops
+    }
+
+    // The document `docId` whose order is asked: null if it isn't open, or the session closes (a poll of the strip of a
+    // change, time-sort.js OrderWatch, may come while the window closes)
+    private Document orderedDocument(DocumentId docId)
+    {
+        return _closing || !sourcePathOf(docId).length ? null : _documents.doc(docId);
+    }
+
     /// The time range of the log of the document as File Info shows it: {from, to, ms} of
-    /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeRangeOf).
-    /// Asks for the time summary of the log (Document.wantTimeSummary): it is built from then on, as the log
-    /// grows, for the life of the document; onFileInfoChanged tells each pass of it. While the log loads, or once
-    /// its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates, as the log tables
-    /// write them
+    /// row_cells.timeRangeTexts, null if it isn't open or the range isn't known (domain.time_search.timeFactsOf),
+    /// and `inOrder` after them while the summary tells it, or a sort found the records in order (the one fact of
+    /// OrderUnavailable.alreadyByTime): whether the times of the log never go back
+    /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
+    /// behind it). The passes of a file build its time summary as they load it; onFileInfoChanged tells each one
+    /// that changed it (TimeSummaryChanged), and a sort that ended inOrder. While the log
+    /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
+    /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
     {
-        import domain.time_search : timeRangeOf;
+        import domain.document : OrderUnavailable;
+        import domain.time_search : FactsBy, TimeFacts, timeFactsOf, TimeOrder;
         import ui.row_cells : timeRangeTexts;
 
         if (!sourcePathOf(docId).length)
             return "null";
         auto document = _documents.doc(docId);
-        document.wantTimeSummary();
-        TimeRange range;
+        TimeFacts facts;
         {
             auto lease = document.leaseRecords();
             // By the blocks alone while the log loads: each step of the load asks again (updateFileInfo)
-            if (!timeRangeOf(lease.records, document.sourceLost || !document.state.loaded, range))
+            const lost = document.sourceLost;
+            const by = lost ? FactsBy.allBlocks : document.state.loaded ? FactsBy.records : FactsBy.blocksSoFar;
+            if (!timeFactsOf(lease.records, by, facts))
                 return "null";
         }
-        const texts = timeRangeTexts(range, zone, order);
-        return JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]).toString();
+        const texts = timeRangeTexts(facts.range, zone, order);
+        auto answer = JSONValue(["from": JSONValue(texts.from), "to": JSONValue(texts.to), "ms": JSONValue(texts.ms)]);
+        // the one fact the menu and the sort marks read too, a sort may have found it (OrderUnavailable.alreadyByTime)
+        const timesOrder = facts.order == TimeOrder.notInOrder ? facts.order
+            : facts.orderKnown(document.orderState.unavailable == OrderUnavailable.alreadyByTime);
+        if (timesOrder == TimeOrder.inOrder || timesOrder == TimeOrder.notInOrder)
+            answer["inOrder"] = JSONValue(timesOrder == TimeOrder.inOrder);
+        return answer.toString();
     }
 
     /// Reads the descriptions at `path` (a FIBEX file or folder) for the document, in the
@@ -2062,11 +2212,28 @@ final class AppSession
             writeln("Operation ", e.event.operation, " started, doc ", e.docId.toInt());
             processDocumentEvent(e.docId, e.event);
         });
+        events.subscribe((const DocumentEvent!OperationWaits e) {
+            processDocumentEvent(e.docId, e.event);
+        });
         events.subscribe((const DocumentEvent!OperationProgress e) {
             processDocumentEvent(e.docId, e.event);
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
+            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime), records with
+            // no time may have one now (noTimeRead); else growth makes no other order (what it changes else is told at the
+            // end of its pass)
+            if (auto ui = _documentUis.get(e.docId, null))
+            {
+                const unavailable = ui.lastOrderShown.unavailable;
+                if (unavailable == OrderUnavailable.alreadyByTime || unavailable == OrderUnavailable.noTimeRead)
+                    ui.orderChanged = true;
+            }
+        });
+        // The records shown in another order (a sort by time, or records merged into it): both views are new content
+        events.subscribe((const DocumentEvent!OrderReplaced e) {
+            processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId);
         });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= Reopening(e.docId, e.event.told);
@@ -2081,6 +2248,17 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!BetterFormatFound e) {
             _better ~= BetterFormat(e.docId, e.event.choice);
+        });
+        // A change of the order ended: the script is told, onOrderChangeEnded(docId, end) (ui.order_json.orderChangeEndJson)
+        events.subscribe((const DocumentEvent!OrderChangeEnded e) {
+            import ui.order_json : orderChangeEndJson;
+
+            _scriptCalls ~= ScriptCall("onOrderChangeEnded", idOf(e.docId), orderChangeEndJson(e.event.end));
+            orderMayChange(e.docId);
+            // a sort found the records in order: the File Info tells it now (timeRangeJson), the summary may not have
+            if (e.event.end == OrderChangeEnd.inOrder)
+                if (auto ui = _documentUis.get(e.docId, null))
+                    ui.fileInfoChanged = true;
         });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
@@ -2110,10 +2288,11 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
-        // Its time range (timeRangeJson) may be wider or known now
-        events.subscribe((const DocumentEvent!TimeSummaryPassEnded e) {
+        // Its time range (timeRangeJson) may be wider or known now, or known by the records alone (a summary of no use)
+        events.subscribe((const DocumentEvent!TimeSummaryChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
+            orderMayChange(e.docId); // the summary may tell the records go by time, or not now
         });
         // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
         // begins at its first now), and File Info shows the live part
@@ -2125,6 +2304,7 @@ final class AppSession
         events.subscribe((const DocumentEvent!SourceLost e) {
             writeln("Source lost, doc ", e.docId.toInt(), ": ", _documents.sourcePath(e.docId));
             processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId); // a change waiting is dropped, none can be asked
         });
         events.subscribe((const DocumentEvent!OperationFinished e) {
             writeln("Operation ", e.event.operation, " ", e.event.result, ", doc ", e.docId.toInt(),
@@ -2141,6 +2321,7 @@ final class AppSession
                     _loadStarted.remove(e.docId);
                 }
             processDocumentEvent(e.docId, e.event);
+            orderMayChange(e.docId); // the load done (what can be sorted is known), or a pass a change waited for
         });
     }
 
@@ -2222,10 +2403,12 @@ final class AppSession
             writeln("Anchors of ", sourcePathOf(docId), " not restored: ", e.msg);
             rebuilt = doc.filterAnew(filters.viewFilter, null);
         }
-        // The main view is complete as it is: the boxes are what it shows, a later filter cancelled
-        // goes back to them
-        if (!rebuilt)
-            filters.markApplied();
+        // What a filter cancelled goes back to. Built anew, the view had no filter till then (letTabGo): one that
+        // waits for the sort may be dropped. Else it is complete as it is: the boxes are what it shows
+        if (rebuilt)
+            filters.markUnfiltered();
+        else
+            filters.markShown();
     }
 
     /// A document of the log at `path` another holder holds without a tab, which a tab may be
@@ -2297,7 +2480,7 @@ final class AppSession
     /// What the tab of the document `docId`, gone (closed, or showing another document), had of it
     /// goes: its UI side, its hold (the last holder closes the document), its tables (the window
     /// told). On a document that lives on (another holder holds it) what the tab filtered and
-    /// searched goes, with its indexes: nobody watches it. Not cancelled (Document.requestCancel
+    /// searched goes, with its indexes, and its order by time: nobody watches it. Not cancelled (Document.requestCancel
     /// leaves a filter that runs with the load), but asked for no filter and no search. A document
     /// whose source is lost or whose load failed ignores it: its indexes stay till it is let go
     private void letTabGo(DocumentId docId)
@@ -2308,7 +2491,10 @@ final class AppSession
         _loadStarted.remove(docId);
         releaseTabHold(docId);
         if (_documents.isOpen(docId))
+        {
             _documents.doc(docId).filterAnew(null, null);
+            _documents.doc(docId).showFileOrder(); // a sort that runs is cancelled so
+        }
         _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
     }
@@ -2433,6 +2619,33 @@ version (unittest)
             return end > first;
         }
         size_t firstPosition() nothrow @nogc { return first; }
+        bool recordsRise() nothrow { return true; }
+        void positionRunsOf(size_t recordFirst, size_t recordLast,
+            scope bool delegate(size_t position, size_t count) nothrow run)
+        {
+            import std.algorithm.comparison : max, min;
+
+            const from = max((recordFirst + stride - 1) / stride, first);
+            const to = min(recordLast / stride + 1, end); // past the last position shown
+            if (from < to)
+                run(from, to - from);
+        }
+        void recordRunsOf(size_t positionFirst, size_t positionLast,
+            scope bool delegate(size_t record, size_t count) nothrow run)
+        {
+            import std.algorithm.comparison : max, min;
+
+            const from = max(positionFirst, first), to = min(positionLast + 1, end);
+            if (stride == 1)
+            {
+                if (from < to)
+                    run(from, to - from);
+                return;
+            }
+            foreach (position; from .. to)
+                if (!run(position * stride, 1))
+                    return;
+        }
     }
 
     /// A document whose events the test publishes; it records the searches asked
@@ -2455,7 +2668,15 @@ version (unittest)
         const(LogFormat) format() { return shown is null ? plainText : shown; }
         LogFilter!wchar[] viewFilters; // the filters of the main view asked, in order
         void applyViewFilter(LogFilter!wchar filter) { viewFilters ~= filter; }
-        void applySearchFilter(LogFilter!wchar filter) { searches ~= filter; current = filter; }
+        bool searchWaits; // a search asked waits for the sort: the one before stays the document's till it starts
+        void applySearchFilter(LogFilter!wchar filter)
+        {
+            searches ~= filter;
+            if (searchWaits)
+                return;
+            current = filter;
+            stopped = null;
+        }
         LogFilter!wchar[] filteredAnew; // what filterAnew was asked, in order: the search goes with it
         bool rebuildsAnew; // what filterAnew answers: the main view is built anew
         bool filterAnew(LogFilter!wchar filter, const(size_t)[] anchors)
@@ -2465,8 +2686,10 @@ version (unittest)
             current = null;
             return rebuildsAnew;
         }
-        // As LogDocument's: the search asked last, none once it is cancelled
+        // As LogDocument's: the search asked last (unless it waits), none once it is stopped
         const(LogFilter!wchar) searchFilter() { return current; }
+        LogFilter!wchar stopped; // what stoppedSearch() tells: the one requestCancel stopped
+        const(LogFilter!wchar) stoppedSearch() { return stopped; }
         ViewCounts counts; // what viewCounts() tells
         ViewCounts viewCounts() { return counts; }
         // What setAnchor answers and anchorsFull tells after it
@@ -2485,7 +2708,27 @@ version (unittest)
         size_t[] exportAnchors() const pure { return anchored.dup; }
         size_t imports; // importAnchors was called
         void importAnchors(const(size_t[]) anchors) { anchored ~= anchors; ++imports; }
-        bool requestCancel(Operation operation) { current = null; return true; }
+        CancelOutcome cancelled = CancelOutcome.stopped; // what requestCancel tells
+        // As LogDocument's: a search stopped is none, one dropped while it waited leaves the one before
+        CancelOutcome requestCancel(Operation operation)
+        {
+            if (cancelled != CancelOutcome.dropped)
+            {
+                stopped = current;
+                current = null;
+            }
+            return cancelled;
+        }
+        bool waitingFilter; // a filter waits for the sort: dropWaitingFilter drops it
+        size_t drops; // filters dropWaitingFilter dropped
+        bool dropWaitingFilter()
+        {
+            if (!waitingFilter)
+                return false;
+            waitingFilter = false;
+            ++drops;
+            return true;
+        }
         bool lost;
         bool sourceLost() { return lost; }
         FormatChoice choice = FormatChoice("plain-text", 0); // what formatChoice() tells
@@ -2527,8 +2770,15 @@ version (unittest)
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
-        size_t timesWanted; // wantTimeSummary was called
-        void wantTimeSummary() { ++timesWanted; }
+        string[] orderCalls; // the calls of the order, by name
+        OrderState sortState; // what orderState tells
+        void startTimeSort() { orderCalls ~= "startTimeSort"; }
+        void showFileOrder() { orderCalls ~= "showFileOrder"; }
+        void cancelOrderChange() { orderCalls ~= "cancelOrderChange"; }
+        void holdMerges() { orderCalls ~= "hold"; }
+        void releaseMerges() { orderCalls ~= "letGo"; }
+        OrderState orderState() { return sortState; }
+        ViewOrder shownOrder() { return sortState.shown; }
         DocumentState shownState; // what state() tells, with `records` and `bytes`
         DocumentState state()
         {
@@ -3324,6 +3574,26 @@ unittest
     assert(f.session.takeScriptCalls().canFind!(c => c.name == "onMainViewChanged" && c.docId == cast(int) id.toInt()));
 }
 
+@("AppSession: a filter and a search that wait for the sort are told the views as waiting")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    f.session.openFile(path);
+    f.docOf(path).bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    f.docOf(path).bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.docOf(path).bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.docOf(path).bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    const workspace = parseJSON(f.session.workspaceInfoJson())[0];
+    assert(workspace["mainView"]["status"].str == "filtering" && workspace["mainView"]["waiting"].boolean,
+        workspace.toString);
+    assert(workspace["searchView"]["status"].str == "searching" && workspace["searchView"]["waiting"].boolean,
+        workspace.toString);
+}
+
 @("AppSession: the mark of a stream's tab is in the snapshot and told when it changes; a file has none")
 unittest
 {
@@ -3743,13 +4013,30 @@ unittest
     f.store.release(agent);
 }
 
+@("AppSession: a document an agent holds goes back to the order of the file once its tab is closed")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+    const id = f.session.openFile(path).docId;
+    held.sortState.shown = ViewOrder.byTime;
+    held.orderCalls = null;
+    f.session.closeDocument(id);
+    assert(held.orderCalls == ["showFileOrder"], "nobody watches it sorted");
+}
+
 @("AppSession: a document joined by a tab is searched no more, filtered as the file was, its anchors the file's")
 unittest
 {
     auto settings = AppSettings.init;
     auto file = RecentFile(testPath("/logs/a.log"), FormatChoice.init, 1);
     file.anchors = [3, 5];
-    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {});
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {}, () => false);
     assert(made.newSet().empty && made.addRule(0,
         `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
     file.filters = made.saved;
@@ -3788,8 +4075,40 @@ unittest
     const opened = f.session.openFile(testPath("/logs/a.log")).docId;
     auto filters = f.session.filters(opened);
     assert(filters.enableSet(0, false).empty);
-    filters.restoreApplied(); // as a cancel of a later filter does
+    filters.restoreShownAndFilter(); // as a cancel of a later filter does
     assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
+}
+
+@("AppSession: the filters of the file waiting for the sort in a document joined, cancelled: their boxes off, as the view shows")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.log");
+    auto file = RecentFile(path, FormatChoice.init, 1);
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {}, () => false);
+    assert(made.newSet().empty && made.addRule(0,
+        `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
+    file.filters = made.saved;
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    held.rebuildsAnew = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const id = f.session.openFile(path).docId;
+    assert(f.session.filters(id).sets[0].enabled, "asked");
+    held.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    held.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    const sets = f.session.filters(id).sets;
+    assert(sets.length == 1 && !sets[0].enabled, "the view has no filter; the set stays, off");
+    assert(held.viewFilters.length == 0, "nothing filtered anew");
 }
 
 @("AppSession: a stream joined by a tab is given no anchors of the recent list")
@@ -4154,10 +4473,11 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     auto doc = f.docOf(testPath("/logs/a.log"));
-    doc.counts = ViewCounts(90, 20, 7, false);
+    doc.counts = ViewCounts(90, 20, 7, false, 3);
 
     auto counts = parseJSON(f.session.viewCountsJson(id));
-    assert(counts["total"].integer == 90 && counts["shown"].integer == 20 && counts["found"].integer == 7);
+    assert(counts["total"].integer == 90 && counts["shown"].integer == 20 && counts["found"].integer == 7
+        && counts["unshown"].integer == 3);
     assert(!counts["filtered"].boolean && !counts["searched"].boolean);
 
     doc.counts.filtered = true;
@@ -4284,12 +4604,12 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
-    f.docOf(testPath("/logs/a.log")).bus.publish(TimeSummaryPassEnded());
+    f.docOf(testPath("/logs/a.log")).bus.publish(TimeSummaryChanged());
     f.session.dispatchEvents();
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
 }
 
-@("AppSession.timeRangeJson: null while not known or not open; the time summary is asked for")
+@("AppSession.timeRangeJson: null while not known or not open")
 unittest
 {
     import std.datetime.timezone : UTC;
@@ -4298,7 +4618,6 @@ unittest
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     assert(f.session.timeRangeJson(id, DateOrder.ymd, UTC()) == "null", "no records leased");
-    assert(f.docOf(testPath("/logs/a.log")).timesWanted == 1);
     assert(f.session.timeRangeJson(DocumentId.init, DateOrder.ymd, UTC()) == "null");
 }
 
@@ -4529,6 +4848,81 @@ unittest
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentsChanged"), "and not again");
 }
 
+@("AppSession: the order of a document is asked of it by its id; its state comes as JSON, null for none open")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.startTimeSort(id);
+    f.session.cancelOrderChange(id);
+    f.session.showFileOrder(id);
+    assert(doc.orderCalls == ["startTimeSort", "cancelOrderChange", "showFileOrder"]);
+    doc.sortState.phase = OrderChangePhase.runs;
+    assert(parseJSON(f.session.orderStateJson(id))["phase"].str == "runs");
+
+    const gone = DocumentId.init;
+    assert(f.session.orderStateJson(gone) == "null");
+    f.session.startTimeSort(gone); // none open: nothing
+    f.session.cancelOrderChange(gone);
+    f.session.showFileOrder(gone);
+}
+
+@("AppSession.tableHolds: a press of a table of a document holds the merges of its sorted views till it is let go")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    auto held = f.session.tableHolds(id);
+    assert(held is doc);
+    f.session.tableLetsGo(id, held);
+    assert(doc.orderCalls == ["hold", "letGo"]);
+    f.session.tableLetsGo(DocumentId.init, f.session.tableHolds(DocumentId.init)); // none open: the null document, which holds nothing
+    f.session.tableLetsGo(id, null);
+}
+
+@("AppSession: once the window closes the order of a document is asked of it no more")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.saveOnClose(`{}`);
+    f.session.startTimeSort(id);
+    f.session.showFileOrder(id);
+    f.session.cancelOrderChange(id);
+    assert(doc.orderCalls.length == 0 && f.session.orderStateJson(id) == "null");
+}
+
+@("AppSession: the end of a change of the order is told to the script with the document")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.session.takeScriptCalls();
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"noTimes"`)));
+}
+
+@("AppSession: a sort that found the records in order tells the File Info; another end does not")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    f.session.takeScriptCalls();
+    const fileInfo = ScriptCall("onFileInfoChanged", cast(int) id.toInt());
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
+    f.session.dispatchEvents();
+    assert(!f.session.takeScriptCalls().canFind(fileInfo));
+    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.inOrder));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(fileInfo), "the File Info tells it in order now");
+}
+
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
 unittest
 {
@@ -4550,7 +4944,135 @@ unittest
     assert(heard[0] == "trimmed" && calls.canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())), "the live numbers changed");
 }
 
-@("DocumentRows: lastRowUpTo is the row of the last message shown not after a message: its own, one before it hidden, none before the first")
+version (unittest)
+{
+    // What a table of a document hears of its order ("order <shown> <phase>") and of its views ("shown"), in turn
+    private final class OrderHeard
+    {
+        string[] heard;
+
+        bool told() const
+        {
+            import std.algorithm : startsWith;
+
+            return heard.canFind!(h => h.startsWith("order"));
+        }
+    }
+
+    private OrderHeard hearOrder(ref Fixture f, DocumentId docId)
+    {
+        import std.algorithm : startsWith;
+        import std.conv : to;
+
+        auto ears = new OrderHeard;
+        ViewListener listener;
+        listener.viewShown = (bool search, ViewVersion v) { ears.heard ~= "shown"; };
+        listener.orderChanged = (in OrderShown order) {
+            ears.heard ~= "order " ~ order.shown.to!string ~ " " ~ order.phase.to!string;
+        };
+        f.session.subscribeViews(docId, listener);
+        return ears;
+    }
+}
+
+@("AppSession: the order shown is told to the tables once for a document opened, and when it changes, after the views of the round")
+unittest
+{
+    import std.algorithm : count, startsWith;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file none"), "once for the document opened");
+    ears.heard = null;
+    f.session.takeScriptCalls();
+    assert(ears.heard.length == 0, "nothing changed: not told again");
+
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    f.session.startTimeSort(id);
+    doc.sortState.asked = ViewOrder.byTime;
+    doc.sortState.phase = OrderChangePhase.waitsForPass;
+    f.session.takeScriptCalls();
+    assert(ears.heard == ["order file waitsForPass"], "from the moment it is asked");
+    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, OrderChangePhase.waitsForPass));
+
+    ears.heard = null;
+    doc.sortState = OrderState.init;
+    doc.sortState.shown = doc.sortState.asked = ViewOrder.byTime;
+    doc.bus.publish(OrderReplaced());
+    doc.bus.publish(OrderChangeEnded(OrderChangeEnd.shown));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime none", "after the views of the round");
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1, "one tell for the round");
+}
+
+@("AppSession: a change of the order cancelled, a lost source, the end of a pass tell the order to the tables")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    void heardAfter(void delegate() what, string why)
+    {
+        ears.heard = null;
+        what();
+        f.session.dispatchEvents();
+        f.session.takeScriptCalls();
+        assert(ears.told, why);
+    }
+
+    heardAfter(() { f.session.cancelOrderChange(id); }, "cancelled");
+    heardAfter(() { f.session.showFileOrder(id); }, "back to the order of the file");
+    heardAfter(() { doc.bus.publish(SourceLost()); }, "a change waiting is dropped with the source");
+    heardAfter(() { doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex)); }, "the load done: what can be sorted is known");
+    heardAfter(() { doc.bus.publish(TimeSummaryChanged()); }, "the summary may tell the records go by time");
+}
+
+@("AppSession: a log that grows tells the tables its order only while its records went by time or had no time")
+unittest
+{
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto ears = hearOrder(f, id);
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
+    ears.heard = null;
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(!ears.told, "not by time: growth can't make it so");
+
+    doc.sortState.unavailable = OrderUnavailable.alreadyByTime;
+    doc.bus.publish(TimeSummaryChanged());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    ears.heard = null;
+    doc.sortState.unavailable = OrderUnavailable.none; // a record went back
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.heard.canFind("order file none"), "by time: a record that goes back is told");
+
+    doc.sortState.unavailable = OrderUnavailable.noTimeRead;
+    doc.bus.publish(TimeSummaryChanged());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    ears.heard = null;
+    doc.sortState.unavailable = OrderUnavailable.alreadyByTime; // records with a time came, in order
+    doc.bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(ears.told, "no time: records with one are told, before a block of the summary fills");
+}
+
+@("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")
 unittest
 {
     import ptable.model : ModelChange;
@@ -4564,16 +5086,24 @@ unittest
     f.session.dispatchEvents();
     auto rows = new DocumentRows(f.session, id, false);
     rows.subscribe((const ModelChange c) {});
-    size_t row;
-    assert(rows.lastRowUpTo(30, row) && row == 3, "shown: its own row");
-    assert(rows.lastRowUpTo(37, row) && row == 3, "hidden: the last one shown before it");
-    assert(rows.lastRowUpTo(1_000, row) && row == 9, "past the end: the last row");
-    assert(rows.lastRowUpTo(size_t.max, row) && row == 9, "past every message");
+    size_t[2][] runsOf(size_t first, size_t last)
+    {
+        size_t[2][] runs;
+        rows.rowRunsOf(first, last, (size_t row, size_t count) nothrow {
+            runs ~= [row, count];
+            return true;
+        });
+        return runs;
+    }
+
+    assert(runsOf(30, 37) == [[3, 1]], "the rows of those shown");
+    assert(runsOf(25, 1_000) == [[3, 7]], "past the end: up to the last row");
+    assert(runsOf(31, 39).length == 0, "hidden whole: none");
     doc.view.first = 2;
     doc.bus.publish(HeadTrimmed());
     f.session.dispatchEvents();
-    assert(rows.lastRowUpTo(37, row) && row == 1, "the rows are those left");
-    assert(!rows.lastRowUpTo(15, row) && !rows.lastRowUpTo(5, row), "before the first left: none");
+    assert(runsOf(0, 37) == [[0, 2]], "the rows are those left");
+    assert(runsOf(0, 15).length == 0, "before the first left: none");
 }
 
 @("DocumentRows: the head of a log gone is rows gone from the top of the table; its rows are the positions from the first left, a table made later too")
@@ -4875,6 +5405,111 @@ unittest
     assert(parseJSON(f.session.searchHistoryJson(id)) == parseJSON("[" ~ error ~ "]"));
     assert(f.session.settingsDue, "the change is saved");
     assert(!f.session.removeSearch(id, warn), "it is gone");
+}
+
+@("AppSession: a cancel of a filter that waited for the sort puts the boxes back and filters nothing; of one that ran, filters anew")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    f.session.filterCommand(id, (DocumentFilters filters) {
+        filters.newSet();
+        return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+    });
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents(); // the view complete: the boxes are its
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    doc.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    const asked = doc.viewFilters.length;
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(doc.viewFilters.length == asked, "the view shows the boxes put back already");
+    assert(f.session.filters(id).sets[0].enabled);
+
+    doc.bus.publish(OperationFinished(Document.Operation.BuildFilterIndex, OperationFinished.Result.Cancelled));
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    doc.bus.publish(OperationStarted(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.viewFilters.length == asked + 2, "the view left incomplete is filtered anew");
+    assert(f.session.filters(id).sets[0].enabled);
+}
+
+@("AppSession: a cancel of a search that waited for the sort gives the query of the search kept, its colors too; of one that ran, none")
+unittest
+{
+    import domain.document : OperationWaits;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto shown = doc.current;
+    // Two asked while the sort runs: the second takes the place of the first, which never showed
+    doc.searchWaits = true;
+    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "c", "isRegex": false, "matchCase": false}]`) == "");
+    assert(doc.current is shown);
+    doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    const kept = parseJSON(f.session.cancelSearchView(id));
+    assert(kept.array.length == 1 && kept[0]["text"].str == "a" && kept[0]["matchCase"].boolean, kept.toString);
+    assert(kept[0]["color"].integer == 3, "the color its matches are shown in");
+
+    doc.bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
+    doc.bus.publish(OperationStarted(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    assert(f.session.cancelSearchView(id) == "", "a search stopped keeps the query it ran by");
+
+    // Another one asked while a sort runs, dropped: the view says again that the one before was cancelled
+    doc.bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "d", "isRegex": false, "matchCase": false}]`) == "");
+    doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    const stopped = parseJSON(f.session.cancelSearchView(id));
+    assert(stopped.array.length == 1 && stopped[0]["text"].str == "a" && stopped[0]["color"].integer == 3,
+        "its query to run again: " ~ stopped.toString);
+}
+
+@("AppSession: boxes back to those of the view while a filter waits for the sort drop it, nothing filtered")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    f.session.filterCommand(id, (DocumentFilters filters) {
+        filters.newSet();
+        return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+    });
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    const asked = doc.viewFilters.length;
+    doc.waitingFilter = true;
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, true));
+    assert(doc.drops == 1 && doc.viewFilters.length == asked, "the view shows these already");
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.enableSet(0, false));
+    assert(doc.viewFilters.length == asked + 1, "another filter: asked");
 }
 
 @("AppSession: a file removed from the recent list loses its filters, the change is saved")
@@ -5958,6 +6593,37 @@ unittest
     auto lost = GuessedLog.make();
     lost.doc.lost = true;
     assert(!lost.taken);
+}
+
+@("AppSession: a better format is not taken while the log is sorted by time or being sorted: the order would be lost")
+unittest
+{
+    import domain.document : OrderChangePhase, ViewOrder;
+
+    auto sorted = GuessedLog.make();
+    sorted.doc.sortState.shown = sorted.doc.sortState.asked = ViewOrder.byTime;
+    assert(!sorted.taken && !sorted.doc.givenUp);
+
+    auto sorting = GuessedLog.make();
+    sorting.doc.sortState.asked = ViewOrder.byTime;
+    sorting.doc.sortState.phase = OrderChangePhase.runs;
+    assert(!sorting.taken);
+}
+
+@("AppSession.tableLetsGo: a press held as its document is replaced or its tab closed asks nothing of the document gone")
+unittest
+{
+    auto g = GuessedLog.make();
+    auto held = g.f.session.tableHolds(g.id);
+    assert(held is g.doc && g.taken);
+    g.f.session.tableLetsGo(g.id, held);
+    assert(g.doc.orderCalls.length == 0 && g.over.orderCalls.length == 0, "one is destroyed, the other held nothing");
+
+    auto closed = GuessedLog.make();
+    held = closed.f.session.tableHolds(closed.id);
+    closed.f.session.closeTab(cast(int) closed.id.toInt());
+    closed.f.session.tableLetsGo(closed.id, held);
+    assert(closed.doc.orderCalls.length == 0);
 }
 
 @("AppSession: a better format that can't be opened, or by a path that has another file, leaves the tab as it was")

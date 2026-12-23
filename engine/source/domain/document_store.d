@@ -30,9 +30,9 @@ struct DocumentEvent(E)
 }
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
-alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationProgress, OperationFinished, ContentGrown,
+alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged, HeadTrimmed, TimeSummaryPassEnded);
+    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, OrderReplaced, OrderChangeEnded);
 
 private class NullDocumentView : DocumentView
 {
@@ -49,6 +49,21 @@ private class NullDocumentView : DocumentView
     override bool recordAt(size_t index, out size_t record) nothrow
     {
         return false;
+    }
+
+    override bool recordsRise() nothrow
+    {
+        return true;
+    }
+
+    override void positionRunsOf(size_t recordFirst, size_t recordLast,
+        scope bool delegate(size_t position, size_t count) nothrow run)
+    {
+    }
+
+    override void recordRunsOf(size_t positionFirst, size_t positionLast,
+        scope bool delegate(size_t record, size_t count) nothrow run)
+    {
     }
 
     override bool positionOf(size_t realIndex, out size_t position)
@@ -156,8 +171,34 @@ private class NullDocument : Document
         return 0;
     }
 
-    override void wantTimeSummary()
+    override void startTimeSort()
     {
+    }
+
+    override void showFileOrder()
+    {
+    }
+
+    override void cancelOrderChange()
+    {
+    }
+
+    override void holdMerges()
+    {
+    }
+
+    override void releaseMerges()
+    {
+    }
+
+    override OrderState orderState()
+    {
+        return OrderState.init;
+    }
+
+    override ViewOrder shownOrder()
+    {
+        return ViewOrder.init;
     }
 
     override RecordsLease leaseRecords()
@@ -198,6 +239,11 @@ private class NullDocument : Document
         return null;
     }
 
+    override const(LogFilter!wchar) stoppedSearch()
+    {
+        return null;
+    }
+
     override ViewCounts viewCounts()
     {
         return ViewCounts.init;
@@ -222,7 +268,12 @@ private class NullDocument : Document
     {
     }
 
-    override bool requestCancel(Operation operation)
+    override CancelOutcome requestCancel(Operation operation)
+    {
+        return CancelOutcome.none;
+    }
+
+    override bool dropWaitingFilter()
     {
         return false;
     }

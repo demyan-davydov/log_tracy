@@ -30,7 +30,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   (`InvestigationLogs`: each log with the investigations that hold it, let go once the investigation is closed and no run of it goes on,
   `InvestigationLogs.release`, or one log of an open investigation by `close_log`, `InvestigationLogs.releaseOne`; both called by
   `Investigations` alone); `mcp/log_texts` writes all the tools say of a log (its summary, how far it loaded, records gone, read anew, a file sent in a log, why an id is no log any more: `pastText`; `InvestigationLogs` and
-  `UserTabs` import it, not the other way), `mcp/tools/tab_tools` the tool `list_tabs`; the files sent in a log are
+  `UserTabs` import it, not the other way), `mcp/tools/tab_tools` the tool `list_tabs` (a tab sorted by time says so: `sortedByTime`); the files sent in a log are
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
   first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start

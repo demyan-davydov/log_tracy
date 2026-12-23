@@ -1,7 +1,8 @@
 //! scanMatches: the records of a range of positions that are anchored or that a filter
 //! matches, scanned in parallel blocks (utils/parallel_scan) and delivered in the order of
-//! the positions. It reads the records through Records only: what its caller was given,
-//! read from the threads of the pool, so the caller keeps the store open until it returns.
+//! the positions: their numbers, or their offsets in the range (Found). It reads the records through
+//! Records only: what its caller was given, read from the threads of the pool, so the caller
+//! keeps the store open until it returns.
 module domain.index.match_scan;
 
 import domain.anchors : Anchors;
@@ -14,6 +15,15 @@ public import domain.index.block_loop : RecordsOf, recordsArePositions, ScanProg
     stopCheckRecords;
 
 import std.parallelism : TaskPool;
+
+//! What scanMatches delivers of a record found: its number (a reader of records), or its position in the range
+//! scanned (a view, whose records are shown in an order of its own: ViewIndexes keeps the ranks of them)
+enum Found
+{
+    records, //!< the numbers of the records
+    offsets, //!< their places in the range scanned: of a filter of the main view its ranks, of a search the
+             //!< positions of the main view
+}
 
 //! @brief Scans the positions [from, to) in parallel blocks for the records that are in
 //! `anchors` or that `filter` matches, and delivers them block by block in order, as soon
@@ -48,10 +58,11 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope size_t delega
 }
 
 //! scanMatches with the records of the positions told a run at a time (block_loop.RecordsOf): the form above is
-//! wrapped in it
-bool scanMatches(T)(Records records, size_t from, size_t to, scope RecordsOf recordsOf, const(LogFilter!wchar) filter,
-    ref const(Anchors) anchors, scope bool delegate() cancelled, scope bool delegate(size_t done, const(T)[] found) deliver,
-    TaskPool pool = null, ScanProgress progress = null, ScanTurns turns = null)
+//! wrapped in it. `delivered` says what is delivered of a record found (Found)
+bool scanMatches(T, Found delivered = Found.records)(Records records, size_t from, size_t to, scope RecordsOf recordsOf,
+    const(LogFilter!wchar) filter, ref const(Anchors) anchors, scope bool delegate() cancelled,
+    scope bool delegate(size_t done, const(T)[] found) deliver, TaskPool pool = null, ScanProgress progress = null,
+    ScanTurns turns = null)
 {
     import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelScan, ScanStop;
@@ -59,12 +70,12 @@ bool scanMatches(T)(Records records, size_t from, size_t to, scope RecordsOf rec
     assert(from <= to);
     bool waitCancelled() => records.givesUp(cancelled);
     return parallelScan!T(to - from, scanBlockLength,
-        (size_t lo, size_t hi, T[] found, ScanStop stop) {
+        (size_t lo, size_t hi, T[] matches, ScanStop stop) {
             size_t n = 0;
             // A stop: this block is never delivered (givesUp is checked again before)
             eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                 if (anchors.has(record) || filter.matches(msg))
-                    found[n++] = cast(T) record;
+                    matches[n++] = cast(T)(delivered == Found.records ? record : position);
             })(records, from, lo, hi, recordsOf, cancelled, stop, progress);
             return n;
         },
@@ -129,6 +140,32 @@ unittest
         });
     assert(completed);
     assert(all == iota(1, to).map!(p => cast(uint)(2 * p)).filter!(r => r % 7 == 0).array);
+}
+
+@("scanMatches: Found.offsets delivers the places of the records found in the range scanned, not their numbers")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.algorithm : filter;
+    import std.array : array;
+    import std.range : iota;
+
+    enum lines = 3 * scanBlockLength + 7;
+    auto records = storeOf(lines).records;
+    Anchors anchors;
+    const to = lines / 2;
+    uint[] all;
+    // The record of a position is twice the position
+    const completed = scanMatches!(uint, Found.offsets)(records, 1, to, (size_t first, size_t[] into) {
+            foreach (i, ref record; into)
+                record = 2 * (first + i);
+        }, SearchFilter.fromChips([SearchChip("seven")]), anchors, () => false,
+        (size_t done, const(uint)[] found) {
+            all ~= found;
+            return true;
+        });
+    assert(completed);
+    assert(all == iota(1u, cast(uint) to).filter!(p => 2 * p % 7 == 0).array);
 }
 
 @("scanMatches: the progress counts the blocks scanned to their end in any order, before the first is delivered")

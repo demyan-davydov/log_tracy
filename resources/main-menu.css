@@ -95,8 +95,8 @@ menu li {
     display: block;
     flow: horizontal;
     vertical-align: middle;
-    /* The text as far from both edges: no room for an icon or a check, the
-       menus have none */
+    /* The text as far from both edges: no room for an icon or a check at its left (the check of
+       the order of a log is at the right, span.menu-check) */
     padding-left: 12dip;
     padding-right: 12dip;
     /* The same above and below the text. In dip: in em they were rounded apart, an item of a
@@ -131,8 +131,24 @@ menu li span.format-note {
     color: var(--text-hint);
 }
 
-/* The list of the formats ("Open as"): the format the log is open in is bold (the menus have no
-   check), its note stays as the others */
+/* The check of an item of the order of a log (Sort by Time, Show in File Order), at its right as a
+   shortcut, as far from the longest text; faint with its item when that is off */
+menu li span.menu-check {
+    display: block;
+    width: 14dip;
+    height: 14dip;
+    margin-left: *;
+    padding-left: 24dip;
+    foreground-image: url(icons/check.svg);
+    foreground-size: 14dip;
+    foreground-position-x: 100%;
+    foreground-repeat: no-repeat;
+    fill: var(--text-main);
+    stroke: none;
+}
+
+/* The list of the formats ("Open as"): the format the log is open in is bold, its note stays as
+   the others */
 menu li.format-current {
     font-weight: 600;
 }

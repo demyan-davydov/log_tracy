@@ -125,8 +125,8 @@
   together.
 
 - Cancel of a running filter puts the boxes of the panel back (`AppSession.cancelMainView`):
-  `DocumentFilters.markApplied` remembers them when a load or a filter ends
-  (`DocumentUi.show`), `restoreApplied` sets them again and filters anew. Rules
+  `DocumentFilters.markShown` remembers them when a load or a filter ends
+  (`DocumentUi.show`), `restoreShownAndFilter` sets them again and filters anew. Rules
   are found by id, sets by index (`remove` drops its entry).
 
 ## Rule Editor and Colors
@@ -162,4 +162,6 @@
   into the caller's buffer, a table row shows at most `maxMatchRanges` of them, by the same engine `matches` finds them with; `AppSession.matchesOf` computes nothing for a row the search didn't find.
 - PCRE2 supports lookaheads `(?=…)`, `(?!…)` (and lookbehinds of a fixed length).
 - The search runs in parallel blocks like the filter (`utils/parallel_scan`); its results are
-  the search index of the document.
+  the search index of the document. Both indexes hold ranks, the places of the records in the order the views
+  show (by time, or the order of the file, where a rank is the record's number: `domain/index/views`); a filter
+  or a search asked while the records are sorted waits for the sort and runs over the new order.

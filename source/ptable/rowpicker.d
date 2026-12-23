@@ -1,6 +1,7 @@
 //! The rows a table has picked and how the input picks them: a pick by a mode (replace, extend, toggle, extend and add), a
-//! plain click, a press with a mode that picks at once and drags over rows, Escape (the text first, then the rows), and telling the
-//! host the current row. What it needs of the table (is an item virtual, which row is at a height, show a row, tell the host)
+//! plain click, a press with a mode that picks at once and drags over rows, Escape (the text first, then the rows), telling the
+//! host the current row, and the table each move of it (`PickPorts.moved`, told or not). What it needs of the table (is an item
+//! virtual, which row is at a height, show a row, tell the host)
 //! it gets through `PickPorts`; it knows nothing of the scroll, the model or the table. Owns the text selection and the press
 //! (`TableSelection`) the rows go with. See docs/stories/painted-table.md.
 module ptable.rowpicker;
@@ -17,6 +18,9 @@ struct PickPorts
     void delegate(size_t item, double timestampMs) show; /// the row is shown (laid out and revealed, by a glide if the time is a number)
     void delegate(size_t item, bool delayed) told; /// the host is told that the row `item` is the current one; `delayed`: a drag or a key moved it, it may move on (the host waits for it to rest)
     void delegate() invalidate; /// the table is to be painted again
+    /// the current row is another one now (`currentRow`, -1 for none), however it moved, the host told or not; not the same row
+    /// numbered lower when rows went from the top (`dropHead`), unless it went with them. May be null
+    void delegate(long current) moved;
 }
 
 final class RowPicker
@@ -39,6 +43,13 @@ final class RowPicker
         return _text;
     }
 
+    // The current row moved since it was `before`: `PickPorts.moved` is told
+    private void movedFrom(long before)
+    {
+        if (_picks.current != before && _ports.moved !is null)
+            _ports.moved(_picks.current);
+    }
+
     /// The current row if it is picked, else -1: what the other table follows
     long selected() const
     {
@@ -49,6 +60,12 @@ final class RowPicker
     long currentRow() const
     {
         return _picks.current;
+    }
+
+    /// Where a range picked by `extend` starts, -1 if nowhere
+    long anchorRow() const
+    {
+        return _picks.anchor;
     }
 
     /// The rows picked
@@ -82,6 +99,9 @@ final class RowPicker
     /// row when it changed, or always if `always`. `timestampMs`: the clock of the host's frames, for the glide to the row
     void selectRow(long index, Pick mode, bool always = false, double timestampMs = double.nan)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         if (index >= 0 && _ports.isVirtual(cast(size_t) index))
             return;
         const changed = index < 0 ? _picks.reset() : _picks.pick(cast(size_t) index, mode);
@@ -95,18 +115,28 @@ final class RowPicker
     /// The row `index` is picked alone, shown nowhere (a double click gives the row it selected the text in back)
     void pick(size_t index, Pick mode)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         _picks.pick(index, mode);
     }
 
-    /// The rows `first`..`last` are picked alone, the first current, the anchor the last (`RowPicks.range`); nobody is told, nothing shown
-    void pickRange(size_t first, size_t last)
+    /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last
+    /// (`RowPicks.assign`); nobody is told, nothing shown
+    void pickRanges(const(RowRange)[] picked)
     {
-        _picks.range(first, last);
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
+        _picks.assign(picked);
     }
 
     /// All of the `count` items are picked; nothing is shown or scrolled. The host is told if the current row changed
     void selectAll(size_t count)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         if (_picks.all(count))
         {
             told(true);
@@ -117,6 +147,9 @@ final class RowPicker
     /// A click for a context menu on the row `row`: a row picked keeps the rows, another becomes the only one
     void pickForContext(size_t row)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         if (_ports.isVirtual(row))
             return;
         if (_picks.keepContext(row))
@@ -130,7 +163,10 @@ final class RowPicker
     /// the current row is the same row or none
     void dropHead(size_t gone)
     {
+        const had = _picks.current >= 0;
         _picks.dropHead(gone);
+        if (had && _picks.current < 0 && _ports.moved !is null)
+            _ports.moved(-1); // it went with them; else the same row, numbered lower
         _ports.invalidate();
     }
 
@@ -151,6 +187,9 @@ final class RowPicker
     /// drag from it goes over rows; a plain press picks nothing yet (a click will, a drag selects text)
     void press(double y, Pick mode)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         _mode = mode;
         _rowDragging = false;
         if (mode == Pick.replace)
@@ -174,6 +213,9 @@ final class RowPicker
     /// The drag over rows reached the height `y`
     void dragTo(double y)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         size_t row;
         if (_ports.rowAt(y, row) && !_ports.isVirtual(row) && _picks.dragTo(row))
         {
@@ -187,6 +229,9 @@ final class RowPicker
     /// goes back to it), unlike a key that stays on the same row
     void click(size_t index, double timestampMs = double.nan)
     {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
         if (_ports.isVirtual(index))
             return;
         _picks.click(index, false); // a click on a picked row picks only it: letting go of all of them is for later
@@ -218,12 +263,15 @@ version (unittest)
         bool[size_t] virtual_;
         size_t rows = 20;
         string[] calls;
+        long[] moves; // what `moved` was told
         double rowHeight = 16;
 
         PickPorts ports()
         {
-            return PickPorts(&isVirtual, &rowAt, &show, &told, &invalidate);
+            return PickPorts(&isVirtual, &rowAt, &show, &told, &invalidate, &moved);
         }
+
+        void moved(long current) { moves ~= current; }
 
         bool isVirtual(size_t item) { return item in virtual_ ? true : false; }
         bool rowAt(double y, out size_t row)
@@ -355,4 +403,32 @@ unittest
     fake.calls = null;
     picker.pickForContext(9);
     assert(picker.ranges == [RowRange(8, 8)] && fake.calls.length == 0);
+}
+
+@("RowPicker: every move of the current row is told to moved, the host told or not; a pick that keeps it tells nothing")
+unittest
+{
+    auto fake = new Fake;
+    auto picker = new RowPicker(new TableSelection(null), fake.ports);
+    picker.selectRow(3, Pick.replace);
+    picker.selectRow(3, Pick.replace);
+    assert(fake.moves == [3], "the same row again: no move");
+    picker.pickRanges([RowRange(8, 9)]);
+    picker.pick(12, Pick.replace);
+    picker.click(5);
+    assert(fake.moves == [3, 8, 12, 5], "the host is not told of the first two");
+    picker.press(16 * 2 + 1, Pick.toggle);
+    picker.dragTo(16 * 4 + 1);
+    picker.endPress();
+    picker.selectAll(20);
+    assert(fake.moves == [3, 8, 12, 5, 2, 4], "a toggle at once, a drag; all of them keep the current row");
+    picker.pickForContext(15);
+    picker.dropHead(10);
+    picker.clear();
+    picker.escape();
+    assert(fake.moves == [3, 8, 12, 5, 2, 4, 15], "the context click; the rows gone from the top leave the same row; letting go keeps it");
+    picker.dropHead(6);
+    assert(fake.moves[$ - 1] == -1, "it went with the rows gone");
+    picker.selectRow(-1, Pick.replace);
+    assert(fake.moves[$ - 1] == -1, "none");
 }

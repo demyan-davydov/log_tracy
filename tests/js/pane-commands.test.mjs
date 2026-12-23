@@ -4,11 +4,23 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { noSearch, runSearch, rerunSearch, searchPending, searchActive, editRule, anchorRefusalText, filterFilesToLoad, filterExportDialog }
+import { noSearch, runSearch, rerunSearch, keptSearch, searchPending, searchActive, editRule, anchorRefusalText, filterFilesToLoad, filterExportDialog }
     from "../../resources/pane-commands.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const chips = [{ text: "error", isRegex: false, matchCase: false }];
+
+test("the search kept by a Cancel of one that waited is the one the backend says, its chips in their colors", () => {
+    const kept = keptSearch([{ text: "a", isRegex: true, matchCase: true, color: 3 }, { text: "b", isRegex: false,
+        matchCase: false, withPrevious: true, color: 3 }]);
+    const query = [{ text: "a", isRegex: true, matchCase: true }, { text: "b", isRegex: false, matchCase: false,
+        withPrevious: true }];
+    assert.equal(searchPending(kept.search, query), false, "the chips the editor shows are those searched");
+    assert.deepEqual(kept.search.colors, [3, 3]);
+    assert.deepEqual(kept.chips.map(c => c.color), [3, 3], "the editor shows them in the colors of their matches");
+    assert.equal(rerunSearch(kept.search, q => { assert.deepEqual(q.map(c => c.color), [3, 3]); return ""; }).message, "");
+    assert.equal(searchActive(keptSearch([]).search), false, "none kept: no search");
+});
 
 test("a search the backend starts gets each chip with its match color", () => {
     const two = [{ text: "a", isRegex: false, matchCase: false }, { text: "b", isRegex: true, matchCase: true }];

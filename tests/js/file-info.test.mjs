@@ -185,3 +185,14 @@ test("the time range of the log: from, to and the duration between them; one tim
     assert.equal(timeRangeText({ from: "10:00:00", to: "10:00:00", ms: 86_400_000 }), "10:00:00 — 10:00:00 · 1 d", "a day later, no dates");
     assert.equal(timeRangeText(null), null, "not known");
 });
+
+test("the time range of the log: the order of its times, a last piece that never breaks, none while it isn't told", () => {
+    const range = { from: "2026/03/12 14:05:11", to: "2026/03/14 05:41:02", ms: 142_551_000 };
+    const line = "2026/03/12\u00a014:05:11 — 2026/03/14\u00a005:41:02 · 1 d 15 h 35 min";
+    assert.equal(timeRangeText({ ...range, inOrder: true }), `${line} · times\u00a0in\u00a0order`);
+    assert.equal(timeRangeText({ ...range, inOrder: false }), `${line} · times\u00a0out\u00a0of\u00a0order`);
+    assert.equal(timeRangeText(range), line, "the summary doesn't tell it yet");
+    assert.equal(timeRangeText({ from: "a b", to: "a b", ms: 0, inOrder: false }), "a\u00a0b · times\u00a0out\u00a0of\u00a0order",
+        "one time to the second: the milliseconds may still go back");
+    assert.equal(timeRangeText({ from: "a b", to: "a b", ms: 0 }), "a\u00a0b");
+});

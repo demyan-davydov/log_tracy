@@ -1,7 +1,8 @@
 //! What the UI knows of an open log: the Document (its views, filter, search, anchors, its
 //! format and the choice to open it so again, the descriptions its records are decoded by,
-//! read in the background, the files sent in it), the DocumentView (the rows of one view) and
-//! the events a document publishes.
+//! read in the background, the files sent in it), the DocumentView (the rows of one view), the
+//! order the views show the records in (OrderState: the order of the file, or by time; the views held so that no
+//! records are merged into them meanwhile, holdMerges) and the events a document publishes.
 module domain.document;
 
 import log_core.log_message;
@@ -11,6 +12,8 @@ import core.time : Duration;
 
 import domain.attachments : Attachment, AttachmentBytes;
 import domain.index.record_store : RecordsLease;
+public import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
+public import domain.order_request : OrderChangePhase;
 import domain.document_id;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
@@ -77,7 +80,10 @@ struct AnchorChange
 
 //! The rows of one view of a document. What the view shows (loading, ready,
 //! failed...) is told by the operation events of the document, see
-//! ui.main_view_fsm and ui.search_view_fsm.
+//! ui.main_view_fsm and ui.search_view_fsm. Under one version of a view its positions keep their records, but a view
+//! sorted by time whose records were merged as the log grew (OrderReplaced.tailMerged): the positions from the
+//! first one replaced on show other records, and there are more of them (fewer maybe in a view whose filter or search was
+//! stopped, which has no content to show).
 interface DocumentView
 {
     size_t itemsCount() nothrow @nogc;
@@ -85,10 +91,31 @@ interface DocumentView
     bool fetchItem(size_t index, scope ref DocumentItem item);
 
     //! @brief The record (its realIndex) at the position `index`, as fetchItem finds it but not read: cheap, for
-    //!   many rows (the records of a selection). The records rise with the positions, each once: a run of positions
-    //!   whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
+    //!   many rows (the records of a selection). Each record once; while they rise with the positions (recordsRise),
+    //!   a run of positions whose records follow one another is found by its ends (ui/table_script, pickedRecordsOf)
     //! @return false past the rows, or for a row gone with the head of the log
     bool recordAt(size_t index, out size_t record) nothrow;
+
+    //! @returns true if the records rise with the positions (the order of the file); false while the view is sorted by
+    //!   time, even by an order equal to the file's (the identity): recordRunsOf tells them then. Its callers take a
+    //!   path of their own while true (the records of rows found by a few recordAt, table_script.pickedRecordsOf),
+    //!   which calls nothing of theirs under the lock of the index, as recordRunsOf calls `run`
+    bool recordsRise() nothrow;
+
+    //! @brief Tells `run(record, count)` the records of the positions [positionFirst, positionLast] as runs of
+    //! records that follow one another, in the order of the positions; the positions gone or past the rows are
+    //! skipped. A false from `run` stops it. `run` is called under the lock of the index: it only takes what it is told.
+    //! Of any view; while the records rise (recordsRise) a caller finds the
+    //! runs by recordAt at their ends as cheaply
+    void recordRunsOf(size_t positionFirst, size_t positionLast,
+        scope bool delegate(size_t record, size_t count) nothrow run);
+
+    //! @brief Tells `run(position, count)` the positions that show the records [recordFirst, recordLast] as runs of
+    //! positions, in the order of the records: one run while the records rise with the positions, many when they
+    //! are sorted by time. Positions gone with the head of the log are told too (firstPosition). A false from `run` stops it;
+    //! it is called under the lock of the index, as of recordRunsOf
+    void positionRunsOf(size_t recordFirst, size_t recordLast,
+        scope bool delegate(size_t position, size_t count) nothrow run);
 
     //! @brief The position in the view of the message with index `realIndex`
     //! @return false if the view doesn't show that message
@@ -164,6 +191,7 @@ struct ViewCounts
     size_t shown; /// the rows of the main view
     size_t found; /// the rows of the search view: what the search found and the anchored messages
     bool filtered; /// the main view shows what a filter lets through, not every record
+    size_t unshown; /// the last of the records, loaded but not shown yet by views sorted by time (LogIndex.Unshown)
 }
 
 //! How far a document has got with its log, at one moment, and what it told of its stream last
@@ -242,7 +270,7 @@ interface Document
         BuildSearchIndex,
     }
 
-    /// Subscription point for OperationStarted / OperationProgress / OperationFinished.
+    /// Subscription point for OperationWaits / OperationStarted / OperationProgress / OperationFinished.
     SignalConsumer events();
 
     /// Delivers queued events to subscribers. Must be called from the UI thread.
@@ -341,11 +369,37 @@ interface Document
     //! on the thread of the document's store; empty for a document without records
     RecordsLease leaseRecords();
 
-    //! @brief The time summary of the records is asked for (Records.timeBlocks): the document
-    //! builds it from now on, after what its views need (a pass of its own), and as the log
-    //! grows. A reader of the records by their time asks it once; the views don't need it. Taken
-    //! on the thread of the document's store
-    void wantTimeSummary();
+    //! @brief The views are to show the records by time: a pass of its own sorts them and translates the
+    //! views, once the filter and the search running have ended (asked meanwhile, it waits for them). A filter
+    //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
+    //! (if the rows moved) and OrderChangeEnded; no Operation events. If the records can't be sorted
+    //! (orderState.unavailable): OrderChangeEnded at once if they go by time already (inOrder) or have no time
+    //! (noTimes, noTimeRead), else nothing
+    void startTimeSort();
+
+    //! The views are to show the records in the order of the file again, as startTimeSort asks. Asked while the
+    //! sort runs, it cancels it
+    void showFileOrder();
+
+    //! @brief The change of the order asked for (startTimeSort, showFileOrder) is given up: the views stay as
+    //! they are. One waiting is dropped at once, and nothing is told; the pass of one running is cancelled and ends
+    //! with OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
+    void cancelOrderChange();
+
+    //! @brief A holder of the views holds them (the user picks positions of theirs): till it releases them no
+    //! records that wait (LogIndex.Unshown) are merged into the sorted views, so that their positions don't move; they
+    //! wait for the release, and wait anew after it, so that what was picked stays a while. Counted: a release for
+    //! each hold
+    void holdMerges();
+    //! ditto
+    void releaseMerges();
+
+    //! The order the views show the records in, and the change of it asked for. Taken on the thread of the
+    //! document's store
+    OrderState orderState();
+
+    //! The order the views show the records in (orderState.shown), read of nothing else: cheap
+    ViewOrder shownOrder();
 
     //! How far the document has got with its log now: what was loaded, whether the load
     //! is over or failed. Cheap: taken on the thread of the document's store
@@ -366,6 +420,14 @@ interface Document
     {
         const f = format();
         return f is null ? null : f.columns;
+    }
+
+    //! The id of the column a sort by time goes by (domain.time_column.timeSortColumnId); empty if it has none
+    final string timeSortColumnId()
+    {
+        import domain.time_column : timeSortColumnId;
+
+        return timeSortColumnId(columns);
     }
 
     //! What the user and the settings know the format of the document by (its id keys the
@@ -396,6 +458,10 @@ interface Document
     //! that was cancelled or failed and left no results
     const(LogFilter!wchar) searchFilter();
 
+    //! The search that was cancelled or failed last, while the search view says so (its query is still in the bar); null once
+    //! another one starts, or the view is built anew
+    const(LogFilter!wchar) stoppedSearch();
+
     //! How many records the views list now
     ViewCounts viewCounts();
 
@@ -413,9 +479,26 @@ interface Document
     //! filter that runs with the load of the file is not cancelled);
     //! BuildSearchIndex — the running search alone, a filter running with it
     //! goes on. Loading the file is not cancelled.
-    //! A cancelled operation reports OperationFinished(Cancelled).
-    //! @return true if a running operation was asked to stop
-    bool requestCancel(Operation operation);
+    //! A cancelled operation reports OperationFinished(Cancelled); one that waits for the sort
+    //! by time (OperationWaits) is dropped alone and reports it at once: the views as they were,
+    //! the search before kept (a search asked with a dropped filter still runs after the sort).
+    //! @return what was cancelled: the caller asks the view anew only for one stopped
+    CancelOutcome requestCancel(Operation operation);
+
+    //! What requestCancel did; none is false, the others true
+    enum CancelOutcome
+    {
+        none, /// nothing runs nor waits to be cancelled
+        stopped, /// a running operation was asked to stop: its view is left incomplete
+        dropped, /// one that waited for the sort by time was dropped: the view is as it was
+    }
+
+    //! Drops the filter that waits for the sort by time (OperationWaits), told
+    //! OperationFinished(Cancelled) at once, when the main view it would rebuild is complete: the
+    //! filter sets went back to the filter the view shows. A search that waits stays.
+    //! @return false if none waits or the view must be built anew anyway (a cancel or a failure
+    //! left it incomplete): the caller asks the filter then
+    bool dropWaitingFilter();
 
     //! @return true once the source is lost to the document: it can't be read any more (the disk
     //! was removed, a read failed; the views are empty then), or the holder gave the document up
@@ -433,11 +516,21 @@ bool isSearchOperation(Document.Operation operation) pure nothrow @nogc @safe
 
 // ─── Document events ───────────────────────────────────────────────────────
 // Delivered on the UI thread by Document.dispatchEvents(). Order per
-// operation: Started, Progress*, Finished. Operations overlap: a filter and a
+// operation: [Waits], Started, Progress*, Finished; one that waits may end with
+// no Started (OperationWaits). Operations overlap: a filter and a
 // search asked for while the file loads run with the load, each over what the
 // one before it has found so far; a search runs with a filter likewise.
 
 struct OperationStarted
+{
+    Document.Operation operation;
+}
+
+//! A filter or a search asked while the sort by time runs waits for its end (the sort isn't stopped by it): told once
+//! (a quiet search, the anchors only, not). Its wait ends by its Started once the sort ended, Finished(Cancelled) if it
+//! is cancelled meanwhile, Finished(Failed) if no pass comes (the sort failed), SourceLost; a search dropped with the
+//! view it would run over (a filter asked anew, filterAnew) by the Started of that filter
+struct OperationWaits
 {
     Document.Operation operation;
 }
@@ -521,11 +614,74 @@ struct DescriptionsChanged
     enum isOverridable = true;
 }
 
-//! A pass building the time summary of the records (Document.wantTimeSummary) ended, however it
-//! ended: the summary may cover more records than before (Records.timeBlocks)
-struct TimeSummaryPassEnded
+//! Once a pass, at its end however it ended, if the time summary of the records changed: its blocks grew
+//! (Records.timeBlocks), or it stopped being of use. A file's passes build it as they load its records
+struct TimeSummaryChanged
 {
     enum isOverridable = true;
+}
+
+//! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
+//! the same records at other rows, a new version of the data. Told before OrderChangeEnded; not when the rows stay
+//! (records in order already, sorted or shown in the order of the file again). Also while sorted, with no change of
+//! the order asked for: records that waited (LogIndex.Unshown) were merged into the order, the rows from one on show
+//! other records and there are more of them, or fewer in a view whose filter or search was stopped (after their ContentGrown, no OrderChangeEnded): `tailMerged`
+struct OrderReplaced
+{
+    // Not overridable: of a tail merged it tells the first position replaced, which another would lose; two in a
+    // round are two versions, which a table takes for a new list (ui/log_table/view_events)
+    bool tailMerged; //!< records merged as the log grew: the rows there were and more, a table's scroll stays where it was
+    size_t mainFrom; //!< of `tailMerged`: the first position of the main view replaced, those before stay
+    size_t searchFrom; //!< of `tailMerged`: likewise of the search view
+}
+
+//! A change of the order the views show the records in (Document.startTimeSort, showFileOrder) ended, however it
+//! ended: `shown` once the order asked for is shown (OrderReplaced before, if the rows moved)
+struct OrderChangeEnded
+{
+    enum isOverridable = true;
+    OrderChangeEnd end;
+}
+
+//! Why no change of the order of a document's records is offered (OrderState): they can't be sorted by time, or
+//! need not be
+enum OrderUnavailable
+{
+    none, //!< they can
+    loading, //!< the load hasn't reached the end of the file yet
+    noTimeColumn, //!< its format reads no time of a record (it has no Time column)
+    noTimeRead, //!< no record has a time: the time summary tells it (timeOrderOf), or a sort found none
+                //!< (OrderChangeEnd.noTimes) and the log has no more records since
+    stream, //!< a stream: its records come and go
+    lost, //!< its source is lost, or it failed
+    alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf), or a sort found them in order
+                   //!< (OrderChangeEnd.inOrder) and the log has no more records since: neither Sort by Time nor Show in
+                   //!< File Order is offered (the order of the file is shown). The one fact of it: the menu, the sort
+                   //!< marks of the tables and the File Info read it
+}
+
+//! What a change of the order waits for (OrderChangePhase.waitsForPass)
+enum OrderWait : ubyte
+{
+    none, //!< it waits for nothing
+    filter, //!< the filter running
+    search, //!< the search running (no filter)
+    otherPass, //!< another pass: of the file read further, of an anchor, of the time summary (LogIndex.wantOrder:
+               //!< a sort waits for it too, it may tell the records go by time already)
+}
+
+//! @brief The order the views of a document show its records in, and the change of it asked for
+//! (Document.orderState)
+struct OrderState
+{
+    ViewOrder shown; //!< the order the views show
+    ViewOrder asked; //!< the order asked for last: `shown` unless a change is under way (phase)
+    OrderChangePhase phase; //!< none exactly when `asked` is `shown` (OrderRequest.phase)
+    OrderWait waitsFor; //!< what it waits for while phase is waitsForPass, else none
+    double done = 0; //!< of the sort running (phase runs), 0 to 1; 0 while the change is back to the order of the
+                     //!< file (no sort)
+    OrderUnavailable unavailable; //!< why the records can't be sorted; none if they can
+    OrderChangeEnd lastEnd; //!< how the last change ended
 }
 
 //! An anchor taken while a pass ran (AnchorChange.pending) is in the views now: the rows

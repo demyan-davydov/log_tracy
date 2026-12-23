@@ -302,17 +302,18 @@ private bool parseLine(SyslogFormat.Kind kind, const(char)[] s, out SyslogLine l
     return true;
 }
 
-//! @returns true if `word` is a level as application logs write it
+//! @returns true if `word` is a level as application logs write it, in any case
 private bool isLevelWord(const(char)[] word) pure nothrow @nogc @safe
 {
-    import std.uni : sicmp;
+    import utils.ascii_text : equalsLower;
 
     static immutable string[13] levels = [
         "trace", "debug", "info", "notice", "warn", "warning", "err", "error",
         "crit", "critical", "fatal", "severe", "verbose"
     ];
+    // Not std.uni.sicmp: asked of every BSD and ISO line, it took more than half of the time of reading one
     foreach (level; levels)
-        if (sicmp(word, level) == 0)
+        if (equalsLower(word, level))
             return true;
     return false;
 }
@@ -629,6 +630,23 @@ unittest
             assert(format.decode(msg, bytes(line)));
             assert(format.columns[0].kind == ColumnKind.Time && format.columns[0].timeKind == msg.timeKind, log);
         }
+}
+
+@("SyslogFormat: a line with a level, in any case, in place of the host is not syslog; one whose host only looks like a level is")
+unittest
+{
+    static bool hasTime(string host)
+    {
+        const format = new SyslogFormat(SyslogFormat.Kind.Bsd, false);
+        long ns;
+        TimeKind kind;
+        return format.timeOf(bytes("Nov  3 14:22:01 " ~ host ~ " app: x\n"), 0, ns, kind);
+    }
+
+    foreach (level; ["trace", "INFO", "Warn", "wARNING", "err", "Error", "CRITICAL", "verbose"])
+        assert(!hasTime(level), level);
+    foreach (host; ["info1", "inf", "errors", "xerr", "server", "web-01"])
+        assert(hasTime(host), host);
 }
 
 @("SyslogDetector: application logs with an ISO time are not syslog")

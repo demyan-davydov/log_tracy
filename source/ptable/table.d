@@ -100,6 +100,13 @@ private struct ReportedScroll
     ScrollMetrics rows, columns;
 }
 
+// A row of the table by the id the model gave it (`RowData.id`), or none
+private struct RowKey
+{
+    bool known;
+    ulong id;
+}
+
 final class Table
 {
     /// Which place of the window is kept when the heights of the rows change (a font, the width of the window): null,
@@ -141,12 +148,15 @@ final class Table
     private TablePointer _mouse; // where the mouse is, what it is over, the press and what the host is to hear of them
     private ScrollMotion _motion; // the scrolls on the host's frames: a drag past the rows, the wheel's step, the coast
     private bool _passOfTick; // the tick of this frame began the pass and read its rows: the paint that follows draws them
+    // The current row by its id, read whenever it moves (`currentMoved`): what a reorder finds it by, the rows at its index being
+    // others by then
+    private RowKey _current;
 
     this(TableModel model, ColumnHost host, TablePorts ports)
     {
         _store = new RowStore(model, host, ports, &measureWindow);
         _picker = new RowPicker(new TableSelection(new RowCopier(model, _store.columns, ports.copyFormat)),
-            PickPorts(&isVirtualItem, &rowAtHeight, &showRow, &toldRow, &invalidate));
+            PickPorts(&isVirtualItem, &rowAtHeight, &showRow, &toldRow, &invalidate, &currentMoved));
         _viewport = new RowViewport(&_store.heightOf, &_store.estimateOf);
         _motion = new ScrollMotion;
         auto rows = new RowView(RowEnv(_store.columns, _store.space, _store.cache.memos));
@@ -374,6 +384,18 @@ final class Table
 
     private void modelChanged(const ModelChange change)
     {
+        if (change.kind == ModelChange.Kind.reordered)
+        {
+            reorder(change);
+            invalidate();
+            return;
+        }
+        if (change.kind == ModelChange.Kind.tailReplaced)
+        {
+            replaceTail(change);
+            invalidate();
+            return;
+        }
         if (change.kind == ModelChange.Kind.looks || change.kind == ModelChange.Kind.headGone)
             _passOfTick = false; // the next paint reads the rows again, even of a frame whose tick read them
         if (_store.modelChanged(change))
@@ -393,6 +415,97 @@ final class Table
             forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
         }
         invalidate();
+    }
+
+    // The rows from `change.first` on replaced as they grew (`ModelChange.Kind.tailReplaced`), each with its id: the window
+    // stays, as does a scroll under way (its moves are pixels, the rows above `first` the same); all that is picked stays if it
+    // is above the rows replaced (`picksFrom`), else the current row alone, by its id, nobody told (the same row)
+    private void replaceTail(const ModelChange change)
+    {
+        const current = _current;
+        const touched = picksFrom(change.first);
+        _store.modelChanged(change);
+        if (touched)
+        {
+            forgetPicks();
+            size_t at;
+            if (rowOfKey(current, at))
+                _picker.pick(at, Pick.replace);
+        }
+        // `_placed` stays: the table moved nothing, so a move since the last paint is the user's (followStep)
+    }
+
+    // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
+    // and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
+    // would take it for a pick of the user's); the row the user
+    // saw first (`firstSeenAnchor`) stands where it stood, unless the table follows the end (it goes on). What else was picked, the text selected, a press, a scroll under way, a place kept:
+    // gone with the old order. An id not found (the model broke its promise): at the top, nothing current. The id of the row seen
+    // is that of the row the last pass read, the store not brought up to date (`entry` would: it may let the rows go and read
+    // them again of the model, in the new order already): what the user saw
+    private void reorder(const ModelChange change)
+    {
+        const seen = firstSeenAnchor(_viewport.slots, _viewport.height);
+        const seenKey = seen.valid ? heldKeyOf(seen.row) : RowKey.init;
+        const current = _current;
+        _store.modelChanged(change);
+        _motion.stop();
+        _viewport.forgetPlace();
+        _viewport.dropPending();
+        forgetPicks();
+        size_t at;
+        if (rowOfKey(current, at))
+            _picker.pick(at, Pick.replace); // nobody is told, as of rows gone from the top: the same row
+        if (_follow.following)
+            return; // the end stays in view: the next paint puts it there
+        if (rowOfKey(seenKey, at))
+            _viewport.scrollToRow(at, seen.at);
+        else
+        {
+            _viewport.scrollToRow(0, 0);
+            _newList = true;
+        }
+        _placed = _viewport.state; // no move of the user's
+    }
+
+    // Whether something picked is at the row `row` or after it: the current row, the rows picked or where a range of them
+    // starts, the text selected, a press
+    private bool picksFrom(size_t row) const
+    {
+        const at = cast(long) row;
+        const ranges = _picker.rows.ranges;
+        if (_picker.currentRow >= at || _picker.anchorRow >= at || ranges.length && ranges[$ - 1].last >= row)
+            return true;
+        if (_picker.text.hasText && _picker.text.range.end.row >= row)
+            return true;
+        if (_picker.text.pressed && (!_picker.text.pressHasPosition || _picker.text.pressPosition.row >= row))
+            return true;
+        return _mouse.heldRow >= at;
+    }
+
+    // The current row moved (`PickPorts.moved`): its id is read now, while the rows are those the index was of
+    private void currentMoved(long row)
+    {
+        _current = row >= 0 ? keyOf(cast(size_t) row) : RowKey.init;
+    }
+
+    // A row by its id (`RowData.id`), known as the rows are now: none for one that is not there
+    private RowKey keyOf(size_t row)
+    {
+        auto e = entry(row);
+        return e.valid ? RowKey(true, e.data.id) : RowKey.init;
+    }
+
+    // The id of a row the last pass read (on the screen), as the pass read it
+    private RowKey heldKeyOf(size_t row)
+    {
+        auto e = _store.entry(row);
+        return e.valid ? RowKey(true, e.data.id) : RowKey.init;
+    }
+
+    // The row of `key` in the rows as they are now: false for none, or one the model has no more
+    private bool rowOfKey(const RowKey key, out size_t row)
+    {
+        return key.known && _store.model.indexOf(key.id, row);
     }
 
     // The rows before `gone` went from the top (`ModelChange.Kind.headGone`): the window stays on the rows it showed (at the top if
@@ -1177,20 +1290,37 @@ final class Table
         invalidate();
     }
 
-    /// The items `first`..`last` are picked alone, quietly as `pickRow` (a range of records a script goes to): `first` is the
-    /// current one, `last` the anchor (Shift with an arrow moves the top end). A `last` past the model is its last item; nothing
-    /// changes if `first` is not there, is after `last`, or either end is virtual
-    void pickRows(size_t first, size_t last)
+    /// @brief The rows of `ranges` are picked alone, quietly as `pickRow` (the rows of a range of records sorted apart): in any order,
+    /// touching ones joined, those past the model left out, the first row current, the last the anchor. Nothing changes if none is there
+    /// or the first is virtual. Sorts only if they come out of order. @return false if nothing changed
+    bool pickRanges(const(RowRange)[] ranges)
     {
+        import std.algorithm.sorting : isSorted, sort;
+
         const count = _store.itemCount;
-        if (first >= count || first > last)
-            return;
-        if (last >= count)
-            last = count - 1;
-        if (isVirtualItem(first) || isVirtualItem(last))
-            return;
-        _picker.pickRange(first, last);
+        RowRange[] picked;
+        foreach (range; ranges)
+            if (range.first < count && range.first <= range.last)
+                picked ~= RowRange(range.first, range.last < count ? range.last : count - 1);
+        if (picked.length == 0)
+            return false;
+        if (!picked.isSorted!((a, b) => a.first < b.first))
+            picked.sort!((a, b) => a.first < b.first);
+        size_t joined = 0;
+        foreach (range; picked[1 .. $])
+            if (range.first <= picked[joined].last + 1)
+            {
+                if (range.last > picked[joined].last)
+                    picked[joined].last = range.last;
+            }
+            else
+                picked[++joined] = range;
+        picked = picked[0 .. joined + 1];
+        if (isVirtualItem(picked[0].first))
+            return false;
+        _picker.pickRanges(picked);
         invalidate();
+        return true;
     }
 
     /// The current row, the one the other table follows: false if it is not picked (none, or taken out of the picked ones)
@@ -2631,6 +2761,181 @@ unittest
     assert(f.table.key(Key.down) && f.table.currentRow(row) && row == 0, "the arrows start from the rows on screen");
 }
 
+@("Table: the same rows reordered: the current row is the same row, alone; the row seen first stands where it stood")
+unittest
+{
+    import std.array : array;
+    import std.range : iota, retro;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.scrollBy(-6); // the first row on the screen is cut
+    f.table.paint(f.canvas);
+    f.table.selectRow(103, Pick.replace);
+    f.table.selectRow(104, Pick.extend);
+    f.table.paint(f.canvas);
+    const seen = firstSeenAnchor(f.table._viewport.slots, f.table._viewport.height);
+    assert(seen.valid && seen.at >= 0, "a row seen whole");
+    size_t[] told;
+    f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { told ~= item; };
+    f.model.reorder(iota(1000UL).retro.array); // the row i shows 999 - i
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 999 - 104 && f.table.selectedCount == 1, "the current row alone, where it went");
+    assert(told.length == 0, "nobody is told: the same row (a host following it would scroll the other table to it)");
+    assert(f.table._viewport.topOf(999 - seen.row) == seen.at, "the row seen first stands where it stood");
+
+    f.table.scrollTo(500); // the current row off the screen
+    f.table.paint(f.canvas);
+    const away = firstSeenAnchor(f.table._viewport.slots, f.table._viewport.height);
+    f.model.reorder(iota(1000UL).array);
+    f.table.paint(f.canvas);
+    assert(f.table.currentRow(row) && row == 104, "current, though not shown");
+    assert(f.table._viewport.topOf(999 - away.row) == away.at, "the window stays on what it showed, not on the current row");
+}
+
+@("Table: rows reordered with more of them come: the row seen first stands where it stood, the current row is the same row")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(1000);
+    f.table.scrollTo(400);
+    f.table.paint(f.canvas);
+    f.table.selectRow(403, Pick.replace);
+    f.table.paint(f.canvas);
+    const seen = firstSeenAnchor(f.table._viewport.slots, f.table._viewport.height);
+    f.model.reorder(iota(1000UL, 1050UL).array ~ iota(1000UL).array); // 50 that waited come before them
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 453);
+    assert(f.table._viewport.topOf(seen.row + 50) == seen.at);
+}
+
+@("Table: rows replaced from one on as they grew (tailReplaced): the window stays where it was, the current row is the same row")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.scrollBy(-6);
+    f.table.paint(f.canvas);
+    f.table.selectRow(300, Pick.replace); // off the screen
+    f.table.paint(f.canvas);
+    const before = f.table.position;
+    // 20 rows merged at 50: those from it on move down by 20
+    f.model.reorderGrown(chain(iota(50UL), iota(1000UL, 1020UL), iota(50UL, 1000UL)).array, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == before, "the window where it was");
+    long row;
+    assert(f.table.currentRow(row) && row == 320 && f.table.selectedCount == 1, "the current row by its id");
+}
+
+@("Table: rows reordered as they grew keep what was picked and the text selected above the first row replaced; else the current row alone")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(2, Pick.replace);
+    f.table.selectRow(4, Pick.extend);
+    f.table.selectBetween(30, 21 + 3, 60, 21 + 16 + 3); // the text of rows 0 to 1
+    const text = f.table.copyText();
+    f.model.reorderGrown(chain(iota(10UL), iota(1000UL, 1020UL), iota(10UL, 1000UL)).array, 10);
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 4 && f.table.selectedCount == 3, "the rows picked above it stay");
+    assert(f.table.hasTextSelected && f.table.copyText() == text, "the text selected above it stays");
+
+    f.model.reorderGrown(chain(iota(3UL), iota(2000UL, 2005UL), iota(3UL, 1000UL), iota(1000UL, 1020UL)).array, 3);
+    f.table.paint(f.canvas);
+    assert(f.table.currentRow(row) && row == 4 + 5 && f.table.selectedCount == 1, "touched: the current row alone");
+    assert(!f.table.hasTextSelected);
+}
+
+@("Table: rows reordered as they grew that touch what is picked keep a scroll under way: the window is not moved")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.events.needFrame = () {};
+    f.table.scrollTo(400);
+    f.table.paint(f.canvas);
+    f.table.selectRow(30, Pick.replace);
+    f.table.wheel(-40, 0); // a step of the wheel: it glides on the frames
+    assert(f.table.tick(16));
+    f.table.paint(f.canvas);
+    const moved = f.table.position;
+    f.model.reorderGrown(chain(iota(3UL), iota(2000UL, 2005UL), iota(3UL, 1000UL)).array, 3); // the current row moves
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && row == 30 + 5, "touched: the current row alone");
+    assert(f.table.position == moved && f.table.tick(32), "the glide goes on");
+    f.table.paint(f.canvas);
+    assert(f.table.position != moved);
+}
+
+@("Table: rows reordered of which the current one and the one seen first are not found: at the top, nothing current")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.selectRow(103, Pick.replace);
+    f.table.paint(f.canvas);
+    f.model.reorder(iota(5000UL, 6000UL).array);
+    f.table.paint(f.canvas);
+    long row;
+    assert(!f.table.currentRow(row) && f.table.position == ViewState(0, 0));
+}
+
+@("Table: rows reordered while it follows the end: it goes on following")
+unittest
+{
+    import std.array : array;
+    import std.range : iota, retro;
+
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.reorder(iota(30UL).retro.array);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table._viewport.endInView());
+}
+
+@("Table: rows replaced from one on as they grew, a move of the user's before the paint: up from the end it stops the following, else it goes on")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.reorderGrown(chain(iota(20UL), iota(30UL, 35UL), iota(20UL, 30UL)).array, 20);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 34, "nobody moved it: the new end in view");
+
+    f.table.scrollBy(-48);
+    f.model.reorderGrown(chain(iota(20UL), iota(30UL, 40UL), iota(20UL, 30UL)).array, 20);
+    f.table.paint(f.canvas);
+    assert(!f.table.isFollowingEnd && f.table.lastVisible.row < 34, "the user went up: it does not snap back");
+}
+
 @("Table: rows gone from the top keep the text selected of the rows left; an end gone starts it at the first row left")
 unittest
 {
@@ -3320,31 +3625,24 @@ unittest
     assert(!f.table.isSelected(1_000_000) && f.table.selectedCount > 0, "a row that is not there is not picked");
 }
 
-@("Table.pickRows: picks the rows first..last alone, the first current, the last the anchor, quietly; past the end it stops at the last row")
+@("Table.pickRanges: picks the rows of ranges in any order alone, quietly, joined; the first row current; past the end none")
 unittest
 {
+    import ptable.rowranges : RowRange;
+
     auto f = make(100, 400, 121);
     size_t told;
     f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
     f.table.paint(f.canvas);
     f.table.pickRow(3);
-    f.table.pickRows(50, 54);
-    f.table.paint(f.canvas);
-    assert(told == 0 && f.table.selectedCount == 5 && f.table.isSelected(50) && f.table.isSelected(54) && !f.table.isSelected(3),
-        "picked alone and quietly");
-    assert(f.table.firstVisible.row == 0, "and not shown");
+    assert(f.table.pickRanges([RowRange(40, 41), RowRange(10, 12), RowRange(13, 13), RowRange(98, 1_000),
+        RowRange(500, 600)]));
+    assert(told == 0 && f.table.selectedRanges == [RowRange(10, 13), RowRange(40, 41), RowRange(98, 99)],
+        "sorted, touching ones joined, cut at the last row");
     long row;
-    assert(f.table.currentRow(row) && row == 50, "the first is the current one");
-    f.table.selectRow(51, Pick.extend);
-    assert(f.table.selectedCount == 4 && !f.table.isSelected(50) && f.table.isSelected(51) && f.table.isSelected(54),
-        "the anchor is the last: Shift+Down lets the first row go");
-    f.table.pickRows(98, 1_000);
-    assert(f.table.selectedCount == 2 && f.table.isSelected(99), "past the end: up to the last row");
-    f.table.pickRows(7, 7);
-    assert(f.table.selectedCount == 1 && f.table.isSelected(7), "one row");
-    f.table.pickRows(9, 8);
-    f.table.pickRows(1_000, 1_001);
-    assert(f.table.selectedCount == 1 && f.table.isSelected(7), "no rows, or rows that are not there: nothing changes");
+    assert(f.table.currentRow(row) && row == 10, "the first row is the current one");
+    assert(!f.table.pickRanges([RowRange(500, 600)]));
+    assert(f.table.selectedCount == 8, "none there: nothing changes");
 }
 
 @("Table.reveal: a row below the window comes in with the margin under it, one above with the margin over it; a row in view stays; with no time of the host a far one jumps there")

@@ -12,7 +12,8 @@
 import * as backend from "backend.js";
 import { LogTableView, RowOf } from "log-table-view.js";
 import { noTable, tableStep, jumpStep, showsRowsOf } from "pane-state.js";
-import { lostTitle, mainViewStatus, searchViewStatus, showProgress, showStatus } from "status-view.js";
+import { lostTitle, mainViewStatus, progressMarks, searchViewStatus, showProgress, showStatus, stackStrip }
+    from "status-view.js";
 
 // True if `element` is `root` or inside it (and still in the document)
 function isInside(element, root) {
@@ -133,9 +134,9 @@ export class ViewTable {
     showRunning(vm, next) {
         const strip = this.progress;
         const focused = !vm && isInside(document.$(":focus"), strip);
-        strip.style.display = vm ? "" : "none";
-        if (focused) next.state.focus = true;
         if (vm) showProgress(strip, vm, this.statusTexts);
+        stackStrip(strip, vm !== null, vm ? progressMarks(vm) : undefined);
+        if (focused) next.state.focus = true;
         return vm;
     }
 
@@ -231,14 +232,19 @@ export class MainViewTable extends ViewTable {
 
     // Go to Message: the row of message `index`, or of the first one after it the table shows (hidden by the filters), else its last row: selected,
     // the keyboard in the table, brought into view when it is not (jumpStep); the search table follows it as a click (the panel's).
-    // `last` (a range of a finding): the rows from it up to the last one shown not after `last` are selected too, the first current; the
-    // messages of the range hidden have no rows, and a range hidden whole is the one row Go to Message lands on.
+    // `last` (a range of a finding): the rows of the messages from `index` to `last` the table shows are selected, the topmost current and
+    // gone to (in pieces where the table shows them sorted by time apart); the messages of the range hidden have no rows, and a range
+    // hidden whole is the one row Go to Message lands on.
     // Nothing while the table shows no rows (a status view covers it). @returns true if it went
     goToMessage(index, last = index) {
-        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, RowOf.nearest),
-            last > index ? () => this.logTable.lastRowUpTo(last) : null);
-        if (!step) return false;
-        this.logTable.showRow(step);
+        const step = jumpStep(this.shown, this.currentView(), () => this.logTable.rowOf(index, RowOf.nearest));
+        if (!step) return false; // the table shows no rows
+        // A range: the rows it shows picked (pickRecords), the topmost of them gone to
+        const first = last > index ? this.logTable.pickRecords(index, last) : null;
+        if (first !== null)
+            this.logTable.revealRow(first);
+        else
+            this.logTable.showRow(step); // one message, or a range hidden whole: the row Go to Message lands on
         this.logTable.element.state.focus = true;
         return true;
     }
@@ -247,15 +253,21 @@ export class MainViewTable extends ViewTable {
 // The search view: the records the search found. Before any search it is
 // ready and empty.
 export class SearchViewTable extends ViewTable {
+    // @param elements - as of ViewTable, and dropped(kept): a search that waited for the sort was dropped by Cancel,
+    //   `kept` the chips of the search the view shows (backend.cancelSearchView)
     constructor(docId, elements) {
         super(docId, elements, searchViewStatus, true);
+        this.dropped = elements.dropped ?? (() => {});
     }
 
     currentView() {
         return this.view ?? { status: "ready", canCancel: false, dataVersion: null };
     }
 
+    // A search that waited for the sort, dropped: the results are those of the search kept (dropped: its query back in
+    // the bar)
     cancel() {
-        backend.cancelSearchView(this.docId);
+        const kept = backend.cancelSearchView(this.docId);
+        if (kept) this.dropped(kept);
     }
 }
