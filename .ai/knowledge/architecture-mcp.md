@@ -60,7 +60,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   investigation made last under the name (the same call rewrites it): by it a result is replaced and shown once the
   server remembers the investigation no more; its tool, `mcp/tools/result_tools`, checks the form alone,
   every fault in one refusal, and writes what `list_investigations`, `create_investigation` and `close_investigation`
-  say of a result; the page of the window has a JSON of its own, `WindowMcpHost.resultsJson`, so what the model reads
+  say of a result; the page of the window has a JSON of its own, `resultsJson` of `ui/mcp_json`, so what the model reads
   changes apart from it; `docs/stories/investigation-result.md`),
   `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
@@ -182,7 +182,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
   A hold the server lets go for good is tried by `run` first (a wait up to its budget), then left to `later`; out of
   the lock of the logs (`closerOf`: the calls of every client would wait for it).
-  In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
+  In the window (`ui/mcp_window`, the only module of `ui` that knows the server itself, its threads and sessions) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
@@ -210,16 +210,18 @@ log of an archive (`architecture-indexing.md`, Archives).
   content of the result, told at `callEnded`; none of a call cancelled), counted to the investigation open as it
   started by its `InvestigationId` (`Investigations.openId`; of `create_investigation`, as it ended): from the start of
   its first call to the end of its latest and the time while any of its calls ran (calls together counted once). A closed one is found by `ClosedName.id`; the
-  window gives them in `investigationsJson` (`totals`), the page shows them with an estimate of tokens
+  window gives them with the investigations (`McpInvestigations.costs`, `totals` of `pageJson`), the page shows them with an estimate of tokens
   (`investigationCost`). An investigation the user closes is
   closed by `McpServer.closeInvestigation` on a thread of its own. The window reads only the work of the server, never
   a session: its locks may be held while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
   session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for
   the window's life: made once by `app.d`, given to the session as `ui/mcp_control.McpControl`
-  (the session doesn't know the core), it starts, restarts or stops it as the settings saved
+  (values, never JSON: the session reads types of the window alone and hands the records of the core, `CallEntry`,
+  `InvestigationResult`, `InvestigationInfo`…, on to `ui/mcp_json` as they are, which writes the data of the page and
+  of Settings as JSON and is tested without a server), it starts, restarts or stops it as the settings saved
   say (`apply`: a restart only for on/off, port, token; the agent pool goes to
   `AgentScans.reconfigure`, the next scan runs as it says), tells its state, checks a port,
-  builds the commands that connect a client (`connectCommands`), shares the tabs as the user
+  gives the commands that connect a client (`commandsFor`, made by `ui/connect_commands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
   records selected asked of the log tables, `LogTables.pickedIn`: `tabs(n)` with the first n intervals of each
   tab for `list_tabs`, `tabs(0)` to find a tab by its log (no table asked), `selection(log, max)` the

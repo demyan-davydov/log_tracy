@@ -443,7 +443,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
 - Record sets and the programs of AI over them: `log_algebra/`, `log_script/`
   (`architecture-scripts.md`)
 - The MCP server, its tools, investigations and findings: `mcp/`; in the window `ui/mcp_window`,
-  `ui/mcp_control`, `resources/mcp-page.js`, `resources/mcp-settings.js` (`architecture-mcp.md`)
+  `ui/mcp_control`, `ui/mcp_json` (its JSON), `resources/mcp-page.js`, `resources/mcp-settings.js` (`architecture-mcp.md`)
 - Files sent in a log (the file transfer of DLT; `AttachmentJob`: `architecture-indexing.md`):
   `formats/dlt/file_transfer`,
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,

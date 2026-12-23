@@ -583,7 +583,7 @@ export function codeToColor(view, boxes) {
 // Where the script of the failed `call` failed, as the text `line:column` ("3:5", "7:0": the line only) that the block of its
 // code carries as an attribute (mcp-page.js renderCall); "" for a call that didn't fail, or whose error tells no place
 // (a timeout, an error of the call). The place is the engine's (CallEntry.errorPlace), not read from the error text.
-// `call`: an item of backend.mcpJournal(), its errorLine and errorColumn (mcp_window.journalJson; 0: none)
+// `call`: an item of backend.mcpJournal(), its errorLine and errorColumn (source/ui/mcp_json.d, journalJson; 0: none)
 export function errorPlaceText(call) {
     return call.state === "failed" && call.errorLine > 0 ? `${call.errorLine}:${call.errorColumn > 0 ? call.errorColumn : 0}` : "";
 }

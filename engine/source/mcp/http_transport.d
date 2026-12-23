@@ -15,6 +15,7 @@ module mcp.http_transport;
 
 import core.time : Duration, MonoTime, msecs;
 import mcp.http_session : Gone, HttpSession, Opened, Served;
+import mcp.http_path : mcpPath;
 import mcp.http_stateless : StatelessRequests;
 import mcp.session : MessageSink;
 import mcp.http_session : SessionEnd;
@@ -25,9 +26,6 @@ import utils.http_message : HttpReply, HttpRequest;
 //! Makes the session of a new connection, which sends its messages to `sink`; `id` names it
 //! (a secret: whoever has it speaks as its client)
 alias Serve = Served delegate(MessageSink sink, string id);
-
-//! The path of the endpoint
-enum string mcpPath = "/mcp";
 
 // How often a stateless request that waits for its answer looks whether its client is still there
 private enum lookEvery = 250.msecs;

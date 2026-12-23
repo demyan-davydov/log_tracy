@@ -1,15 +1,28 @@
-//! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the
-//! window, without knowing the MCP core: apply the settings saved, tell its state, its investigations, their results, its findings and
-//! journal, close an investigation, check a port,
-//! give the commands that connect a client, share the state of the app with the AI clients (on from the start:
+//! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the window: apply the settings
+//! saved, tell its state, its investigations, their results, its findings and journal, close an investigation, check a
+//! port, give the commands that connect a client, share the state of the app with the AI clients (on from the start:
 //! docs/backlog.md, «MCP: шеринг состояния программы»; docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
-//! (ui/mcp_window) does it; app.d gives it to the session.
+//! (ui/mcp_window), the only one that knows the server itself, its threads and sessions, does it; app.d gives it to the
+//! session. Values alone pass here, never JSON (ui/mcp_json writes it).
+//! Whose type a value is of: what the session reads or makes is a type of the window (McpServerState, McpFinding, McpTab,
+//! McpSelection), so its code knows nothing of the MCP core; what it only hands on to ui/mcp_json is a record of the
+//! core as it is (CallEntry, InvestigationResult): no copy of it here. What WindowMcpHost puts together for it is a type
+//! of the window again: of several records (McpInvestigations), a record with names for its ids (McpHeldLog), or what the
+//! core has no word for (ConnectCommands).
 module ui.mcp_control;
 
 import log_core.log_format : FormatChoice;
 import log_core.rule_filter : FilterSet;
 import log_core.search_filter : SearchChip;
+import mcp.call_journal : CallEntry;
+import mcp.closed_names : ClosedName;
+import mcp.investigation_costs : InvestigationCost;
+import mcp.investigation_id : InvestigationId;
+import mcp.investigation_info : InvestigationInfo;
+import mcp.investigation_results : InvestigationResult;
+import mcp.work_journal : ClientSeen;
 import ui.app_settings : McpSettings;
+import ui.connect_commands : ConnectCommands;
 import utils.file_stamp : FileStamp;
 import utils.interval_set : Interval;
 import std.datetime.systime : SysTime;
@@ -33,8 +46,8 @@ struct McpFinding
 }
 
 //! The records selected in the tables of a tab, a part of them: the first so many intervals
-//! (the window's own copy of mcp/app_state SharedSelection, so that only ui/mcp_window knows the MCP core: it turns
-//! one into the other)
+//! (the window's own copy of mcp/app_state SharedSelection, as the session makes it: ui/mcp_window turns one into the
+//! other)
 struct McpSelection
 {
     const(Interval)[] intervals; /// ascending
@@ -42,6 +55,36 @@ struct McpSelection
     size_t count; /// of the records selected (the rows not walked each counted as one)
     bool hasCurrent; /// a row of its tables is current: the one the user picked last
     size_t current; /// its record
+}
+
+//! The server of the window as it is now
+struct McpServerState
+{
+    bool enabled; /// it is on, as applied last: serving, or `failure` says why not
+    bool running; /// it serves
+    ushort port; /// it serves on; else the one of the settings
+    size_t sessions; /// open now
+    TrText failure; /// why it doesn't serve though on; empty: it does, or is off
+    bool sharing; /// the user shares the state of the app with the AI clients
+}
+
+//! A log the investigations of the server hold
+struct McpHeldLog
+{
+    uint id;
+    string path;
+    const(string)[] investigations; /// the names of those that hold it
+}
+
+//! The investigations of the server that runs, those closed since it started and who called it: records of the core
+struct McpInvestigations
+{
+    const(InvestigationInfo)[] open; /// as created
+    const(InvestigationInfo)[] closing; /// closed, a program of each runs still
+    const(ClosedName)[] closed; /// the oldest first
+    const(ClientSeen)[] clients; /// that called within the last hour, the latest first
+    /// What the calls of each came to, open, closing or closed; none of it: no call of it ended yet
+    InvestigationCost[InvestigationId] costs;
 }
 
 //! A tab of the window, as the user shares it with the AI clients
@@ -77,32 +120,23 @@ interface McpControl
     //! there when it is on (ensureMcpToken)
     void apply(in McpSettings settings);
 
-    //! @returns {"enabled", "running", "port", "sessions", "error", "sharing"}: whether it is on,
-    //!   serving, on which port, how many sessions are open, why it doesn't serve ("" if it does
-    //!   or is off), translated by `translate`, whether the user shares the state of the app
-    string stateJson(scope string delegate(const TrText) translate);
+    //! @returns whether it is on, serving, on which port, or why not
+    McpServerState state();
 
     //! @returns why the server can't listen on `port` ("" text if it can): a port below 1024,
     //!   one another program has; the port it serves on now is fine
     TrText checkPort(ushort port);
 
-    //! @returns {"stdio", "http"}: the commands that add the server to Claude Code, with
-    //!   `port` and `token` (as the Settings dialog shows them, saved or not)
-    string connectJson(ushort port, string token);
+    //! @returns the commands that add the server to each AI client, with `port` and `token` (as the Settings dialog
+    //!   shows them, saved or not)
+    ConnectCommands commandsFor(ushort port, string token);
 
-    //! @returns the logs the investigations of the server hold, of every session: [{"id", "path", "name" (as a tab names
-    //!   it: sourceDisplayName), "investigations" (the names of those that hold it)}]; none while it doesn't serve
-    string heldLogsJson();
+    //! @returns the logs the investigations of the server hold, of every session; none while it doesn't serve
+    McpHeldLog[] heldLogs();
 
-    //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"
-    //!   (caller.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
-    //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
-    //!   ("model", "idle", "sessionEnded", "user"), "when", "lastCallBy", "lastCallAt"}] (the names closed in this start of the server, the oldest
-    //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
-    //!   times in ms since 1970; all empty while it doesn't serve. An investigation open or closed, once a call of it
-    //!   ended, has "totals": {"spent" (ms from the start of its first call to the end of its latest), "busy" (ms while
-    //!   any of its calls ran), "characters" (the model wrote and read: mcp/call_size)} (mcp/investigation_costs)
-    string investigationsJson();
+    //! @returns the investigations of the server running, those closed in this start of it, the clients of the last
+    //!   hour; all empty while it doesn't serve
+    McpInvestigations investigations();
 
     //! @brief Closes the investigation `name` as the user asks: its programs stop, the model is told so when it calls
     //!   (docs/stories/mcp-stateless.md, 5d, А). Apart: it says so once closed
@@ -114,30 +148,18 @@ interface McpControl
     McpFinding[] findings();
 
     //! @returns the results of the investigations of the server, those of the servers before a restart too, the one set
-    //!   the longest ago first: [{"investigation" (its name), "goal" (of the investigation), "question" (it answers: the
-    //!   goal, or as made clearer), "outcome" ("found", "suspected", "nothing_found", "not_enough_data"), "answer",
-    //!   "conclusions": [{"statement", "confidence" ("proven", "likely", "guess"), "findings", "against" (ids of findings,
-    //!   removed since or not), "doubts"}], "hypotheses" (not taken): [{"statement", "status" ("rejected", "undecided"),
-    //!   "why"}], "checked", "unchecked" (texts), "client" (caller.clientText, "" if unnamed), "when" (ms since 1970),
-    //!   "wentOn" (the investigation went on since: it may be of the past)}]; texts not given are ""
-    string resultsJson();
+    //!   the longest ago first
+    InvestigationResult[] results();
 
-    //! @returns the revision of the results of resultsJson: another once they changed, so the page asks for them only
+    //! @returns the revision of results(): another once they changed, so the page asks for them only
     //!   then; 0: none was set since Log Tracy started
     ulong resultsRevision();
 
-    //! @returns the last calls of every client of the server since it started, the oldest first: [{"id", "tool", "client"
-    //!   (who called: caller.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
-    //!   if none), "investigationStep" (what it did to its investigation once its tool ran without an error, answered
-    //!   or cancelled: "opens", "closes", "concludes" (set its result), else "none"), "arguments" (short, without the investigation and the code),
-    //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
-    //!   if none), "started" (ms since 1970), "took" (ms), "state" ("running", "done", "failed", "cancelled"),
-    //!   "error", "task" (of a call that became a task of MCP: "running", "waiting" for the client till "keptUntil"
-    //!   (ms since 1970), "fetched", "dropped" (let go unfetched before that time); else "none")}]; "[]" while no
-    //!   server runs
-    string journalJson();
+    //! @returns the last calls of every client of the server since it started, the oldest first; none while it doesn't
+    //!   serve
+    CallEntry[] journal();
 
-    //! @returns the revision of the journal of journalJson: another once it changed (WorkJournal.revision), so the
+    //! @returns the revision of journal(): another once it changed (WorkJournal.revision), so the
     //!   page asks for the journal only then; 0 while no server runs
     ulong journalRevision();
 

@@ -32,6 +32,7 @@ import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
 import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
+import ui.mcp_json : ServerShown;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.table_script : PickedRecords;
@@ -1937,56 +1938,62 @@ final class AppSession
         }
     }
 
-    /// The MCP section of the Settings dialog: the settings as in their file, "enabled" as it
-    /// is in effect, "state" of the server (McpControl.stateJson) and "cores" of the processor
-    /// (the choice of threads goes up to them)
+    /// The MCP section of the Settings dialog (ui/mcp_json settingsJson); before the server is given its state is off
     string mcpSettingsJson()
     {
-        import std.json : parseJSON;
-        import std.parallelism : totalCPUs;
+        import ui.mcp_json : settingsJson;
 
-        auto j = mcpToJson(_settings.mcp);
-        j.object["enabled"] = JSONValue(mcpEnabled(_settings.mcp, _mcpDebugBuild));
-        j.object["cores"] = JSONValue(totalCPUs);
-        j.object["state"] = _mcp !is null ? parseJSON(_mcp.stateJson((const TrText t) => _catalog.translate(t)))
-            : JSONValue(["running": false]);
-        return j.toString;
+        return settingsJson(mcpServerShown());
     }
 
-    /// The MCP page: {"state" (McpControl.stateJson),
-    /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
-    /// "investigations" (McpControl.investigationsJson), "journal" (the revision of the journal:
-    /// McpControl.journalRevision), "results" (the revision of the results: McpControl.resultsRevision)}
+    /// The MCP page but its findings, results and journal (ui/mcp_json pageJson). Before the server is given
+    /// (setMcpControl; the page is loaded earlier) it is off, with nothing
     string mcpStateJson()
     {
-        import std.json : parseJSON;
+        import ui.mcp_json : pageJson, PageShown;
 
-        auto settings = parseJSON(mcpSettingsJson());
-        settings.object.remove("token");
-        JSONValue j = ["state": settings["state"]];
-        settings.object.remove("state");
-        j.object["settings"] = settings;
-        j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
-        j.object["investigations"] = parseJSON(_mcp !is null ? _mcp.investigationsJson()
-            : `{"investigations": [], "closed": [], "clients": []}`);
-        j.object["journal"] = JSONValue(_mcp !is null ? _mcp.journalRevision() : 0);
-        j.object["results"] = JSONValue(_mcp !is null ? _mcp.resultsRevision() : 0);
-        return j.toString;
+        auto page = PageShown(mcpServerShown());
+        if (_mcp !is null)
+        {
+            page.logs = _mcp.heldLogs();
+            page.investigations = _mcp.investigations();
+            page.journalRevision = _mcp.journalRevision();
+            page.resultsRevision = _mcp.resultsRevision();
+        }
+        return pageJson(page);
     }
 
-    /// The journal of the calls of the MCP server, of every client (McpControl.journalJson), for its page. Apart from
+    // The server with its settings, as Settings and the page show it; its state off before it is given
+    private ServerShown mcpServerShown()
+    {
+        import std.parallelism : totalCPUs;
+
+        auto shown = ServerShown(_settings.mcp, mcpEnabled(_settings.mcp, _mcpDebugBuild), totalCPUs);
+        if (_mcp !is null)
+        {
+            shown.state = _mcp.state();
+            shown.error = shown.state.failure.empty ? "" : _catalog.translate(shown.state.failure);
+        }
+        return shown;
+    }
+
+    /// The journal of the calls of the MCP server, of every client (ui/mcp_json journalJson), for its page. Apart from
     /// mcpStateJson: with the code of its calls it is up to megabytes, so the page asks only while it is shown and
-    /// only once its revision (mcpStateJson "journal") changed. As McpControl writes it, not parsed and written again
+    /// only once its revision (mcpStateJson "journal") changed
     string mcpJournalJson()
     {
-        return _mcp !is null ? _mcp.journalJson() : "[]";
+        import ui.mcp_json : journalJson;
+
+        return journalJson(_mcp !is null ? _mcp.journal() : null);
     }
 
-    /// The results of the investigations of the MCP server for its page (McpControl.resultsJson), asked only once their
-    /// revision (mcpStateJson "results") changed. As McpControl writes them, not parsed and written again
+    /// The results of the investigations of the MCP server for its page (ui/mcp_json resultsJson), asked only once their
+    /// revision (mcpStateJson "results") changed
     string mcpResultsJson()
     {
-        return _mcp !is null ? _mcp.resultsJson() : "[]";
+        import ui.mcp_json : resultsJson;
+
+        return resultsJson(_mcp !is null ? _mcp.results() : null);
     }
 
     /// Closes the MCP investigation `name` as the user asks (McpControl.closeInvestigation): onMcpChanged tells once
@@ -1996,22 +2003,17 @@ final class AppSession
         return _mcp !is null && _mcp.closeInvestigation(name);
     }
 
-    /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
-    /// [[first, last]], "count", "comment", "jump" (where it leads: FindingJump), "firstRecord" (the first left of a
-    /// stream it leads to, else 0), "investigation" (its name, "" if none given), "addedBy" (the client, "" if
-    /// unnamed), "added" (ms since 1970)}]. Apart from mcpStateJson, asked on each change of the server: the file of each
+    /// The findings of the MCP server, of every session, for its page, each with where it leads now (ui/mcp_json
+    /// findingsJson). Apart from mcpStateJson, asked on each change of the server: the file of each
     /// finding is looked at, so the page asks only while it is shown
     string mcpFindingsJson()
     {
-        import std.conv : to;
+        import ui.mcp_json : findingsJson, FindingShown;
         import utils.file_stamp : FileStamp;
-        import utils.iso_time : unixMsecs;
 
-        JSONValue[] findings;
-        if (_mcp is null)
-            return "[]";
+        FindingShown[] shown;
         FileStamp[string] stamps; // each file looked at once
-        foreach (f; _mcp.findings())
+        foreach (f; _mcp !is null ? _mcp.findings() : null)
         {
             auto now = f.path in stamps;
             if (now is null)
@@ -2019,21 +2021,10 @@ final class AppSession
                 stamps[f.path] = sourceStamp(f.path);
                 now = f.path in stamps;
             }
-            JSONValue[] records;
-            foreach (r; f.records)
-                records ~= JSONValue([JSONValue(r.first), JSONValue(r.last)]);
             const jump = findingJumpOf(f, *now);
-            JSONValue j = ["id": JSONValue(f.id), "path": JSONValue(f.path), "comment": JSONValue(f.comment),
-                "name": JSONValue(sourceDisplayName(f.path)), "jump": JSONValue(jump.to!string)];
-            j.object["firstRecord"] = JSONValue(firstRecordOf(f, jump));
-            j.object["records"] = JSONValue(records);
-            j.object["count"] = JSONValue(f.count);
-            j.object["investigation"] = JSONValue(f.investigation);
-            j.object["addedBy"] = JSONValue(f.addedBy);
-            j.object["added"] = JSONValue(unixMsecs(f.added));
-            findings ~= j;
+            shown ~= FindingShown(f, jump, firstRecordOf(f, jump));
         }
-        return JSONValue(findings).toString;
+        return findingsJson(shown);
     }
 
     /// Goes to the finding `id` of the MCP server: shows the tab of its log, or opens
@@ -2097,10 +2088,14 @@ final class AppSession
         return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null);
     }
 
-    /// The commands that connect a client to the server on `port` with `token`, saved or not
+    /// The commands that connect a client to the server on `port` with `token`, saved or not (ui/mcp_json connectJson);
+    /// "{}" for a number that is no port, and before the server is given
     string mcpConnectJson(int port, string token)
     {
-        return _mcp !is null && port >= 1 && port <= ushort.max ? _mcp.connectJson(cast(ushort) port, token) : "{}";
+        import ui.mcp_json : connectJson;
+
+        return _mcp !is null && port >= 1 && port <= ushort.max
+            ? connectJson(_mcp.commandsFor(cast(ushort) port, token)) : "{}";
     }
 
     /// Why the server can't listen on `port`: translated, "" if it can
@@ -5888,11 +5883,18 @@ unittest
 
 version (unittest)
 {
+    // The records of the core the server gives: the session itself names none of them (ui/mcp_control)
+    import mcp.call_journal : CallEntry;
+    import mcp.investigation_info : InvestigationInfo;
+    import mcp.investigation_results : InvestigationResult;
+    import ui.connect_commands : ConnectCommands;
+    import ui.mcp_control : McpHeldLog, McpInvestigations, McpServerState;
+
     // The MCP server of the window as the session sees it: what it was given, a state of its own
     private final class FakeMcp : McpControl
     {
         McpSettings[] applied;
-        string error; // why it doesn't serve, "" if it does
+        TrText failure; // why it doesn't serve, empty if it does
         ushort busy; // the port checkPort says another program has
 
         void apply(in McpSettings settings)
@@ -5900,10 +5902,9 @@ version (unittest)
             applied ~= McpSettings(settings.enabled, settings.port, settings.token, settings.agents);
         }
 
-        string stateJson(scope string delegate(const TrText) translate)
+        McpServerState state()
         {
-            const why = error.length ? translate(trText(error)) : "";
-            return JSONValue(["running": JSONValue(why == ""), "error": JSONValue(why), "sessions": JSONValue(2)]).toString;
+            return McpServerState(true, failure.empty, 47_231, 2, failure);
         }
 
         TrText checkPort(ushort port)
@@ -5911,11 +5912,12 @@ version (unittest)
             return port == busy ? trText("Port {port} is busy: another program listens on it", "port", port) : TrText.init;
         }
 
-        string connectJson(ushort port, string token)
+        ConnectCommands commandsFor(ushort port, string token)
         {
             import std.conv : text;
 
-            return JSONValue(["stdio": "relay", "http": text(port, " ", token)]).toString;
+            ConnectCommands commands = {stdio: "relay", http: text(port, " ", token)};
+            return commands;
         }
 
         bool changed; // marked as the server marks it
@@ -5927,24 +5929,26 @@ version (unittest)
             return findingsOf;
         }
 
-        string heldLogsJson()
+        McpHeldLog[] heldLogs()
         {
-            return `[{"id": 4, "path": "/logs/a.log", "name": "a.log"}]`;
+            return [McpHeldLog(4, "/logs/a.log")];
         }
 
-        string journalJson()
+        CallEntry[] journal()
         {
-            return `[{"id": 1, "tool": "search", "state": "done"}]`;
+            CallEntry call = {id: 1, tool: "search"};
+            return [call];
         }
 
-        string resultsJson()
+        InvestigationResult[] results()
         {
-            return `[{"investigation": "boot", "outcome": "found"}]`;
+            return [InvestigationResult("boot")];
         }
 
-        string investigationsJson()
+        McpInvestigations investigations()
         {
-            return `{"investigations": [{"name": "boot"}], "closed": [], "clients": []}`;
+            InvestigationInfo boot = {name: "boot"};
+            return McpInvestigations([boot]);
         }
 
         ulong resultsRevision()
@@ -5995,16 +5999,36 @@ unittest
     settings.mcp.token = "secret";
     auto f = Fixture.make(settings);
     auto mcp = new FakeMcp;
-    mcp.error = "no luck";
+    mcp.failure = trText("Port {port} is busy: another program listens on it", "port", 50_000);
     f.session.setMcpControl(mcp, true);
     const j = parseJSON(f.session.mcpSettingsJson());
     assert(j["enabled"].boolean, "a debug build: on unless the settings say");
     assert(j["port"].integer == 50_000 && j["token"].str == "secret" && j["agentThreads"].str == "half", j.toString);
-    assert(j["state"]["error"].str == "no luck" && j["state"]["sessions"].integer == 2, "the state of the server");
+    assert(j["state"]["error"].str == "Port 50000 is busy: another program listens on it"
+        && j["state"]["sessions"].integer == 2, "the state of the server: " ~ j.toString);
+    f.session.useTranslations([CatalogFile("ru.json", `{"locale": "ru", "name": "Русский", "messages": {
+        "Port {port} is busy: another program listens on it": "Порт {port} занят"}}`)]);
+    f.session.useLanguage("ru");
+    foreach (json; [f.session.mcpSettingsJson(), f.session.mcpStateJson()])
+        assert(parseJSON(json)["state"]["error"].str == "Порт 50000 занят", "translated: " ~ json);
     import std.parallelism : totalCPUs;
 
     assert(j["cores"].integer == totalCPUs, "the cores, for the choice of threads");
     assert(parseJSON(f.session.mcpConnectJson(47_231, "draft"))["http"].str == "47231 draft", "the commands of the draft");
+}
+
+@("AppSession: before the MCP server is given the page finds it off, with nothing; no commands without a server or a port")
+unittest
+{
+    auto f = Fixture.make();
+    const j = parseJSON(f.session.mcpStateJson());
+    assert(!j["state"]["enabled"].boolean && !j["state"]["running"].boolean && j["logs"].array.length == 0
+        && j["investigations"]["investigations"].array.length == 0 && j["journal"].integer == 0, j.toString);
+    assert(f.session.mcpFindingsJson() == "[]" && f.session.mcpJournalJson() == "[]" && f.session.mcpResultsJson() == "[]");
+    assert(f.session.mcpConnectJson(47_231, "t") == "{}");
+    f.session.setMcpControl(new FakeMcp, true);
+    assert(f.session.mcpConnectJson(47_231, "t") != "{}" && f.session.mcpConnectJson(70_000, "t") == "{}"
+        && f.session.mcpConnectJson(0, "t") == "{}", "no port");
 }
 
 @("AppSession: MCP settings saved go to the server and are written; the token is kept, made if turned on without one")
@@ -6052,7 +6076,7 @@ unittest
     f.session.setMcpControl(mcp, true);
     const j = parseJSON(f.session.mcpStateJson());
     assert(j["state"]["sessions"].integer == 2 && "sessions" !in j, j.toString);
-    assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
+    assert(j["settings"]["port"].integer == 47_231 && "token" !in j["settings"], "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
     assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
     assert(j["results"].integer == 3, "the revision of its results, as of the journal");

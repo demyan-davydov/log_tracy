@@ -207,7 +207,7 @@ enum McpAgentThreads : ubyte
 }
 
 //! The pool of the scans of AI agents as the settings keep it; ui/mcp_window makes it the
-//! pool of the MCP core (AgentPool), the only module of ui that knows the core
+//! pool of the MCP core (AgentPool): the settings know nothing of the core
 struct McpAgents
 {
     McpAgentThreads threads;
@@ -255,10 +255,19 @@ bool ensureMcpToken(ref AppSettings settings, bool debugBuild, string delegate()
     return true;
 }
 
-//! @returns the MCP server as JSON (of the settings' file): whether it is on only if the settings say
+//! @returns the MCP server as JSON, of the settings' file and, by the same names, of what the script reads
+//!   (ui/mcp_json settingsJson): whether it is on only if the settings say
 JSONValue mcpToJson(in McpSettings settings)
 {
-    JSONValue j = ["port": JSONValue(settings.port), "token": JSONValue(settings.token)];
+    auto j = mcpWithoutTokenToJson(settings);
+    j.object["token"] = JSONValue(settings.token);
+    return j;
+}
+
+//! @returns the MCP server as mcpToJson, but its token: a secret, for a reader that has no use of it (the MCP page)
+JSONValue mcpWithoutTokenToJson(in McpSettings settings)
+{
+    JSONValue j = ["port": JSONValue(settings.port)];
     if (settings.enabled != McpEnabled.byBuild)
         j.object["enabled"] = JSONValue(settings.enabled == McpEnabled.yes);
     const agents = settings.agents;
@@ -1309,6 +1318,17 @@ unittest
     settings.mcp.enabled = McpEnabled.yes;
     saveSettings(settings, path);
     assert(loadSettings(path).mcp == settings.mcp, "on");
+}
+
+@("mcpWithoutTokenToJson: all that mcpToJson has but the token")
+unittest
+{
+    const settings = McpSettings(McpEnabled.yes, 50_000, "secret", McpAgents(McpAgentThreads.count, 3, false, false));
+    auto all = mcpToJson(settings);
+    const without = mcpWithoutTokenToJson(settings);
+    assert(all["token"].str == "secret" && "token" !in without, without.toString);
+    all.object.remove("token");
+    assert(without == all && "enabled" in without && without["agentThreads"].get!size_t == 3, without.toString);
 }
 
 @("settings: a bad value of the MCP server is its default, the rest is read")

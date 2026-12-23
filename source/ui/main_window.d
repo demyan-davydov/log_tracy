@@ -220,7 +220,7 @@ class MainWindow : SciterWindow
             answer(_session.mcpSettingsJson());
             return true;
         case "getMcpConnect":
-            // getMcpConnect(port, token) -> {stdio, http}
+            // getMcpConnect(port, token) -> the commands by client (ui/mcp_json connectJson)
             answer(_session.mcpConnectJson(param!int(0), param!string(1)));
             return true;
         case "checkMcpPort":

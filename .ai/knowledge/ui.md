@@ -129,7 +129,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`pickedRecordsOf`; sorted by time, the records don't rise with the rows: `DocumentView.recordRunsOf` tells the runs, sorted
   and joined then), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
   (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
-  the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
+  the rows of those are walked. The data of the page and of the MCP section of Settings are written as JSON by `ui/mcp_json` (its shapes
+  are told there; the page gets no token), the answer of a jump to a finding by `AppSession.goToMcpFinding`. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
   `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, the sets and their rules one list wrapped into columns on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the

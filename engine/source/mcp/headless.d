@@ -138,7 +138,7 @@ void serveHeadless(File input, File output, OpenDocument open, string version_,
 }
 
 //! @brief Serves MCP over Streamable HTTP on `port` of 127.0.0.1 (the endpoint:
-//! mcp.http_transport.mcpPath), a session per client (mcp/server), until `stopped` says to
+//! mcp.http_path.mcpPath), a session per client (mcp/server), until `stopped` says to
 //! stop; this thread is the store's thread meanwhile
 //! @param port - 0: any free one
 //! @param token - what every request must carry (`Authorization: Bearer`), not empty

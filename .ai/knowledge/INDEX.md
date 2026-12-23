@@ -28,7 +28,7 @@ Use this file to choose the next context file. Do not load every file by default
 - The log table (`ptable`, `ptable_text`, `ui/log_table`, `ui/log_table_behavior`, `ui/sciter_table`,
   `ui/table_script`, `resources/log-table-*.js`): `.ai/knowledge/architecture-table.md`
 - Record sets and programs (`log_algebra`, `log_script`): `.ai/knowledge/architecture-scripts.md`
-- The MCP server (`mcp`, `ui/mcp_window`, `ui/mcp_control`, `ui/full_speed`,
+- The MCP server (`mcp`, `ui/mcp_window`, `ui/mcp_control`, `ui/mcp_json`, `ui/connect_commands`, `ui/full_speed`,
   `resources/mcp-*.js`): `.ai/knowledge/architecture-mcp.md`
 - Indexing, threads, streams, reload, archives, files sent in a log (`domain`, the sources of
   `log_core`, `utils/archive`, `ui/attachment_job`, `ui/archive_listings`):

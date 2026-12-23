@@ -13,6 +13,7 @@
 module mcp.relay;
 
 import mcp.endpoint_file : Endpoint;
+import mcp.http_path : mcpPath;
 import std.stdio : File;
 
 //! @brief Relays the lines of `input` to the window of `endpoint` and its messages to
@@ -154,7 +155,7 @@ private final class Relay
                 session = _session;
             }
             if (session !is null)
-                httpCall(_window.endpoint.port, "DELETE", "/mcp", headers(session), null);
+                httpCall(_window.endpoint.port, "DELETE", mcpPath, headers(session), null);
         }
         catch (Exception e)
             say("the session can't be ended: " ~ e.msg);
@@ -205,7 +206,7 @@ private final class Relay
         bool answered; // by an event
         const port = _window.endpoint.port;
         try
-            response = httpCall(port, "POST", "/mcp", headers(session), text, (const(char)[] data) {
+            response = httpCall(port, "POST", mcpPath, headers(session), text, (const(char)[] data) {
                 answered = answered || isAnswer(data);
                 write(data);
             });
@@ -265,7 +266,7 @@ private final class Relay
             string why; // the window wasn't reached, or refused the token
             try
             {
-                response = httpCall(endpoint.port, "POST", "/mcp", statelessHeaders(message, endpoint), text,
+                response = httpCall(endpoint.port, "POST", mcpPath, statelessHeaders(message, endpoint), text,
                     (const(char)[] data) {
                         answered = answered || isAnswer(data);
                         write(data);

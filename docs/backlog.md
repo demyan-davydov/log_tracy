@@ -2195,7 +2195,7 @@ min/max по имени включают обе границы, как филь�
 
 Пока страница MCP Server видна, каждое изменение ревизии журнала (`WorkJournal.revision`: начало, конец вызова,
 `becameTask`, `taskFetched`, `taskDropped` — не меньше двух на вызов, и теперь от всех клиентов сервера) отдает весь
-журнал: `journalJson` (`ui/mcp_window`) → `AppSession.mcpJournalJson` → разбор в QuickJS → `listItems`,
+журнал: `McpControl.journal` → `journalJson` (`ui/mcp_json`, зовет `AppSession.mcpJournalJson`) → разбор в QuickJS → `listItems`,
 `waitingTasks`, `callsOf` (`resources/mcp-page.js`, `refresh`). Журнал вырос до 1000 вызовов (`CallJournal.capacity`,
 `kept` 800; было 250/200) с кодом до 16 КБ. Замер только D-стороны (сборка `JSONValue` и `toString` по схеме
 `journalJson`, ldc2 `-O -release`): код 2 КБ — 2,2 МБ, 22 мс; код 16 КБ — 16,7 МБ, 88 мс; разбор в node 4 и 24 мс,
@@ -2344,7 +2344,10 @@ QuickJS не мерили. Тот же `refresh` заново просит на�
   (`McpSettings`, `McpAgents`) — в `ui/app_settings`, версия программы — в `ui/app_version` (`import("VERSION")` через
   `-J` корня). Вынести хост и его настройки в `mcp`, окну оставить только своё (почту в цикл событий), затем
   отдельная программа сервера: свой пакет или подпакет со своим `main` поверх `log_tracy:engine` (не конфигурация
-  корня: `copyFiles` библиотек Sciter и `-framework Cocoa` корня действуют в каждой его конфигурации).
+  корня: `copyFiles` библиотек Sciter и `-framework Cocoa` корня действуют в каждой его конфигурации). Первый шаг
+  сделан (2026-12-23): хост отдаёт данные, JSON страницы пишет `ui/mcp_json`. Структуры `ui/mcp_control`, которые хост
+  заполняет (`McpServerState`, `McpHeldLog`, `McpInvestigations`, `McpFinding`), при выносе переедут в ядро вместе с ним.
+  Команды подключения (`ui/connect_commands`, `McpControl.commandsFor`) серверу не нужны: оставить окну, с путём программы.
 
 ## Итог расследования: отложенное (история `investigation-result`, 2026-12-21)
 
@@ -2465,9 +2468,8 @@ footprint процесса не падает (проверено програм�
 - **`log_script/script_api`** держит 14 модулей пакета в цикле импортов. Дешёвая часть — вынести `install`; дальше язык
   условий и `ScriptHost`. Перед следующей большой работой над API программ.
 - **Состояние вкладки для агентов** описано дважды (`ui/mcp_control` и `mcp/app_state`) одинаковыми типами. Решать
-  вместе с «MCP: шеринг состояния программы».
-- **JSON страницы MCP** собирают `ui/mcp_window` и `AppSession`, который разбирает и склеивает его снова. Чистый модуль —
-  первый шаг к «Хост сервера MCP без окна».
+  вместе с «MCP: шеринг состояния программы». Записи ядра `ui/mcp_control` читает и так (2026-12-23), но `AppSession` эти
+  типы заполняет сама, а ядра не знает: копия держится только на этом.
 - **Таблица лога зависит от всей `AppSession`** (`ui/log_table`), тесты `DocumentRows` лежат в `ui/app_session`.
   Интерфейс того, что таблица читает о документе.
 - **Переход к находке** (`pendingJump` в `resources/script.js`): пять мест, без тестов. Свой класс с тестами.

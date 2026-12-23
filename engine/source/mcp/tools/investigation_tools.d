@@ -19,8 +19,9 @@ import mcp.logs : InvestigationLogs;
 import mcp.tools.result_tools : resultData, resultLine, resultLineData, resultSchema, resultText;
 import mcp.tools.script_answer : cutText;
 import mcp.time_text : wallTimeText;
-import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
+import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, investigationNameChars,
     investigationNameSchema;
+import mcp.investigation_info : InvestigationInfo;
 import mcp.caller : Caller, clientText;
 import mcp.tool : CallContext, Tool, ToolResult;
 import mcp.investigation_id : InvestigationId;
