@@ -6,6 +6,7 @@
 module formats.descriptions;
 
 import formats.fibex_xml : xmlText;
+import formats.xml_problem : xmlProblem;
 import utils.tr_text : TrText, trText, trTextOf, TrTextException;
 
 //! @brief Reads the file at `path`, or every `*.xml` of the folder at `path` but the hidden ones, and gives the
@@ -37,7 +38,7 @@ bool readDescriptionFiles(string path, scope bool delegate(string text) read,
         catch (Exception e)
         {
             if (refused++ == 0)
-                firstReason = trText("can't read the FIBEX file {file}: {reason}", "file", file, "reason", trTextOf(e));
+                firstReason = trText("can't read the FIBEX file {file}: {reason}", "file", file, "reason", xmlProblem(e));
         }
     }
     if (refused == files.length)
@@ -100,6 +101,17 @@ version (unittest)
         }
         mkdirRecurse(folder);
         return folder;
+    }
+
+    // The parameter {reason} of `text`
+    TrText reasonOf(const TrText text)
+    {
+        import std.algorithm : countUntil;
+
+        const at = text.names.countUntil("reason");
+        assert(at >= 0, text.text);
+        const reason = text.values[at];
+        return TrText(reason.text, reason.plain, reason.names, reason.values);
     }
 
     // The texts `readDescriptionFiles` gives for `path`
@@ -231,6 +243,37 @@ unittest
     auto none = cast(TrTextException) collectException(readDescriptionFiles(folder, (text) => refuseBad(text), null, &leftOut));
     assert(none !is null && none.msg.canFind(buildPath(folder, "a.xml")), "none of them can be read");
     assert(none.msg.canFind("none of the 2"), "not the first one only: " ~ none.msg);
+}
+
+@("readDescriptionFiles: a file that is no XML, or no UTF-8, is told by a text to translate, not by a library's message")
+unittest
+{
+    import std.exception : collectException;
+    import formats.fibex_xml : fibexEntities;
+
+    const folder = testFolder("log_tracy_descriptions_no_xml_test");
+    scope (exit)
+        rmdirRecurse(folder);
+    const file = buildPath(folder, "a.xml");
+
+    TrTextException refusal()
+    {
+        return cast(TrTextException) collectException(readDescriptionFiles(file, (text) {
+            foreach (entity; fibexEntities(text)) {}
+            return true;
+        }));
+    }
+
+    foreach (broken; ["<x", "<FIBEX>\n<A></B></FIBEX>"]) // at its start, and further on
+    {
+        write(file, broken);
+        const e = refusal();
+        assert(e !is null && !reasonOf(e.text).plain, broken);
+        assert(reasonOf(e.text).names == ["line", "column"], e.msg);
+    }
+    write(file, cast(const(ubyte)[]) "<FIBEX>\xFF</FIBEX>");
+    const e = refusal();
+    assert(e !is null && !reasonOf(e.text).plain, e.msg);
 }
 
 @("readDescriptionFiles: the text of a file in UTF-16 or in an encoding of one byte is UTF-8")

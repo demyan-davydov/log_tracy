@@ -324,6 +324,12 @@ version (unittest)
         outer.payload = inner;
         auto nested = base[0 .. middle] ~ outer.bytes ~ base[middle .. $];
         all ~= Corpus("dlt in dlt", nested, detectFormat("x.dlt", base));
+        // The same one whole, a record after it: with no arguments, and one that isn't verbose
+        foreach (verbose; [true, false])
+        {
+            outer.verbose = verbose;
+            all ~= Corpus("a whole dlt in dlt", base ~ outer.bytes ~ base, detectFormat("x.dlt", base));
+        }
 
         // Messages with no storage header
         ubyte[] stream;

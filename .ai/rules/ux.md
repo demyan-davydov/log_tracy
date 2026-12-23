@@ -120,10 +120,12 @@ modules stay: without them an agent makes its own.
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
     (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
     the mark of a stream's tab (rule 56), whose `title` says its state, the calls of the MCP
-    journal (rule 68), and, scrolled sideways, the columns of the Filters page (rule 44) and the
-    column strip of Settings (rule 39).
+    journal (rule 68), and, scrolled sideways, the columns of the Filters page (rule 44), the
+    column strip of Settings (rule 39) and the tabs (rule 11).
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
+    Tabs with no room even when cut scroll sideways with no scrollbar, never the window: the "+"
+    stays, and the active tab comes into view when it is chosen, also if it was active already.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
     has exactly the width of the drop marker). An overlay covers what it replaces
     completely: no pixel may peek out (the strips of progress under a table are not covered:
@@ -156,7 +158,8 @@ modules stay: without them an agent makes its own.
 17. **Z-order.** The dragged object is on top; helper indicators (drop marker) are under it.
 18. **Feedback for drag and drop.** While dragging, the other items make room with animation
     and a marker shows where the item will land. Tooltips are hidden during a drag, including
-    any already shown when it starts.
+    any already shown when it starts. A dragged tab and its marker stay in
+    what is seen of the strip, and a tab its edge cuts keeps its place until it is pulled.
 
 ## Feedback and States
 

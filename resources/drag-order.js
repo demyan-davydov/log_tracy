@@ -4,10 +4,12 @@
 // slides into that place. Spans are the extents of the items along the axis,
 // [{ start, end }] in their order. Kept free of Sciter: tests/js.
 
-// The shift of the dragged item `from` kept within the list
-export function clampShift(spans, from, shift) {
-    const min = spans[0].start - spans[from].start;
-    const max = spans[spans.length - 1].end - spans[from].end;
+// The shift of the dragged item `from` kept within the list, and within `view` ({ start, end }), what is seen
+// of a list that scrolls (none given: the list alone keeps it). An item the edge of the view cuts goes no further
+// out and isn't pushed in: a shift not made by the mouse would take the place of a neighbour
+export function clampShift(spans, from, shift, view = { start: -Infinity, end: Infinity }) {
+    const min = Math.max(spans[0].start - spans[from].start, Math.min(0, view.start - spans[from].start));
+    const max = Math.min(spans[spans.length - 1].end - spans[from].end, Math.max(0, view.end - spans[from].end));
     return Math.max(min, Math.min(max, shift));
 }
 

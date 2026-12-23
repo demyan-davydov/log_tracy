@@ -119,9 +119,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `formats/someip/` is not a format: SOME/IP messages as text and their payloads by the
   service descriptions of a FIBEX, for the network traces of DLT and the pcap format; `formats/net/` neither: a captured frame read layer by layer, for
   `formats/pcap/` (`.ai/knowledge/formats.md`, Packet Captures).
-  `formats/descriptions.d` and `formats/fibex_xml.d` are not formats either: the walk over the
-  files of descriptions a format decodes by and what its FIBEX readers share
-  (`.ai/knowledge/formats.md`).
+  `formats/descriptions.d`, `formats/fibex_xml.d` and `formats/xml_problem.d` are not formats either: the walk over the
+  files of descriptions a format decodes by, what its FIBEX readers share, and why an XML file
+  (a FIBEX, a `.dlf`) can't be read, in a text to translate (`.ai/knowledge/formats.md`).
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of

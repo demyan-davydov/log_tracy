@@ -142,8 +142,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `!expectsMore && indexed`, no event yet: the interface will tell it when it shows it) when
   nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,
   complete is not. A DLT record whose length runs past the end of the data waits for its rest,
-  a corrupt length too: a damaged file hides the records after it until it grows past that
-  length. A stream (`log_core/stream_source`: `StreamSource`) is a
+  a corrupt length too unless the bytes prove it broken (`.ai/knowledge/formats.md`, `endBeforeWholeRecord`): one
+  not proved hides the records after it until the file grows past that length. A stream (`log_core/stream_source`: `StreamSource`) is a
   `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
   and `stop` must break every wait of it) read by a thread of the source into a spool file,
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`

@@ -1,10 +1,13 @@
 // The tab strip of the window: a tab per open document in the order of the
 // workspace, then the New Tab while it is open, and the + button. A tab is
 // activated on mousedown (as in browsers) and can then be dragged to another
-// place, Chrome-like (drag-strip.js); the close button closes it. What
+// place, Chrome-like (drag-strip.js); the close button closes it. Tabs that
+// have no room even as stubs scroll sideways in their box (#tabs-container; the
+// + button beside it stays): by the wheel, and to the active tab. What
 // activating, closing and moving a tab mean is up to the host (script.js).
 import { $, $$ } from "@sciter";
 import { setShift, pressItem, dragTo, drop, showDropMarker } from "drag-strip.js";
+import { scrollToShow, scrollWithin } from "geometry.js";
 import { translateTree } from "i18n/dom.js";
 import { streamTitle } from "stream-status.js";
 
@@ -59,16 +62,18 @@ export class TabStrip {
     // }
     constructor(host) {
         this.host = host;
-        // The drag of drag-strip.js with { tab, sep }, null when no tab is held
+        // The drag of drag-strip.js with { tab, sep, scroll (of the box of the tabs) }, null when no tab is held
         this.drag = null;
+        // A press on a tab (the New Tab too, which isn't dragged) goes on: from its mousedown to pressEnded()
+        this.pressing = false;
         this.refreshPending = false; // a refresh came while a tab was held
-        this.newTabPressed = false; // the New Tab is held (it isn't dragged)
+        this.broughtIn = null; // tabsKey() of the tabs scrolled to the active one last (bringActiveIn)
         strip = this;
         this.bind();
     }
 
     bind() {
-        document.on("click", "#btn-add-tab", () => this.host.addTab());
+        document.on("click", "#btn-add-tab", () => { this.host.addTab(); });
 
         // Click only handles the close button: a tab is activated on mousedown
         document.on("click", ".tab .tab-close", (evt, close) => {
@@ -86,25 +91,38 @@ export class TabStrip {
             if (this.drag?.settling) return; // the previous drop is still settling
             // released outside the window: the press is dropped, its focus too (PressFocus.press)
             if (this.drag) this.finishDrag(false, false);
-            this.newTabPressed = false; // likewise
+            this.pressing = true; // before the host is told: it renders the tabs
             if (tab.id === NEW_TAB_ID) { // stays the last one: not dragged
                 this.host.pressNewTab();
-                this.newTabPressed = true; // its release ends the press (released())
                 return true;
             }
             this.host.pressTab(parseInt(tab.id)); // keeps the tab elements
             this.beginDrag(tab, evt.clientX);
-            if (!this.drag) this.host.released(); // no press to end: the focus is given now
+            if (!this.drag) this.pressEnded(); // no press to end: the focus is given now
             return true; // no text selection
         });
+
+        // A mouse with one wheel scrolls the tabs by it (sideways Sciter scrolls them itself). Not under a held tab,
+        // whose drag has measured the places: the wheel is eaten, a scroll by a trackpad (no wheel comes) taken back
+        const container = $("#tabs-container");
+        container.on("wheel", evt => {
+            if (!this.drag) {
+                if (evt.deltaX || container.scrollWidth <= container.clientWidth) return false;
+                container.scrollTo(scrollWithin(container.scrollLeft + evt.deltaY, container.clientWidth,
+                    container.scrollWidth), 0);
+            }
+            evt.preventDefault();
+            return true;
+        });
+        container.on("scroll", () => {
+            if (this.drag && container.scrollLeft !== this.drag.scroll) container.scrollTo(this.drag.scroll, 0);
+        });
+        container.on("sizechange", () => this.bringActiveIn());
 
         document.on("mousemove", evt => { if (this.drag) this.moveDrag(evt.clientX); });
         document.on("mouseup", () => {
             if (this.drag) this.endDrag();
-            else if (this.newTabPressed) {
-                this.newTabPressed = false;
-                this.host.released();
-            }
+            else if (this.pressing) this.pressEnded();
         });
     }
 
@@ -129,7 +147,6 @@ export class TabStrip {
         const sameTabs = tabs.length === docs.length
             && tabs.every((tab, i) => parseInt(tab.id) === docs[i].id);
         if (!sameTabs) {
-            // The + button is kept, the tabs follow it
             for (const tab of tabs) tab.remove();
             const newTabElement = $(`#${NEW_TAB_ID}`); // kept, after the documents
             for (const doc of docs) {
@@ -153,6 +170,30 @@ export class TabStrip {
             tab.$(".tab-name").textContent = doc.name;
         });
         this.renderNewTab(newTab);
+        // The same tabs rendered again leave the scroll of the user where it is
+        if (this.tabsKey() !== this.broughtIn) this.bringActiveIn();
+    }
+
+    // The tabs in their order and the active one, as a string to compare
+    tabsKey() {
+        const tabs = [...$$("#tabs-container > .tab")];
+        return `${tabs.map(tab => tab.id).join()}|${tabs.find(tab => tab.classList.contains("active"))?.id ?? ""}`;
+    }
+
+    // Scrolls the tabs to the active one if it isn't in view: when it changed (render), and for the host when it was
+    // chosen again. Nothing while a tab is pressed or held, it would go from under the mouse: the end of the
+    // press does it (pressEnded)
+    bringActiveIn() {
+        if (this.pressing) return;
+        const container = $("#tabs-container");
+        const tab = container.$(".tab.active");
+        if (!tab) return;
+        this.broughtIn = this.tabsKey();
+        const place = tab.getBoundingClientRect();
+        const start = place.left - container.getBoundingClientRect().left + container.scrollLeft;
+        const scroll = scrollToShow({ scroll: container.scrollLeft, shown: container.clientWidth,
+            content: container.scrollWidth, start, end: start + place.right - place.left });
+        if (scroll !== container.scrollLeft) container.scrollTo(scroll, 0);
     }
 
     // The element of the tab of the document `docId`, null if it has none
@@ -203,14 +244,30 @@ export class TabStrip {
         else tab.classList.remove("active");
     }
 
+    // The press on a tab ended: the active one comes into view, the host is told
+    pressEnded() {
+        this.pressing = false;
+        this.bringActiveIn();
+        this.host.released();
+    }
+
+    // The release of the press was lost outside the window (a key came first): the press ends. A tab held is let go
+    // by the next press instead (mousedown)
+    pressLost() {
+        if (this.pressing && !this.drag) this.pressEnded();
+    }
+
     // ---- dragging: no tooltips while a tab is held, they would cover the strip ----
 
     beginDrag(tab, clientX) {
         const tabs = [...$$(DOC_TABS)];
         const from = tabs.indexOf(tab);
         if (from < 0) return;
-        this.drag = pressItem(tabs, from, clientX);
+        const container = $("#tabs-container");
+        const box = container.getBoundingClientRect();
+        this.drag = pressItem(tabs, from, clientX, { start: box.left, end: box.right });
         this.drag.tab = tab;
+        this.drag.scroll = container.scrollLeft;
         this.drag.sep = measureTabSeparator(tabs[0], this.drag.rects[0]);
         this.refreshPending = false;
         closeTabTooltips();
@@ -240,7 +297,7 @@ export class TabStrip {
         if (marker) marker.remove();
         if (moved) {
             this.host.moveTab(parseInt(d.tab.id), d.to); // renders the tabs in the new order
-            if (released) this.host.released();
+            if (released) this.pressEnded();
             return;
         }
         for (const t of d.items) {
@@ -248,17 +305,19 @@ export class TabStrip {
             setShift(t, 0);
         }
         if (this.refreshPending) this.host.refresh();
-        if (released) this.host.released();
+        if (released) this.pressEnded();
     }
 
     // The marker is on the edge of the place the tab will land on, between it
     // and the tab it was moved past. It takes exactly the rectangle of a
-    // separator on that edge (d.sep), so it covers the separator there.
+    // separator on that edge (d.sep), so it covers the separator there; within
+    // what is seen of the tabs: past the last one it would be cut.
     showDropMarker(d) {
         const marker = $("#tab-drop-marker");
         showDropMarker(marker, d, origin => {
             const edge = d.to > d.from ? d.rects[d.to].right : d.rects[d.to].left;
-            marker.style.left = `${edge + d.sep.offset - origin.left}px`;
+            const left = Math.max(d.view.start, Math.min(edge + d.sep.offset, d.view.end - d.sep.width));
+            marker.style.left = `${left - origin.left}px`;
             marker.style.top = `${d.sep.top - origin.top}px`;
             marker.style.width = `${d.sep.width}px`;
             marker.style.height = `${d.sep.height}px`;

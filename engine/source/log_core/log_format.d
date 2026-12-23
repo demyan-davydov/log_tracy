@@ -157,7 +157,9 @@ interface LogFormat
     ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc;
 
     //! @returns the bytes of the record starting at `offset` (as found by
-    //! scanRecords), or an empty slice if there is no record there
+    //! scanRecords), or an empty slice if there is no record there.
+    //! @param data - ends no further than the next record starts, where the caller knows it: a record whose own
+    //!   length goes on past the end of `data` may be given up to that end
     const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 
     //! @brief Decodes a record returned by recordAt()

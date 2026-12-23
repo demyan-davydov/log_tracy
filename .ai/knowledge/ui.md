@@ -161,7 +161,11 @@ of the past), else who called last or why it was closed. The page hears the pres
   Message goes; `host.moved` moves it in `panes` of `script.js` and updates the MCP Server page),
   then `reopened()` and `refreshTabs()`, which finds it in place; its page and layout stay.
 - The tab strip (rendering, pressing, dragging, tooltips) is `resources/tabs.js`; what a tab
-  does is decided by `script.js`.
+  does is decided by `script.js`. The tabs share the room of the window down to stubs, then `#tabs-container` scrolls
+  sideways with no scrollbar, by the wheel and to the active tab (`TabStrip.bringActiveIn`, `geometry.scrollToShow`:
+  when it changed, and called by `script.js` when a file or the New Tab active already is opened again),
+  at the end of a press, not under it; not at all while a tab is dragged, which stays in what is seen (`clampShift`).
+  The "+" beside it stays.
 - The focus a panel asks for when shown goes through its host (`host.focus(take)`): given at
   once, or, when a press on a tab showed it, when the press ends (`resources/press-focus.js`,
   `TabStrip` host `released()`; a press lost outside the window is dropped by the next one
@@ -424,7 +428,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
   column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration, then "times in order" or "times out of order" (`inOrder` of the answer, absent while the time summary doesn't tell it);
   no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
-  is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
+  is shown (not on a collapsed panel: filled when expanded), also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
   of the class `formatClass`, a look of a type of its own in `file-formats.css`): read on show, on a language change, on reopen, and by `onAttachmentsChanged`

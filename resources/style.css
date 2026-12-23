@@ -293,14 +293,26 @@ body > header {
     padding-bottom: 0;
 }
 
+/* The "+" stays at the left, the tabs after it */
+#tab-strip {
+    flow: horizontal;
+    width: *;
+    margin-top: 2dip;
+    padding: 0 4dip;
+}
+
+/* Tabs cut to stubs that still have no room are scrolled here, by the wheel and to the active one (tabs.js), with no
+   scrollbar: the window itself never grows wider for them. A dip higher than the strip, over the border of the header:
+   the tabs cover it, and what is out of this box is cut */
 #tabs-container {
     position: relative; /* for #tab-drop-marker */
     flow: horizontal;
-    height: 30dip;
-    margin-top: 2dip;
-    padding: 0 4dip;
+    width: *;
+    height: 31dip;
+    margin-bottom: -1dip;
     white-space: nowrap;
-    overflow: visible;
+    overflow-x: hidden-scroll;
+    overflow-y: hidden;
 }
 
 /* It takes the focus of a press on a tab (press-focus.js): no frame for it */
@@ -352,7 +364,6 @@ body > header {
     min-width: 44dip;
     height: 30dip;
     padding: 0 6dip 0 10dip;
-    margin-bottom: -1dip;
     border-bottom: none;
     border-radius: 7dip 7dip 0 0;
     background: transparent;
@@ -365,7 +376,7 @@ body > header {
 }
 
 /* Also hidden at the start of the strip, next to a hovered tab and to a dragged one */
-#btn-add-tab + .tab > .tab-sep,
+.tab:first-child > .tab-sep,
 .tab:hover > .tab-sep,
 .tab:hover + .tab > .tab-sep,
 .tab.dragging > .tab-sep,
@@ -508,10 +519,10 @@ body > header {
     transition: background-color linear 120ms;
 }
 
-/* The full name of a cut tab name, and the title of a stream's mark, are not shown while a tab
+/* The full name of a cut tab name, the title of a stream's mark and that of the "+" are not shown while a tab
    is held, see TabTooltip in tabs.js */
-#tabs-container popup[role=overflow-tooltip],
-#tabs-container popup[role=tooltip] {
+#tab-strip popup[role=overflow-tooltip],
+#tab-strip popup[role=tooltip] {
     prototype: TabTooltip;
 }
 
@@ -1695,6 +1706,7 @@ input[type=text].filter-name-edit {
 }
 
 .file-info .descriptions-kind {
+    display: inline-block; /* the margin of an inline span is dropped */
     margin-left: 4pt;
     white-space: nowrap;
 }
@@ -1732,10 +1744,11 @@ input[type=text].filter-name-edit {
 }
 
 /* The FIBEX: its button (the look of every button, as that of the format) and what decodes the log on one
-   grey ground, a plate that goes on to the right of the button. The text is an inline-block: a padding of an
-   inline span is dropped at its end, "None" had none at its right */
+   grey ground, a plate that goes on to the right of the button. The text is a block beside the button: a long
+   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it */
 .file-info .descriptions-line {
     display: inline-block;
+    flow: horizontal;
     max-width: 100%;
     vertical-align: middle;
     border-radius: 4dip;
@@ -1743,7 +1756,9 @@ input[type=text].filter-name-edit {
 }
 
 .file-info .descriptions-value {
-    display: inline-block;
+    display: block;
+    width: *;
+    max-width: max-content;
     vertical-align: middle;
     padding: 0 8dip 0 6dip;
 }

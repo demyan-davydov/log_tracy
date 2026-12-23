@@ -719,6 +719,7 @@ const tabStrip = new TabStrip({
     addTab: () => {
         win = newTabRequested(win);
         refreshTabs();
+        tabStrip.bringActiveIn(); // the New Tab may be the active one already, scrolled out of view
     },
     closeNewTab: () => {
         win = newTabClosed(win);
@@ -735,8 +736,12 @@ const tabStrip = new TabStrip({
 
 // A key while a press on a tab seems to last: its release was lost outside the
 // window. The focus it asked is given now, before what the key does (Cmd+O
-// opening a file must get the keys at once)
-document.on("^keydown", () => { if (pressFocus.pressing) pressFocus.release(); });
+// opening a file must get the keys at once), the strip told
+document.on("^keydown", () => {
+    if (!pressFocus.pressing) return;
+    pressFocus.release();
+    tabStrip.pressLost();
+});
 
 // Shows the status of the document (its panel) on its tab
 function showTabStatus(docId, pane) {
@@ -976,6 +981,7 @@ globalThis.onMcpChanged = function () {
 globalThis.onDocumentOpened = function (docId) {
     win = documentOpened(win); // opened from the New Tab: takes its place
     refreshTabs(); // the table reloads when the file is loaded
+    tabStrip.bringActiveIn(); // its tab may be the active one already, scrolled out of view
 };
 
 globalThis.getAppState = function () {

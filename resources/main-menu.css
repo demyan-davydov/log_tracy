@@ -4,9 +4,8 @@
    inset from the edges, round corners), the colors of the themes */
 
 /* The button is seen where the script draws the menu (the media variable
-   ui-platform, set by initApp in script.js); macOS: the native menu. Over
-   the tab strip, in the color of the header: tabs too many for the window go
-   on under it, never over it. Its paddings mirror those of the "+" at the
+   ui-platform, set by initApp in script.js); macOS: the native menu. Right of
+   the tab strip, in the color of the header. Its paddings mirror those of the "+" at the
    left (the header's 4dip and the strip's), its top that of the strip */
 #main-menu {
     display: none;
@@ -21,10 +20,6 @@
     /* The tabs, then the menu at the right of the header */
     body > header {
         flow: horizontal;
-    }
-
-    #tabs-container {
-        width: *;
     }
 
     #main-menu {

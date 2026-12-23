@@ -124,6 +124,14 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `recordAt` alike (the index keeps offsets only): with storage headers a length too long is
   cut at the first storage header inside the record when none follows it (`cutAtNextHeader`,
   O(1) for a sound record).
+  One that runs past the end of the data is waited for (still being written, or cut by the end of a window) unless
+  the bytes prove its length broken (`endBeforeWholeRecord`): a verbose message all of whose arguments end before the
+  first storage header inside it, and a whole record at that header or later. It ends at that header then, so a file's
+  last 64 KB are not hidden by it. Any other message tells nothing of its size: a sound one may hold DLT records
+  (a DLT file sent in the log). `recordAt` gives a record that goes on past the data up to the end of the data
+  (the contract of `LogFormat.recordAt`): a row is read from the data up to the next record, where there is one
+  (`Records.dataOf`). Two answers may differ by where the data given ended (accepted, `docs/backlog.md`): a length
+  too long that ends right at a later header is trusted once its end is in the data.
 - A message its writer cut into numbered parts (verbose, one string argument `k/n: `) is one
   record: `formats/dlt/parts` tells a part (`dltPartOf`) and decodes the parts as one
   (`parseDltParts`); `DltFormat` is a `PartedFormat` through them. So is a message its

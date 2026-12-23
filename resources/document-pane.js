@@ -212,6 +212,14 @@ function renderPane(splitters) {
     </frameset>;
 }
 
+// Lays `element`, an inline-block, out for its content changed: Sciter keeps the size of the old one, and what comes after
+// it stays where it was (.ai/knowledge/sciter.md)
+function layOutAgain(element) {
+    element.style.display = "none";
+    element.state.box("width"); // laid out without it
+    element.style.display = "";
+}
+
 export class DocumentPane {
     // @param docId - the id of the document in the backend
     // @param container - the element the panel is appended to
@@ -266,6 +274,8 @@ export class DocumentPane {
             goToMessage: index => this.goToMessage(index),
             keysBack: () => { this.defaultFocus().state.focus = true; },
             setHasFiles: has => this.markTab("file-info", has),
+            // Its FIBEX may have changed while a file was shown instead of it, when it isn't laid out
+            summaryShown: () => this.layOutDescriptions(),
         });
         this.bind();
     }
@@ -510,7 +520,10 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.root.frameset.state = step.rows;
         this.hostSearchTable();
-        if (!collapsed) this.attachments.update(); // not rendered while its page was hidden
+        if (!collapsed) { // not rendered while their page was hidden
+            this.updateFileInfo();
+            this.attachments.update();
+        }
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
     }
@@ -597,11 +610,12 @@ export class DocumentPane {
     }
 
     // Fills the Summary of the File Info page with what the backend knows of the document now,
-    // if the page is shown: also while a file is selected in its list and hides the Summary, so it is
-    // up to date when selected again (AttachmentPanel shows it). Only the texts that changed are set:
+    // if the page is shown (not on a collapsed panel: nothing is laid out there): also while a file is
+    // selected in its list and hides the Summary, so it is up to date when selected again
+    // (AttachmentPanel shows it). Only the texts that changed are set:
     // nothing is rebuilt by the progress of a load, a value being selected stays selected.
     updateFileInfo() {
-        if (!this.visible || this.bottomPage !== "file-info") return;
+        if (!this.visible || this.pageHidden(this.bottomPageElement("file-info"))) return;
         const facts = fileSummary(backend.documentInfo(this.docId), this.main.view?.status);
         const box = this.root.$(".file-info");
         const path = box.$(".file-path");
@@ -689,6 +703,7 @@ export class DocumentPane {
         value.innerHTML = "";
         value.append(<span class={(d.muted ? "descriptions-path muted" : "descriptions-path") + (d.none ? " none" : "")}>{row.value}</span>);
         if (d.kind) value.append(<span class="descriptions-kind">{d.kind}</span>);
+        this.layOutDescriptions();
         // The list, made anew when Unload turns on or off or the language changes (the texts are in the
         // key): the one open is shut first
         const listKey = JSON.stringify([d.canUnload, tr("Load file..."), tr("Load folder..."), tr("Unload")]);
@@ -704,6 +719,12 @@ export class DocumentPane {
         }
         for (const note of d.notes)
             noteBox.append(<div class={"descriptions-note " + note.look}><span>{note.text}</span></div>);
+    }
+
+    // Lays the line of the FIBEX out for the text it has now; nothing before it is rendered
+    layOutDescriptions() {
+        const line = this.root.$(".file-info .descriptions-line");
+        if (line) layOutAgain(line);
     }
 
     // Asks the backend to read the FIBEX at `path` for the log: onFileInfoChanged

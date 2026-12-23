@@ -60,7 +60,7 @@ export class AttachmentPanel {
     // @param docId - the id of the document in the backend
     // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
     //   keysBack() - the keys go back to the panel (what had them is hidden); setHasFiles(has) - the log has
-    //   files sent in it
+    //   files sent in it; summaryShown() - the Summary came into view: at first, after a file, of a log opened anew
     constructor(page, docId, host) {
         this.page = page;
         this.root = page.$(".attachments");
@@ -328,6 +328,7 @@ export class AttachmentPanel {
         if (shown !== this.viewShown) {
             this.viewShown = shown;
             view.scrollTo(0, 0);
+            if (!row) this.host.summaryShown();
         }
         if (!row) return;
         const facts = view.$(".attachment-facts");

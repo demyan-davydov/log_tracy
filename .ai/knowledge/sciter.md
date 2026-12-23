@@ -662,6 +662,9 @@ was removed with the move to 6.0.5.7.
   takes no width, padding or not; `inline-block` takes it but has no height (a background
   unseen) and with a height sits on the baseline, hanging below the text and growing the
   line: `height: 1.15em; vertical-align: top` lines it up with the text.
+- An `inline-block` whose content is changed by the script keeps its old size, and what follows it its old place, even
+  after its page was hidden and shown (6.0.5.8, the FIBEX line of File Info, 2026-12-23): a longer text runs over the
+  next block. Hide it, ask for its `state.box`, show it (`layOutAgain` of `document-pane.js`).
 - `overflow: hidden` clips at the content box, not the padding box: a padding doesn't make
   room for an absolute child sticking out (the buttons of a filter chip).
 - To diagnose a layout bug, compare `el.state.box("xywh","border","parent")` between a working

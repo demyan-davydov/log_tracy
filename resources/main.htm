@@ -17,11 +17,11 @@
 <body>
     <header>
         <!-- Open File, Settings: in the menu; the theme: in Settings -->
-        <!-- Focusable: a press on a tab moves the focus here, not to nothing
-             (press-focus.js) -->
-        <div id="tabs-container" tabindex="0">
-            <!-- The + button followed by the tabs, rendered by refreshTabs() -->
+        <div id="tab-strip">
             <button id="btn-add-tab" class="icon-plus" data-tr-title="New Tab" style="display:none;"></button>
+            <!-- The tabs, rendered by refreshTabs(). Focusable: a press on a tab moves the focus here,
+                 not to nothing (press-focus.js) -->
+            <div id="tabs-container" tabindex="0"></div>
         </div>
         <!-- The menu of the window on Windows and Linux (macOS: the native
              menu), right of the tabs: its list filled by setupMainMenu() from

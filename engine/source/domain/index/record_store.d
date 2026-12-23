@@ -1517,6 +1517,32 @@ unittest
     marked.release();
 }
 
+@("Records.decode: the row of a DLT record with a broken length is read, at the end of a log and inside it")
+unittest
+{
+    import domain.index.test_store : TestSource, scanRest;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.protocol : StorageHeader;
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    auto broken = VerboseArgs().str("length too long").record();
+    const sound = VerboseArgs().str("sound").record();
+    foreach (length; [0xFFFF, 200]) // past the end of the log; inside it
+    {
+        broken[StorageHeader.sizeof + 2 .. StorageHeader.sizeof + 4] = [cast(ubyte)(length >> 8), cast(ubyte) length];
+        const(ubyte)[] data = broken;
+        foreach (_; 0 .. 8)
+            data ~= sound;
+        auto source = new TestSource(cast(string) data.idup);
+        source.complete(false);
+        auto store = new RecordStore(source, new DltFormat());
+        scanRest(store, false);
+        assert(store.length == 9);
+        assert(payloadOf(store.records, 0) == "length too long");
+        assert(payloadOf(store.records, 1) == "sound");
+    }
+}
+
 @("RecordStore: a format that sends no files has no transfers")
 unittest
 {
