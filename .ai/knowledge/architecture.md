@@ -84,7 +84,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
   there, size, time written; of any source, a file of an archive or a stream,
-  `log_core/stream_address.sourceStamp`), a request to a server of this machine and
+  `log_core/stream_address.sourceStamp`), a growing file written anew in place (`utils/rewrite_watch`),
+  a floating point number as text without the lock of the C library (`utils/fixed_decimal`), a request to a server of this machine and
   its response, whole or event by event (`utils/http_client`), reads and writes of a
   socket that a signal (EINTR) doesn't end and whether its peer closed it (`utils/socket_io`), whether a process runs
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up

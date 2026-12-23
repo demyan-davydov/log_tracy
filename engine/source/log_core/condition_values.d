@@ -73,8 +73,8 @@ struct ModelValue
     string text; //!< the value as text, a number too
     bool isNumber; //!< an integer number: `number`
     long number;
-    bool open; //!< a bound of a range left open: the least as its min, the most as its max (ge, le); of a range
-               //!< only, other checks don't read it
+    bool open; //!< a bound of a range left open: the least as its min (of a level fatal: a record without one
+               //!< is not in it), the most as its max (ge, le); of a range only, other checks don't read it
 }
 
 //! A condition on a column as a model writes it
@@ -97,6 +97,7 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
     const columnId = written.column, check = written.check, ignoreCase = written.ignoreCase;
     const value = written.value, min = written.min, max = written.max;
     import log_core.column_lookup : columnIndex;
+    import log_core.log_level : LogLevel;
     import std.conv : to;
 
     Condition condition;
@@ -107,10 +108,11 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
     const column = index < 0 ? ColumnInfo.init : columns[index];
     const kind = index < 0 ? ColumnKind.Text : column.kind; // an unknown column: its rule names it
 
-    long bound(in ModelValue v, string name)
+    // `name` is for the error
+    long bound(in ModelValue v, long whenOpen, string name)
     {
         if (v.open)
-            return name == "min" ? long.min : long.max;
+            return whenOpen;
         if (kind == ColumnKind.Duration)
             return millisecondsToUnits(column, v.text);
         if (v.isNumber) // a JSON number is decimal, in a hex column too
@@ -123,8 +125,8 @@ Condition modelCondition(const(ColumnInfo)[] columns, in ModelCondition written)
 
     if (check == Check.Range)
     {
-        condition.min = bound(min, "min");
-        condition.max = bound(max, "max");
+        condition.min = bound(min, kind == ColumnKind.Level ? LogLevel.Fatal : long.min, "min");
+        condition.max = bound(max, long.max, "max");
     }
     else if (kind == ColumnKind.Duration)
         condition.text = millisecondsToUnits(column, value.text).to!string;
@@ -175,16 +177,17 @@ unittest
     assertNames(collectException!ConditionValueError(readBound(hex, "zz")), [`"zz"`, "hex"]);
 }
 
-@("modelCondition: an open bound of a range is the least or the most value, of a duration column too")
+@("modelCondition: an open bound of a range is the least or the most value, of a duration column too; the least level is fatal, not none")
 unittest
 {
+    import log_core.log_level : LogLevel;
     import log_core.log_message : TimeKind;
 
     const columns = [ColumnInfo("level", "Level", ColumnKind.Level),
         ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 1, TimeKind.None, 10_000)];
     auto c = modelCondition(columns, ModelCondition("level", Check.Range, min: ModelValue(open: true),
         max: ModelValue("warn")));
-    assert(c.min == long.min && c.max == 3, "le: fatal to warn");
+    assert(c.min == LogLevel.Fatal && c.max == LogLevel.Warn, "le: fatal to warn, no record without a level");
     c = modelCondition(columns, ModelCondition("ts", Check.Range, min: ModelValue("1500"), max: ModelValue(open: true)));
     assert(c.min == 15_000 && c.max == long.max, "ge of a duration: no units read of the open bound");
 }

@@ -198,7 +198,9 @@ private bool readDate(const(char)[] s, out long startNs) pure nothrow @nogc @saf
     if (!readDigits(s, 4, year) || !isValidDate(year, month, day))
         return false;
     startNs = toEpochNs(year, month, day, timeOfDay);
-    return true;
+    auto kind = TimeKind.Local;
+    dropUntold(startNs, kind);
+    return kind != TimeKind.None;
 }
 
 //! "hex  timestamps absolute" after "base"

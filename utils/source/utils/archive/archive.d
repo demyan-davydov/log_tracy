@@ -226,8 +226,8 @@ ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path)
 
 //! ditto, `size` set to its size unpacked as far as it is known: a gz tells it only modulo 4 GB,
 //! and a size the bytes it is made of can't hold is a lie (plausibleSize) (0: not known)
-//! @param stopped - asked now and then, every MB of the archive read (a tar.gz is unpacked up to the
-//! file, and so is a tar read): true stops the search and the reads of the stream given, which throw
+//! @param stopped - asked now and then, every MB gone past on the way to the file (a tar.gz is
+//! unpacked up to it) and read of it: true stops the search and the reads of the stream given, which throw
 //! ArchiveStopped then
 ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path, out ulong size,
     bool delegate() stopped = null)
@@ -476,13 +476,15 @@ private final class CutTold : ByteStream
     }
 }
 
-// A stream that tells the bytes of the archive it read, every MB, to a progress that may stop it
+// A stream that tells the bytes of the archive it read to a progress that may stop it, every MB it
+// goes past: of its own bytes, inflated ones too, not of the archive's. A file packed to almost
+// nothing takes long to go past and next to none of the archive
 private final class Watched : ByteStream
 {
     enum ulong every = 1 << 20;
     private ByteStream _source; // a SliceStream or an InflateStream: taken() tells it
     private bool delegate(ulong) _progress;
-    private ulong _told;
+    private ulong _untold; // of its bytes, gone past since the progress was told
 
     this(ByteStream source, bool delegate(ulong) progress)
     {
@@ -493,14 +495,20 @@ private final class Watched : ByteStream
     override size_t read(ubyte[] buffer)
     {
         const n = _source.read(buffer);
-        tell();
+        tell(n);
         return n;
     }
 
     override void skip(ulong count)
     {
-        _source.skip(count);
-        tell();
+        // By parts: a file is inflated to be skipped, and may be of many GB
+        while (count)
+        {
+            const part = count < every ? count : every;
+            _source.skip(part);
+            count -= part;
+            tell(part);
+        }
     }
 
     override void close()
@@ -508,15 +516,15 @@ private final class Watched : ByteStream
         _source.close();
     }
 
-    private void tell()
+    private void tell(ulong passed)
     {
         if (_progress is null)
             return;
-        const taken = takenOf(_source);
-        if (taken >= _told + every)
+        _untold += passed;
+        if (_untold >= every)
         {
-            _told = taken;
-            if (!_progress(taken))
+            _untold = 0;
+            if (!_progress(takenOf(_source)))
                 throw new ArchiveStopped;
         }
     }
@@ -907,7 +915,7 @@ unittest
 
     import std.random : Random, uniform;
 
-    // Asked every MB of the archive: a file before it of more than that, compressed too
+    // A file before it of more than the MB it is asked every, compressed too
     auto random = Random(7);
     auto noise = new ubyte[3_000_000];
     foreach (ref x; noise)
@@ -919,6 +927,38 @@ unittest
         assertThrown!ArchiveStopped(memberStream(archive, archiveKindOf(archive), "b.log", size, () => true));
         assert(readAll(memberStream(archive, archiveKindOf(archive), "b.log", size, () => false)) == textOf(10));
     }
+}
+
+@("memberStream: asked to stop every MB it goes past, of a file that is packed to almost nothing too")
+unittest
+{
+    enum before = 8;
+    const tar = tarMember("core.dump", new ubyte[before << 20]) ~ tarMember("b.log", textOf(10)) ~ tarEnd();
+    foreach (archive; [tar, gzipped(tar)])
+    {
+        ulong size;
+        size_t asked;
+        assert(readAll(memberStream(archive, archiveKindOf(archive), "b.log", size, () { ++asked; return false; })) == textOf(10));
+        assert(asked >= before);
+    }
+}
+
+@("memberStream: a file whose name is no UTF-8 is opened by the path the list gives, a zip and a tar alike")
+unittest
+{
+    import std.utf : toUTF16, toUTF8;
+
+    // In the code pages 866 and 1251
+    foreach (name; ["\x86\xE3\xE0\xAD.log", "\xC6\xF3\xF0\xED.log"])
+        foreach (archive; [zipOf([name], [textOf(10)]), tarMember(name, textOf(10)) ~ tarEnd()])
+        {
+            string[] listed;
+            eachMember(VolumeSet([archive]), archiveKindOf(archive), "a", 16,
+                (in ArchiveMember m, const(ubyte)[]) { listed ~= m.path; });
+            assert(listed.length == 1);
+            // The way of a path to the script and back
+            assert(readAll(memberStream(archive, archiveKindOf(archive), listed[0].toUTF16.toUTF8)) == textOf(10));
+        }
 }
 
 @("withoutGz: the name of the log a gz holds")

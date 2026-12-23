@@ -4,7 +4,7 @@
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
 //! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
-//! it is truncated or its first bytes tell another format (ReopenWanted); one told by a few lines is
+//! it is truncated or written anew, or its first bytes tell another format (ReopenWanted); one told by a few lines is
 //! detected again as more come (FormatRecheck), a better one offered (BetterFormatFound). A stream that keeps
 //! only some of its bytes (RingSource) has the head of its log trimmed between passes
 //! (domain/ring_trim: when and how far). The order its views show the records in (the order
@@ -649,7 +649,7 @@ class LogDocument : Document
 
     //! @brief Asks the source for the bytes written since, every pollInterval while no
     //! pass runs (LogIndex.poll): a file being written grows, its record cut by the end waits
-    //! for its rest. A file truncated, or empty when opened and of a format its first bytes
+    //! for its rest. A file truncated or written anew in place, or empty when opened and of a format its first bytes
     //! tell, is to be opened anew (ReopenWanted); a format told by few lines is detected again by
     //! those that came (detectByMoreLines). A pass of the time summary that runs over a source
     //! not ended is stopped for it

@@ -5,6 +5,7 @@
 //! Sciter-free.
 module utils.archive.zip;
 
+import utils.archive.member_name : memberName;
 import utils.archive.stream : ArchiveException, ByteStream, endsTooEarly, InflateStream, SliceStream, Wrapping;
 import utils.archive.volume_set : VolumeSet;
 import utils.tr_text : trText;
@@ -98,8 +99,9 @@ ZipEntry[] zipEntries(in VolumeSet archive)
         ulong disk = u16(archive, at + 34);
         e.localOffset = u32(archive, at + 42);
         const name = bytesAt(archive, at + 46, nameLength);
-        e.name = (cast(const(char)[]) name).idup;
         const extra = bytesAt(archive, at + 46 + nameLength, extraLength);
+        const told = unicodeName(extra, name);
+        e.name = memberName(told.length ? told : name);
         readZip64Extra(extra, e, disk);
         e.localOffset = whole(disk, e.localOffset);
         entries ~= e;
@@ -193,6 +195,30 @@ private void readZip64Extra(const(ubyte)[] extra, ref ZipEntry e, ref ulong disk
         }
         at += 4 + length;
     }
+}
+
+//! The name in UTF-8 an archiver told beside `name`, the bytes of the name of the member (the extra
+//! field 0x7075); empty if it didn't, or told it of another name: the member was renamed since by
+//! one that doesn't know the field
+private const(ubyte)[] unicodeName(const(ubyte)[] extra, const(ubyte)[] name)
+{
+    import std.digest.crc : crc32Of;
+
+    for (size_t at; at + 4 <= extra.length;)
+    {
+        const id = u16(extra, at), length = u16(extra, at + 2);
+        at += 4;
+        if (length > extra.length - at)
+            break; // damaged: the member has its own name
+        // A version, the CRC-32 of the name it is of, the name
+        if (id == 0x7075 && length > 5)
+        {
+            const field = extra[at .. at + length];
+            return field[0] == 1 && field[1 .. 5] == crc32Of(name)[] ? field[5 .. $] : null;
+        }
+        at += length;
+    }
+    return null;
 }
 
 private const(ubyte)[] bytesAt(const(ubyte)[] bytes, ulong at, ulong length)
@@ -423,4 +449,47 @@ unittest
     entry.encrypted = false;
     entry.method = 12; // bzip2
     assertThrown!ArchiveException(zipMemberStream(zip, entry));
+}
+
+@("zipEntries: the name in UTF-8 told beside one that is not, if it is of this very name")
+unittest
+{
+    import std.bitmanip : nativeToLittleEndian;
+    import std.digest.crc : crc32Of;
+    import std.zip : ArchiveMember, CompressionMethod, ZipArchive;
+
+    // The code page 1251: a guess reads it wrong
+    const raw = "\xC6\xF3\xF0\xED.log";
+    ZipEntry entryWith(const ubyte[4] crc)
+    {
+        const told = cast(const(ubyte)[]) "Журн.log";
+        auto m = new ArchiveMember;
+        m.name = raw;
+        m.expandedData = textOf(10);
+        m.compressionMethod = CompressionMethod.none;
+        m.extra = nativeToLittleEndian!ushort(0x7075).dup ~ nativeToLittleEndian(cast(ushort) (5 + told.length))
+            ~ cast(ubyte) 1 ~ crc ~ told;
+        auto zip = new ZipArchive;
+        zip.addMember(m);
+        return zipEntries(cast(ubyte[]) zip.build())[0];
+    }
+
+    assert(entryWith(crc32Of(raw)).name == "Журн.log");
+    const ubyte[4] another = [1, 2, 3, 4];
+    assert(entryWith(another).name != "Журн.log", "the member was renamed since");
+}
+
+@("zipEntries: a field of the name longer than its room is no name, the archive opens")
+unittest
+{
+    import std.zip : ArchiveMember, CompressionMethod, ZipArchive;
+
+    auto m = new ArchiveMember;
+    m.name = "a.log";
+    m.expandedData = textOf(10);
+    m.compressionMethod = CompressionMethod.none;
+    m.extra = [0x75, 0x70, 0x40, 0, 1, 2];
+    auto zip = new ZipArchive;
+    zip.addMember(m);
+    assert(zipEntries(cast(ubyte[]) zip.build())[0].name == "a.log");
 }

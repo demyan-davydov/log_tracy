@@ -702,7 +702,8 @@ struct HeadTrimmed
 }
 
 //! The file of the document is to be opened anew by its holder: it got shorter than what was
-//! read of it (truncated: a rotation by copying it and emptying it; by formatChoice), or it was
+//! read of it or was written anew in place (truncated: a rotation by copying it and emptying it, a
+//! log saved again over the old one; by formatChoice), or it was
 //! empty when opened and its first bytes tell another format than guessed (formatTold: by
 //! `told`; formatChoice stays the guess). Published once; the document builds nothing more
 //! meanwhile

@@ -958,7 +958,7 @@ globalThis.onAnchorApplied = function (docId, json) {
 };
 
 // Native: a document was opened anew in its tab, from its start: its file was truncated (a
-// rotation by copying it and emptying it), or its first bytes, or the lines that came since, told
+// rotation by copying it and emptying it) or written anew in place, or its first bytes, or the lines that came since, told
 // another format (json "true": the same log read another way)
 globalThis.onDocumentReopened = function (docId, json) {
     panes.get(docId)?.reopened(json === "true");

@@ -142,3 +142,37 @@ unittest
     assertThrown!TrTextException(openByteSource(zip));
     assertThrown(openByteSource(buildPath(folder, "none.log")), "no such file: as ever");
 }
+
+version (Posix)
+@("openByteSource: a pipe and a folder are refused at once, a pipe with no writer isn't waited for")
+unittest
+{
+    import core.sys.posix.fcntl : O_NONBLOCK, O_RDWR, open;
+    import core.sys.posix.sys.stat : mkfifo;
+    import core.sys.posix.unistd : close;
+    import core.thread : Thread;
+    import core.time : seconds;
+    import std.conv : octal;
+    import std.exception : assertThrown;
+    import std.file : rmdirRecurse;
+    import std.path : buildPath;
+    import std.string : toStringz;
+    import utils.tr_text : TrTextException;
+
+    const folder = testFolder("source_open_pipe");
+    scope (exit)
+        rmdirRecurse(folder);
+    const pipe = buildPath(folder, "pipe");
+    assert(mkfifo(pipe.toStringz, octal!600) == 0);
+    // A writer that comes later: an open that waits ends the test failed, not hanging
+    auto writer = new Thread({
+        Thread.sleep(2.seconds);
+        const fd = open(pipe.toStringz, O_RDWR | O_NONBLOCK);
+        Thread.sleep(1.seconds);
+        close(fd);
+    });
+    writer.isDaemon = true;
+    writer.start();
+    assertThrown!TrTextException(openByteSource(pipe));
+    assertThrown!TrTextException(openByteSource(folder));
+}

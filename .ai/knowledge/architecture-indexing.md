@@ -270,7 +270,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `openByteSource` (`log_core/source_open`) and of `streamFields` (`ui/recent_files`), and the
   window: `resources/stream-form.js` and `resources/stream-dialog.htm` (a button of `#kinds`, a
   group of fields shown by the attribute `kind` of `main`).
-  A file truncated (`PolledSource.truncated`), or empty
+  A file truncated, or written anew in place and no shorter (`PolledSource.truncated`; the last bytes of
+  the file compared once it was written since, `utils/rewrite_watch`), or empty
   when opened and of another format (or, a format chosen, another variant) than it was opened
   with by its first bytes (`LogDocument.detectAnew` over `domain/first_bytes.FirstBytes`: told
   once enough came or after `detectWait`, again while no format reads them and they come, given up
@@ -608,10 +609,13 @@ the one place. The tests make their archives with `utils/archive/samples`.
   that couldn't be unpacked to its end ends with `State.failure`, which fails the load with it
   (the tab: "Failed to load the file" and why). Nothing else changes for a source that doesn't fill.
   The thread (`Unpacking`) is asked to stop where it unpacks and where it looks for the file in the
-  archive (`memberStream`'s `stopped`, every MB): a close doesn't wait a tar.gz read to its file.
+  archive (`memberStream`'s `stopped`, every MB gone past, unpacked: a file packed to almost nothing
+  too): a close doesn't wait a tar.gz read to its file.
   A source that fills is shared as a stream is (`SharedSource`, `LogDocument.reopenedOver`): its
   first bytes telling another format, or Open as, open it anew over the bytes unpacked; Retry
   unpacks it again.
+- A name of a member that is no UTF-8 is read as one of the code page 866 (`utils/archive/member_name`):
+  a guess for the letters, but no two such names become one, so the path shown finds the file again.
 - On Windows a file that grows after it was mapped is read into private memory, at most 16 MB a
   poll (`MappedFile.grow`, `readPerGrow`). So the thread sets the temporary file to the size the
   archive tells (`AnonFile.setSize`, in whole 64K pieces: a hole, the file is sparse) before it

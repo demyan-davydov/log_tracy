@@ -59,7 +59,7 @@ final class AccessLogFormat : TextFormat
         if (!parseLine(_variant, line, parsed))
             return false;
         ns = parsed.timeNs;
-        kind = TimeKind.Absolute;
+        kind = parsed.timeKind;
         return kind != TimeKind.None;
     }
 
@@ -72,7 +72,7 @@ final class AccessLogFormat : TextFormat
             return decodeAsPlainText(msg, text);
 
         msg.timeNs = line.timeNs;
-        msg.timeKind = TimeKind.Absolute;
+        msg.timeKind = line.timeKind;
         msg.level = statusLevel(line.status);
         setText(msg, AccessLogField.Client, line.client);
         setText(msg, AccessLogField.User, line.user);
@@ -171,6 +171,7 @@ private struct AccessLine
     const(char)[] client;
     const(char)[] user;
     long timeNs;
+    TimeKind timeKind;
     const(char)[] request;
     const(char)[] method;
     uint status;
@@ -190,6 +191,8 @@ private bool parseLine(AccessLogFormat.Variant variant, const(char)[] s, out Acc
         || !readQuoted(s, line.request) || !readChar(s, ' ') || !readStatus(s, line.status)
         || !readChar(s, ' ') || !readWord(s, bytes))
         return false;
+    line.timeKind = TimeKind.Absolute;
+    dropUntold(line.timeNs, line.timeKind);
 
     if (bytes != "-")
     {
@@ -258,6 +261,14 @@ version (unittest)
 
     private enum combinedLine = `203.0.113.7 - frank [10/Oct/2026:13:55:36 -0700] "GET /api/items?id=5 HTTP/1.1" `
         ~ `200 2326 "https://example.com/" "Mozilla/5.0 (X11)"`;
+}
+
+@("AccessLogFormat: a line of the year 0001 has no time and keeps its fields")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine(AccessLogFormat.Variant.Common, `h - - [01/Jan/0001:00:00:00 +0000] "GET / HTTP/1.1" 404 1`, msg);
+    assert(msg.timeKind == TimeKind.None && msg.text(AccessLogField.Client) == "h"w && msg.level == LogLevel.Warn);
 }
 
 @("AccessLogFormat: all the fields of a combined line")

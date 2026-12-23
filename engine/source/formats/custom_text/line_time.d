@@ -4,7 +4,7 @@ module formats.custom_text.line_time;
 
 import formats.custom_text.line_signs : isDigit, isLetter;
 import log_core.log_message : TimeKind;
-import log_core.text.text_parsing : isValidDate, noYear, readChar, readClfDateTime, readDigits, readFraction, readMonthName,
+import log_core.text.text_parsing : dropUntold, isValidDate, noYear, readChar, readClfDateTime, readDigits, readFraction, readMonthName,
     readNumber, skipSpaces, toEpochNs;
 
 //! A way to write a time; the names are those of a template ({time:ymd})
@@ -92,7 +92,7 @@ bool isOfOrder(const(char)[] s, TimeStyle style, out DateNumbers date) pure noth
 //! @brief Reads a time written as `style` from the front of `s`, past it: a word of its own, there is none
 //! in "12:30:45abc"
 //! @param tail - what may follow the time after a space
-//! @param ns, kind - as LogMessage.timeNs and timeKind; a zone makes it Absolute
+//! @param ns, kind - as LogMessage.timeNs and timeKind; a zone makes it Absolute, a year of no time (0001) None
 //! @returns false if there is none; `s` is moved partly then
 bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, out TimeKind kind) pure nothrow @nogc @safe
 {
@@ -124,6 +124,7 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
         ns = toEpochNs(year, month, dayOf, clock);
         kind = TimeKind.Local;
         readZone(s, tail.zone, ns, kind);
+        dropUntold(ns, kind);
         return ended(s);
     case TimeStyle.month:
         return readMonthTime(s, tail, ns, kind) && ended(s);
@@ -153,7 +154,10 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
         return ended(s);
     case TimeStyle.clf:
         kind = TimeKind.Absolute;
-        return readClfDateTime(s, ns) && ended(s);
+        if (!readClfDateTime(s, ns))
+            return false;
+        dropUntold(ns, kind);
+        return ended(s);
     case TimeStyle.clock:
         long clock;
         if (!readClock(s, tail, clock))
@@ -179,6 +183,7 @@ private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out u
 {
     const yearFirst = style == TimeStyle.ymd || style == TimeStyle.yymd;
     uint[3] parts;
+    bool ofCentury; // the year is written with two digits
     char sign;
     foreach (i, ref part; parts)
     {
@@ -189,6 +194,7 @@ private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out u
         const isYear = i == (yearFirst ? 0 : 2);
         if (!isYear ? digits > 2 : style == TimeStyle.yymd ? digits != 2 : digits != 4 && (yearFirst || digits != 2))
             return false;
+        ofCentury |= isYear && digits == 2;
         if (i == 2)
             break;
         if (s.length == 0 || (i == 0 ? s[0] != '-' && s[0] != '/' && s[0] != '.' : s[0] != sign))
@@ -197,7 +203,7 @@ private bool readDate(ref const(char)[] s, TimeStyle style, out uint year, out u
         s = s[1 .. $];
     }
     year = parts[yearFirst ? 0 : 2];
-    if (year < 100)
+    if (ofCentury)
         year += 2000;
     month = parts[style == TimeStyle.mdy ? 0 : 1];
     dayOf = parts[yearFirst ? 2 : style == TimeStyle.dmy ? 0 : 1];

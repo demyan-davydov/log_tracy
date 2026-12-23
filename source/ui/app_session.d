@@ -328,7 +328,7 @@ final class AppSession
         _scriptCalls ~= ScriptCall("onDocumentReopened", idOf(docId), "true");
     }
 
-    /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation,
+    /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation or written anew,
     /// or of a format its first bytes tell): it is, in its tab, by the format told (`told`), else
     /// the format choice of the document, without its anchors, and the script resets the tab
     private void reopenWanted(DocumentId docId, FormatChoice told)

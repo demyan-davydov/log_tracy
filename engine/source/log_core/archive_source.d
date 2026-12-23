@@ -267,8 +267,7 @@ private final class Unpacking
 
     private void run()
     {
-        try
-        {
+        _told.failure = failureOf({
             ulong size;
             const kind = archiveKindOf(_archive.first);
             auto stream = memberStream(_archive.set, kind, _inner, size, () => atomicLoad(_stop));
@@ -290,15 +289,7 @@ private final class Unpacking
                 written += n;
                 atomicStore!(MemoryOrder.rel)(_told.written, written);
             }
-        }
-        catch (ArchiveStopped)
-        {
-            // Closed: nobody reads it any more
-        }
-        catch (TrTextException e)
-            _told.failure = e.text;
-        catch (Exception e)
-            _told.failure = trText("can't unpack the file: {reason}", "reason", e.msg);
+        });
         // Whatever it ended with, zeros read from the archive told it: why it ended is the disk
         if (_archive.lost)
             _told.failure = archiveGone();
@@ -330,6 +321,43 @@ private final class Unpacking
             }
         }
     }
+}
+
+//! @brief Runs what the thread of Unpacking does. An `Error` ends it as an exception does, logged:
+//! the thread must go on to tell the source it is done, or the log would load for ever
+//! @return why it failed; empty if it ended well, or was stopped (closed: nobody reads it any more)
+private TrText failureOf(scope void delegate() unpack) nothrow
+{
+    import utils.fatal : logError;
+
+    try
+        unpack();
+    catch (ArchiveStopped)
+    {
+    }
+    catch (TrTextException e)
+        return e.text;
+    catch (Exception e)
+        return trText("can't unpack the file: {reason}", "reason", e.msg);
+    catch (Throwable e)
+    {
+        logError("an error ended", "the thread that unpacks a file of an archive", e);
+        return trText("an internal error");
+    }
+    return TrText.init;
+}
+
+@("failureOf: why the unpacking ended, by an Error too; none if it was stopped or ended well")
+unittest
+{
+    import utils.fatal : fatalsOf;
+
+    assert(failureOf({ }).empty);
+    assert(failureOf({ throw new ArchiveStopped; }).empty);
+    assert(failureOf({ throw new TrTextException(trText("why")); }).text == "why");
+    assert(!failureOf({ throw new Exception("disk"); }).empty);
+    const logged = fatalsOf({ assert(!failureOf({ throw new Error("a bug"); }).empty); });
+    assert(logged.length == 1);
 }
 
 version (unittest)

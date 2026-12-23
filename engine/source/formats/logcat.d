@@ -93,7 +93,7 @@ final class LogcatFormat : TextFormat
             return false;
         ns = head.timeNs;
         kind = head.timeKind;
-        return true;
+        return kind != TimeKind.None;
     }
 
     override bool givesDateKeys() const pure nothrow @nogc
@@ -167,7 +167,7 @@ final class LogcatDetector : FormatDetector
             if (parseThreadtime(line, parsed))
             {
                 ++threadtime;
-                withYear += parsed.timeKind == TimeKind.Local;
+                withYear += parsed.timeKind != TimeKind.LocalNoYear; // None: a year that is no time
             }
             else if (parseBrief(line, parsed))
                 ++brief;
@@ -371,6 +371,7 @@ private bool readAnyTime(ref const(char)[] s, out long ns, out TimeKind kind) pu
         || !skipSpaces(s) || !readTimeOfDay(s, timeOfDay) || !isValidDate(year, month, day))
         return false;
     ns = toEpochNs(year, month, day, timeOfDay);
+    dropUntold(ns, kind);
     return true;
 }
 
@@ -452,6 +453,29 @@ unittest
     assert(msg.level == LogLevel.Info);
     assert(msg.text(LogcatField.Tag) == "ActivityManager"w);
     assert(msg.payloadText == "Start proc 4321:com.foo"w, "a colon in the message stays");
+}
+
+@("LogcatFormat threadtime: a line of the year 0001 has no time and keeps its fields")
+unittest
+{
+    auto format = new LogcatFormat(LogcatFormat.Variant.ThreadtimeYear);
+    LogMessage!wchar msg;
+    enum line = "0001-01-01 00:00:00.000   1     2 E Tag     : m";
+    assert(decodeLine(format, line, msg));
+    assert(msg.timeKind == TimeKind.None && msg.level == LogLevel.Error && msg.text(LogcatField.Tag) == "Tag"w);
+    long ns;
+    TimeKind kind;
+    assert(!format.timeOf(cast(const(ubyte)[]) line, 0, ns, kind));
+}
+
+@("LogcatDetector: lines of the year 0001 are lines with a year")
+unittest
+{
+    import std.array : replicate;
+
+    const head = cast(const(ubyte)[]) ("0001-01-01 00:00:00.000   1     2 E Tag     : m\n".replicate(6)
+        ~ "2026-02-28 00:00:00.000   1     2 E Tag     : m\n".replicate(4));
+    assert(new LogcatDetector().detect("a.log", head).variant == LogcatFormat.Variant.ThreadtimeYear);
 }
 
 @("LogcatFormat threadtime: padded tag, empty message, year, microseconds")

@@ -566,15 +566,11 @@ private struct PayloadBuilder(Char) if (is(Char == char) || is(Char == wchar))
 
     void append(T)(T value) nothrow @nogc if (isFloatingPoint!T)
     {
-        import core.stdc.stdio : snprintf;
+        import utils.fixed_decimal : fixedDecimal, fixedDecimalLength;
 
         appendSeparatorIfNeeded();
-        char[512] numBuf; // -double.max has 309 digits before the point
-        int written = snprintf(numBuf.ptr, numBuf.length, "%.8f", cast(double) value);
-        if (written > 0 && written < numBuf.length)
-        {
-            put(numBuf[0 .. written]);
-        }
+        char[fixedDecimalLength] digits = void;
+        put(fixedDecimal(value, digits));
     }
 
     //! Appends '|' and the bytes as ASCII: a byte that is not printable ASCII

@@ -468,7 +468,7 @@ private struct Walk
         }
         auto most = usualKind(_style);
         foreach (kind, n; kinds)
-            if (n > kinds[most])
+            if (kind != TimeKind.None && n > kinds[most]) // None: of years that are no time
                 most = cast(TimeKind) kind;
         const halfDay = halfDays * 2 > timed, commaParts = commaPartsCells(lines);
         tail = TimeTail.of(_style, most, halfDay, commaParts);

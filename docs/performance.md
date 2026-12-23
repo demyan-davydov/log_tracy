@@ -392,3 +392,20 @@ median of 3) tells the resident memory after the load at 16.5 MB on master 70867
 footprint 14.3 and 15.0 MB. The pages are clean pages of the file, which the OS takes back for free; after the
 first search both sides hold them (275 MB). A file larger than the memory was not measured. A file read cold (one
 that doesn't fit the page cache) was not measured: there the summary in the load saves a second read of the file.
+
+## A floating point number as text: `utils/fixed_decimal` against `snprintf` (2026-12-23)
+
+A float of a verbose DLT record is written with 8 digits after the point. `snprintf("%.8f")` of macOS takes a lock of
+the whole process for every number, so the blocks of a scan waited for each other.
+
+- **Machine:** Apple silicon, 10 cores, macOS 27.2; LDC 1.43.0, `-O3 -release`.
+- **How:** a loop of 3 million numbers (`i * 0.37f + 1.5f`), on one thread, then the same loop on 10 threads at once.
+  The time of a number on its thread. The formatting alone: a filter over a log with floats wasn't measured.
+
+| | 1 thread | 10 threads at once | speedup |
+|---|---|---|---|
+| `snprintf("%.8f")` | 187 ns | 1690 ns | ×1.1 |
+| `fixedDecimal` | 22 ns | 26 ns | ×8.6 |
+
+Splitting text into records after the change of the longest line with CRLF (`TextFormat.scanRecords`, a million lines of
+70 bytes, best of 15): 10.1 → 11.2 ns a record, of a multiline format 14.5 → 16 ns.

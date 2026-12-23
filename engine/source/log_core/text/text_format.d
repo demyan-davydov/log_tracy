@@ -374,7 +374,8 @@ private size_t recordEnd(TextEncoding encoding)(const TextFormat format, const(u
         const lineStop = following == incomplete ? data.length : following;
         if (startsRecord!encoding(format, data[end .. lineStop], next))
             return end;
-        if (withoutFinalNewline!encoding(data, start, lineStop) - start > maxBytes!encoding)
+        if (lineStop - start > maxBytes!encoding
+            && withoutFinalLineBreak!encoding(data, start, lineStop) - start > maxBytes!encoding)
             return end; // the record would be too long with the line
         end = lineStop;
     }
@@ -412,25 +413,41 @@ private enum size_t incomplete = size_t.max; // lineEnd(): the data ends first
 private enum size_t tooLong = size_t.max - 1; // lineEnd(): longer than maxBytes
 
 //! @returns the end of the line starting at `start` (after its line break),
-//! `incomplete` or `tooLong`: a line holds at most maxBytes and its "\n".
-//! Looks at that many bytes at most.
+//! `incomplete` or `tooLong`: a line holds at most maxBytes and its line break,
+//! "\n" or "\r\n". Looks at that many bytes at most.
 private size_t lineEnd(TextEncoding encoding)(const(ubyte)[] data, size_t start) nothrow @nogc
 {
-    enum size_t room = maxBytes!encoding + unitSize!encoding;
+    enum size_t room = maxBytes!encoding + 2 * unitSize!encoding;
     const limit = start + room < data.length ? start + room : data.length;
     const end = findLineEnd!encoding(data[0 .. limit], start);
-    if (end != notFound)
-        return end;
-    return limit == data.length ? incomplete : tooLong;
+    if (end != notFound && end - start <= maxBytes!encoding)
+        return end; // every line but the longest
+    // With no "\n" yet, a "\r" may be the start of the line break, and so may half a unit of UTF-16
+    const whole = limit - (limit - start) % unitSize!encoding;
+    const text = withoutFinalLineBreak!encoding(data, start, end == notFound ? whole : end);
+    if (text - start > maxBytes!encoding)
+        return tooLong;
+    return end == notFound ? incomplete : end;
 }
 
-//! @returns `end` without the "\n" just before it, if there is one after `start`
-private size_t withoutFinalNewline(TextEncoding encoding)(const(ubyte)[] data, size_t start, size_t end) pure nothrow @nogc @safe
+//! @returns `end` without the line break just before it ("\n", "\r\n", or a "\r" whose "\n" didn't come
+//! yet), if there is one after `start`
+private size_t withoutFinalLineBreak(TextEncoding encoding)(const(ubyte)[] data, size_t start, size_t end) pure nothrow @nogc @safe
 {
     static if (encoding == TextEncoding.utf8)
-        return end > start && data[end - 1] == '\n' ? end - 1 : end;
+    {
+        if (end > start && data[end - 1] == '\n')
+            --end;
+        return end > start && data[end - 1] == '\r' ? end - 1 : end;
+    }
     else
-        return end >= start + 2 && (end - start) % 2 == 0 && unitAt!encoding(data, end - 2) == '\n' ? end - 2 : end;
+    {
+        if ((end - start) % 2 != 0)
+            return end; // half a unit
+        if (end > start && unitAt!encoding(data, end - 2) == '\n')
+            end -= 2;
+        return end > start && unitAt!encoding(data, end - 2) == '\r' ? end - 2 : end;
+    }
 }
 
 //! @returns where a line too long for a record is cut: maxBytes after
@@ -804,12 +821,53 @@ unittest
 
     enum max = TextFormat.maxRecordLength;
     auto format = new HashFormat(false);
-    foreach (line; ["#".replicate(max) ~ "\n", "#".replicate(max - 1) ~ "\r\n"])
+    foreach (line; ["#".replicate(max) ~ "\n", "#".replicate(max - 1) ~ "\r\n", "#".replicate(max) ~ "\r\n"])
     {
         const data = line ~ "#next\n";
         assert(scanAll(format, bytes(data)) == [0, line.length], "no empty record after it");
         assert(format.recordAt(bytes(data), 0).length == line.length);
     }
+}
+
+@("TextFormat: a line a byte longer than maxRecordLength is cut there, whatever its line break")
+unittest
+{
+    import std.array : replicate;
+
+    enum max = TextFormat.maxRecordLength;
+    auto format = new HashFormat(false);
+    foreach (lineBreak; ["\n", "\r\n", ""])
+        assert(scanAll(format, bytes("#".replicate(max + 1) ~ lineBreak)) == [0, max]);
+}
+
+@("inEncoding: a UTF-16 line as long as a record may be is one with its line break, a character more is cut")
+unittest
+{
+    import std.array : replicate;
+
+    enum units = maxBytes!(TextEncoding.utf16le) / 2;
+    const format = inEncoding(new HashFormat(false), TextEncoding.utf16le);
+    foreach (lineBreak; ["\n", "\r\n"])
+    {
+        const whole = utf16Bytes("#".replicate(units) ~ lineBreak, TextEncoding.utf16le);
+        assert(scanAll(format, whole ~ utf16Bytes("#next", TextEncoding.utf16le)) == [0, whole.length]);
+        const longer = utf16Bytes("#".replicate(units + 1) ~ lineBreak, TextEncoding.utf16le);
+        assert(scanAll(format, longer) == [0, 2 * units]);
+    }
+}
+
+@("inEncoding: the longest UTF-16 line of a file being written waits for its line break, cut in a character too")
+unittest
+{
+    import std.array : replicate;
+
+    enum units = maxBytes!(TextEncoding.utf16le) / 2;
+    const format = inEncoding(new HashFormat(false), TextEncoding.utf16le);
+    const data = utf16Bytes("#".replicate(units) ~ "\r\n", TextEncoding.utf16le);
+    size_t[4] offsets;
+    foreach (end; data.length - 5 .. data.length)
+        assert(format.scanRecords(data[0 .. end], 0, offsets[], false).count == 0);
+    assert(format.scanRecords(data, 0, offsets[], false).count == 1);
 }
 
 @("TextFormat: a multiline record with long continuation lines stays within the limit")

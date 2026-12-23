@@ -127,7 +127,8 @@ struct MappedFile
     }
 
     //! @brief Maps the whole file `path` for reading.
-    //! @throws Exception if the file can't be opened or mapped
+    //! @throws Exception if the file can't be opened or mapped, or is no regular file (Posix: a pipe, a
+    //! device, a folder)
     this(string path)
     {
         mapFile(path);
@@ -179,50 +180,23 @@ struct MappedFile
         size_t done = 0;
         version (Posix)
         {
-            import core.stdc.errno : EINTR, errno;
-            import core.sys.posix.unistd : pread;
-
             if (_fd != -1)
             {
-                while (done < count)
-                {
-                    // Not more than a call takes (macOS fails past INT_MAX, which would read as a lost medium)
-                    const left = count - done;
-                    const want = left < maxReadCall ? left : maxReadCall;
-                    const got = pread(_fd, into.ptr + done, want, cast(long)(offset + done));
-                    if (got < 0 && errno == EINTR)
-                        continue;
-                    if (got <= 0)
-                        break; // the file is shorter than its mapping, or its medium is gone
-                    done += got;
-                }
-                if (done < count)
+                done = readFile(offset, into[0 .. count]);
+                if (done < count) // the file is shorter than its mapping, or its medium is gone
                     into[done .. count] = 0, loseSlot(_slot);
                 return count;
             }
         }
         else version (Windows)
         {
-            import core.sys.windows.windows : DWORD, OVERLAPPED, ReadFile;
-
             // The bytes of the file's own view are read from the file; what a file that grows was read
             // into is private memory, copied
             const viewEnd = _reserved ? _viewLength : length;
             if (offset < viewEnd)
             {
                 const inView = count < viewEnd - offset ? count : viewEnd - offset;
-                while (done < inView)
-                {
-                    OVERLAPPED at;
-                    at.Offset = cast(DWORD)(offset + done);
-                    at.OffsetHigh = cast(DWORD)(cast(ulong)(offset + done) >> 32);
-                    const left = inView - done;
-                    const want = cast(DWORD)(left < maxReadCall ? left : maxReadCall);
-                    DWORD got;
-                    if (!ReadFile(_file, into.ptr + done, want, &got, &at) || got == 0)
-                        break;
-                    done += got;
-                }
+                done = readFile(offset, into[0 .. inView]);
                 if (done < inView)
                 {
                     into[done .. count] = 0;
@@ -234,6 +208,81 @@ struct MappedFile
         // Through the mapping: no descriptor kept, or the bytes in private memory. A fault is the guard's
         memcpy(into.ptr + done, _ptr + offset + done, count - done);
         return count;
+    }
+
+    //! @brief Reads the bytes the file has at `offset` now into `into`, by a read of the file; a failure
+    //! doesn't lose the file. Any thread
+    //! @return the bytes read, fewer than asked if the file ends before, its medium is gone or it can't
+    //! grow (no descriptor is kept, Posix)
+    size_t readFile(size_t offset, scope ubyte[] into) const nothrow @nogc
+    {
+        size_t done = 0;
+        version (Posix)
+        {
+            import core.stdc.errno : EINTR, errno;
+            import core.sys.posix.unistd : pread;
+
+            while (_fd != -1 && done < into.length)
+            {
+                // Not more than a call takes (macOS fails past INT_MAX, which would read as a lost medium)
+                const left = into.length - done;
+                const want = left < maxReadCall ? left : maxReadCall;
+                const got = pread(_fd, into.ptr + done, want, cast(long)(offset + done));
+                if (got < 0 && errno == EINTR)
+                    continue;
+                if (got <= 0)
+                    break;
+                done += got;
+            }
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows : DWORD, OVERLAPPED, ReadFile;
+
+            while (done < into.length)
+            {
+                OVERLAPPED at;
+                at.Offset = cast(DWORD)(offset + done);
+                at.OffsetHigh = cast(DWORD)(cast(ulong)(offset + done) >> 32);
+                const left = into.length - done;
+                const want = cast(DWORD)(left < maxReadCall ? left : maxReadCall);
+                DWORD got;
+                if (!ReadFile(cast(HANDLE) _file, into.ptr + done, want, &got, &at) || got == 0)
+                    break;
+                done += got;
+            }
+        }
+        return done;
+    }
+
+    //! When the file was written last, in units of the system: to compare with another answer. 0: not
+    //! known (a file that can't grow, its medium is gone)
+    long lastWritten() const nothrow @nogc @property
+    {
+        version (Posix)
+        {
+            import core.sys.posix.sys.stat : fstat, stat_t;
+
+            stat_t st;
+            if (_fd == -1 || fstat(_fd, &st) != 0)
+                return 0;
+            version (OSX)
+                const time = st.st_mtimespec;
+            else
+                const time = st.st_mtim;
+            return time.tv_sec * 1_000_000_000L + time.tv_nsec;
+        }
+        else version (Windows)
+        {
+            import core.sys.windows.windows : FILETIME, GetFileTime;
+
+            FILETIME time;
+            if (!GetFileTime(cast(HANDLE) _file, null, null, &time))
+                return 0;
+            return cast(long)(cast(ulong) time.dwHighDateTime << 32 | time.dwLowDateTime);
+        }
+        else
+            return 0;
     }
 
     //! @brief Takes the bytes written to the file since it was mapped or last grown:
@@ -367,12 +416,23 @@ struct MappedFile
         //! @param grows - room is reserved for it to grow into (fixed(): none)
         private void mapFile(string path, bool grows = true)
         {
-            import core.sys.posix.fcntl : open, O_RDONLY;
+            import core.sys.posix.fcntl : open, O_NONBLOCK, O_RDONLY;
+            import core.sys.posix.sys.stat : fstat, S_ISREG, stat_t;
+            import core.sys.posix.unistd : posixClose = close;
             import std.exception : errnoEnforce;
             import std.string : toStringz;
+            import utils.tr_text : TrTextException, trText;
 
-            const fd = open(path.toStringz, O_RDONLY);
+            // Not waited for: a pipe with no writer, a port with no carrier would hold the caller. For a
+            // file it means nothing
+            const fd = open(path.toStringz, O_RDONLY | O_NONBLOCK);
             errnoEnforce(fd != -1, "Can't open " ~ path);
+            stat_t st;
+            if (fstat(fd, &st) == 0 && !S_ISREG(st.st_mode))
+            {
+                posixClose(fd);
+                throw new TrTextException(trText("{path} is not a file", "path", path));
+            }
             mapDescriptor(fd, path, 0, grows);
         }
 

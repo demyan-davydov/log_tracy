@@ -39,6 +39,13 @@ void logError(scope const(char)[] lead, scope const(char)[] where, Throwable e) 
     import core.exception : InvalidMemoryOperationError, OutOfMemoryError;
     import core.stdc.stdio : fflush, fprintf, stdout;
 
+    version (unittest)
+    {
+        import core.atomic : atomicLoad;
+
+        if (atomicLoad(handler) is &catchFatal) // a test prints nothing
+            return catchFatal(where.idup, e);
+    }
     const kind = typeid(e).name;
     fprintf(stdout, "%.*s %.*s: %.*s at %.*s(%zu): %.*s\n", cast(int) lead.length, lead.ptr, cast(int) where.length,
         where.ptr, cast(int) kind.length, kind.ptr, cast(int) e.file.length, e.file.ptr, e.line,
@@ -86,8 +93,8 @@ version (unittest)
         caught ~= Fatal(where, e);
     }
 
-    /// The fatal `Error`s `test` gave (of any thread), caught instead of aborting: the code that gave
-    /// them goes on as if its work had failed. `test` waits for the threads that may give one
+    /// The fatal `Error`s `test` gave (of any thread), and those it would only log (`logError`), caught
+    /// instead of aborting: the code that gave them goes on as if its work had failed. `test` waits for the threads that may give one
     Fatal[] fatalsOf(scope void delegate() test)
     {
         import core.atomic : atomicExchange, atomicStore;
@@ -112,4 +119,6 @@ unittest
     const fatals = fatalsOf({ dieOn("a pass", bug); });
     assert(fatals.length == 1 && fatals[0].where == "a pass" && fatals[0].error is bug);
     assert(atomicLoad(handler) is &logAndAbort, "the handler back");
+    const logged = fatalsOf({ logError("an error ended", "a thread", bug); });
+    assert(logged.length == 1 && logged[0].where == "a thread" && logged[0].error is bug);
 }

@@ -396,7 +396,7 @@ struct LogIndex
         _closeRangesFrom = head;
     }
 
-    //! The source got shorter than what was read of it (PolledSource.truncated)
+    //! The source is not the one its records were read from any more (PolledSource.truncated)
     bool sourceTruncated() const nothrow @nogc
     {
         return _store.truncated;

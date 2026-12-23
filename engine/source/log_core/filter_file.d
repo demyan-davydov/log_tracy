@@ -128,7 +128,6 @@ FilterRule ruleFromJson(const(JSONValue) item)
     import std.algorithm.searching : countUntil;
     import std.conv : to;
     import std.json : JSONType;
-    import std.uni : toLower;
 
     static string text(const(JSONValue) object, string key, string otherwise = "")
     {
@@ -159,7 +158,7 @@ FilterRule ruleFromJson(const(JSONValue) item)
         const str = value.str; // throws on another type
         if (column == levelColumn)
         {
-            const level = levelNames.countUntil(str.toLower);
+            const level = levelByName(str);
             if (level >= 0)
                 return level;
         }
@@ -371,6 +370,16 @@ unittest
     auto range = parseFilterFile(`{"type": "log-tracy-filter", "version": 1, "rules": [
         {"conditions": [{"column": "id", "check": "range", "min": "0x10", "max": 32}]}]}`).set.rules[0];
     assert(range.conditions[0].min == 0x10 && range.conditions[0].max == 32);
+}
+
+@("ruleFromJson: a bound of a range on the level by any name an equals value takes")
+unittest
+{
+    import std.json : parseJSON;
+
+    const rule = ruleFromJson(parseJSON(
+        `{"conditions": [{"column": "level", "check": "range", "min": "critical", "max": "Warning"}]}`));
+    assert(rule.conditions[0].min == 1 && rule.conditions[0].max == 3);
 }
 
 @("parseFilterFile: what isn't a filter file of this or an earlier version is refused")

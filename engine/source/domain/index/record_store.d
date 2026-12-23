@@ -229,7 +229,7 @@ final class RecordStore
             polled.poll();
     }
 
-    //! The source got shorter than its data (PolledSource.truncated)
+    //! The source is not the one its data was read from any more (PolledSource.truncated)
     bool truncated() const nothrow @nogc
     {
         auto polled = cast(const PolledSource) _source;

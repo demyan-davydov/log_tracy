@@ -310,6 +310,7 @@ private bool parseLine(DmesgFormat.Variant variant, const(char)[] s, out DmesgLi
         line.timeKind = TimeKind.Local;
         if (!readLinePriority(s, line) || !readWallClock(s, line.timeNs))
             return false;
+        dropUntold(line.timeNs, line.timeKind);
         break;
     }
     if (s.length && s[0] == ' ')
@@ -379,6 +380,14 @@ unittest
 
     decodeLine(DmesgFormat.Variant.Decoded, "daemon:warn  : [    2.000000] w", msg);
     assert(msg.text(DmesgField.Facility) == "daemon"w && msg.level == LogLevel.Warn);
+}
+
+@("DmesgFormat: a line of the year 0001 has no time and keeps its message")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine(DmesgFormat.Variant.WallClock, "[Mon Jan  1 00:00:00 0001] eth0: link up", msg);
+    assert(msg.timeKind == TimeKind.None && msg.payloadText == "eth0: link up"w);
 }
 
 @("DmesgFormat: dmesg -T gives the wall-clock time")

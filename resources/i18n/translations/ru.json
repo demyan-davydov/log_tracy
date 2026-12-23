@@ -535,6 +535,7 @@
       "many": "{n} потоков"
     },
     "{path} is an archive: open a file in it": "{path} — архив: откройте файл из него",
+    "{path} is not a file": "{path} — не файл",
     "{path} is not an archive": "{path} — не архив",
     "{received} of {packets} packet, {percent}%": {
       "one": "{received} из {packets} пакета, {percent}%",

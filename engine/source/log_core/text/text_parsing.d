@@ -3,6 +3,8 @@
 //! partly, the caller gives up on the line then. No allocation.
 module log_core.text.text_parsing;
 
+import log_core.log_message : TimeKind;
+
 //! Reads up to `maxDigits` (at most 9) decimal digits
 //! @returns the number of digits read
 private size_t readDigitRun(ref const(char)[] s, size_t maxDigits, out uint value) pure nothrow @nogc @safe
@@ -261,10 +263,27 @@ bool isValidDate(int year, uint month, uint day) pure nothrow @nogc @safe
     return month >= 1 && month <= 12 && valid!"days"(year, month, day);
 }
 
-//! Nanoseconds since the epoch of a date and a time of day, as if in UTC
+//! @returns nanoseconds since the epoch of a date and a time of day, as if in UTC; of a date they can't tell (the
+//! year 0001 some write for "no time", 9999 for "never") a value dropUntold knows, a zone added to it too
 long toEpochNs(int year, uint month, uint day, long timeOfDayNs) pure nothrow @nogc @safe
 {
-    return daysFromCivil(year, month, day) * 86_400_000_000_000L + timeOfDayNs;
+    // The whole years a long of nanoseconds since 1970 holds
+    if (year < 1678 || year > 2261)
+        return untoldNs;
+    return daysFromCivil(year, month, day) * dayNs + timeOfDayNs;
+}
+
+private enum long dayNs = 86_400_000_000_000;
+private enum long untoldNs = long.min + 2 * dayNs; // toEpochNs: a date it can't tell
+
+//! @brief The time of a record whose date toEpochNs couldn't tell is none: `ns` is 0 and `kind` None then. For what
+//! reads the time of a line, once the zone is counted: the line keeps its other fields
+void dropUntold(ref long ns, ref TimeKind kind) pure nothrow @nogc @safe
+{
+    if (ns >= untoldNs + 2 * dayNs) // more than any zone away: 1678 is months after it
+        return;
+    ns = 0;
+    kind = TimeKind.None;
 }
 
 //! @returns up to 8 bytes as a number, another for other bytes of the same length: to compare a few of them at once
@@ -321,6 +340,29 @@ unittest
     assert(!isValidDate(2000, 0, 5));
     assert(!isValidDate(2000, 5, 0));
     assert(!isValidDate(2000, 0, 0));
+}
+
+@("text parsing: a date nanoseconds since the epoch can't tell is read, its time is none")
+unittest
+{
+    static TimeKind kindOf(string text)
+    {
+        const(char)[] s = text;
+        long ns, zone;
+        bool hasZone;
+        assert(readIsoDateTime(s, ns, hasZone, zone) && s.length == 0, text);
+        ns -= zone;
+        auto kind = TimeKind.Absolute;
+        dropUntold(ns, kind);
+        assert(kind != TimeKind.None || ns == 0);
+        return kind;
+    }
+
+    foreach (text; ["0001-01-01T00:00:00Z", "0001-01-01T00:00:00+14:00", "1677-12-31 23:59:59-23:59", "2262-01-01 00:00:00",
+            "9999-12-31 23:59:59+23:59"])
+        assert(kindOf(text) == TimeKind.None, text);
+    foreach (text; ["1678-01-01T00:00:00+23:59", "2261-12-31T23:59:59-23:59"])
+        assert(kindOf(text) == TimeKind.Absolute, text);
 }
 
 @("text parsing: the first moment of the year of times without one is noYearStart")

@@ -849,7 +849,7 @@ export class DocumentPane {
         });
     }
 
-    // The file was opened anew in this tab (Retry, a file truncated by a rotation, a log of
+    // The file was opened anew in this tab (Retry, a file truncated or written anew, a log of
     // another format told by its first bytes or by more lines, Reopen as): a new document, with the same id or
     // another one the panel moved to (retarget). Its first rows
     // start at the top, its filters are restored (no message of a command before), it has no

@@ -280,6 +280,23 @@ unittest
     }
 }
 
+@("CustomTextFormat: a line of a year that is no time (0001, 9999) is a record of its own with no time")
+unittest
+{
+    const data = cast(const(ubyte)[]) ("2026-10-24 07:56:46,123 [main] INFO net: up\n"
+        ~ "0001-01-01 00:00:00,000 [io] ERROR disk: a\n9999-12-31 23:59:59,000 [io] ERROR disk: b\n");
+    const format = formatBy(testTemplate);
+    size_t[4] offsets;
+    const found = format.scanRecords(data, 0, offsets[], true);
+    assert(found.count == 3);
+    LogMessage!wchar msg;
+    foreach (offset; offsets[1 .. 3])
+    {
+        assert(format.decode(msg, format.recordAt(data, offset)));
+        assert(msg.timeKind == TimeKind.None && msg.text(0) == "io"w);
+    }
+}
+
 @("CustomTextFormat: the lines with no time go on with the record before, a line that breaks the template keeps what it has")
 unittest
 {

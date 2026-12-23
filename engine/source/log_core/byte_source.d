@@ -2,6 +2,7 @@
 module log_core.byte_source;
 
 import utils.mapped_file : Growth, MappedFile;
+import utils.rewrite_watch : RewriteWatch;
 import utils.tr_text : TrText;
 
 //! Where the bytes of a log come from: a file, growing or not, or a stream spooled to
@@ -42,7 +43,7 @@ interface ByteSource
     struct State
     {
         //! Where its bytes end: data()[0 .. tail] is what a reader of this state takes. It never
-        //! gets smaller (a file made shorter is opened anew, PolledSource.truncated)
+        //! gets smaller (a file made shorter, or written anew, is opened anew, PolledSource.truncated)
         size_t tail;
         //! The bytes that came to it, taken or not: past `tail` for a source that spools what
         //! comes and takes it when polled, `tail` for any other. Never smaller than `tail`; it
@@ -127,9 +128,9 @@ interface PolledSource
     //! Takes the bytes written since the last poll
     void poll();
 
-    //! The source got shorter than its data (a file truncated: rotated by copying it
-    //! and emptying it). Its data can't be trusted past the new end: its holder opens it
-    //! anew
+    //! The source is not the one its data was read from: it got shorter (a file truncated: rotated
+    //! by copying it and emptying it), or was written anew in place, no shorter. Its data can't be
+    //! trusted: its holder opens it anew
     bool truncated() const nothrow @nogc;
 }
 
@@ -238,12 +239,14 @@ final class FileSource : ByteSource, PolledSource, ReadableSource
     override bool isStream() const pure nothrow @nogc => false;
 
     private MappedFile _file;
+    private RewriteWatch _watch;
     private bool _truncated;
 
     //! @throws Exception if the file can't be opened
     this(string path)
     {
         _file = MappedFile(path);
+        _watch.start(_file);
     }
 
     ~this()
@@ -264,7 +267,7 @@ final class FileSource : ByteSource, PolledSource, ReadableSource
 
     override void poll()
     {
-        if (_file.grow() == Growth.shrank)
+        if (_file.grow() == Growth.shrank || _watch.rewritten(_file))
             _truncated = true;
     }
 
@@ -354,6 +357,28 @@ unittest
     // Emptied, as a rotation by copying does; not by std.file.write, which opens it shared
     // with no one and Windows refuses while it is open here
     File(path, "wb");
+    source.poll();
+    assert(source.truncated);
+}
+
+@("FileSource.poll: a file written anew in place, longer than it was, is truncated too")
+unittest
+{
+    import std.array : replicate;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import std.stdio : File;
+    import utils.anon_file : testFolder;
+
+    const folder = testFolder("byte_source_rewritten");
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "a.log");
+    write(path, "an old line\n".replicate(100));
+    auto source = new FileSource(path);
+    scope (exit)
+        source.close();
+    File(path, "r+b").rawWrite("a new longer line\n".replicate(100));
     source.poll();
     assert(source.truncated);
 }

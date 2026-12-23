@@ -3,6 +3,7 @@
 //! Sciter-free.
 module utils.archive.tar;
 
+import utils.archive.member_name : memberName;
 import utils.archive.stream : ArchiveException, ByteStream, endsTooEarly, skipByReading;
 import utils.tr_text : trText;
 
@@ -74,7 +75,7 @@ final class TarReader
                     readPax(data, longName, paxSize);
                 continue;
             }
-            entry.name = longName.length ? longName : nameOf(h);
+            entry.name = memberName(cast(const(ubyte)[]) (longName.length ? longName : nameOf(h)));
             entry.size = paxSize >= 0 ? paxSize : size;
             entry.kind = type == '0' || type == 0 || type == '7' ? TarEntry.Kind.file
                 : type == '5' ? TarEntry.Kind.folder : TarEntry.Kind.other;
@@ -248,7 +249,8 @@ private void readPax(const(ubyte)[] data, ref string path, ref long size)
             length = text[0 .. space].to!size_t;
         catch (Exception)
             throw damaged();
-        if (length <= space || length > text.length)
+        // At least its own number, the space and the "\n"
+        if (length < space + 2 || length > text.length)
             throw damaged();
         const record = text[space + 1 .. length - 1]; // without the "\n"
         text = text[length .. $];
@@ -405,4 +407,17 @@ version (unittest) private string replicateText(string s, size_t n)
     import std.array : replicate;
 
     return s.replicate(n);
+}
+
+@("TarReader: a pax record too short for its own length is damage")
+unittest
+{
+    import std.exception : assertThrown;
+
+    foreach (record; ["2 path=x\n", "2 AAAAAAAA", "1 a=b\n"])
+    {
+        const tar = tarMember("x", cast(const(ubyte)[]) record, 'x') ~ tarMember("a.log", textOf(10)) ~ tarEnd();
+        TarEntry e;
+        assertThrown!ArchiveException(new TarReader(new SliceStream(tar)).next(e), record);
+    }
 }

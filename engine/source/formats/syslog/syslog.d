@@ -206,7 +206,7 @@ final class SyslogDetector : FormatDetector
         static immutable Kind[3] kinds = [Kind.Rfc5424, Kind.Iso, Kind.Bsd];
 
         size_t lines;
-        size_t withoutZone; // of the ISO lines, all counted as Kind.Iso
+        size_t withZone, withoutZone; // of the ISO lines, all counted as Kind.Iso; one of a year that is no time is neither
         size_t[Kind.max + 1] fits, withPriority;
         SyslogLine parsed;
         forEachSampleLine(head, (const(char)[] line) {
@@ -220,6 +220,7 @@ final class SyslogDetector : FormatDetector
                     ++fits[kind];
                     if (parsed.hasPriority)
                         ++withPriority[kind];
+                    withZone += kind == Kind.Iso && parsed.timeKind == TimeKind.Absolute;
                     withoutZone += kind == Kind.Iso && parsed.timeKind == TimeKind.Local;
                     break;
                 }
@@ -230,7 +231,7 @@ final class SyslogDetector : FormatDetector
             if (count > fits[best])
                 best = kind;
         const bool priority = withPriority[best] * 2 > fits[best];
-        const kind = best == Kind.Iso && withoutZone * 2 > fits[best] ? Kind.IsoLocal : cast(Kind) best;
+        const kind = best == Kind.Iso && withoutZone > withZone ? Kind.IsoLocal : cast(Kind) best;
         return detectionByShare(fits[best], lines, SyslogFormat.variantOf(kind, priority));
     }
 
@@ -286,6 +287,7 @@ private bool parseLine(SyslogFormat.Kind kind, const(char)[] s, out SyslogLine l
             return false;
         line.timeNs = time - offset;
         line.timeKind = hasZone ? TimeKind.Absolute : TimeKind.Local;
+        dropUntold(line.timeNs, line.timeKind);
         break;
     case SyslogFormat.Kind.Rfc5424:
         return line.hasPriority && parseRfc5424(s, line);
@@ -380,6 +382,7 @@ private bool parseRfc5424(const(char)[] s, ref SyslogLine line) pure nothrow @no
             return false;
         line.timeNs = time - offset;
         line.timeKind = TimeKind.Absolute;
+        dropUntold(line.timeNs, line.timeKind);
     }
 
     if (!readChar(s, ' ') || !readField(s, line.host) || !readChar(s, ' ') || !readField(s, line.app)
@@ -514,6 +517,35 @@ unittest
     decodeLine(SyslogFormat.Kind.Iso, "2026-11-03T14:22:01 host app: m", msg);
     assert(msg.timeKind == TimeKind.Local && msg.timeNs == local);
     assert(msg.text(SyslogField.Host) == "host"w && msg.payloadText == "m"w);
+}
+
+@("SyslogFormat: a line of a year that is no time (0001, 9999) has none and keeps its fields")
+unittest
+{
+    LogMessage!wchar msg;
+    foreach (kind, line; [SyslogFormat.Kind.Iso: "0001-01-01T00:00:00Z host app[7]: m",
+            SyslogFormat.Kind.Rfc5424: "<165>1 9999-12-31T23:59:59Z host app 7 - - m"])
+    {
+        decodeLine(kind, line, msg);
+        assert(msg.timeKind == TimeKind.None && msg.timeNs == 0);
+        assert(msg.text(SyslogField.Host) == "host"w && msg.text(SyslogField.App) == "app"w && msg.payloadText == "m"w);
+        long ns;
+        TimeKind timeKind;
+        assert(!new SyslogFormat(kind, kind == SyslogFormat.Kind.Rfc5424).timeOf(cast(const(ubyte)[]) line, 0, ns, timeKind));
+    }
+}
+
+@("SyslogDetector: lines of a year that is no time don't tell whether the log has zones")
+unittest
+{
+    import std.array : replicate;
+
+    const unset = "0001-01-01T00:00:00 host app: m\n".replicate(6);
+    foreach (time, kind; ["2026-11-03T14:22:01": SyslogFormat.Kind.IsoLocal, "2026-11-03T14:22:01Z": SyslogFormat.Kind.Iso])
+    {
+        const head = cast(const(ubyte)[]) (unset ~ (time ~ " host app: m\n").replicate(4));
+        assert(new SyslogDetector().detect("a.log", head).variant == SyslogFormat.variantOf(kind, false), time);
+    }
 }
 
 @("SyslogFormat RFC 5424: all the fields")
