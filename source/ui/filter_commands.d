@@ -206,7 +206,7 @@ final class DocumentFilters
         const opened = !_marked;
         const filtering = take(filters);
         if (opened)
-            takeShown(filtering ? copyOfSetsOff(_sets) : copyOfSets(_sets)); // filtering nothing, they are as shown
+            markUnfiltered();
         if (filtering)
             apply();
     }
@@ -302,6 +302,13 @@ final class DocumentFilters
         takeShown(copyOfSets(_sets));
     }
 
+    //! Remembers the sets as a view with no filter shows them: kept, off if they filter. For sets taken whose filter
+    //! is only asked for yet
+    void markUnfiltered()
+    {
+        takeShown(viewFilter is null ? copyOfSets(_sets) : copyOfSetsOff(_sets));
+    }
+
     private void takeShown(FilterSet[] shown)
     {
         _marked = true;
@@ -323,8 +330,7 @@ final class DocumentFilters
     //! added or removed, so the panel says what the view shows; filters nothing. A set still there keeps the name and
     //! the file it has now, which filter nothing (renamed, exported meanwhile: the user's, 2026-12-16). For a filter the user cancelled
     //! while it waited (Document.CancelOutcome.dropped), which never touched the view. Before the view was ever
-    //! complete (the first filter of a tab given to a document open for long, take; restore marks the view of a log
-    //! just opened) they stay: the cancel leaves them as they are
+    //! complete (sets taken and nothing marked, take) they stay: the cancel leaves them as they are
     void restoreShown()
     {
         if (!_marked)

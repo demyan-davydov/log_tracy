@@ -145,10 +145,15 @@ struct OrderRequest
     //! @brief No pass is to come after the one running, or one ended without the change (the document failed,
     //! its source is lost, the pass of the order failed): the change asked is dropped, and the index is to be told
     //! the order `shown` once no pass runs (tellPending), so that it asks for no pass of the order
-    void drop(ViewOrder shown) pure nothrow @nogc
+    //! @return whether a change to another order was asked: it ended cancelled (lastEnd), to be told so
+    bool drop(ViewOrder shown) pure nothrow @nogc
     {
+        const dropped = asked(shown) != shown;
+        if (dropped)
+            _end = OrderChangeEnd.cancelled;
         _asked = shown;
         _state = State.pending;
+        return dropped;
     }
 
     //! The order the views are to show once the change asked is done: `shown` if none is asked
@@ -282,7 +287,8 @@ unittest
 {
     OrderRequest request;
     request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
-    request.drop(ViewOrder.file);
+    assert(request.drop(ViewOrder.file) && request.lastEnd == OrderChangeEnd.cancelled);
+    assert(!request.drop(ViewOrder.file), "dropped already");
     assert(request.phase(ViewOrder.file, PassNow.views) == OrderChangePhase.none);
     assert(request.asked(ViewOrder.file) == ViewOrder.file);
     const step = request.tellPending(ViewOrder.file);

@@ -2403,9 +2403,11 @@ final class AppSession
             writeln("Anchors of ", sourcePathOf(docId), " not restored: ", e.msg);
             rebuilt = doc.filterAnew(filters.viewFilter, null);
         }
-        // The main view is complete as it is: the boxes are what it shows, a later filter cancelled
-        // goes back to them
-        if (!rebuilt)
+        // What a filter cancelled goes back to. Built anew, the view had no filter till then (letTabGo): one that
+        // waits for the sort may be dropped. Else it is complete as it is: the boxes are what it shows
+        if (rebuilt)
+            filters.markUnfiltered();
+        else
             filters.markShown();
     }
 
@@ -4075,6 +4077,38 @@ unittest
     assert(filters.enableSet(0, false).empty);
     filters.restoreShownAndFilter(); // as a cancel of a later filter does
     assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
+}
+
+@("AppSession: the filters of the file waiting for the sort in a document joined, cancelled: their boxes off, as the view shows")
+unittest
+{
+    import domain.document : OperationWaits;
+
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.log");
+    auto file = RecentFile(path, FormatChoice.init, 1);
+    auto made = new DocumentFilters(new PlainTextFormat(), (filter) {}, () => false);
+    assert(made.newSet().empty && made.addRule(0,
+        `{"name": "kept", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
+    file.filters = made.saved;
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    held.rebuildsAnew = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const id = f.session.openFile(path).docId;
+    assert(f.session.filters(id).sets[0].enabled, "asked");
+    held.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    held.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    const sets = f.session.filters(id).sets;
+    assert(sets.length == 1 && !sets[0].enabled, "the view has no filter; the set stays, off");
+    assert(held.viewFilters.length == 0, "nothing filtered anew");
 }
 
 @("AppSession: a stream joined by a tab is given no anchors of the recent list")

@@ -432,7 +432,7 @@ final class Table
             if (rowOfKey(current, at))
                 _picker.pick(at, Pick.replace);
         }
-        _placed = _viewport.state;
+        // `_placed` stays: the table moved nothing, so a move since the last paint is the user's (followStep)
     }
 
     // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
@@ -2914,6 +2914,26 @@ unittest
     f.model.reorder(iota(30UL).retro.array);
     f.table.paint(f.canvas);
     assert(f.table.isFollowingEnd && f.table._viewport.endInView());
+}
+
+@("Table: rows replaced from one on as they grew, a move of the user's before the paint: up from the end it stops the following, else it goes on")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.reorderGrown(chain(iota(20UL), iota(30UL, 35UL), iota(20UL, 30UL)).array, 20);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 34, "nobody moved it: the new end in view");
+
+    f.table.scrollBy(-48);
+    f.model.reorderGrown(chain(iota(20UL), iota(30UL, 40UL), iota(20UL, 30UL)).array, 20);
+    f.table.paint(f.canvas);
+    assert(!f.table.isFollowingEnd && f.table.lastVisible.row < 34, "the user went up: it does not snap back");
 }
 
 @("Table: rows gone from the top keep the text selected of the rows left; an end gone starts it at the first row left")

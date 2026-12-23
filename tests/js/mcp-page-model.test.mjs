@@ -336,6 +336,11 @@ test("a jump to a range: goes once its last record has a row too, or once the vi
     assert.equal(findingJumpStep(view("filtering"), 7, 500), "wait", "the end not filtered yet");
     assert.equal(findingJumpStep(view("loadingFile", { exactLast: 300 }), 7, 500), "go", "its end is there");
     assert.equal(findingJumpStep(view("ready", { records: 1000 }), 7, 500), "go", "ready: its end is hidden");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 10 }), 85, 95), "wait",
+        "a sorted log that grows: the end of the range comes with the next batch");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 10 }), 85, 89), "go", "its end is in the order: hidden");
+    assert.equal(findingJumpStep(view("ready", { records: 100, unshown: 10 }), 85, 500), "wait", "past the log: up to its last record");
+    assert.equal(findingJumpStep(view("ready", { records: 100, firstRecord: 1000, unshown: 10 }), 1085, 1095), "wait");
     assert.equal(findingJumpStep(view("loadingFile"), 7, 7), "go", "one record: as before");
     assert.equal(findingJumpStep(view("loadingFile"), 7), "go", "no end: one record");
 });

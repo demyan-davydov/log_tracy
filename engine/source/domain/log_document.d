@@ -1363,7 +1363,9 @@ class LogDocument : Document
         _pendingSearch = PendingRequest.init;
         _pendingAnchors = null;
         dropPendingFormat();
-        _order.drop(_index.shownOrder); // the index told so once no pass runs: it asks for no pass of the order
+        // The index is told so once no pass runs: it asks for no pass of the order
+        if (_order.drop(_index.shownOrder))
+            _events.publish(OrderChangeEnded(OrderChangeEnd.cancelled));
         finish(Operation.BuildOffsetIndex, Result.Failed, error);
         dropSearch(Result.Failed, error);
         if (_filtering)
@@ -6775,6 +6777,36 @@ unittest
     assert(told == ["replaced", "shown", "replaced", "shown"]);
 }
 
+@("LogDocument.startTimeSort: a logcat log with a year and an ISO syslog without a zone, their formats detected, are shown by time")
+unittest
+{
+    import formats.registry : detectFormat;
+
+    void expect(string log, string id)
+    {
+        auto source = new MemorySource(1 << 16);
+        source.stream = false;
+        source.write(log);
+        auto format = detectFormat("x.log", cast(const(ubyte)[]) log);
+        assert(format.info.id == id, format.info.id);
+        auto doc = new LogDocument(source, format);
+        auto views = new Views(doc);
+        dispatchUntil(doc, () => views.mainReady);
+        waitIdle(doc);
+        assert(doc.orderState.unavailable == OrderUnavailable.init, id ~ ": the sort is offered");
+        doc.startTimeSort();
+        waitIdle(doc);
+        assert(doc.orderState.shown == ViewOrder.byTime && doc.orderState.lastEnd == OrderChangeEnd.shown, id);
+        assert(recordsOf(doc.mainView) == [2, 3, 0, 1], id);
+    }
+
+    // Record 1 has a time of the other kind, none to a reader by time: it stays after the record before it
+    expect("2026-11-03 14:22:03.000  1  2 I T: a\n" ~ "11-03 14:22:00.000  1  2 I T: b\n"
+        ~ "2026-11-03 14:22:01.000  1  2 I T: c\n" ~ "2026-11-03 14:22:02.000  1  2 I T: d\n", "logcat");
+    expect("2026-11-03T14:22:03 host app[1]: a\n" ~ "2026-11-03T14:22:00Z host app[1]: b\n"
+        ~ "2026-11-03T14:22:01 host app[1]: c\n" ~ "2026-11-03T14:22:02 host app[1]: d\n", "syslog");
+}
+
 @("LogDocument: sorted, records added in time order are shown at once; those that go back once a batch waited")
 unittest
 {
@@ -7322,7 +7354,7 @@ unittest
     assert(!doc._index.behind, "the index wants the order shown again: no pass of the order would come");
 }
 
-@("LogDocument.startTimeSort: the file lost while the sort waits for the filter, it waits no more")
+@("LogDocument.startTimeSort: the file lost while the sort waits for the filter, it waits no more and is told cancelled")
 unittest
 {
     MemorySource source;
@@ -7330,6 +7362,8 @@ unittest
     auto gate = new GateFilter(0);
     scope (exit)
         gate.open();
+    string[] told;
+    doc.events.subscribe((const OrderChangeEnded e) { told ~= e.end == OrderChangeEnd.cancelled ? "cancelled" : "other"; });
     doc.applyViewFilter(gate);
     dispatchUntil(doc, () => gate.reached);
     doc.startTimeSort();
@@ -7339,6 +7373,8 @@ unittest
     waitIdle(doc);
     const state = doc.orderState;
     assert(state.phase == OrderChangePhase.none && state.asked == ViewOrder.file, "not waiting for good");
+    assert(told == ["cancelled"], "the mark of the column goes");
+    assert(state.lastEnd == OrderChangeEnd.cancelled);
     assert(state.unavailable == OrderUnavailable.lost && !doc._index.behind);
 }
 

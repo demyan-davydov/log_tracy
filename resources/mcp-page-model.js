@@ -445,8 +445,8 @@ export function journalGroups(journal) {
 
 // What a jump to the records `record`..`last` (one record unless `last` is after it) does with the main view of its log now:
 // "go" (the row of `record`), "hidden" (filtered out: the row Go to Message lands on),
-// "wait" (not loaded, or not filtered yet, or loaded but not in the order of a sorted log yet; of a range: its last record has no row yet while the view is not ready, so the
-// range selected would be cut where the load or the filter is), "missing" (the log has no such
+// "wait" (not loaded, or not filtered yet, or loaded but not in the order of a sorted log yet; of a range: its last record has no row yet while the view is not ready or
+// that record is not in the order yet, so the range selected would be cut where the load, the filter or the order is), "missing" (the log has no such
 // record), "trimmed" (it was removed with the head of the stream), "drop" (the view shows no rows: failed, cancelled, lost). A record
 // not in the view is told hidden or missing only once the view is ready.
 // status - of the main view; tableShown - its table shows rows; exact, exactLast - the
@@ -458,11 +458,16 @@ export function findingJumpStep({ status, tableShown, exact, exactLast = null, r
     if (!tableShown) return "wait";
     if (record < firstRecord) return "trimmed";
     const has = row => row !== null && row !== undefined;
-    if (has(exact)) return last <= record || has(exactLast) || status === "ready" ? "go" : "wait";
-    if (status !== "ready") return "wait";
     const end = firstRecord + records;
+    const waitsForOrder = index => index < end && index >= end - unshown;
+    if (has(exact)) {
+        if (last <= record || has(exactLast)) return "go";
+        // A range past the end of the log ends at its last record
+        return status === "ready" && !waitsForOrder(Math.min(last, end - 1)) ? "go" : "wait";
+    }
+    if (status !== "ready") return "wait";
     if (record >= end) return "missing";
-    return record >= end - unshown ? "wait" : "hidden";
+    return waitsForOrder(record) ? "wait" : "hidden";
 }
 
 // The notice of a jump that didn't land on its record: "hidden", "missing", "trimmed",
