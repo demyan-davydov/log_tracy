@@ -25,8 +25,8 @@ Background: `.ai/knowledge/formats.md`.
    is detected as the new format and not as another. For a UTF-16 log `detect` and `create`
    get that head converted to UTF-8, without its byte order mark: other bytes and another
    length than the file's.
-6. A column that needs a look of its own (a width) gets it in `resources/table.css`
-   (`col-<format id>-<column id>`), not in the format.
+6. A column that needs a least width of its own gets it in `resources/table.css`, not in the
+   format: the variable `--column-min-width-<format id>-<column id>`.
    A short title (`sId`, `DLC`) gets its full name in `hint` (`"Session ID"`); a title that says it
    all leaves it empty.
    A column of little use to most users is hidden until the user shows it: `shownByDefault: false`.

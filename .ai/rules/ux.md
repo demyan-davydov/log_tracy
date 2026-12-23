@@ -120,7 +120,8 @@ modules stay: without them an agent makes its own.
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
     (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
     the mark of a stream's tab (rule 56), whose `title` says its state, the calls of the MCP
-    journal (rule 68), the columns of the Filters page (rule 44), which scroll sideways.
+    journal (rule 68), and, scrolled sideways, the columns of the Filters page (rule 44) and the
+    column strip of Settings (rule 39).
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
@@ -135,7 +136,7 @@ modules stay: without them an agent makes its own.
     centre while becoming opaque and collapses back on removal. Simple, CSS first.
 16. **Lists show what a click will pick.** An open dropdown list (and any list of choices)
     highlights the item under the mouse, only that item while the mouse is over the list, with
-    the accent of the menu items.
+    the same grey as an item of a menu (rule 25).
 
 58. **One look of the controls everywhere.** The buttons, text fields and dropdown lists (those
     that can be typed in too) of every window are set in the font of the text, not the engine's,
@@ -467,9 +468,8 @@ modules stay: without them an agent makes its own.
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
     muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
-    over such a capture, which counts its records from 0), the format (on the
-    plate of the type of a file sent in the log, a light edge drawn inside, adding no height to the line; with
-    "Reopen as" after it, rule 51; none for a log with no format, its file lost), and for a DLT
+    over such a capture, which counts its records from 0), the format (a button
+    with the list of the formats, rule 51; none for a log with no format, its file lost), and for a DLT
     log or a packet capture the FIBEX last: a menu button "FIBEX" (Load file..., Load folder...: the
     system dialogs pick files or folders, not both; Unload), then on a grey plate the path of the
     FIBEX with "file" or "folder" after it (or "None"; the remembered one muted while it is read or if
@@ -553,8 +553,8 @@ modules stay: without them an agent makes its own.
     again, so it is "Format not recognized" if nothing fits). The last two are where Open as
     helps (rule 51). The kind is kept with the note (until the file opens or "+"), never in the
     settings, and a failed try never replaces the format a file was last opened with.
-53. **A link in a line of text is the text.** A "button" that reads as a link (File Info: Reopen
-    as, file..., folder..., Unload) takes the font, the size, the line and
+53. **A link in a line of text is the text.** A "button" that reads as a link ("Configure..." of
+    the MCP page, "Go to first message" of a file sent in the log) takes the font, the size, the line and
     the baseline of what is around it, and adds only its color and the underline on hover (no
     outline of the focus). It is
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
@@ -617,7 +617,7 @@ modules stay: without them an agent makes its own.
     checked one in the primary color (user, 2026-12-17: the mockup's segment raised on a grey
     ground read worse than the primary color).
     A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
-    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats, font sizes).
+    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the
