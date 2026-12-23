@@ -687,9 +687,9 @@ frameset > splitter:active {
 .bottom-page,
 .bottom-tab.active { background: var(--bg-table); }
 
-/* The mark of the tabs of Search and Filters (markTab): a query is run, some
-   rule works on the log; of MCP Server (markMcpTab): the server runs. A dot under the name, out of the flow so the tab keeps
-   its width. Always there: a faint grey of the focus color (so it follows the
+/* The mark of the tabs of Search, Filters and File Info (markTab): a query is run, some rule works on the
+   log, files are sent in it; of MCP Server (markMcpTab): the server runs. A dot under the name, out of the
+   flow so the tab keeps its width. Always there: a faint grey of the focus color (so it follows the
    theme) while off, the focus color with a glow while on */
 .bottom-tab-mark {
     position: absolute;

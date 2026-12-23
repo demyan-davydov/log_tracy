@@ -3,8 +3,9 @@
 // DocumentPane.updateFileInfo, shown here) or the file (its facts, the links to its first and last messages,
 // what it holds); under them the line of the save of the application. The rows, what stays selected and what
 // the save line says are attachment-list.js; this module renders them.
-// The list is read anew when the page is shown and, while it is, at most every refreshPeriod as the
-// backend tells it changed (onAttachmentsChanged): a stream's packets tell it almost every round.
+// The list is read anew when the page is shown and, at most every refreshPeriod, as the backend tells it
+// changed (onAttachmentsChanged): a stream's packets tell it almost every round. A hidden page is not
+// rendered, but the mark of its tab still follows the list (host.setHasFiles).
 // One save at a time in the application, of whatever document (the backend runs it in the
 // background: onAttachmentSaveProgress, onAttachmentSaved): its line is the same on the page of
 // every document, and goes on after the tab of its document closed or its log was opened anew.
@@ -57,7 +58,8 @@ export class AttachmentPanel {
     //   the save is its `.save-status`
     // @param docId - the id of the document in the backend
     // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
-    //   keysBack() - the keys go back to the panel (what had them is hidden)
+    //   keysBack() - the keys go back to the panel (what had them is hidden); setHasFiles(has) - the log has
+    //   files sent in it
     constructor(page, docId, host) {
         this.page = page;
         this.root = page.$(".attachments");
@@ -170,16 +172,18 @@ export class AttachmentPanel {
         this.renderSelected(this.selectedRow());
     }
 
-    // The backend told the files changed: read again now or at the end of the period, if seen
+    // The backend told the files changed: read again now or at the end of the period
     changed() {
-        if (this.host.shown()) this.throttle.call();
+        this.throttle.call();
     }
 
-    // Reads the list and shows it, if the page is seen (a hidden one is read when shown)
+    // Reads the list and tells the host whether it has files, the page seen or not; renders it only if the
+    // page is seen (a hidden one is rendered when shown)
     update() {
+        const list = backend.attachments(this.docId);
+        this.host.setHasFiles(list.length > 0);
         if (!this.host.shown()) return;
         this.applyListWidth();
-        const list = backend.attachments(this.docId);
         this.selected = selectionAfter(this.selected, list);
         this.render(attachmentRows(list));
     }
@@ -211,11 +215,6 @@ export class AttachmentPanel {
     // The language changed: the words of their states, and the note under a text (said at every render), in it
     languageChanged() {
         this.update();
-    }
-
-    // The page is hidden: no read waits for it
-    hide() {
-        this.throttle.cancel();
     }
 
     // The log was opened anew in the tab: a catalog of its own, numbered from 0 again

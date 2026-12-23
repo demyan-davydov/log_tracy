@@ -426,11 +426,11 @@ modules stay: without them an agent makes its own.
     collapses the panel too (user, 2026-12-17). Collapsed, no tab is active and the splitter is gone; a click on a
     tab or Find expands the panel with that page. The state and the height are kept for every
     document and over a restart.
-    Three tabs have a dot under their name: "Search" while a query is run (however many it
-    found), "Filters" while some rule works on the log (an enabled, applied rule of an enabled
-    set, markers too), so a filtered log is seen with another page open, "MCP Server" while the
-    MCP server runs. The dot is always there, pale while off, in the accent with a glow while
-    on, and the tab keeps its width. A dot means a state, never "something new".
+    **A dot under a tab's name says that its page holds something worth attention, which may not
+    be there** (user, 2026-12-23): a query run, a rule working on the log (so a filtered log is
+    seen with another page open), the MCP server running, files sent in the log. The dot is
+    always there, pale while off, in the accent with a glow while on, and the tab keeps its
+    width. A dot means a state, never "something new".
 43. **File Info.** The page is a list on the left and what is selected on the right, for every
     log (user, 2026-12-15). The first item of the list is "Summary", one line, pinned at its top; after a
     gap the caption "Files (N)" (smaller, grey, bold as the header of the recent files; no highlight, no

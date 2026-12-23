@@ -4,8 +4,8 @@
 // file info. Each document has its own panel, kept while the document is open
 // and only hidden while another tab is shown
 // (display: none keeps the rows, the scroll, the selection and the editor as
-// they are). A hidden panel touches none of its elements but remembers what
-// changed: show() brings it up to date. This module puts the parts together
+// they are). A hidden panel touches none of its elements but the marks of its
+// tabs and remembers what changed: show() brings it up to date. This module puts the parts together
 // and keeps what the two tables (view-table.js, the log table of D) share:
 // their anchors, and how each follows the other.
 
@@ -190,9 +190,11 @@ function renderPane(splitters) {
                     <span class="bottom-tab-name" data-tr="Filters" />
                     <span class="bottom-tab-mark" />
                 </div>
+                {/* Its mark: files are sent in the log (markTab) */}
                 <div class="bottom-tab" data-page="file-info">
                     <span class="tab-sep" />
                     <span class="bottom-tab-name" data-tr="File Info" />
+                    <span class="bottom-tab-mark" />
                 </div>
                 {/* The tabs of the document on the left, those of the application on the right */}
                 <div class="bottom-tabs-gap" />
@@ -258,6 +260,7 @@ export class DocumentPane {
             shown: () => this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info")),
             goToMessage: index => this.goToMessage(index),
             keysBack: () => { this.defaultFocus().state.focus = true; },
+            setHasFiles: has => this.markTab("file-info", has),
         });
         this.bind();
     }
@@ -426,7 +429,6 @@ export class DocumentPane {
         const splitters = { ...this.sizesNow(), bottomPage: this.bottomPage };
         this.visible = false;
         this.follower.cancel(); // not into a hidden panel
-        this.attachments.hide();
         this.root.style.display = "none";
         return splitters;
     }
@@ -488,8 +490,7 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.root.frameset.state = step.rows;
         this.hostSearchTable();
-        if (collapsed) this.attachments.hide();
-        else this.attachments.update(); // not read while its page was hidden
+        if (!collapsed) this.attachments.update(); // not rendered while its page was hidden
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
     }
@@ -541,7 +542,7 @@ export class DocumentPane {
     }
 
     // Lights the mark of the tab of the page `page`: a query is run (Search),
-    // some rule works on the log (Filters)
+    // some rule works on the log (Filters), files are sent in it (File Info)
     markTab(page, active) {
         this.root.$(`.bottom-tab[data-page=${page}]`).classList.toggle("marked", active);
     }
