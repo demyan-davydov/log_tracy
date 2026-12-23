@@ -231,7 +231,7 @@ final class WindowMcpHost : McpControl
     string investigationsJson()
     {
         import core.time : hours;
-        import mcp.session : clientText;
+        import mcp.caller : clientText;
         import std.conv : to;
         import std.datetime.systime : Clock;
         import mcp.investigation_id : InvestigationId;
@@ -297,7 +297,7 @@ final class WindowMcpHost : McpControl
 
     McpFinding[] findings()
     {
-        import mcp.session : clientText;
+        import mcp.caller : clientText;
 
         McpFinding[] found;
         foreach (f; _findings.list)
@@ -308,7 +308,7 @@ final class WindowMcpHost : McpControl
 
     string resultsJson()
     {
-        import mcp.session : clientText;
+        import mcp.caller : clientText;
         import std.json : JSONValue;
 
         JSONValue[] results;

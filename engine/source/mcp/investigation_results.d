@@ -9,7 +9,7 @@
 //! (Investigations.noteResultCall). The tool over it is mcp/tools/result_tools, which checks what the model wrote.
 module mcp.investigation_results;
 
-import mcp.session : ClientInfo;
+import mcp.caller : ClientInfo;
 import std.array : staticArray;
 import std.datetime.systime : SysTime;
 

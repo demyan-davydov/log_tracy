@@ -405,7 +405,7 @@ final class AgentScans : ScanTurns
 
     private void refuseIfFinishing() const
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
 
         if (finishing)
             throw new ToolError("the server is stopping: no scan runs any more");

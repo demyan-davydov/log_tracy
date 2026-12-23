@@ -26,7 +26,7 @@ import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
 import mcp.investigation_id : InvestigationId;
 import core.time : Duration, MonoTime;
-import mcp.session : Caller;
+import mcp.caller : Caller;
 import std.datetime.systime : SysTime;
 
 //! The bytes the rankings of messages of an investigation may weigh (MessageRankings): a ranking of a set is 12 bytes a
@@ -151,7 +151,7 @@ string investigationNameFault(string name)
 //! @throws ToolError if `name` is not a name of an investigation (investigationNameFault)
 void checkInvestigationName(string name)
 {
-    import mcp.session : ToolError;
+    import mcp.tool_error : ToolError;
 
     if (const why = investigationNameFault(name))
         throw new ToolError(why);
@@ -267,7 +267,7 @@ final class Investigations
     //! @throws ToolError if no log goes alone here (no releaseLog)
     LogClosing closeLog(InvestigationId investigation, uint log, Caller caller)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.algorithm.searching : canFind;
 
         if (_releaseLog is null)
@@ -333,7 +333,7 @@ final class Investigations
     // create, but for telling onWork
     private InvestigationInfo createLocked(string name, string goal, Caller caller)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.format : format;
         import std.json : JSONValue;
         import std.string : strip;
@@ -677,7 +677,7 @@ final class Investigations
     // server; the names of the investigations and how to create one. Under the lock
     private Exception missing(string name)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import mcp.time_text : minutesText, wallTimeText;
         import std.format : format;
 
@@ -804,7 +804,7 @@ unittest
 @("Investigations.noteResultCall: of one open and of one closed the goal, the call noted; of none an error")
 unittest
 {
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
 
     auto f = Fixture.make();
     f.investigations.create("boot", "why", Caller.init);
@@ -838,7 +838,7 @@ unittest
 @("Investigations.closeLastCalledBy: those a legacy session called last close as it ends; one another called since stays")
 unittest
 {
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
     import std.conv : to;
 
     auto f = Fixture.make();
@@ -885,7 +885,7 @@ unittest
 unittest
 {
     import core.time : hours, MonoTime;
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
     import std.conv : to;
 
     auto f = Fixture.make();

@@ -32,7 +32,8 @@ struct DocumentEvent(E)
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, OrderReplaced, OrderChangeEnded);
+    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, OrderReplaced, OrderChangeEnded,
+    OrderStateChanged);
 
 private class NullDocumentView : DocumentView
 {
@@ -108,24 +109,9 @@ private class NullDocument : Document
         return null;
     }
 
-    override bool formatDetected() const
+    override KnownFormat knownFormat() const
     {
-        return false;
-    }
-
-    override bool formatOutdone() const
-    {
-        return false;
-    }
-
-    override bool columnsTentative() const
-    {
-        return false;
-    }
-
-    override bool formatTentative() const
-    {
-        return false;
+        return KnownFormat.init;
     }
 
     override DetectedFormat detectedStreamFormat()
@@ -145,11 +131,6 @@ private class NullDocument : Document
     override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
         return null;
-    }
-
-    override FormatChoice formatChoice() const
-    {
-        return FormatChoice.init;
     }
 
     override DescriptionsState descriptions() const

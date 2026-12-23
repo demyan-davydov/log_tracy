@@ -21,7 +21,8 @@ import mcp.tools.script_answer : cutText;
 import mcp.time_text : wallTimeText;
 import mcp.investigations : checkInvestigationName, LogClosing, quoted, quotedNames, Investigations, InvestigationInfo, investigationNameChars,
     investigationNameSchema;
-import mcp.session : CallContext, Caller, clientText, Tool, ToolResult;
+import mcp.caller : Caller, clientText;
+import mcp.tool : CallContext, Tool, ToolResult;
 import mcp.investigation_id : InvestigationId;
 import mcp.investigation_fields : Released, InvestigationField, InvestigationFields;
 import std.datetime.systime : SysTime;
@@ -40,7 +41,7 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations,
     InvestigationResults results)
 {
     import mcp.call_journal : InvestigationStep;
-    import mcp.session : ToolAnnotations;
+    import mcp.tool : ToolAnnotations;
     import std.json : parseJSON;
 
     Tool create = {
@@ -129,7 +130,7 @@ private ToolResult createInvestigation(Investigations investigations, Investigat
     Caller caller)
 {
     import mcp.tools.arguments : Arguments;
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import std.format : format;
 
     auto args = Arguments(arguments, ["name", "goal"]);
@@ -155,7 +156,7 @@ private ToolResult listInvestigations(InvestigationLogs logs, Investigations inv
     InvestigationResults results, const JSONValue arguments)
 {
     import mcp.log_texts : bytesText, logLine, logLineData;
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import mcp.tools.arguments : Arguments;
     import std.algorithm.comparison : min;
     import std.algorithm.iteration : filter, map;
@@ -267,7 +268,8 @@ private string[] resultsLeft(InvestigationResult[] results, in InvestigationInfo
 private ToolResult resultOfNotOpen(Investigations investigations, InvestigationResults results, Findings findings,
     string name)
 {
-    import mcp.session : notedResult, ToolError;
+    import mcp.tool : notedResult;
+    import mcp.tool_error : ToolError;
     import std.format : format;
 
     const result = results.find(name);
@@ -301,7 +303,7 @@ private ToolResult closeInvestigation(Investigations investigations, Investigati
     import mcp.investigation_id : InvestigationId;
     import mcp.tools.arguments : Arguments;
     import mcp.log_texts : bytesText;
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import std.algorithm.iteration : map;
     import std.format : format;
 
@@ -352,7 +354,7 @@ private ToolResult closeInvestigation(Investigations investigations, Investigati
 private ToolResult closeLogAnswer(const InvestigationInfo investigation, uint logId, LogClosing closing, const(LogInfo)* after,
     const InvestigationInfo[] openInvestigations, const InvestigationInfo[] closingInvestigations, const string[] fields)
 {
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import std.algorithm.iteration : map;
     import std.algorithm.searching : canFind;
     import std.array : array;
@@ -417,7 +419,7 @@ private ToolResult closeLog(InvestigationLogs logs, Investigations investigation
     Caller caller)
 {
     import mcp.tools.arguments : Arguments;
-    import mcp.session : ToolError;
+    import mcp.tool_error : ToolError;
     import std.algorithm.iteration : filter, map;
     import std.algorithm.searching : canFind;
     import std.array : array;
@@ -867,7 +869,7 @@ unittest
 @("list_investigations: the client of the last call of each and when, for a client to tell its own; none unknown")
 unittest
 {
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
 
     auto x = Fixture.make("list_investigations_callers");
     scope (exit)

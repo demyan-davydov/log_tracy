@@ -65,16 +65,16 @@ private ViewVersion versionOfView(V)(in V view)
 /// (Document.orderState) the tables read, their sort marks (ui/log_table/order_marks)
 struct OrderShown
 {
-    import domain.document : OrderChangePhase, OrderState, OrderUnavailable, ViewOrder;
+    import domain.document : OrderState, OrderUnavailable, ViewOrder;
 
     ViewOrder shown;
-    OrderChangePhase phase; /// none exactly when no change is under way (OrderState.phase)
+    bool changing; /// a change to the other order is under way, waiting or running
     OrderUnavailable unavailable; /// alreadyByTime: the records go by time already
 
     /// What of `state` the tables read
     static OrderShown of(in OrderState state) pure nothrow @nogc @safe
     {
-        return OrderShown(state.shown, state.phase, state.unavailable);
+        return OrderShown(state.shown, state.asked != state.shown, state.unavailable);
     }
 }
 
@@ -237,7 +237,7 @@ unittest
     state.phase = OrderChangePhase.runs;
     state.done = 0.5;
     state.unavailable = OrderUnavailable.none;
-    assert(OrderShown.of(state) == OrderShown(ViewOrder.file, OrderChangePhase.runs, OrderUnavailable.none));
+    assert(OrderShown.of(state) == OrderShown(ViewOrder.file, true, OrderUnavailable.none));
 }
 
 @("ViewListeners: a view shown is heard by the listeners of its document, a change of the columns by all")

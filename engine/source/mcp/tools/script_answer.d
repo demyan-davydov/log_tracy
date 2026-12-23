@@ -18,7 +18,7 @@ import mcp.logs : LogInfo;
 import mcp.tools.script_logs : LoadingRead, ScriptLogs;
 import mcp.tools.script_answer_kinds : leafAnswer;
 import mcp.tools.script_answer_structure : structureAnswer;
-import mcp.session : answerBudget, ToolResult;
+import mcp.tool : answerBudget, ToolResult;
 import std.datetime.timezone : TimeZone;
 
 //! The clock a run read the log `log` by (LogClock), read as its time column
@@ -55,7 +55,7 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         answer = ToolResult(text, JSONValue(["kind": "text", "text": text]));
         if (text != result.text)
         {
-            import mcp.session : addNote;
+            import mcp.tool : addNote;
             import std.format : format;
 
             answer.structured["truncated"] = true;
@@ -147,7 +147,7 @@ struct Saving
 //! otherwise
 void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] whileLoading = null)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.format : format;
     import std.json : JSONType, JSONValue;
 
@@ -185,7 +185,7 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
 //! otherwise
 void noteRest(ref ToolResult result, string field)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.format : format;
     import std.json : JSONType;
 
@@ -370,7 +370,7 @@ private string cutToJson(string text, size_t budget, out size_t shown)
 void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Caveats caveats, const ScriptLogs logs)
 {
     import mcp.log_texts : goneText, markGone;
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.algorithm.iteration : map;
     import std.array : array;
     import std.format : format;
@@ -542,10 +542,10 @@ unittest
         logs.close();
     const apart = valueAnswer(setOf(logs, id, [0, 1, 3]), logs, clocksOf(logs), shape(1), stopNever);
     assert(apart.text.canFind("\nRecords: [0, 2), 3"), apart.text);
-    assert(apart.structured["ranges"].toString == "[[0,2],[3,4]]" && "rangesMore" !in apart.structured);
+    assert(apart.structured["intervals"].toString == "[[0,2],[3,4]]" && "intervalsMore" !in apart.structured);
     const whole = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, clocksOf(logs), shape(1), stopNever);
     assert(!whole.text.canFind("Records:"), "one interval: #1 … #3 says it");
-    assert(whole.structured["ranges"].toString == "[[1,4]]");
+    assert(whole.structured["intervals"].toString == "[[1,4]]");
 }
 
 @("valueAnswer: an empty set; rows past the budget go to more")

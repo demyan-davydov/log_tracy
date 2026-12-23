@@ -79,7 +79,7 @@ final class InvestigationFields
     //!   investigation: checkInvestigationName)
     static void checkName(string name)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
 
         if (const why = nameFault(name))
             throw new ToolError(why);

@@ -48,7 +48,7 @@ final class WorkJournal
             return _revision;
     }
 
-    //! @brief A call `key` of `tool` by `client` (session.clientText; empty: one without a name) started now with
+    //! @brief A call `key` of `tool` by `client` (caller.clientText; empty: one without a name) started now with
     //!   `arguments` (call_journal.callArguments); `step`, what it does to its investigation once answered
     void started(string key, string tool, string client, in CallArguments arguments, InvestigationStep step)
     {

@@ -7,7 +7,7 @@ import core.time : Duration;
 import domain.document : DocumentState;
 import domain.document_id : DocumentId;
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
-import mcp.session : ToolError;
+import mcp.tool_error : ToolError;
 import mcp.investigation_id : InvestigationId;
 import utils.file_stamp : FileStamp;
 
@@ -21,7 +21,7 @@ struct LogInfo
     DocumentState state;
     Duration elapsed; // since the server opened it
     uint generation; // of the document (DocumentStore.generation): one more each time it is read anew
-    bool renumbered; // read anew since an answer last said so (InvestigationLogs.markSaid): numbers of earlier answers may be wrong
+    bool renumbered; // read anew since an answer last said so (InvestigationLogs.renumberedSaid): numbers of earlier answers may be wrong
     FormatChoice choice; // the format it was read in, to read it so again
     FileStamp stamp; // of its file when the server opened it: its numbers are of that file
     immutable(InvestigationId)[] owners; // the investigations that hold it; none for a tab looked at (InvestigationLogs.look)

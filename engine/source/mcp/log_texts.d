@@ -2,7 +2,7 @@
 //! logSchema): what it is, its format, how far it loaded, its columns; one line of it for a log inside a structure
 //! (logLine); a file sent in another log named as such (attachedText), with where it came from as data
 //! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
-//! it was read anew (renumberedNote: InvestigationLogs.markSaid says it once), that records asked for are gone (markGone);
+//! it was read anew (markRenumbered: once, InvestigationLogs.renumberedSaid), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
 //! texts of NoSuchLog that InvestigationLogs and UserTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
@@ -14,7 +14,7 @@ import domain.attachments : Attachment;
 import mcp.attachment_files : attachedName;
 import mcp.id_history : IdEvent;
 import mcp.log_info : AttachedFrom, LogInfo;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import std.json : JSONValue;
 
 //! @returns how a log that is a file sent in another is named: `attachment 4 of log 3`, and how much of it there is if
@@ -84,12 +84,27 @@ string goneText(size_t first)
 //! the answer is of those left
 void markGone(ref ToolResult result, size_t first)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.json : JSONType;
 
     addNote(result, goneText(first));
     if (result.structured.type == JSONType.object)
         result.structured["goneBefore"] = cast(long) first;
+}
+
+//! @brief Says in `result`, the answer of a tool of the log of `info`, that the log was read anew if no answer said so yet
+//! (renumberedNote, `renumbered` in its data). Called once the answer is made, with InvestigationLogs.renumberedSaid
+//! after it: a call that fails says nothing, and the next answer says it
+void markRenumbered(ref ToolResult result, in LogInfo info)
+{
+    import mcp.tool : addNote;
+    import std.json : JSONType;
+
+    if (!info.renumbered)
+        return;
+    addNote(result, renumberedNote(info));
+    if (result.structured.type == JSONType.object)
+        result.structured["renumbered"] = true;
 }
 
 //! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first

@@ -453,44 +453,63 @@ unittest
     assert(lengthOf(["00:01:00", "23:59:00", "00:02:00", "10:00:00"]) == 601, "the second one late");
 }
 
-//! @brief Whether the times of `records` never decrease, exactly: the order of the menu of a tab
+//! @brief Whether the times of the records of a log never go back, exactly: the order of the menu of a tab
 //! (OrderUnavailable.alreadyByTime) and of the File Info (timeFactsOf tells the same). By the time summary (built by the
-//! passes of a file as they load it, LogIndex.runPass) and the records after its
-//! blocks, read one by one (Records.timeOf) while they are no more than `tailRead`: a log being written is told
-//! while its summary is a little behind
-//! @param tailRead - the records after the blocks it reads at most (a trial value, as summaryTail)
-//! @returns inOrder: its blocks and the records after them never go back, and some has a time;
-//!   notInOrder: a step back found, in the blocks (a fact however far behind they are: they never change) or after
-//!   them; noTime: no record has a time (an empty log too); unknown: no Time column, no summary, more than
-//!   `tailRead` records after its blocks
-TimeOrder timeOrderOf(Records records, size_t tailRead = summaryTail)
+//! passes of a file as they load it, LogIndex.runPass) and the records after its blocks, read one by one
+//! (Records.timeOf). Asked again as the log grows, it reads each of them once. Records are only added between the calls
+//! (a log whose head goes is not asked).
+//! The time of a record read may be another one later where the times have no date: a step back that was taken for a new
+//! day turns out records come late (index/clock_days). What it read stays true all the same: the record that tells so
+//! has a time of the day before, so it goes back from the last one read, and the records are out of order either way
+struct TimeOrderReader
 {
-    import domain.time_column : NoTimeColumn;
+    private size_t _read; // the records before this one never go back
+    private long _last; // of the records read: the time of the last one with a time
+    private bool _any; // some of them has a time
+    private bool _back; // a step back was found: they are out of order for good
 
-    TimeColumn column; // the first Time column (an empty id): the one of the summary
-    if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
-        return TimeOrder.unknown;
-    const blocks = blocksOf(records, column);
-    if (!blocks.exists)
-        return TimeOrder.unknown;
-    if (!blocks.ordered)
-        return TimeOrder.notInOrder; // O(1) (TimeSummary.ordered)
-    const tail = blocks.length * blocks.blockLength; // the first record after the blocks
-    if (records.length - tail > tailRead)
-        return TimeOrder.unknown;
-    long last; // of the records so far with a time
-    bool any = blocks.lastTime(last);
-    foreach (record; tail .. records.length)
+    //! @param records - those of the call before and more
+    //! @param tailRead - the records after the blocks, not read before, it reads at most: a log being written is told
+    //!   while its summary is a little behind (a trial value, as summaryTail)
+    //! @returns inOrder: the blocks and the records after them never go back, and some has a time;
+    //!   notInOrder: a step back found, in the blocks (a fact however far behind they are: they never change) or after
+    //!   them; noTime: no record has a time (an empty log too); unknown: no Time column, no summary, more than
+    //!   `tailRead` records to read
+    TimeOrder orderOf(Records records, size_t tailRead = summaryTail)
     {
-        long time;
-        if (!records.timeOf(record, time))
-            continue;
-        if (any && time < last)
+        import domain.time_column : NoTimeColumn;
+
+        TimeColumn column; // the first Time column (an empty id): the one of the summary
+        if (TimeColumn.find(records.columns, "", column) != NoTimeColumn.none)
+            return TimeOrder.unknown;
+        const blocks = blocksOf(records, column);
+        if (!blocks.exists)
+            return TimeOrder.unknown;
+        if (_back || !blocks.ordered) // O(1) (TimeSummary.ordered)
             return TimeOrder.notInOrder;
-        last = time;
-        any = true;
+        const tail = blocks.length * blocks.blockLength; // the first record after the blocks
+        if (tail > _read)
+        {
+            _any = blocks.lastTime(_last);
+            _read = tail;
+        }
+        if (records.length - _read > tailRead)
+            return TimeOrder.unknown;
+        for (; _read < records.length; ++_read)
+        {
+            long time;
+            if (!records.timeOf(_read, time))
+                continue;
+            if (_any && time < _last)
+            {
+                _back = true;
+                return TimeOrder.notInOrder;
+            }
+            _last = time;
+            _any = true;
+        }
+        return _any ? TimeOrder.inOrder : TimeOrder.noTime;
     }
-    return any ? TimeOrder.inOrder : TimeOrder.noTime;
 }
 
 //! Which record of some a search by time takes: the first or the last one (by number)
@@ -557,6 +576,13 @@ version (unittest)
         TimeColumn column;
         TimeColumn.find(records.columns, "", column);
         return TimeSearch(records, column);
+    }
+
+    //! The order of `records`, read anew
+    private TimeOrder timeOrderOf(Records records, size_t tailRead = summaryTail)
+    {
+        TimeOrderReader reader;
+        return reader.orderOf(records, tailRead);
     }
 }
 
@@ -797,7 +823,7 @@ unittest
     assert(TimeFacts(TimeRange.init, TimeOrder.notInOrder).orderKnown(false) == TimeOrder.notInOrder);
 }
 
-@("timeOrderOf: exact while the summary covers the full blocks, the records after them read; a step back in the blocks is told at once")
+@("TimeOrderReader: exact while the summary covers the full blocks, the records after them read; a step back in the blocks is told at once")
 unittest
 {
     assert(timeOrderOf(recordsOf([1, 2, none, 3, 3, 5, 6])) == TimeOrder.inOrder, "equal times and a record of no time");
@@ -816,7 +842,60 @@ unittest
     assert(timeOrderOf(Records.init) == TimeOrder.unknown, "no record, no column");
 }
 
-@("timeOrderOf: the order the File Info tells (timeFactsOf) wherever both tell one")
+@("TimeOrderReader: a log that grows is told as one that reads all of it anew tells it, the summary up to its end or behind")
+unittest
+{
+    import std.format : format;
+
+    foreach (times; [[1L, 2, 3, 3, 5, 6, 7], [1L, 2, 4, 3, 5, 6, 7], [none, none, none, 2, 3, none, 1], [none, 5, none, none, 4, 6, 7]])
+        foreach (builtFrom; 0 .. times.length + 1) // its blocks there from so many records on
+        {
+            TimeOrderReader reader;
+            foreach (count; 1 .. times.length + 1)
+            {
+                const records = recordsOf(times[0 .. count], true, count >= builtFrom);
+                assert(reader.orderOf(records) == timeOrderOf(records), format("%s, %s of them", times, count));
+            }
+        }
+}
+
+@("TimeOrderReader: a log of times with no date that grows is told so too, a day taken back by the records after it")
+unittest
+{
+    import domain.index.test_store : scanRest;
+    import log_core.log_format : FormatChoice;
+    import formats.custom_text.format : customTextFormatInfo;
+    import formats.registry : createFormat;
+    import std.format : format;
+
+    FormatChoice choice = FormatChoice(customTextFormatInfo.id);
+    choice.lineTemplate = "{time:clock} {rest}";
+    foreach (clocks; [["10:00:00", "08:30:00", "10:00:10", "10:01:00"], ["12:00:00", "10:00:00", "12:00:00"],
+            ["22:00:00", "03:00:00", "04:00:00", "05:30:00"], ["23:59:00", "00:01:00", "23:59:30", "00:02:00"]])
+        foreach (summarized; [false, true])
+        {
+            string all;
+            foreach (clock; clocks)
+                all ~= clock ~ " up\n";
+            auto source = new TestSource(clocks[0] ~ " up\n");
+            auto store = storeOf(source, createFormat(choice, cast(const(ubyte)[]) all), TimeSummaryOptions(2));
+            TimeOrderReader reader;
+            foreach (i; 0 .. clocks.length)
+            {
+                if (i)
+                {
+                    source.write(clocks[i] ~ " up\n");
+                    scanRest(store);
+                }
+                if (summarized)
+                    summarizeTimes(store);
+                assert(store.length == i + 1);
+                assert(reader.orderOf(store.records) == timeOrderOf(store.records), format("%s, %s of them", clocks, i + 1));
+            }
+        }
+}
+
+@("TimeOrderReader: the order the File Info tells (timeFactsOf) wherever both tell one")
 unittest
 {
     foreach (times; [[1L, 2, 3, 4, 5], [1L, 2, 4, 3, 5], [1L, 2, 3, 4, 5, 7, 6], [1L, none, 2, 2, 3]])

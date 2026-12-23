@@ -26,7 +26,7 @@ interface CallObserver
 
     //! @param key - the call's own number, as text: one call each in the process (not the id of its request: a
     //!   request may take the id of one that became a task)
-    //! @param client - who called, as session.clientText names it; empty: a client without a name
+    //! @param client - who called, as caller.clientText names it; empty: a client without a name
     void callStarted(string key, string tool, string client, const JSONValue arguments);
     //! @param error - what the answer of a failed call says; of a cancelled one too, if its tool failed (the tool
     //!   runs to its end, its answer is not sent)

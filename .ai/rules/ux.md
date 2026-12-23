@@ -389,7 +389,8 @@ modules stay: without them an agent makes its own.
     was shown; the reason disappears after a successful open or "+".
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
     time, not by detection; with no saved format it is detected and then remembered, unless it was
-    told by too few lines: such a file is detected at each open till it has enough (or an anchor). The
+    told by too few lines: such a file is detected at each open till it has enough (or an anchor), and
+    anew when it is written again from its start while open. The
     format is shown left of the name as a badge; all badges look uniform (three-letter
     abbreviations of the same shape). A file with no saved format has the same square, dashed
     and empty (user, 2026-12-17), not an empty place.
@@ -543,7 +544,8 @@ modules stay: without them an agent makes its own.
     the file anew in its tab (a file not open: in a new one), the filters stay (a rule of a
     column the new format lacks, or of the same id in a text log whose lines are written
     otherwise, is not applied), the anchors go (they number the messages of the
-    old records), the choice is remembered for the file (rule 36). A format that can't read the
+    old records), the choice is remembered for the file (rule 36). The FIBEX is the user's choice, no part of
+    what the log tells: it stays unless another format is picked (user, 2026-12-23). A format that can't read the
     file leaves the log as it was, with a notice (rule 19) or, from the list, a note under the
     file.
 52. **A failed open says what failed.** The note under a file of the recent list that did not

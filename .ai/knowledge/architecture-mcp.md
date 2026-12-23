@@ -8,7 +8,8 @@ records and the pools of the readers (`architecture-indexing.md`, Indexing and T
 log of an archive (`architecture-indexing.md`, Archives).
 
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
-  JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
+  JSON-RPC messages (`mcp/session`, which writes what a tool (`mcp/tool`: `Tool`, `ToolResult`, `CallContext`, no protocol) answers;
+  who calls is `mcp/caller`, a refusal `mcp/tool_error`, which the stores throw too; `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
   session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
   capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
@@ -34,8 +35,8 @@ log of an archive (`architecture-indexing.md`, Archives).
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
   first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
-  of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
-  `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
+  of each file, closed once read) for their kind (`domain/attachment_kind`: the type of `utils/file_type` in English, an archive by it
+  too, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
   (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
   `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
@@ -128,7 +129,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
-  tail), a line added later goes through `addNote` (`mcp/session`). A session sends through
+  tail), a line added later goes through `addNote` (`mcp/tool`). A session sends through
   a `MessageSink`, which is told the request a message belongs to: a transport with a channel
   per request uses it. Two transports, both adapters outside the core: lines of JSON
   (`mcp/line_connection`, stdio) and Streamable HTTP (`mcp/http_transport.StreamableHttp`,

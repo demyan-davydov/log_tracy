@@ -309,7 +309,7 @@ RecordStore canStoreUnsummarized(const(double)[] seconds)
 
 //! @brief Candump whose times, once armed, hold the thread reading them till it is opened: a pass that reads them
 //! (the time summary, the sort of a pass of the order) is held so, and a cancel or a loss comes while it runs. Not the
-//! thread that armed it (a document's: orderState reads the times after the time summary, timeOrderOf)
+//! thread that armed it (a document's: orderState reads the times after the time summary, TimeOrderReader)
 import log_core.log_format : ColumnInfo, FormatInfo, ScanResult, TimedFormat;
 import log_core.log_message : LogMessage;
 
@@ -321,6 +321,7 @@ final class GatedTimes : LogFormat, TimedFormat
     private CandumpFormat _candump;
     private shared bool _armed, _scanArmed, _reached, _open;
     private static bool armedHere; // thread-local, for every GatedTimes: a thread that armed one is never held
+    static size_t timesReadHere; // thread-local: the times this thread read, of every GatedTimes
 
     this()
     {
@@ -378,6 +379,7 @@ final class GatedTimes : LogFormat, TimedFormat
         import core.thread : Thread;
         import core.time : msecs;
 
+        ++timesReadHere;
         if (atomicLoad(_armed) && !armedHere)
             hold();
         return _candump.timeOf(data, offset, ns, kind);

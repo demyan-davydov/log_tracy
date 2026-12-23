@@ -8,7 +8,8 @@
 //! the model (naming remove_finding): the tools pass them on as they are.
 module mcp.findings;
 
-import mcp.session : ClientInfo, ToolError;
+import mcp.caller : ClientInfo;
+import mcp.tool_error : ToolError;
 import std.datetime.systime : SysTime;
 import log_core.log_format : FormatChoice;
 import utils.file_stamp : FileStamp;

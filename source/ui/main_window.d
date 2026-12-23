@@ -1,6 +1,6 @@
 //! The main window: the bridge between the script (xcall and the global
-//! functions it calls back) and the AppSession, and the rows and columns of
-//! the log tables as Sciter values.
+//! functions it calls back) and the AppSession, the values of Sciter converted
+//! here. The log tables draw themselves (ui/log_table).
 module ui.main_window;
 
 import utils.date_order : dateOrderOf, systemDateOrder;

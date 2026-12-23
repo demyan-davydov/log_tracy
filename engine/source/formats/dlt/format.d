@@ -19,7 +19,7 @@ import formats.dlt.fields : DltField;
 import std.algorithm.comparison : max, min;
 
 //! How the user and the settings know DltFormat
-enum FormatInfo dltFormatInfo = FormatInfo("dlt", "DLT", "DLT");
+enum FormatInfo dltFormatInfo = FormatInfo("dlt", "DLT", "DLT", takesDescriptions: true);
 
 //! @returns true if the records of `format` can be decoded by a FIBEX (withFibex)
 bool takesFibex(const(LogFormat) format) pure nothrow @nogc

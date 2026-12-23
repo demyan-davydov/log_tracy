@@ -21,7 +21,8 @@ import utils.short_line : ShortLine;
 import utils.tr_text : trText;
 
 //! How the user and the settings know PcapFormat
-enum FormatInfo pcapFormatInfo = FormatInfo("pcap", "Packet capture (pcap, pcapng)", "PCP", readsHead: true);
+enum FormatInfo pcapFormatInfo = FormatInfo("pcap", "Packet capture (pcap, pcapng)", "PCP", readsHead: true,
+    takesDescriptions: true);
 
 //! The fields of a record of PcapFormat
 enum PcapField

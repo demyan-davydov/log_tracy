@@ -299,9 +299,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   the order to come `sorting` from the moment it is asked, waiting too (nothing is drawn for it), while the rows keep theirs. Each `LogTable`, the main and the
   search table alike, hears it itself (`ViewListener.orderChanged`, its own subscription) and starts from
   `AppSession.lastOrderShown`; a tell replaces the whole set (no mark left on a column of another format). The session reads
-  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, a change asked or
-  cancelled, its end, `OrderReplaced`, `TimeSummaryChanged`, `OperationFinished`, `SourceLost`, `ContentGrown` only while the
-  records went by time or had no time: `alreadyByTime`, `noTimeRead`) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
+  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, then
+  `OrderStateChanged` alone: the document says so itself, no other event is guessed from) and tells it after the views of the
+  round (`takeScriptCalls`), so a reorder comes after the rows. `OrderShown.changing` is all it tells of a change under way.
 
 ## Menu
 

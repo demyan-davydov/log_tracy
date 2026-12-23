@@ -35,7 +35,7 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, pickedRunsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, pickedOf, PickedRecords, RowOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -393,10 +393,8 @@ final class LogTableBehavior : SciterEventHandler
 
         PickedRecords pickedRecords(size_t max)
         {
-            // Rows of records that rise: the runs found by their ends; else the view tells them
-            auto picked = _log.recordsRise
-                ? pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf)
-                : pickedRunsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.recordRunsOf);
+            auto picked = pickedOf(_log.table.selectedRanges, _log.rowCount, max, () => _log.recordsRise, &_log.messageOf,
+                &_log.recordRunsOf);
             long row;
             picked.hasCurrent = _log.table.currentRow(row) && _log.messageOf(cast(size_t) row, picked.current);
             return picked;

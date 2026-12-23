@@ -28,7 +28,7 @@ struct McpFinding
     uint log; /// the id of its document when it was added
     uint generation; /// of the document then (DocumentStore.generation)
     string investigation; /// the name of the investigation it is of; empty: none given
-    string addedBy; /// the client that added it (session.clientText); empty: unnamed
+    string addedBy; /// the client that added it (caller.clientText); empty: unnamed
     SysTime added;
 }
 
@@ -95,7 +95,7 @@ interface McpControl
     string heldLogsJson();
 
     //! @returns the investigations of the server running: {"investigations": [{"name", "goal", "created", "lastCallBy"
-    //!   (session.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
+    //!   (caller.clientText of the client that called it last, "" if unnamed), "lastCallAt", "running" (its
     //!   programs running now), "closing" (closed, a program of it runs still)}], "closed": [{"name", "goal", "by"
     //!   ("model", "idle", "sessionEnded", "user"), "when", "lastCallBy", "lastCallAt"}] (the names closed in this start of the server, the oldest
     //!   first), "clients": [{"client", "lastCall"}] (those that called within the last hour, the latest first)}; the
@@ -118,7 +118,7 @@ interface McpControl
     //!   goal, or as made clearer), "outcome" ("found", "suspected", "nothing_found", "not_enough_data"), "answer",
     //!   "conclusions": [{"statement", "confidence" ("proven", "likely", "guess"), "findings", "against" (ids of findings,
     //!   removed since or not), "doubts"}], "hypotheses" (not taken): [{"statement", "status" ("rejected", "undecided"),
-    //!   "why"}], "checked", "unchecked" (texts), "client" (session.clientText, "" if unnamed), "when" (ms since 1970),
+    //!   "why"}], "checked", "unchecked" (texts), "client" (caller.clientText, "" if unnamed), "when" (ms since 1970),
     //!   "wentOn" (the investigation went on since: it may be of the past)}]; texts not given are ""
     string resultsJson();
 
@@ -127,7 +127,7 @@ interface McpControl
     ulong resultsRevision();
 
     //! @returns the last calls of every client of the server since it started, the oldest first: [{"id", "tool", "client"
-    //!   (who called: session.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
+    //!   (who called: caller.clientText, "" if unnamed), "investigation" (the name of the investigation it is of, ""
     //!   if none), "investigationStep" (what it did to its investigation once its tool ran without an error, answered
     //!   or cancelled: "opens", "closes", "concludes" (set its result), else "none"), "arguments" (short, without the investigation and the code),
     //!   "code" (what it ran: Tool.codeArgument, up to maxCode of mcp.call_journal, 16 KB, cut past it with "…"; ""
@@ -145,8 +145,8 @@ interface McpControl
     //!   thread it is only marked, the window asks on its own
     bool takeChanged();
 
-    //! @brief The AI clients see the state of the app (the tabs of `tabs`) while `on`; turned
-    //! off, the investigations let the logs of the tabs go. On from the start, never saved; nothing in the window
+    //! @brief The AI clients see the state of the app (the tabs of `tabs`) while `on`. Turned
+    //! off, the logs the investigations hold stay theirs, those of tabs too. On from the start, never saved; nothing in the window
     //! turns it off any more (docs/backlog.md, «MCP: шеринг состояния программы»)
     void share(bool on);
 

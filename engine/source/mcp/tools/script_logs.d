@@ -31,7 +31,7 @@ import mcp.log_texts : attachedData, attachedText;
 import mcp.logs : LogInfo, InvestigationLogs;
 import mcp.investigation_id : InvestigationId;
 import utils.interval_set : Interval;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import std.typecons : Nullable;
 
 //! A read of a log while it was loading (ScriptLogs.whileLoading): the log as it was then and the records [from, to)
@@ -373,7 +373,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     {
         import log_algebra.core_error : badArgument;
         import mcp.store_access : StoreRefused;
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
 
         try
             return ask();
@@ -431,7 +431,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     void noteOpened(ref ToolResult result)
     {
         import mcp.log_texts : loadStatus;
-        import mcp.session : addNote;
+        import mcp.tool : addNote;
         import std.format : format;
         import std.json : JSONType, JSONValue;
 
@@ -609,11 +609,11 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! was read (and that it was read again once loaded). Timed out: as failed, and a file still loading as the answer
     //! is written is told to run again once it is loaded; none whose file is lost or whose load failed. Every way,
     //! the logs read while loading are listed (whileLoading);
-    //! that a stream goes on, and that a log was read anew (InvestigationLogs.markSaid), of an answer only
+    //! that a stream goes on, and that a log was read anew (log_texts.markRenumbered), of an answer only
     void mark(ref ToolResult result, RunEnd ended)
     {
-        import mcp.log_texts : goesOn, loadStatus;
-        import mcp.session : addNote;
+        import mcp.log_texts : goesOn, loadStatus, markRenumbered;
+        import mcp.tool : addNote;
         import std.format : format;
         import std.algorithm.sorting : sort;
         import std.json : JSONType, JSONValue;
@@ -730,7 +730,10 @@ final class ScriptLogs : TabHost, AttachmentHost
             result.structured["whileLoading"] = loading;
         if (answered)
             foreach (ref opened; _opened)
-                _logs.markSaid(result, opened.info);
+            {
+                markRenumbered(result, opened.info);
+                _logs.renumberedSaid(opened.info);
+            }
     }
 
     //! @returns whether the ring of a stream read needs the room of its records back

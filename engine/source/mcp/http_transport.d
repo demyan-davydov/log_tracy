@@ -451,7 +451,8 @@ version (unittest)
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
     import core.time : hours, minutes, MonoTime, msecs, seconds;
-    import mcp.session : CallContext, McpSession, ServerInfo, Tool, ToolAnnotations, ToolResult;
+    import mcp.session : McpSession, ServerInfo;
+    import mcp.tool : CallContext, Tool, ToolAnnotations, ToolResult;
     import std.json : parseJSON;
 
     // What a handler wrote

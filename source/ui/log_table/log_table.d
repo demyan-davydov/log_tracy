@@ -579,7 +579,7 @@ unittest
 @("LogTable.showOrder: the titles mark the order its document shows, from the start, also once the columns are made again; only the header is painted again")
 unittest
 {
-    import domain.document : OrderChangePhase, OrderUnavailable, ViewOrder;
+    import domain.document : OrderUnavailable, ViewOrder;
     import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
     import ptable_text.testing : FakeMeasurer;
     import ui.log_table.log_look : defaultLogLook;
@@ -620,13 +620,13 @@ unittest
     size_t whole;
     log.events.invalidateArea = (Rect r) { areas ~= r; };
     log.events.invalidate = () { ++whole; };
-    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.runs));
+    log.showOrder(OrderShown(ViewOrder.file, true));
     assert(areas.length == 1 && areas[0].y == 0 && whole == 0, "the header only");
     const sorting = paint();
     assert(sorting.marks == 1, "the Index sorted; the Time column being sorted by is not marked yet");
-    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.runs));
+    log.showOrder(OrderShown(ViewOrder.file, true));
     assert(areas.length == 1, "the same marks: nothing");
-    log.showOrder(OrderShown(ViewOrder.file, OrderChangePhase.none, OrderUnavailable.alreadyByTime));
+    log.showOrder(OrderShown(ViewOrder.file, false, OrderUnavailable.alreadyByTime));
     assert(paint().marks == 2, "by time already: both");
     log.wrapPayload(false); // the columns are made again
     assert(paint().marks == 2, "the columns made anew show them too");

@@ -12,7 +12,7 @@ import utils.interval_set : intervalsText;
 import mcp.log_texts : realText;
 import mcp.tools.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.tools.script_logs : ScriptLogs;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import utils.iso_time : isoUtcText;
 import std.conv : to;
 
@@ -77,46 +77,46 @@ package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, sc
     return result;
 }
 
-//! The most intervals of a set an answer gives (RecordRanges)
-enum size_t setRanges = 100;
+//! The most intervals of a set an answer gives (SetIntervals)
+enum size_t setIntervals = 100;
 
-// The first intervals of the numbers of a set (setRanges at most), and whether it has more
-private struct RecordRanges
+// The first intervals of the numbers of a set (setIntervals at most), and whether it has more
+private struct SetIntervals
 {
     imported!"utils.interval_set".Interval[] intervals;
     bool more;
 }
 
 // ditto, walking the numbers until one past the last interval kept
-private RecordRanges rangesOf(const imported!"log_algebra.numbers".RecordNumbers numbers)
+private SetIntervals intervalsOf(const imported!"log_algebra.numbers".RecordNumbers numbers)
 {
     import utils.interval_set : Interval;
 
-    RecordRanges ranges;
+    SetIntervals found;
     for (auto n = numbers.cursor; !n.empty; n.popFront())
     {
-        if (ranges.intervals.length && ranges.intervals[$ - 1].last + 1 == n.front)
-            ++ranges.intervals[$ - 1].last;
-        else if (ranges.intervals.length == setRanges)
-            return RecordRanges(ranges.intervals, true);
+        if (found.intervals.length && found.intervals[$ - 1].last + 1 == n.front)
+            ++found.intervals[$ - 1].last;
+        else if (found.intervals.length == setIntervals)
+            return SetIntervals(found.intervals, true);
         else
-            ranges.intervals ~= Interval(n.front, n.front);
+            found.intervals ~= Interval(n.front, n.front);
     }
-    return ranges;
+    return found;
 }
 
-@("rangesOf: the intervals of the numbers of a set, the first setRanges of many and that it has more")
+@("intervalsOf: the intervals of the numbers of a set, the first setIntervals of many and that it has more")
 unittest
 {
     import log_algebra.numbers : RecordNumbers;
     import std.array : array;
     import std.range : iota;
 
-    const few = rangesOf(RecordNumbers.ofSorted([0u, 1, 3]));
+    const few = intervalsOf(RecordNumbers.ofSorted([0u, 1, 3]));
     assert(few.intervals.length == 2 && few.intervals[0].last == 1 && few.intervals[1].first == 3 && !few.more);
-    const many = rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(10 * setRanges), 2u).array.idup));
-    assert(many.intervals.length == setRanges && many.intervals[$ - 1].first == 2 * (setRanges - 1) && many.more);
-    assert(!rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setRanges), 2u).array.idup)).more, "as many as it gives");
+    const many = intervalsOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(10 * setIntervals), 2u).array.idup));
+    assert(many.intervals.length == setIntervals && many.intervals[$ - 1].first == 2 * (setIntervals - 1) && many.more);
+    assert(!intervalsOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setIntervals), 2u).array.idup)).more, "as many as it gives");
 }
 
 // The answer of a record set: how many, the first and last ones and their times, its first rows, its intervals
@@ -175,12 +175,13 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     }
 
     // Its records as intervals, as add_finding takes them: in the text when they are more than first … last says
-    const ranges = rangesOf(set.numbers);
-    data["ranges"] = rangesData(ranges.intervals);
-    if (ranges.more)
-        data["rangesMore"] = true;
-    if (ranges.intervals.length > 1 || ranges.more)
-        head ~= "\nRecords: " ~ intervalsText(ranges.intervals) ~ (ranges.more ? " and more" : "");
+    // Under "intervals": "ranges" are of ScriptLogs.mark, the records of each log the program was computed over
+    const some = intervalsOf(set.numbers);
+    data["intervals"] = rangesData(some.intervals);
+    if (some.more)
+        data["intervalsMore"] = true;
+    if (some.intervals.length > 1 || some.more)
+        head ~= "\nRecords: " ~ intervalsText(some.intervals) ~ (some.more ? " and more" : "");
 
     auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
     auto rows = AnswerRows(shape);
@@ -208,7 +209,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     import log_core.log_message : LogMessage;
     import log_script.script_error : ScriptErrorKind, scriptErrorOf;
     import mcp.tools.record_text : RecordLine, recordText;
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import std.format : format;
     import std.json : JSONValue;
 
@@ -367,7 +368,7 @@ private struct AnswerRows
     //!   `data` with shown and more, a last line of how many more and `rest`, how to read them
     ToolResult answer(string head, JSONValue data, string field, size_t count, string rest)
     {
-        import mcp.session : notedResult;
+        import mcp.tool : notedResult;
         import std.format : format;
 
         data[field] = _items;

@@ -80,8 +80,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
   sets, the time of a key), a descriptor
-  of the process taken for one writer (`utils/stdio_divert`), the kind of
-  a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
+  of the process taken for one writer (`utils/stdio_divert`), the type of
+  a file by its first bytes or name (`utils/file_type`: the one table, for the window and the agents), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
   there, size, time written; of any source, a file of an archive or a stream,
   `log_core/stream_address.sourceStamp`), a growing file written anew in place (`utils/rewrite_watch`),
@@ -350,7 +350,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   may be taken (`DocumentState.mayBeTaken`: not done for, `doneFor`, its tab could only be closed;
   its source not lost, the file may be readable again: a new document reads it) and reads the log as
   asked, the descriptions too, a format detected for an open that detects it again (or has nothing remembered)
-  (`ui/format_request`: `FormatRequest.readBy`, `Document.formatDetected`): its views start from
+  (`domain/format_request`: `FormatRequest.readBy`, the one rule for the window and the agents, over `Document.knownFormat`): its views start from
   where it is (`DocumentUi.joined`: `MainViewJoined`, `SearchViewJoined`, the stream's mark and
   wait from what it told last, `DocumentState.streamWait`, `streamStatus`), the tab shows it as a
   log just opened: the anchors of the file (a stream's are its document's), its filters and no
@@ -361,7 +361,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
-  app; `InvestigationLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
+  app; `InvestigationLogs.takeStored`, by the same `FormatRequest.readBy`: detection asked takes one whose
   format was detected, a format picked one of that id), only one that may be taken (`DocumentState.mayBeTaken`,
   the window's rule too: never one done for or lost; MCP has no Retry, a missing file is "no file"): an
   optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by

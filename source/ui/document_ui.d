@@ -36,10 +36,10 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     SearchViewModel searchViewShown; // likewise for the search view
     bool searchViewChanged;
     bool attachmentsChanged; // the files sent in the log changed since it was last told to JS
-    bool fileInfoChanged; // its descriptions or format choice changed since it was last told to JS
+    bool fileInfoChanged; // what File Info shows of it (its format, descriptions, time range, order) changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
     StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
-    // The order its views show may be another one since its tables were told (AppSession.takeScriptCalls): set from the
+    // The order its views show is another one since its tables were told (AppSession.takeScriptCalls): set from the
     // start, so a document opened in a tab (a reopen too) tells its tables once
     bool orderChanged = true;
     OrderShown lastOrderShown; // what its tables were told last (ViewListener.orderChanged)

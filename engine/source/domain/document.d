@@ -15,6 +15,7 @@ import domain.index.record_store : RecordsLease;
 public import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
 public import domain.order_request : OrderChangePhase;
 import domain.document_id;
+public import domain.known_format : FormatTold, KnownFormat;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo, LogFormat;
 import domain.document_item;
 import formats.registry : DetectedFormat;
@@ -283,32 +284,14 @@ interface Document
     //! The format of the document, null if there is none
     const(LogFormat) format();
 
-    //! The format the document was opened with, to open its file the same
-    //! way again; unset for a document without one
-    FormatChoice formatChoice() const;
-
-    //! Whether the format is a guess: detected before the bytes came (a log empty when opened), or by too few lines
-    //! (registry.linesToTell). It is not the format to remember for the log: more of it tells better
-    bool formatTentative() const;
-
-    //! Whether the format was chosen, but its columns told by too few lines (custom text picked for a short log): the format
-    //! is to be remembered for the log, its template of lines (FormatChoice.lineTemplate) not
-    bool columnsTentative() const;
-
-    //! Whether the format was detected, not chosen (remembered, picked, a finding's): an open that
-    //! asks to detect it again may take this document
-    bool formatDetected() const;
-
-    //! Whether more lines told a better format than the one shown (BetterFormatFound) and the log is still shown in this
-    //! one: an open that asks to detect the format, or for this one by its id, is to read the log anew, not to take this document
-    bool formatOutdone() const;
-
-    //! Whether this document is what an open that asks to detect the format would give: the one rule for the window and
-    //! the agents
-    final bool isAsDetected() const
+    //! The format the document reads its log by (KnownFormat.choice), whatever told it; unset for a document without one
+    final FormatChoice formatChoice() const
     {
-        return formatDetected && !formatOutdone;
+        return knownFormat.choice;
     }
+
+    //! The format as the document knows it now: the choice, whether it was detected or chosen, by enough of the log or not
+    KnownFormat knownFormat() const;
 
     //! @brief What the bytes taken of a stream tell of its format, whatever format it is open
     //! in; DetectedFormat.init before the first of them and for a
@@ -374,7 +357,7 @@ interface Document
     //! or a search asked while it sorts waits for it, and runs over the records by time. Tells OrderReplaced
     //! (if the rows moved) and OrderChangeEnded; no Operation events. If the records can't be sorted
     //! (orderState.unavailable): OrderChangeEnded at once if they go by time already (inOrder) or have no time
-    //! (noTimes, noTimeRead), else nothing
+    //! (noTimes, noTimeRead), else nothing. The change asked, its end or its cancel are told by OrderStateChanged too
     void startTimeSort();
 
     //! The views are to show the records in the order of the file again, as startTimeSort asks. Asked while the
@@ -382,7 +365,7 @@ interface Document
     void showFileOrder();
 
     //! @brief The change of the order asked for (startTimeSort, showFileOrder) is given up: the views stay as
-    //! they are. One waiting is dropped at once, and nothing is told; the pass of one running is cancelled and ends
+    //! they are. One waiting is dropped at once, with no OrderChangeEnded; the pass of one running is cancelled and ends
     //! with OrderChangeEnded(cancelled), unless it was about to be shown (its translation done: then shown)
     void cancelOrderChange();
 
@@ -394,11 +377,11 @@ interface Document
     //! ditto
     void releaseMerges();
 
-    //! The order the views show the records in, and the change of it asked for. Taken on the thread of the
-    //! document's store
+    //! The order the views show the records in, and the change of it asked for: OrderStateChanged tells another one.
+    //! Taken on the thread of the document's store
     OrderState orderState();
 
-    //! The order the views show the records in (orderState.shown), read of nothing else: cheap
+    //! OrderState.shown alone, read of nothing else: cheap
     ViewOrder shownOrder();
 
     //! How far the document has got with its log now: what was loaded, whether the load
@@ -598,7 +581,7 @@ struct FormatReplaced
     bool decodedAnew;
 }
 
-//! Enough lines came to a log whose format was detected by few of them (Document.formatTentative), and they tell another:
+//! Enough lines came to a log whose format was detected by few of them (KnownFormat.guess), and they tell another:
 //! `choice`, to open it anew by. Or lines came that tell the columns, or better ones, of a format chosen (custom text).
 //! Published once, for a log whose records are shown: the holder may leave it, the document
 //! goes on as it is (unlike ReopenWanted)
@@ -643,6 +626,14 @@ struct OrderChangeEnded
     OrderChangeEnd end;
 }
 
+//! The order the views show, the order asked for or why no change of it is offered (Document.orderState: shown, asked,
+//! unavailable) is another one. Told after the OrderReplaced of the rows it is of. How a change under way goes (phase
+//! while one is asked, waitsFor, done) is not told: polled
+struct OrderStateChanged
+{
+    enum isOverridable = true;
+}
+
 //! Why no change of the order of a document's records is offered (OrderState): they can't be sorted by time, or
 //! need not be
 enum OrderUnavailable
@@ -650,11 +641,11 @@ enum OrderUnavailable
     none, //!< they can
     loading, //!< the load hasn't reached the end of the file yet
     noTimeColumn, //!< its format reads no time of a record (it has no Time column)
-    noTimeRead, //!< no record has a time: the time summary tells it (timeOrderOf), or a sort found none
+    noTimeRead, //!< no record has a time: the time summary tells it (TimeOrderReader), or a sort found none
                 //!< (OrderChangeEnd.noTimes) and the log has no more records since
     stream, //!< a stream: its records come and go
     lost, //!< its source is lost, or it failed
-    alreadyByTime, //!< they go by time already, by the time summary (timeOrderOf), or a sort found them in order
+    alreadyByTime, //!< they go by time already, by the time summary (TimeOrderReader), or a sort found them in order
                    //!< (OrderChangeEnd.inOrder) and the log has no more records since: neither Sort by Time nor Show in
                    //!< File Order is offered (the order of the file is shown). The one fact of it: the menu, the sort
                    //!< marks of the tables and the File Info read it
@@ -703,10 +694,10 @@ struct HeadTrimmed
 
 //! The file of the document is to be opened anew by its holder: it got shorter than what was
 //! read of it or was written anew in place (truncated: a rotation by copying it and emptying it, a
-//! log saved again over the old one; by formatChoice), or it was
-//! empty when opened and its first bytes tell another format than guessed (formatTold: by
-//! `told`; formatChoice stays the guess). Published once; the document builds nothing more
-//! meanwhile
+//! log saved again over the old one: another log, to be opened by KnownFormat.sure, which leaves what was a guess to
+//! be detected), or it was empty when opened and its first bytes tell another format than guessed (formatTold: by
+//! KnownFormat.choiceAnew of `told`; the document stays in the guess). Published once; the document builds nothing
+//! more meanwhile
 struct ReopenWanted
 {
     enum Why

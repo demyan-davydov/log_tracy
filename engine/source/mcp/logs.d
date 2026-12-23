@@ -16,7 +16,7 @@
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
 //! is the server's (mcp/store_access), shared with the tabs too; the work makes all three and gives them here, and
 //! the tabs know nothing of InvestigationLogs.
-//! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
+//! That a log was read anew is said once (renumberedSaid; the words are of mcp/log_texts).
 module mcp.logs;
 
 import core.time : Duration, MonoTime;
@@ -25,16 +25,18 @@ import domain.document : Document, DocumentState;
 import domain.document_id : DocumentId;
 import domain.document_store : DocumentHold, DocumentStore;
 import domain.index.record_store : RecordsLease;
+import domain.format_request : FormatRequest;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
 import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of InvestigationLogs get of it
 import mcp.attachment_files : attachedName;
-import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, renumberedNote, sendingText;
+import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, sendingText;
 import mcp.id_history : IdHistory;
 import mcp.user_tabs : UserTabs;
-import mcp.session : ToolError, ToolResult;
+import mcp.tool : ToolResult;
+import mcp.tool_error : ToolError;
 import mcp.store_access : StoreAccess, StoreRefusal, StoreRefused;
 import mcp.store_thread : StoreThread;
 import mcp.investigation_id : InvestigationId;
@@ -168,8 +170,8 @@ final class InvestigationLogs
         import utils.archive.archive_path : archiveMemberPath, diskFileOf;
         import utils.tr_text : english, trTextOf;
 
-        const choice = FormatChoice(formatId);
-        if (const at = takeStored(path, choice, owner, cancelled)) // read so already: read once
+        const request = FormatRequest.pick(formatId);
+        if (const at = takeStored(path, request, owner, cancelled)) // read so already: read once
             return infoOf(_logs[at - 1]);
         if (!exists(diskFileOf(path))) // of a file in an archive, the archive; a stream is no file
             throw new ToolError("no file " ~ path);
@@ -188,7 +190,7 @@ final class InvestigationLogs
             bool stored;
             try
             {
-                doc = _open(path, choice, choice.isSet ? ChoiceOrigin.picked : ChoiceOrigin.given); // given unset: detected
+                doc = _open(path, request.chosen, request.origin);
                 hold = _store.add(doc, path);
                 stored = true;
                 generation = _store.generation(hold.docId);
@@ -610,23 +612,15 @@ final class InvestigationLogs
         }
     }
 
-    //! @brief Adds to `result`, the answer of a tool of the log of `info`, what it says of a
-    //! log read anew (renumberedNote in its text, `renumbered` in its data) and remembers it
-    //! was said: a later answer doesn't say it again. Called once the answer is made: a call
-    //! that fails says nothing, and the next answer says it
-    void markSaid(ref ToolResult result, in LogInfo info)
+    //! An answer said that the log of `info` was read anew (log_texts.markRenumbered), if it was: a later one doesn't say
+    //! it again (LogInfo.renumbered)
+    void renumberedSaid(in LogInfo info)
     {
-        import mcp.session : addNote;
-        import std.json : JSONType;
-
         if (!info.renumbered)
             return;
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        addNote(result, renumberedNote(info));
-        if (result.structured.type == JSONType.object)
-            result.structured["renumbered"] = true;
         foreach (ref entry; _logs)
             if (entry.hold.docId == info.id && info.generation > entry.generation)
                 entry.generation = info.generation;
@@ -684,12 +678,12 @@ final class InvestigationLogs
             onTaken(owner, id);
     }
 
-    // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
-    // (FormatRequest.readBy of the window: detected, or picked by its id; not one whose lines told better columns), one that may be taken
+    // Under the lock: holds for `owner` the document the store has of the file `path` read as `request` asks
+    // (FormatRequest.readBy), one that may be taken
     // (DocumentState.mayBeTaken: not done for, its source not lost); a log of the server already
     // gets the owner. A stream is no file to open
     // @returns 1 + the index in _logs of the log taken; 0 if none is read so
-    private size_t takeStored(string path, FormatChoice choice, InvestigationId owner, scope bool delegate() cancelled)
+    private size_t takeStored(string path, FormatRequest request, InvestigationId owner, scope bool delegate() cancelled)
     {
         if (isStreamAddress(path))
             return 0;
@@ -697,8 +691,7 @@ final class InvestigationLogs
         _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
-                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id && !doc.formatOutdone
-                    : doc.isAsDetected);
+                return doc.state.mayBeTaken && request.readBy(doc.knownFormat);
             });
         }, cancelled);
         if (!id.isValid)
@@ -955,7 +948,8 @@ version (unittest)
 
     private string errorOf(scope void delegate() call)
     {
-        import mcp.session : ToolError, ToolResult;
+        import mcp.tool : ToolResult;
+        import mcp.tool_error : ToolError;
         import std.exception : collectException;
 
         auto e = collectException!ToolError(call());
@@ -1355,7 +1349,7 @@ unittest
         rmdirRecurse(path.dirName);
 
     const text = logs.open(path, "text", investigationA);
-    assert(text.format.id == "text" && !store.doc(text.id).formatDetected);
+    assert(text.format.id == "text" && !store.doc(text.id).knownFormat.detected);
     const dlt = logs.open(path, "dlt", investigationA);
     assert(dlt.format.id == "dlt" && dlt.id != text.id, "picked as the window does: no other format stands in");
 
@@ -1394,12 +1388,12 @@ unittest
     const tab = store.add(shown, path);
     appendTo(path, line.replicate(40));
     const deadline = MonoTime.currTime + 5.seconds;
-    while (!shown.formatOutdone && MonoTime.currTime < deadline)
+    while (!shown.knownFormat.outdone && MonoTime.currTime < deadline)
     {
         store.dispatchEvents();
         Thread.sleep(5.msecs);
     }
-    assert(shown.formatOutdone && shown.formatChoice.id == "text");
+    assert(shown.knownFormat.outdone && shown.formatChoice.id == "text");
 
     const opened = logs.open(path, null, investigationA);
     assert(opened.id != tab.docId && opened.format.id == "custom-text");
@@ -1438,8 +1432,8 @@ unittest
     appendTo(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
     waitFor(() => store.doc(first.id).messageCount == 1);
     appendTo(path, line.replicate(40));
-    waitFor(() => store.doc(first.id).formatOutdone);
-    assert(store.doc(first.id).formatOutdone && !store.doc(first.id).formatChoice.lineTemplate.length);
+    waitFor(() => store.doc(first.id).knownFormat.outdone);
+    assert(store.doc(first.id).knownFormat.outdone && !store.doc(first.id).formatChoice.lineTemplate.length);
 
     const anew = logs.open(path, "custom-text", investigationA);
     assert(anew.id != first.id && store.doc(anew.id).formatChoice.lineTemplate.length);
@@ -1448,6 +1442,7 @@ unittest
 @("InvestigationLogs: a log read anew is said until an answer says it, with the generation of its document")
 unittest
 {
+    import mcp.log_texts : markRenumbered, renumberedNote;
     import std.json : JSONValue;
     import std.algorithm.searching : canFind;
     import std.file : rmdirRecurse;
@@ -1469,12 +1464,13 @@ unittest
     assert(anew.renumbered && anew.generation == opened.generation + 1);
     assert(logs.info(opened.id.toInt).renumbered, "not said yet: a failed call doesn't say it");
     auto answer = ToolResult("Answer", JSONValue(["log": 1]));
-    logs.markSaid(answer, anew);
+    markRenumbered(answer, anew);
+    logs.renumberedSaid(anew);
     assert(answer.text.canFind("Answer\nNote: log ") && answer.text.canFind("read anew") && answer.structured["renumbered"].boolean);
     assert(answer.structured["notes"].array.length == 1 && answer.structured["notes"][0].str.canFind("read anew"));
     assert(!logs.info(opened.id.toInt).renumbered, "said once");
     auto later = ToolResult("Later", JSONValue(["log": 1]));
-    logs.markSaid(later, logs.info(opened.id.toInt));
+    markRenumbered(later, logs.info(opened.id.toInt));
     assert(later.text == "Later" && "renumbered" !in later.structured.object);
 }
 

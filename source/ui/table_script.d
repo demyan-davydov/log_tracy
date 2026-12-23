@@ -9,7 +9,7 @@ import ptable.tablehit : CopyTarget;
 import ptable.rowranges : RowRange;
 import ptable.table : OverKinds;
 import utils.date_order : DateOrder;
-import utils.interval_set : Interval;
+import utils.interval_set : addJoined, Interval;
 import std.math : isNaN;
 
 /// A call's arguments after its method, as numbers and as texts; a value that is not a number is NaN, not a text empty
@@ -70,6 +70,23 @@ struct PickedRecords
     size_t current; /// the record of the current row
 }
 
+/// @brief The records of the rows picked in a table: by pickedRecordsOf where they rise with the rows (`recordsRise`,
+/// DocumentView.recordsRise), else by pickedRunsOf. The index may show another order while the rows are read: records
+/// that rose at the start and don't at the end are read again as runs
+PickedRecords pickedOf(const(RowRange)[] ranges, size_t rows, size_t max, scope bool delegate() recordsRise,
+    scope bool delegate(size_t row, out size_t record) recordOf,
+    scope void delegate(size_t rowFirst, size_t rowLast, scope bool delegate(size_t record, size_t count) nothrow run)
+        runsOf)
+{
+    if (recordsRise())
+    {
+        auto picked = pickedRecordsOf(ranges, rows, max, recordOf);
+        if (recordsRise())
+            return picked;
+    }
+    return pickedRunsOf(ranges, rows, max, runsOf);
+}
+
 /// @brief The records of the rows `ranges` (rows picked, sorted) as intervals, at most `max`
 /// of them: the rows after those are counted (unread). For a view whose records rise with its rows
 /// (DocumentView.recordsRise; else pickedRunsOf), so rows
@@ -109,12 +126,11 @@ PickedRecords pickedRecordsOf(const(RowRange)[] ranges, size_t rows, size_t max,
                 row = first;
                 continue;
             }
+            if (picked.records.length && record <= picked.records[$ - 1].last)
+                return picked; // they don't rise any more: pickedOf reads them again
             const last = runEnd(row, record, range.last, recordOf);
             const lastRecord = record + (last - row);
-            if (picked.records.length && picked.records[$ - 1].last + 1 == record)
-                picked.records[$ - 1].last = lastRecord;
-            else
-                picked.records ~= Interval(record, lastRecord);
+            picked.records.addJoined(Interval(record, lastRecord));
             row = last + 1;
         }
     }
@@ -157,10 +173,7 @@ PickedRecords pickedRunsOf(const(RowRange)[] ranges, size_t rows, size_t max,
     }
     runs.sort!((a, b) => a.first < b.first);
     foreach (run; runs)
-        if (picked.records.length && picked.records[$ - 1].last + 1 == run.first)
-            picked.records[$ - 1].last = run.last;
-        else
-            picked.records ~= run;
+        picked.records.addJoined(run);
     return picked;
 }
 
@@ -297,6 +310,31 @@ unittest
         == PickedRecords([Interval(0, 2), Interval(5, 7)], 4), "the rows of the first runs: the others counted");
     assert(pickedRunsOf([RowRange(8, 12)], 10, 9, &runsOf) == PickedRecords([Interval(3, 4)], 0),
         "rows past the last: none");
+}
+
+@("pickedOf: the views sorted while the rows are read: read again as runs, no record missing")
+unittest
+{
+    import utils.interval_set : Interval;
+
+    static immutable size_t[] byTime = [1, 2, 3, 0]; // the records of the rows once sorted
+    bool sorted;
+    bool recordOf(size_t row, out size_t record)
+    {
+        record = sorted ? byTime[row] : row;
+        sorted = sorted || row >= 2; // the index switches the order once the third row is read
+        return row < byTime.length;
+    }
+
+    void runsOf(size_t first, size_t last, scope bool delegate(size_t record, size_t count) nothrow run)
+    {
+        foreach (row; first .. last + 1)
+            if (!run(byTime[row], 1))
+                return;
+    }
+
+    const picked = pickedOf([RowRange(0, 0), RowRange(2, 2), RowRange(3, 3)], 4, 9, () => !sorted, &recordOf, &runsOf);
+    assert(picked == PickedRecords([Interval(0, 1), Interval(3, 3)], 0));
 }
 
 /// Which row `TableControl.rowOf` answers for a message the table doesn't show (logTableCall("rowOf", message, how)); the script

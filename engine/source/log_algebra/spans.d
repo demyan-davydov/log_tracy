@@ -9,7 +9,7 @@ import domain.document_id : DocumentId;
 import log_algebra.clock : LogClock;
 import log_algebra.key : Key;
 import log_algebra.log_ref : LogReading;
-import utils.interval_set : Interval;
+import utils.interval_set : addJoined, Interval;
 
 //! A time not known: a span made by counting records has none until it is computed
 enum long noTime = long.min;
@@ -227,17 +227,8 @@ struct SpanSet
     {
         Interval[] merged;
         foreach (ref span; ofLog(log)._spans) // by their first record
-        {
-            if (span.count == 0)
-                continue; // no record
-            if (merged.length && (merged[$ - 1].last == size_t.max || span.from <= merged[$ - 1].last + 1))
-            {
-                if (span.last > merged[$ - 1].last)
-                    merged[$ - 1].last = span.last;
-            }
-            else
-                merged ~= span.records;
-        }
+            if (span.count != 0) // else no record
+                merged.addJoined(span.records);
         return merged;
     }
 }

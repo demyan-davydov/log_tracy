@@ -389,9 +389,12 @@ struct FormatInfo
     // Each log tells its columns (TemplateDetector): no two logs need have the same ones, so nothing about them is
     // known by the id alone (column_layout.layoutKey, registry.formatColumns)
     bool columnsByLog;
+    // Its records can be decoded by a file of descriptions (FormatChoice.descriptions, registry.withDescriptions)
+    bool takesDescriptions;
 }
 
-//! Where the format choice a log is opened with comes from
+//! Where the format choice a log is opened with comes from. With a choice that is not set the format is detected,
+//! whatever the origin
 enum ChoiceOrigin : ubyte
 {
     given, //< a finding's, or that of the document it is opened anew in place of: taken as it is, for the numbers of
@@ -408,7 +411,7 @@ enum ChoiceOrigin : ubyte
 //! the text it read and the template of its lines
 struct FormatChoice
 {
-    string id; // empty: none, the format is to be detected
+    string id; // empty: none, the format is to be detected (with descriptions still: toDetect)
     int variant;
     TextEncoding encoding; // of a text format; utf8 for a binary one
     // The file (or folder) of the descriptions the records are decoded by, empty for none:
@@ -416,6 +419,14 @@ struct FormatChoice
     string descriptions;
     // How the lines are written, of a format whose columns the log tells (TemplateDetector); empty for the others
     string lineTemplate;
+
+    //! No format: it is to be detected, and its records decoded by `descriptions` if it takes any
+    static FormatChoice toDetect(string descriptions) pure nothrow @nogc @safe
+    {
+        FormatChoice none;
+        none.descriptions = descriptions;
+        return none;
+    }
 
     bool isSet() const pure nothrow @nogc @safe
     {

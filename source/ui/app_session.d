@@ -18,6 +18,7 @@ import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
+import domain.format_request : FormatRequest;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
 import formats.registry : DetectedFormat, formatInfo, inVariantOf;
 import ui.detected_formats : DetectedFormats;
@@ -30,7 +31,6 @@ import ui.document_tabs : DocumentTabs;
 import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
-import ui.format_request : FormatRequest;
 import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
@@ -49,7 +49,7 @@ import ui.attachment_text_reads : AttachmentTextReads;
 import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
-import utils.interval_set : Interval;
+import utils.interval_set : addJoined, Interval;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 static import utils.file_manager;
@@ -154,10 +154,7 @@ McpSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
     each.sort!((a, b) => a.first < b.first);
     Interval[] all; // the intervals of both, overlapping and adjacent ones joined
     foreach (interval; each)
-        if (all.length && interval.first <= all[$ - 1].last + 1)
-            all[$ - 1].last = interval.last > all[$ - 1].last ? interval.last : all[$ - 1].last;
-        else
-            all ~= interval;
+        all.addJoined(interval);
     Interval[] taken;
     foreach (interval; all)
     {
@@ -301,7 +298,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, toldFor(current, choice), current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
+            fresh = openAnew(docId, current.knownFormat.choiceAnew(choice), current.knownFormat.originAnew, Capture.kept);
         catch (Exception e)
         {
             writeln("Not shown by its columns: ", e.msg);
@@ -330,7 +327,8 @@ final class AppSession
 
     /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation or written anew,
     /// or of a format its first bytes tell): it is, in its tab, by the format told (`told`), else
-    /// the format choice of the document, without its anchors, and the script resets the tab
+    /// the format of the document, detected again if it was a guess (KnownFormat.sure), without its anchors, and the
+    /// script resets the tab
     private void reopenWanted(DocumentId docId, FormatChoice told)
     {
         import std.stdio : writeln;
@@ -339,9 +337,9 @@ final class AppSession
             return; // closed meanwhile
         // The same bytes read another way (a stream keeps its capture; a file has nothing to keep). A
         // format detected stays so, told by them or not; the variant they tell of one chosen is chosen
-        auto current = _documents.doc(docId);
-        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        const error = reopen(docId, told.isSet ? toldFor(current, told) : current.columnsTentative ? unguessed(current) : current.formatChoice, origin, Capture.kept, AnchorsOnReopen.dropped);
+        const known = _documents.doc(docId).knownFormat;
+        const choice = told.isSet ? known.choiceAnew(told) : known.sure;
+        const error = reopen(docId, choice, known.originAnew, Capture.kept, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
             if (told.isSet)
@@ -416,9 +414,8 @@ final class AppSession
     }
 
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
-    /// through the script), the order its views show after them (once for a document opened in its tab, then as it may change:
-    /// a change asked or cancelled, its end, the records reordered, the load or a pass done, the source lost, the log grown while
-    /// its records went by time or had none), the head of its log gone at the dispatch of the trim (before the views of the round), and a
+    /// through the script), the order its views show after them (once for a document opened in its tab, then as the document
+    /// tells it changed: OrderStateChanged), the head of its log gone at the dispatch of the trim (before the views of the round), and a
     /// change of the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
@@ -436,14 +433,19 @@ final class AppSession
         _viewListeners.viewShown(docId, search, shown);
     }
 
-    // The order the views of the document show may be another one (DocumentUi.orderChanged): read once, told to its tables
+    // The order the views of the document show is another one (DocumentUi.orderChanged): read once, told to its tables, and
+    // to the File Info if the records go by time now, or no more (timeRangeJson)
     private void tellOrder(DocumentId docId, DocumentUi ui)
     {
         ui.orderChanged = false;
         auto document = _documents.doc(docId);
         if (document is null)
             return;
+        const before = ui.lastOrderShown.unavailable;
         ui.lastOrderShown = OrderShown.of(document.orderState);
+        const now = ui.lastOrderShown.unavailable;
+        if ((before == OrderUnavailable.alreadyByTime) != (now == OrderUnavailable.alreadyByTime))
+            ui.fileInfoChanged = true;
         _viewListeners.orderChanged(docId, ui.lastOrderShown);
     }
 
@@ -453,13 +455,6 @@ final class AppSession
     {
         auto ui = _documentUis.get(docId, null);
         return ui is null ? OrderShown.init : ui.lastOrderShown;
-    }
-
-    // The order the views of the document show may change: told to its tables in the round (takeScriptCalls)
-    private void orderMayChange(DocumentId docId)
-    {
-        if (auto ui = _documentUis.get(docId, null))
-            ui.orderChanged = true;
     }
 
     private void tellColumnsChanged()
@@ -608,17 +603,26 @@ final class AppSession
     }
 
     /// Opens `path` as the user picked for a file not open yet: in the format `formatId`, detected
-    /// again if it is empty (not the one it had last time: that is `openFile`)
+    /// again if it is empty (not the one it had last time: that is `openFile`). The descriptions (FIBEX) it is remembered
+    /// with stay, unless another format is picked (FormatRequest.pick)
     OpenResult openFileAs(string path, string formatId)
     {
-        return open(path, FormatRequest.pick(formatId));
+        return open(path, FormatRequest.pick(formatId, rememberedFormat(path)));
     }
 
     /// Opens `path` in a new tab, or shows its tab if it is open already
     /// Params: choice = the format to read it in; unset: as it was opened last time, else detected
     OpenResult openFile(string path, FormatChoice choice = FormatChoice.init)
     {
-        return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered);
+        return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered(rememberedFormat(path)));
+    }
+
+    // The choice the file `path` is remembered with (an archive of volumes by its first one), unset if none is
+    private FormatChoice rememberedFormat(string path)
+    {
+        import utils.archive.volumes : mainPathOf;
+
+        return savedFormat(_settings.recentFiles, mainPathOf(path));
     }
 
     // Shows the tab of `docId`, the script told
@@ -653,7 +657,6 @@ final class AppSession
         // A document another holder (an AI session) holds without a tab: the tab is given to it,
         // if it reads the records asked for and may be taken (not done for, not lost); a stream is
         // not connected again then
-        const saved = savedFormat(_settings.recentFiles, path);
         const held = heldToJoin(path, request);
         if (held.isValid)
         {
@@ -668,7 +671,7 @@ final class AppSession
             // Opened the way it was last time: the format may have been chosen by hand
             const openStart = MonoTime.currTime;
             const origin = request.origin;
-            const choice = request.chosen(saved);
+            const choice = request.chosen;
             // Read beside a log another holder holds without a tab in another format, over its bytes
             // where they can't be had again (a stream: not connected again); that one stays as it is
             auto document = readBeside(path, choice, origin);
@@ -761,12 +764,12 @@ final class AppSession
         return reopen(docId);
     }
 
-    /// The one rule of the format the log at `path` is remembered by, shown by `document`: the one it has; none for a
-    /// guess (Document.formatTentative: more of the log tells better the next time), the descriptions the user chose
-    /// still; the one chosen without its columns while few lines told them (columnsTentative). A guess is remembered while anchors are kept with the file: they are numbers of its records
-    private FormatChoice rememberedChoice(string path, Document document)
+    /// The one rule of the format to keep of the log at `path`, shown by `document`: what it is remembered by (rememberFormat)
+    /// and what Retry opens it in (reopen). Without what is a guess (KnownFormat.sure), but the one it has while anchors are kept with the file: they are numbers of its records
+    private FormatChoice choiceToKeep(string path, Document document)
     {
-        return hasKeptAnchors(path) ? document.formatChoice : unguessed(document);
+        const known = document.knownFormat;
+        return hasKeptAnchors(path) ? known.choice : known.sure;
     }
 
     /// Whether the file has anchors kept in the settings; never a stream (saveAnchors)
@@ -775,31 +778,7 @@ final class AppSession
         return savedAnchors(_settings.recentFiles, path).length != 0;
     }
 
-    /// The choice of a document without what few lines told: the format of a guess is to be detected, the descriptions as
-    /// they are; of one chosen the columns are to be told
-    private static FormatChoice unguessed(Document document)
-    {
-        auto choice = document.formatChoice;
-        if (document.formatTentative)
-        {
-            choice = FormatChoice.init;
-            choice.descriptions = document.formatChoice.descriptions;
-        }
-        else if (document.columnsTentative)
-            choice.lineTemplate = null;
-        return choice;
-    }
-
-    /// The choice to open the log of `current` anew by, which its lines told: `told`, but of a format chosen without its
-    /// columns, so that the new document tells them itself and knows whether its lines are enough
-    private static FormatChoice toldFor(Document current, FormatChoice told)
-    {
-        if (!current.formatDetected)
-            told.lineTemplate = null;
-        return told;
-    }
-
-    /// Brings the format of the file in the recent list to what the document `docId` tells by now (rememberedChoice): the
+    /// Brings the format of the file in the recent list to what the document `docId` tells by now (choiceToKeep): the
     /// one it had is replaced, or forgotten for a guess. After the anchors kept with the file: they decide of a guess.
     /// Only by a tab: what an agent reads the file in is not what the user opens it in.
     /// Returns: whether the list changed
@@ -808,7 +787,7 @@ final class AppSession
         const path = sourcePathOf(docId);
         if (!path.length || !_tabs.has(docId))
             return false;
-        const choice = rememberedChoice(path, _documents.doc(docId));
+        const choice = choiceToKeep(path, _documents.doc(docId));
         if (savedFormat(_settings.recentFiles, path) == choice)
             return false;
         _settings.recentFiles = withFormat(_settings.recentFiles, path, choice);
@@ -817,8 +796,8 @@ final class AppSession
 
     /// Opens the file of the tab `id` anew, in the format picked by hand (its id; the variant and
     /// the encoding are those the file has for it), or detected again if `formatId` is empty; its
-    /// anchors dropped, its filters kept. The same records (FormatChange.decoding) are read anew
-    /// into the same document, as Retry. Other records are another document, under another id,
+    /// descriptions kept unless another format is picked, its anchors dropped, its filters kept.
+    /// The same records (FormatChange.decoding) are read anew into the same document, as Retry. Other records are another document, under another id,
     /// in the place of the tab: one another holder holds already (an AI session) if it reads them
     /// (heldToJoin), else one opened now (over the capture of a stream or of a file being
     /// unpacked). The document the tab had is let go as by closing it (closeDocument): another
@@ -835,15 +814,12 @@ final class AppSession
         const path = sourcePathOf(docId);
         auto current = _documents.doc(docId);
         const had = current.formatChoice;
-        auto choice = FormatChoice(formatId);
-        if (had.id == formatId)
-            choice.descriptions = had.descriptions; // the same format still decodes by them
-        const origin = formatId.length ? ChoiceOrigin.picked : ChoiceOrigin.given;
+        const request = FormatRequest.pick(formatId, had);
 
         // A document of the records asked another holds without a tab: the tab moves to it, nothing
         // is read anew. Not for the format the tab has picked again: that asks to read the file anew
-        // (`pick` matches by the id alone: one decoded without the descriptions of the tab would do)
-        const held = formatId == had.id ? DocumentId.init : heldToJoin(path, FormatRequest.pick(formatId));
+        // (readBy goes by the id of a format picked: it would take a document opened before the file changed)
+        const held = formatId == had.id ? DocumentId.init : heldToJoin(path, request);
         if (held.isValid)
         {
             const filters = savedFiltersOf(docId);
@@ -857,7 +833,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, Capture.kept);
+            fresh = openAnew(docId, request.chosen, request.origin, Capture.kept);
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
@@ -930,15 +906,14 @@ final class AppSession
     private string reopen(DocumentId docId)
     {
         auto current = _documents.doc(docId);
-        if ((current.formatTentative || current.columnsTentative) && !hasKeptAnchors(sourcePathOf(docId)))
-            return reopen(docId, unguessed(current), ChoiceOrigin.given, Capture.anew, AnchorsOnReopen.kept);
-        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        return reopen(docId, current.formatChoice, origin, Capture.anew, AnchorsOnReopen.kept);
+        return reopen(docId, choiceToKeep(sourcePathOf(docId), current), current.knownFormat.originAnew, Capture.anew,
+            AnchorsOnReopen.kept);
     }
 
     /// Opens the file of the document anew in its place, in the format `choice` (`origin`:
     /// where it comes from; picked by the user, none other is tried), its filters restored, its anchors as `anchors`
-    /// tells. A document that can't be opened stays as it was.
+    /// tells. A guess to be detected anew (`choice` unset) is kept if no format is detected: zeros at the start of a text
+    /// written anew are no log to detection. A document that can't be opened stays as it was.
     /// Returns: an error message for the UI, "" if it was replaced
     private string reopen(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, Capture capture, AnchorsOnReopen anchors)
     {
@@ -947,7 +922,17 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, capture);
+        {
+            const had = _documents.doc(docId).formatChoice;
+            try
+                fresh = openAnew(docId, choice, origin, capture);
+            catch (FormatException e)
+            {
+                if (choice.isSet || !had.isSet)
+                    throw e;
+                fresh = openAnew(docId, had, origin, capture);
+            }
+        }
         catch (Exception e)
         {
             writeln("Reopening failed for ", sourcePathOf(docId), ": ", e.msg);
@@ -1232,7 +1217,7 @@ final class AppSession
     }
 
     /// The anchors of the document kept in the settings of its file, if they changed, and its format with them: a guess
-    /// is remembered from the first of them to the last (rememberedChoice)
+    /// is remembered from the first of them to the last (choiceToKeep)
     private void saveAnchors(DocumentId docId)
     {
         const path = sourcePathOf(docId);
@@ -1459,20 +1444,14 @@ final class AppSession
     void startTimeSort(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.startTimeSort();
-            orderMayChange(docId);
-        }
     }
 
     /// The views of the document are to show its records in the order of the file (Document.showFileOrder)
     void showFileOrder(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.showFileOrder();
-            orderMayChange(docId);
-        }
     }
 
     /// The change of the order of the document's views asked for is given up (Document.cancelOrderChange): also the
@@ -1480,10 +1459,7 @@ final class AppSession
     void cancelOrderChange(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.cancelOrderChange();
-            orderMayChange(docId);
-        }
     }
 
     /// A table of the document's views holds a press (Document.holdMerges): the tables drawn by D tell it as they
@@ -1529,7 +1505,7 @@ final class AppSession
     /// OrderUnavailable.alreadyByTime): whether the times of the log never go back
     /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
     /// behind it). The passes of a file build its time summary as they load it; onFileInfoChanged tells each one
-    /// that changed it (TimeSummaryChanged), and a sort that ended inOrder. While the log
+    /// that changed it (TimeSummaryChanged), and an order found by a sort (tellOrder). While the log
     /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
     /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
@@ -2220,20 +2196,15 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
-            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime), records with
-            // no time may have one now (noTimeRead); else growth makes no other order (what it changes else is told at the
-            // end of its pass)
-            if (auto ui = _documentUis.get(e.docId, null))
-            {
-                const unavailable = ui.lastOrderShown.unavailable;
-                if (unavailable == OrderUnavailable.alreadyByTime || unavailable == OrderUnavailable.noTimeRead)
-                    ui.orderChanged = true;
-            }
         });
         // The records shown in another order (a sort by time, or records merged into it): both views are new content
         events.subscribe((const DocumentEvent!OrderReplaced e) {
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId);
+        });
+        // The order shown, asked or offered: told to the tables after the views of the round
+        events.subscribe((const DocumentEvent!OrderStateChanged e) {
+            if (auto ui = _documentUis.get(e.docId, null))
+                ui.orderChanged = true;
         });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= Reopening(e.docId, e.event.told);
@@ -2254,11 +2225,6 @@ final class AppSession
             import ui.order_json : orderChangeEndJson;
 
             _scriptCalls ~= ScriptCall("onOrderChangeEnded", idOf(e.docId), orderChangeEndJson(e.event.end));
-            orderMayChange(e.docId);
-            // a sort found the records in order: the File Info tells it now (timeRangeJson), the summary may not have
-            if (e.event.end == OrderChangeEnd.inOrder)
-                if (auto ui = _documentUis.get(e.docId, null))
-                    ui.fileInfoChanged = true;
         });
         // An anchor taken while a pass ran: the tables follow the rows it changed
         events.subscribe((const DocumentEvent!AnchorApplied e) {
@@ -2292,7 +2258,6 @@ final class AppSession
         events.subscribe((const DocumentEvent!TimeSummaryChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
-            orderMayChange(e.docId); // the summary may tell the records go by time, or not now
         });
         // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
         // begins at its first now), and File Info shows the live part
@@ -2304,7 +2269,6 @@ final class AppSession
         events.subscribe((const DocumentEvent!SourceLost e) {
             writeln("Source lost, doc ", e.docId.toInt(), ": ", _documents.sourcePath(e.docId));
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId); // a change waiting is dropped, none can be asked
         });
         events.subscribe((const DocumentEvent!OperationFinished e) {
             writeln("Operation ", e.event.operation, " ", e.event.result, ", doc ", e.docId.toInt(),
@@ -2321,7 +2285,6 @@ final class AppSession
                     _loadStarted.remove(e.docId);
                 }
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId); // the load done (what can be sorted is known), or a pass a change waited for
         });
     }
 
@@ -2430,21 +2393,14 @@ final class AppSession
 
     /// The one rule of which open document of a file reads it as asked: a document of the log at
     /// `path`, with no tab unless `tabbed` says, that may be taken (DocumentState.mayBeTaken) and
-    /// reads it as `request` asks (FormatRequest.readBy, by the choice the file is remembered
-    /// with, its variant whatever the lines told the document: inVariantOf); invalid if none. A
-    /// guess is not the format remembered, though the same by now: more lines may change it. Nor is
-    /// one whose lines told a better format what detection gives
+    /// reads it as `request` asks (FormatRequest.readBy); invalid if none
     private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
     {
-        const remembered = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
-            const saved = inVariantOf(remembered, doc.formatChoice);
             if ((tabbed == Tabbed.not && _tabs.has(id)) || !doc.state.mayBeTaken)
                 return false;
-            if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
-                return false;
-            return request.readBy(doc.formatChoice, doc.formatDetected, doc.formatOutdone, saved);
+            return request.readBy(doc.knownFormat);
         });
     }
 
@@ -2513,7 +2469,7 @@ final class AppSession
     private void rememberOpened(string path, DocumentId docId)
     {
         const saved = savedFormat(_settings.recentFiles, path);
-        const choice = rememberedChoice(path, _documents.doc(docId));
+        const choice = choiceToKeep(path, _documents.doc(docId));
         rememberRecentFile(RecentFile(path, choice, nowMs()));
         // With no format the list keeps the one it has (withRecentFile): not for a guess
         if (saved.isSet && !choice.isSet && rememberFormat(docId))
@@ -2731,16 +2687,10 @@ version (unittest)
         }
         bool lost;
         bool sourceLost() { return lost; }
-        FormatChoice choice = FormatChoice("plain-text", 0); // what formatChoice() tells
-        FormatChoice formatChoice() const { return choice; }
-        bool tentative;
-        bool formatTentative() const { return tentative; }
-        bool fewLines; // what columnsTentative tells
-        bool columnsTentative() const { return fewLines; }
-        bool detected = true; // what formatDetected tells: an agent opens a log so
-        bool formatDetected() const { return detected; }
-        bool outdone; // what formatOutdone tells
-        bool formatOutdone() const { return outdone; }
+        FormatChoice choice = FormatChoice("plain-text", 0); // of its knownFormat()
+        FormatTold told = FormatTold.settled; // how knownFormat tells its format came: an agent opens a log so
+        bool outdone; // and whether a better one was told
+        KnownFormat knownFormat() const { return KnownFormat(choice, told, outdone); }
         bool sameLog = true; // what isSameLog tells
         bool isSameLog(Document other) { return sameLog; }
         DetectedFormat streamFormat; // what detectedStreamFormat tells
@@ -2828,6 +2778,7 @@ version (unittest)
             string[] shown; // in the file manager
             bool refuseOpen; // every file opened from now on fails
             bool guess; // the format of the next one opened is a guess
+            bool undetectable; // no format fits the files opened from now on: they open by a choice only
             TrText refusal; // every file opened from now on fails with this text
         }
 
@@ -2859,7 +2810,7 @@ version (unittest)
                     import utils.tr_text : trText;
                     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format"));
                 }
-                if (path.canFind("refused"))
+                if (path.canFind("refused") || records.undetectable && !choice.isSet)
                 {
                     import log_core.log_format : FormatException;
                     import utils.tr_text : trText;
@@ -2867,7 +2818,8 @@ version (unittest)
                         trText("not a log of {kinds}", "kinds", "DLT or text"));
                 }
                 auto doc = new FakeDocument();
-                doc.tentative = records.guess;
+                if (records.guess)
+                    doc.told = FormatTold.byFewLines;
                 records.guess = false;
                 if (byHand)
                     doc.choice = choice; // the format picked is the one it is open in
@@ -3381,7 +3333,7 @@ unittest
     const id = f.session.openFile(path).docId;
     f.session.dispatchEvents();
 
-    f.docOf(path).detected = false; // remembered: its variant told by the first bytes is no detection
+    f.docOf(path).told = FormatTold.chosen; // remembered: its variant told by the first bytes is no detection
     f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 1)));
     f.session.dispatchEvents();
     assert(f.records.lastChoice == FormatChoice("logcat", 1) && f.records.lastOrigin == ChoiceOrigin.given,
@@ -3391,7 +3343,7 @@ unittest
     f.session.dispatchEvents();
     assert(f.records.lastOrigin == ChoiceOrigin.detected, "detected before (a fake opens detected)");
 
-    f.docOf(path).detected = false;
+    f.docOf(path).told = FormatTold.chosen;
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
     assert(f.records.lastOrigin == ChoiceOrigin.given, "Retry of a chosen one");
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
@@ -3441,7 +3393,7 @@ unittest
     static FakeDocument guess()
     {
         auto doc = new FakeDocument;
-        doc.tentative = true;
+        doc.told = FormatTold.byFewLines;
         doc.choice = FormatChoice("custom-text", 0);
         return doc;
     }
@@ -3479,9 +3431,9 @@ unittest
     f.session.dispatchEvents();
     assert(savedFormat(f.session.settings.recentFiles, path) == picked);
 
-    agents.tentative = true;
+    agents.told = FormatTold.byFewLines;
     auto anew = new FakeDocument;
-    anew.tentative = true;
+    anew.told = FormatTold.byFewLines;
     agents.offered = anew;
     agents.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     f.session.dispatchEvents();
@@ -3496,7 +3448,7 @@ unittest
     auto settings = AppSettings.init;
     const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
     auto guess = new FakeDocument;
-    guess.tentative = true;
+    guess.told = FormatTold.byFewLines;
     settings.recentFiles = [RecentFile(a, guess.choice, 1)];
     auto f = Fixture.make(settings);
     const guessHold = f.store.add(guess, a);
@@ -3504,7 +3456,7 @@ unittest
     assert(savedFormat(f.session.settings.recentFiles, a) == guess.choice);
 
     auto outdone = new FakeDocument;
-    outdone.tentative = true;
+    outdone.told = FormatTold.byFewLines;
     const outdoneHold = f.store.add(outdone, b);
     const joined = f.session.openFile(b).docId;
     assert(joined == outdoneHold.docId, "few lines still: the same log");
@@ -3827,7 +3779,7 @@ unittest
     const path = testPath("/logs/a.log");
     auto held = new FakeDocument; // opened by an AI session in logcat
     held.choice = FormatChoice("logcat", 1);
-    held.detected = false;
+    held.told = FormatTold.chosen;
     held.shownState.loaded = true;
     const agent = f.store.add(held, path);
     scope (exit)
@@ -3855,7 +3807,7 @@ unittest
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
     auto first = f.docOf(path);
-    first.detected = false;
+    first.told = FormatTold.chosen;
     first.shownState.loaded = true;
     assert(first.anchored == [3, 5]);
     const agent = f.store.hold(id);
@@ -4225,7 +4177,7 @@ unittest
     auto f = Fixture.make();
     const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
     auto chosen = new FakeDocument; // the tab closed before had it picked by hand
-    chosen.detected = false;
+    chosen.told = FormatTold.chosen;
     const chosenHold = f.store.add(chosen, a);
     const detectedHold = f.store.add(new FakeDocument, b);
     scope (exit)
@@ -4908,19 +4860,25 @@ unittest
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"noTimes"`)));
 }
 
-@("AppSession: a sort that found the records in order tells the File Info; another end does not")
+@("AppSession: records that go by time now, or no more, are told to the File Info; another change of the order is not")
 unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
     f.session.takeScriptCalls();
-    const fileInfo = ScriptCall("onFileInfoChanged", cast(int) id.toInt());
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
-    f.session.dispatchEvents();
-    assert(!f.session.takeScriptCalls().canFind(fileInfo));
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.inOrder));
-    f.session.dispatchEvents();
-    assert(f.session.takeScriptCalls().canFind(fileInfo), "the File Info tells it in order now");
+    bool toldAfter(OrderState state)
+    {
+        doc.sortState = state;
+        doc.bus.publish(OrderStateChanged());
+        f.session.dispatchEvents();
+        return f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt()));
+    }
+
+    OrderState asked = {asked: ViewOrder.byTime}, inOrder = {unavailable: OrderUnavailable.alreadyByTime};
+    assert(!toldAfter(asked));
+    assert(toldAfter(inOrder), "a sort found it");
+    assert(toldAfter(OrderState.init), "a record went back");
 }
 
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
@@ -4946,17 +4904,10 @@ unittest
 
 version (unittest)
 {
-    // What a table of a document hears of its order ("order <shown> <phase>") and of its views ("shown"), in turn
+    // What a table of a document hears of its order ("order <shown>", " changing") and of its views ("shown"), in turn
     private final class OrderHeard
     {
         string[] heard;
-
-        bool told() const
-        {
-            import std.algorithm : startsWith;
-
-            return heard.canFind!(h => h.startsWith("order"));
-        }
     }
 
     private OrderHeard hearOrder(ref Fixture f, DocumentId docId)
@@ -4968,7 +4919,7 @@ version (unittest)
         ViewListener listener;
         listener.viewShown = (bool search, ViewVersion v) { ears.heard ~= "shown"; };
         listener.orderChanged = (in OrderShown order) {
-            ears.heard ~= "order " ~ order.shown.to!string ~ " " ~ order.phase.to!string;
+            ears.heard ~= "order " ~ order.shown.to!string ~ (order.changing ? " changing" : "");
         };
         f.session.subscribeViews(docId, listener);
         return ears;
@@ -4985,91 +4936,29 @@ unittest
     auto ears = hearOrder(f, id);
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file none"), "once for the document opened");
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file"), "once for the document opened");
     ears.heard = null;
     f.session.takeScriptCalls();
     assert(ears.heard.length == 0, "nothing changed: not told again");
 
     auto doc = f.docOf(testPath("/logs/a.dlt"));
-    f.session.startTimeSort(id);
     doc.sortState.asked = ViewOrder.byTime;
-    doc.sortState.phase = OrderChangePhase.waitsForPass;
+    doc.bus.publish(OrderStateChanged());
+    f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard == ["order file waitsForPass"], "from the moment it is asked");
-    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, OrderChangePhase.waitsForPass));
+    assert(ears.heard == ["order file changing"], "asked");
+    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, true));
 
     ears.heard = null;
     doc.sortState = OrderState.init;
     doc.sortState.shown = doc.sortState.asked = ViewOrder.byTime;
     doc.bus.publish(OrderReplaced());
     doc.bus.publish(OrderChangeEnded(OrderChangeEnd.shown));
+    doc.bus.publish(OrderStateChanged());
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime none", "after the views of the round");
+    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime", "after the views of the round");
     assert(ears.heard.count!(h => h.startsWith("order")) == 1, "one tell for the round");
-}
-
-@("AppSession: a change of the order cancelled, a lost source, the end of a pass tell the order to the tables")
-unittest
-{
-    auto f = Fixture.make();
-    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
-    auto ears = hearOrder(f, id);
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    auto doc = f.docOf(testPath("/logs/a.dlt"));
-    void heardAfter(void delegate() what, string why)
-    {
-        ears.heard = null;
-        what();
-        f.session.dispatchEvents();
-        f.session.takeScriptCalls();
-        assert(ears.told, why);
-    }
-
-    heardAfter(() { f.session.cancelOrderChange(id); }, "cancelled");
-    heardAfter(() { f.session.showFileOrder(id); }, "back to the order of the file");
-    heardAfter(() { doc.bus.publish(SourceLost()); }, "a change waiting is dropped with the source");
-    heardAfter(() { doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex)); }, "the load done: what can be sorted is known");
-    heardAfter(() { doc.bus.publish(TimeSummaryChanged()); }, "the summary may tell the records go by time");
-}
-
-@("AppSession: a log that grows tells the tables its order only while its records went by time or had no time")
-unittest
-{
-    auto f = Fixture.make();
-    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
-    auto ears = hearOrder(f, id);
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    auto doc = f.docOf(testPath("/logs/a.dlt"));
-    ears.heard = null;
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(!ears.told, "not by time: growth can't make it so");
-
-    doc.sortState.unavailable = OrderUnavailable.alreadyByTime;
-    doc.bus.publish(TimeSummaryChanged());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    ears.heard = null;
-    doc.sortState.unavailable = OrderUnavailable.none; // a record went back
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(ears.heard.canFind("order file none"), "by time: a record that goes back is told");
-
-    doc.sortState.unavailable = OrderUnavailable.noTimeRead;
-    doc.bus.publish(TimeSummaryChanged());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    ears.heard = null;
-    doc.sortState.unavailable = OrderUnavailable.alreadyByTime; // records with a time came, in order
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(ears.told, "no time: records with one are told, before a block of the summary fills");
 }
 
 @("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")
@@ -6555,8 +6444,7 @@ unittest
 unittest
 {
     auto g = GuessedLog.make();
-    g.doc.tentative = g.doc.detected = false;
-    g.doc.fewLines = true;
+    g.doc.told = FormatTold.chosenByFewLines;
     g.doc.choice = FormatChoice("custom-text");
     g.doc.choice.lineTemplate = "{level} {rest}";
     g.doc.bus.publish(FormatReplaced(false));
@@ -6666,6 +6554,147 @@ unittest
     assert(!namesOf(g.f.session.takeScriptCalls()).canFind("onDocumentReopened"));
 }
 
+@("AppSession: Retry of a format chosen whose columns few lines told tells them anew, unless anchors name its records")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.told = FormatTold.chosenByFewLines;
+    g.doc.choice = FormatChoice("custom-text");
+    g.doc.choice.lineTemplate = "{level} {rest}";
+    const shown = g.doc.choice;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.records.lastChoice == FormatChoice("custom-text") && g.f.records.lastOrigin == ChoiceOrigin.given);
+
+    auto anchored = g.f.docOf(g.path);
+    anchored.told = FormatTold.chosenByFewLines;
+    anchored.choice = shown;
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.records.lastChoice == shown && g.f.records.lastOrigin == ChoiceOrigin.given, "the anchors are of its records");
+}
+
+@("AppSession: a file truncated is opened anew in the format it had: one detected for good or chosen; its columns told anew if few lines told them")
+unittest
+{
+    // What the log of `doc` is opened anew by once its file is truncated
+    static void truncated(ref GuessedLog g, out FormatChoice asked, out ChoiceOrigin origin)
+    {
+        g.doc.asked = &asked;
+        g.doc.askedOrigin = &origin;
+        g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+        g.f.session.dispatchEvents();
+        assert(g.f.session.doc(g.id) is g.over);
+    }
+
+    FormatChoice asked;
+    ChoiceOrigin origin;
+    auto settled = GuessedLog.make();
+    settled.doc.told = FormatTold.settled;
+    truncated(settled, asked, origin);
+    assert(asked == FormatChoice("plain-text") && origin == ChoiceOrigin.detected);
+
+    auto chosen = GuessedLog.make();
+    chosen.doc.told = FormatTold.chosen;
+    truncated(chosen, asked, origin);
+    assert(asked == FormatChoice("plain-text") && origin == ChoiceOrigin.given);
+
+    auto fewLines = GuessedLog.make();
+    fewLines.doc.told = FormatTold.chosenByFewLines;
+    fewLines.doc.choice = FormatChoice("custom-text");
+    fewLines.doc.choice.lineTemplate = "{level} {rest}";
+    truncated(fewLines, asked, origin);
+    assert(asked == FormatChoice("custom-text") && origin == ChoiceOrigin.given);
+}
+
+@("AppSession: a file truncated whose format was a guess is another log: detected anew, its descriptions kept, an agent's too")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.choice.descriptions = testPath("/fibex/ecu.xml");
+    FormatChoice asked = g.doc.choice;
+    g.doc.asked = &asked;
+    g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    assert(!asked.isSet && asked.descriptions == testPath("/fibex/ecu.xml"));
+
+    auto held = new FakeDocument; // without a tab: nobody opens it anew by a better format later
+    held.told = FormatTold.byFewLines;
+    held.offered = new FakeDocument;
+    held.asked = &asked;
+    asked = held.choice;
+    const agent = g.f.store.add(held, testPath("/logs/b.log"));
+    scope (exit)
+        g.f.store.release(agent);
+    held.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    assert(!asked.isSet);
+}
+
+@("AppSession: a guess that detection finds no format for any more is opened anew by the choice it had, truncated or by Retry")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.offered = null; // a file: opened by its path
+    g.f.records.undetectable = true; // zeros at its start: no log detection knows, a text still
+    g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    auto anew = g.f.docOf(g.path);
+    assert(anew !is g.doc && g.f.session.doc(g.id) is anew && !anew.givenUp);
+    assert(g.f.records.lastChoice == FormatChoice("plain-text") && g.f.records.lastOrigin == ChoiceOrigin.detected,
+        "a guess still");
+
+    anew.told = FormatTold.byFewLines;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.session.doc(g.id) is g.f.docOf(g.path) && g.f.docOf(g.path) !is anew);
+
+    g.f.docOf(g.path).told = FormatTold.byFewLines;
+    g.f.records.refuseOpen = true;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()).canFind("no such file"), "not for want of a format");
+}
+
+@("AppSession.reopenAs: detected again, the log is decoded by its descriptions still; a document of an agent decoded without them is not taken")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.dlt");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).choice = FormatChoice("dlt", 1);
+    f.docOf(path).choice.descriptions = testPath("/fibex/ecu.xml");
+    auto held = new FakeDocument; // opened by an AI session: detected, with no FIBEX
+    held.choice = FormatChoice("dlt", 1);
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "");
+    assert(moved.error == "" && moved.docId != agent.docId);
+    assert(!f.records.lastChoice.isSet && f.records.lastChoice.descriptions == testPath("/fibex/ecu.xml"));
+    assert(!held.loads.length, "the agent's is as it was");
+
+    f.docOf(path).choice = FormatChoice("dlt", 1);
+    f.docOf(path).choice.descriptions = testPath("/fibex/ecu.xml");
+    f.session.reopenAs(cast(int) moved.docId.toInt(), "logcat");
+    assert(f.records.lastChoice == FormatChoice("logcat"), "another format takes none of it");
+}
+
+@("AppSession.openFileAs: a file not open keeps the descriptions remembered for it, detected again or picked in the same format")
+unittest
+{
+    auto dlt = FormatChoice("dlt", 1);
+    dlt.descriptions = testPath("/fibex/ecu.xml");
+    const path = testPath("/logs/a.dlt");
+    foreach (id; ["", "dlt", "logcat"])
+    {
+        auto settings = AppSettings.init;
+        settings.recentFiles = [RecentFile(path, dlt, 1)];
+        auto f = Fixture.make(settings);
+        f.session.openFileAs(path, id);
+        assert(f.records.lastChoice.id == id);
+        assert(f.records.lastChoice.descriptions == (id == "logcat" ? "" : dlt.descriptions), "opened as " ~ id);
+    }
+}
+
 @("AppSession: a guessed format is remembered from the first anchor to the last, not for a stream")
 unittest
 {
@@ -6675,7 +6704,7 @@ unittest
     assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
     assert(g.f.records.lastChoice == g.doc.choice && g.f.records.lastOrigin == ChoiceOrigin.detected, "Retry: by the same");
 
-    g.f.docOf(g.path).tentative = true;
+    g.f.docOf(g.path).told = FormatTold.byFewLines;
     g.f.session.setAnchor(g.id, 9, true);
     g.f.session.setAnchor(g.id, 4, false);
     assert(g.saved.isSet, "one is left");
@@ -6697,7 +6726,7 @@ unittest
     g.f.session.setAnchor(g.id, 4, true);
     assert(g.saved.isSet);
     g.f.records.guess = true;
-    g.over.tentative = true;
+    g.over.told = FormatTold.byFewLines;
     g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     g.f.session.dispatchEvents();
     assert(!g.saved.isSet);

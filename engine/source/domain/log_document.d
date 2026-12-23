@@ -28,7 +28,8 @@ import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
 import domain.order_request : OrderRequest, OrderStep, PassNow;
-import domain.time_search : timeOrderOf, TimeOrder;
+import domain.shown_order : ShownOrder;
+import domain.time_search : TimeOrder;
 import domain.operation_progress : filterOver, loadOver, progressOf, ProgressThrottle, Running;
 import formats.registry : choiceFor, createFormat, DetectedFormat, detectFormat, detectionHeadSize, linesToTell, takesDescriptions, withDescriptions, withVariantOf;
 static import formats.registry;
@@ -126,6 +127,7 @@ class LogDocument : Document
     // The change of the order asked for (startTimeSort, showFileOrder, cancelOrderChange). Its pass running is
     // PassNow.order
     private OrderRequest _order;
+    private ShownOrder _shownOrder; // the order as orderState tells it: the index may be ahead of it
     // The operations started and not finished yet: they overlap, see the
     // events in domain.document
     private bool _loading = true;
@@ -156,17 +158,9 @@ class LogDocument : Document
     private BatchWait _batchWait; // when the records a sorted view does not show yet (LogIndex.Unshown) are to be merged
     private size_t _pressesHeld; // by the holders of the views (holdMerges): no batch is merged meanwhile
     private string _path; // the "path" the document was opened by
-    //! Where the format comes from, and whether more bytes may tell a better one
-    private enum Told
-    {
-        chosen, // by hand, or remembered: only its variant is told by the first bytes
-        chosenByFewLines, // chosen, its columns told by few lines, not remembered with it: _recheck tells them, over as below
-        byNothing, // detected with no byte: the first ones tell it (_firstBytes)
-        byFewLines, // detected, more lines may tell better: _recheck, over only if no format reads the log any more
-        settled, // detected, for good
-    }
-
-    private Told _told;
+    // How the format was told: byNothing, _firstBytes tells it; byFewLines and chosenByFewLines, _recheck does (of the
+    // latter its columns only), over only if no format reads the log any more
+    private FormatTold _told;
     private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more
     private FormatRecheck _recheck; // of a format told byFewLines, chosenByFewLines
     private uint _offerRounds; // the rounds of dispatchEvents no pass starts in: BetterFormatFound is being answered
@@ -230,7 +224,7 @@ class LogDocument : Document
         {
             try
             {
-                // Chosen, its columns not known (Document.columnsTentative): told by the lines there are now
+                // Chosen, its columns not known (KnownFormat.columnsGuess): told by the lines there are now
                 if (!templateGiven && !detectLater && formats.registry.formatInfo(choice.id).columnsByLog)
                     choice = choiceFor(choice.id, name, live);
                 else if (origin == ChoiceOrigin.remembered)
@@ -255,16 +249,16 @@ class LogDocument : Document
             _firstBytes = FirstBytes(name, detected ? FormatChoice.init : choice);
         if (!detected && origin != ChoiceOrigin.detected) // what detected it before: detected
         {
-            _told = Told.chosen;
+            _told = FormatTold.chosen;
             if (!detectLater && !templateGiven && choice.lineTemplate.length && linesToTell(choice, live) != LinesToTell.enough)
-                recheckFormat(Told.chosenByFewLines);
+                recheckFormat(FormatTold.chosenByFewLines);
         }
         else if (detectLater)
-            _told = Told.byNothing;
+            _told = FormatTold.byNothing;
         else if (linesToTell(choice, live) == LinesToTell.enough)
-            _told = Told.settled;
+            _told = FormatTold.settled;
         else
-            recheckFormat(Told.byFewLines);
+            recheckFormat(FormatTold.byFewLines);
         // Opened at once, decoded by them once read. The choice names them meanwhile, and if
         // they can't be read too: the next open tries again
         _formatChoice = choice;
@@ -281,30 +275,15 @@ class LogDocument : Document
 
     // The format shown is told by few lines from now on, or by what may not be enough: _recheck tells.
     // `told`: byFewLines, or chosenByFewLines (its columns only)
-    private void recheckFormat(Told told)
+    private void recheckFormat(FormatTold told)
     {
         _told = told;
-        _recheck = FormatRecheck(withoutGz(_path), told == Told.chosenByFewLines);
+        _recheck = FormatRecheck(withoutGz(_path), told == FormatTold.chosenByFewLines);
     }
 
-    override bool formatTentative() const pure nothrow @nogc
+    override KnownFormat knownFormat() const pure nothrow @nogc
     {
-        return _told == Told.byNothing || _told == Told.byFewLines;
-    }
-
-    override bool columnsTentative() const pure nothrow @nogc
-    {
-        return _told == Told.chosenByFewLines;
-    }
-
-    override bool formatDetected() const pure nothrow @nogc
-    {
-        return _told != Told.chosen && _told != Told.chosenByFewLines;
-    }
-
-    override bool formatOutdone() const pure nothrow @nogc
-    {
-        return _outdone;
+        return KnownFormat(_formatChoice, _told, _outdone);
     }
 
     override DetectedFormat detectedStreamFormat()
@@ -334,11 +313,6 @@ class LogDocument : Document
     override Document reopenedOver(FormatChoice choice, ChoiceOrigin origin)
     {
         return _shared is null ? null : new LogDocument(_path, _shared.another(), choice, origin);
-    }
-
-    override FormatChoice formatChoice() const pure nothrow @nogc
-    {
-        return _formatChoice;
     }
 
     override DescriptionsState descriptions() const
@@ -460,24 +434,15 @@ class LogDocument : Document
     {
         FormatChoice choice = _formatChoice;
         choice.descriptions = descriptions;
-        if (sourceLost || _failed)
-        {
-            // Nothing to decode: a Retry opens the file by the choice, and they are told taken
-            // as it would take them
-            _formatChoice = choice;
-            _descriptions.taken = descriptions;
-            _descriptions.folder = descriptions.length && folder;
-            _events.publish(FormatReplaced(false));
-            if (!endRead(descriptions))
-                _events.publish(DescriptionsChanged());
-            return;
-        }
         // The choice goes with the format, once it is replaced: formatChoice never names
         // descriptions the records aren't decoded by but those of an open
         _pendingFormat = format;
         _pendingChoice = choice;
         _pendingFolder = folder;
-        applyPending();
+        if (sourceLost || _failed)
+            takePendingChoice();
+        else
+            applyPending();
     }
 
     //! The read of the descriptions at `path` is over: their format taken, or never to be
@@ -532,7 +497,7 @@ class LogDocument : Document
             _pendingViewFilter = PendingRequest.init;
             _pendingSearch = PendingRequest.init;
             _pendingAnchors = null;
-            dropPendingFormat();
+            takePendingChoice();
             _events.publish(SourceLost());
             stopTakingIfDone();
             // A filter or search put off till the first bytes are told has no pass to end it;
@@ -558,6 +523,7 @@ class LogDocument : Document
             --_offerRounds;
         tellStreamWait();
         tellStreamStatus();
+        tellOrderState();
     }
 
     //! The status of the stream (what its tab shows), told when it changes and the first time
@@ -701,8 +667,8 @@ class LogDocument : Document
         FormatChoice choice;
         const step = _firstBytes.step(bytes, now, choice);
         // Whether they were enough, or only confirmed what a log before had (a file emptied), the recheck tells
-        if (step != FirstBytes.Step.wait && _told == Told.byNothing)
-            recheckFormat(Told.byFewLines);
+        if (step != FirstBytes.Step.wait && _told == FormatTold.byNothing)
+            recheckFormat(FormatTold.byFewLines);
         if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
@@ -717,7 +683,7 @@ class LogDocument : Document
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
-            if (_told == Told.chosen)
+            if (_told == FormatTold.chosen)
                 _events.publish(FormatReplaced(false)); // a variant told is the one it has
             return;
         }
@@ -738,7 +704,7 @@ class LogDocument : Document
         case FormatRecheck.Step.gaveUp:
             break;
         case FormatRecheck.Step.settled:
-            _told = formatDetected ? Told.settled : Told.chosen;
+            _told = knownFormat.detected ? FormatTold.settled : FormatTold.chosen;
             _events.publish(FormatReplaced(false));
             break;
         case FormatRecheck.Step.better:
@@ -819,6 +785,7 @@ class LogDocument : Document
             return;
         doOrderStep(_order.ask(order, _index.shownOrder, _pass));
         startPassIfBehind();
+        tellOrderState();
     }
 
     //! The sort asked of records whose end is known already (the time summary tells they go by time, or have none):
@@ -833,6 +800,15 @@ class LogDocument : Document
     override void cancelOrderChange()
     {
         doOrderStep(_order.cancel(_index.shownOrder, _pass));
+        tellOrderState();
+    }
+
+    //! The order of the views, told when it changes and the first time (OrderStateChanged): compared with what was told
+    //! last, whatever changed it. Delivered by the next dispatch, after an OrderReplaced of this round
+    private void tellOrderState()
+    {
+        if (_shownOrder.tells(_order.asked(shownOrder), orderUnavailable))
+            _events.publish(OrderStateChanged());
     }
 
     override void holdMerges()
@@ -865,14 +841,14 @@ class LogDocument : Document
 
     override ViewOrder shownOrder()
     {
-        return _index.shownOrder;
+        return _shownOrder.shown;
     }
 
     override OrderState orderState()
     {
         OrderState state;
         state.unavailable = orderUnavailable;
-        state.shown = _index.shownOrder;
+        state.shown = shownOrder;
         state.asked = _order.asked(state.shown);
         state.phase = _order.phase(state.shown, _pass);
         if (state.phase == OrderChangePhase.waitsForPass)
@@ -886,8 +862,7 @@ class LogDocument : Document
 
     //! @brief Why no change of the order is offered (OrderState.unavailable), none if one is: the records can't be
     //! sorted, or go by time already. The latter only while no change is asked (its strip polls the state): a sort
-    //! found them in order and the log has no more records (OrderRequest.inOrderIn), else it reads the times after the
-    //! blocks of the summary under a lease (timeOrderOf)
+    //! found them in order and the log has no more records (OrderRequest.inOrderIn), else their times tell it (ShownOrder.times)
     private OrderUnavailable orderUnavailable()
     {
         if (_failed || sourceLost)
@@ -900,12 +875,11 @@ class LogDocument : Document
             return OrderUnavailable.noTimeColumn;
         if (_order.noTimeIn(messageCount))
             return OrderUnavailable.noTimeRead;
-        if (_order.idle && _index.shownOrder == ViewOrder.file)
+        if (_order.idle && shownOrder == ViewOrder.file)
         {
             if (_order.inOrderIn(messageCount))
                 return OrderUnavailable.alreadyByTime; // the summary may not tell it: no read
-            auto lease = _index.leaseRecords; // the records it reads stay while it reads them
-            const order = timeOrderOf(lease.records);
+            const order = _shownOrder.times(messageCount, () => _index.leaseRecords);
             if (order == TimeOrder.inOrder)
                 return OrderUnavailable.alreadyByTime;
             if (order == TimeOrder.noTime)
@@ -924,6 +898,7 @@ class LogDocument : Document
         const lost = failed || sourceLost;
         const end = lost ? OrderChangeEnd.cancelled : _index.orderEnd;
         _order.passEnded(true, end, messageCount);
+        _shownOrder.replaced(_index.shownOrder);
         if (lost)
             endRunning(failed ? e.error : LogIndex.sourceLostText(_index.isStream));
         else if (end == OrderChangeEnd.shown && _index.orderMovedRows)
@@ -1270,6 +1245,7 @@ class LogDocument : Document
 
         const ofOrder = _pass == PassNow.order;
         _pass = PassNow.none;
+        _shownOrder.passEnded();
         _trimCancelAsked = false;
         // First, however it ended: the blocks it built before a stop are kept
         if (e.timesChanged)
@@ -1362,7 +1338,7 @@ class LogDocument : Document
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
         _pendingAnchors = null;
-        dropPendingFormat();
+        takePendingChoice();
         // The index is told so once no pass runs: it asks for no pass of the order
         if (_order.drop(_index.shownOrder))
             _events.publish(OrderChangeEnded(OrderChangeEnd.cancelled));
@@ -1434,16 +1410,16 @@ class LogDocument : Document
         applyPending();
     }
 
-    //! The file can't be read any more: a format asked for has nothing to decode, its choice
-    //! is taken at once, as replaceFormat does for a document lost before, so a Retry opens
-    //! the file by it
-    private void dropPendingFormat()
+    //! The file can't be read any more: a format that waits (replaceFormat) has nothing to decode and is let go, but its
+    //! choice is taken at once, so a Retry opens the file by it, and its descriptions are told taken as a Retry would
+    //! take them
+    private void takePendingChoice()
     {
         if (_pendingFormat is null)
             return;
         _pendingFormat = null;
         _formatChoice = _pendingChoice;
-        _descriptions.taken = _pendingChoice.descriptions; // as replaceFormat of a lost document
+        _descriptions.taken = _pendingChoice.descriptions;
         _descriptions.folder = _pendingChoice.descriptions.length && _pendingFolder;
         _events.publish(FormatReplaced(false));
         if (!endRead(_pendingChoice.descriptions))
@@ -2040,7 +2016,7 @@ version (unittest)
     }
 }
 
-@("LogDocument.formatDetected: opened with no choice, detected; by a choice, not")
+@("LogDocument.knownFormat: opened with no choice, detected; by a choice, not")
 unittest
 {
     import std.file : remove;
@@ -2051,15 +2027,15 @@ unittest
     auto detected = new LogDocument(path);
     scope (exit)
         detected.destroy();
-    assert(detected.formatDetected);
+    assert(detected.knownFormat.detected);
     auto chosen = new LogDocument(path, detected.formatChoice);
     scope (exit)
         chosen.destroy();
-    assert(!chosen.formatDetected);
+    assert(!chosen.knownFormat.detected);
     auto told = new LogDocument(path, detected.formatChoice, ChoiceOrigin.detected);
     scope (exit)
         told.destroy();
-    assert(told.formatDetected, "detected before (told by its first bytes): detected");
+    assert(told.knownFormat.detected, "detected before (told by its first bytes): detected");
 }
 
 @("LogDocument: a format picked by hand opens the file in it, the variant and the encoding the file has")
@@ -3250,8 +3226,8 @@ unittest
     auto doc = new LogDocument(gz);
     scope (exit)
         doc.destroy();
-    dispatchUntil(doc, () => !doc.formatTentative && doc.messageCount == 2);
-    assert(!doc.formatTentative && doc.formatChoice.id == "text" && !doc.formatOutdone);
+    dispatchUntil(doc, () => !doc.knownFormat.guess && doc.messageCount == 2);
+    assert(!doc.knownFormat.guess && doc.formatChoice.id == "text" && !doc.knownFormat.outdone);
 }
 
 @("LogDocument.detectedStreamFormat: by the bytes taken, whatever the stream is open as, none for a file")
@@ -3304,7 +3280,7 @@ unittest
     foreach (i; 0 .. enoughLines)
         send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => replaced > 0);
-    assert(replaced == 1 && !doc.formatTentative, "told by its bytes: no longer a guess");
+    assert(replaced == 1 && !doc.knownFormat.guess, "told by its bytes: no longer a guess");
 }
 
 @("LogDocument: a stream of lines with columns is to be opened anew by their template")
@@ -3347,15 +3323,15 @@ unittest
         auto doc = new LogDocument(path);
         scope (exit)
             doc.destroy();
-        assert(doc.formatChoice.id == "text" && doc.formatTentative == tentative && doc.formatDetected, text);
+        assert(doc.formatChoice.id == "text" && doc.knownFormat.guess == tentative && doc.knownFormat.detected, text);
         auto chosen = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.picked);
         scope (exit)
             chosen.destroy();
-        assert(!chosen.formatTentative && !chosen.formatDetected, "picked by hand: remembered");
+        assert(!chosen.knownFormat.guess && !chosen.knownFormat.detected, "picked by hand: remembered");
         auto anew = new LogDocument(path, FormatChoice("text"), ChoiceOrigin.detected);
         scope (exit)
             anew.destroy();
-        assert(anew.formatTentative == tentative && anew.formatDetected, "opened anew by a format detected: a guess as before");
+        assert(anew.knownFormat.guess == tentative && anew.knownFormat.detected, "opened anew by a format detected: a guess as before");
     }
 }
 
@@ -3402,7 +3378,7 @@ unittest
     doc.dispatchEvents(); // published
     doc.dispatchEvents(); // delivered: the holder may open the log anew now, no pass it would wait for
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && !news.settled);
-    assert(doc.formatOutdone && !doc.passRunning && doc.messageCount == 1);
+    assert(doc.knownFormat.outdone && !doc.passRunning && doc.messageCount == 1);
     doc.dispatchEvents();
     waitIdle(doc);
     assert(doc.messageCount == 1 + 2 * enoughLines, "left as it is: the lines are read");
@@ -3410,7 +3386,7 @@ unittest
     pollAfter(doc, pastPoll);
     pollAfter(doc, 1.hours);
     assert(doc.messageCount == 2 + 2 * enoughLines && news.better.length == 1 && doc.formatChoice.id == "text", "it grows on as it is");
-    assert(doc.formatTentative, "not to be remembered");
+    assert(doc.knownFormat.guess, "not to be remembered");
 }
 
 @("LogDocument: a quiet file of a few lines is offered its columns; opened anew by them, it is detected again by enough")
@@ -3441,12 +3417,12 @@ unittest
     scope (exit)
         anew.destroy();
     waitIdle(anew);
-    assert(doc.isSameLog(anew) && anew.formatTentative);
+    assert(doc.isSameLog(anew) && anew.knownFormat.guess);
     auto later = new FormatNews(anew);
     appendTo(path, columnsLine.replicate(2 * enoughLines));
     pollAfter(anew, pastPoll);
     anew.dispatchEvents();
-    assert(later.settled == 1 && !later.better.length && !anew.formatTentative, "the same: for good");
+    assert(later.settled == 1 && !later.better.length && !anew.knownFormat.guess, "the same: for good");
 }
 
 @("LogDocument: a format chosen, or one with signs of its own, is not detected again")
@@ -3467,7 +3443,7 @@ unittest
         scope (exit)
             doc.destroy();
         waitIdle(doc);
-        assert(!doc.formatTentative);
+        assert(!doc.knownFormat.guess);
         auto news = new FormatNews(doc);
         appendTo(path, columnsLine.replicate(2 * enoughLines));
         pollAfter(doc, 1.hours);
@@ -3502,8 +3478,8 @@ unittest
     pollAfter(doc, pastPoll);
     doc.dispatchEvents();
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
-    assert(!doc.formatDetected && !doc.formatTentative, "chosen, as it was");
-    assert(doc.formatOutdone, "shown with no columns");
+    assert(!doc.knownFormat.detected && !doc.knownFormat.guess, "chosen, as it was");
+    assert(doc.knownFormat.outdone, "shown with no columns");
 }
 
 @("LogDocument: custom text chosen for a short log is chosen for good, its columns only by enough lines")
@@ -3526,12 +3502,12 @@ unittest
         scope (exit)
             doc.destroy();
         waitIdle(doc);
-        assert(doc.formatChoice.lineTemplate.length && doc.columnsTentative && !doc.formatDetected && !doc.formatTentative);
+        assert(doc.formatChoice.lineTemplate.length && doc.knownFormat.columnsGuess && !doc.knownFormat.detected && !doc.knownFormat.guess);
         auto news = new FormatNews(doc);
         appendTo(path, columnsLine.replicate(2 * enoughLines));
         pollAfter(doc, pastPoll);
         doc.dispatchEvents();
-        assert(news.better.length == 1 && news.better[0].id == "custom-text" && doc.formatOutdone && doc.columnsTentative);
+        assert(news.better.length == 1 && news.better[0].id == "custom-text" && doc.knownFormat.outdone && doc.knownFormat.columnsGuess);
         assert(news.better[0].lineTemplate != doc.formatChoice.lineTemplate);
     }
 
@@ -3547,7 +3523,7 @@ unittest
         appendTo(path, columnsLine.replicate(2 * enoughLines));
         pollAfter(same, pastPoll);
         same.dispatchEvents();
-        assert(settled.settled == 1 && !settled.better.length && !same.columnsTentative && !same.formatDetected);
+        assert(settled.settled == 1 && !settled.better.length && !same.knownFormat.columnsGuess && !same.knownFormat.detected);
         remembered = same.formatChoice;
     }
 
@@ -3556,7 +3532,7 @@ unittest
     auto known = openWithTestClock(path, remembered);
     scope (exit)
         known.destroy();
-    assert(!known.columnsTentative && !known.formatDetected);
+    assert(!known.knownFormat.columnsGuess && !known.knownFormat.detected);
 }
 
 @("LogDocument: a slow stream is offered its columns once it has the lines, over the same capture")
@@ -3576,7 +3552,7 @@ unittest
     auto client = server.accept();
     send(client, columnsLine);
     dispatchUntil(doc, () => doc.messageCount == 1);
-    assert(doc.formatChoice.id == "text" && doc.formatTentative && !news.settled, "by one line: no more than a guess");
+    assert(doc.formatChoice.id == "text" && doc.knownFormat.guess && !news.settled, "by one line: no more than a guess");
     send(client, columnsLine.replicate(2 * enoughLines));
     dispatchUntil(doc, () => news.better.length > 0);
     auto anew = cast(LogDocument) doc.reopenedOver(news.better[0], ChoiceOrigin.detected);
@@ -3584,7 +3560,7 @@ unittest
         anew.destroy();
     assert(doc.isSameLog(anew));
     dispatchUntil(anew, () => anew.messageCount == 1 + 2 * enoughLines);
-    assert(!anew.formatTentative && anew.formatDetected);
+    assert(!anew.knownFormat.guess && anew.knownFormat.detected);
 }
 
 @("LogDocument: a file emptied and opened anew by its format takes it for a guess when its first bytes confirm it")
@@ -3608,7 +3584,7 @@ unittest
     pollAfter(doc, pastPoll);
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
-    assert(doc.formatTentative && !news.settled);
+    assert(doc.knownFormat.guess && !news.settled);
     appendTo(path, columnsLine.replicate(2 * enoughLines));
     pollAfter(doc, pastPoll);
     doc.dispatchEvents();
@@ -3652,12 +3628,12 @@ unittest
     auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string);
     scope (exit)
         doc.destroy();
-    assert(doc.formatTentative, "told by nothing yet");
+    assert(doc.knownFormat.guess, "told by nothing yet");
     auto client = server.accept();
     foreach (i; 0 .. enoughLines)
         send(client, "a line of plain text " ~ i.to!string ~ "\n");
     dispatchUntil(doc, () => doc.messageCount == enoughLines);
-    assert(!doc.formatTentative, "its first bytes told");
+    assert(!doc.knownFormat.guess, "its first bytes told");
 }
 
 @("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")
@@ -3765,7 +3741,7 @@ unittest
     assert(wanted == 1);
     assert(told.id == "dlt", "the choice it is opened anew by");
     assert(doc.formatChoice == guess, "this document goes on as it is: its holder sees the format change");
-    assert(doc.formatTentative, "still a guess till it is opened anew: not to be remembered, if that fails too");
+    assert(doc.knownFormat.guess, "still a guess till it is opened anew: not to be remembered, if that fails too");
     assert(doc.messageCount == 0, "nothing built meanwhile");
 }
 
@@ -5177,7 +5153,7 @@ unittest
         scope (exit)
             doc.destroy();
         assert(doc.formatChoice == FormatChoice(logcatFormatInfo.id, read), log);
-        assert(!doc.formatDetected, "remembered still");
+        assert(!doc.knownFormat.detected, "remembered still");
         const columns = doc.format.columns;
         assert(read == Variant.Brief || columns[firstTimeColumn(columns)].timeKind == kind, log);
     }
@@ -5582,7 +5558,7 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    assert(doc.formatTentative && doc.format.info.id == "dlt", "by its name");
+    assert(doc.knownFormat.guess && doc.format.info.id == "dlt", "by its name");
     size_t wanted;
     doc.events.subscribe((const ReopenWanted e) { ++wanted; });
     doc.loadDescriptions(fibexPath);
@@ -5595,7 +5571,7 @@ unittest
     doc.dispatchEvents();
     waitIdle(doc);
     assert(wanted == 0, "the same format: nothing to open anew");
-    assert(!doc.formatTentative && doc.formatChoice.descriptions == fibexPath, "its FIBEX kept");
+    assert(!doc.knownFormat.guess && doc.formatChoice.descriptions == fibexPath, "its FIBEX kept");
 }
 
 @("LogDocument.loadDescriptions: two asked one after the other, the second taken")
@@ -5900,6 +5876,57 @@ unittest
     assert(lost.formatChoice.descriptions == "/fibex/ecu.xml", "a Retry opens it so");
     assert(lost.descriptions.taken == "/fibex/ecu.xml", "told as the choice: File Info names what a Retry takes");
     assert(replaced == [FormatReplaced(false)], "told: the choice changed, the records not decoded anew");
+}
+
+@("LogDocument.replaceFormat: a format that waits for a pass gives way to one asked once the file is lost")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    auto gate = new GateFilter(0);
+    scope (exit)
+        gate.open();
+    doc.applyViewFilter(gate);
+    dispatchUntil(doc, () => gate.reached);
+    doc.replaceFormat(describedFormat(doc), "/fibex/before.xml"); // waits for the pass
+    source.isLost = true;
+    doc.replaceFormat(describedFormat(doc), "/fibex/after.xml"); // the loss not dispatched yet
+    gate.open();
+    dispatchUntil(doc, () => views.main == Views.State.Failed);
+    assert(doc.formatChoice.descriptions == "/fibex/after.xml" && doc.descriptions.taken == "/fibex/after.xml");
+}
+
+@("LogDocument.loadDescriptions: the file lost while they are read, the choice is told, then once that they are read")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import std.file : remove;
+
+    auto source = new MemorySource(testDlt(3));
+    auto doc = new LogDocument(source, new DltFormat());
+    scope (exit)
+        destroy(doc);
+    auto views = new Views(doc);
+    dispatchUntil(doc, () => views.mainReady);
+    const fibexPath = writeTestFibex("dlt_document_descriptions_lost.xml");
+    scope (exit)
+        remove(fibexPath);
+    doc.loadDescriptions(fibexPath);
+    source.isLost = true;
+    doc.dispatchEvents();
+    string[] told;
+    doc.events.subscribe((const FormatReplaced e) { told ~= e.decodedAnew ? "decoded" : "choice"; });
+    doc.events.subscribe((const DescriptionsChanged e) { told ~= doc.descriptions.reading ? "reading" : "read"; });
+    dispatchUntil(doc, () => !doc.descriptions.reading);
+    doc.dispatchEvents();
+    assert(told == ["choice", "read"] || told == ["reading", "choice", "read"]);
+    assert(doc.descriptions.taken == fibexPath && doc.formatChoice.descriptions == fibexPath);
 }
 
 @("LogDocument.replaceFormat: with no filter the main view is read anew, a search is repeated by the new format")
@@ -6364,7 +6391,7 @@ unittest
     auto doc = new LogDocument("tcp://127.0.0.1:1", source, FormatChoice.init, ChoiceOrigin.given);
     scope (exit)
         doc.destroy();
-    assert(doc.formatTentative, "no byte told the format");
+    assert(doc.knownFormat.guess, "no byte told the format");
     assert(doc.byteSize == 0 && doc.state.totalBytes == 0);
     assert(doc._index.liveBytes.length == 0);
 }
@@ -7449,6 +7476,31 @@ unittest
     assert(doc.orderState.unavailable == OrderUnavailable.none, "2 after 5");
 }
 
+@("LogDocument.orderState: a record back in time is told, and the sort taken, while the pass that read it goes on")
+unittest
+{
+    MemorySource source;
+    auto doc = canDocument([1, 2, 3], null, &source);
+    auto gate = new GateFilter(4);
+    scope (exit)
+        gate.open();
+    doc.applyViewFilter(gate);
+    waitIdle(doc);
+    assert(doc.orderState.unavailable == OrderUnavailable.alreadyByTime);
+    auto news = new OrderNews(doc);
+    source.write(canAtSeconds([4, 2]));
+    dispatchUntil(doc, () => gate.reached); // its records are read, their filter goes on
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(doc.passRunning && doc.messageCount == 5);
+    assert(doc.orderState.unavailable == OrderUnavailable.none && news.take == ["file, asked file, none"], "2 after 4");
+    doc.startTimeSort();
+    assert(doc.orderState.asked == ViewOrder.byTime && doc.orderState.phase == OrderChangePhase.waitsForPass);
+    gate.open();
+    waitIdle(doc);
+    assert(doc.orderState.shown == ViewOrder.byTime);
+}
+
 @("LogDocument.startTimeSort: a log with a Time column but no time at all is not offered the sort; asked, it ends noTimes")
 unittest
 {
@@ -7496,6 +7548,193 @@ unittest
     source.write(canAtSeconds([2, 1]));
     dispatchUntil(doc, () => doc.messageCount == 3 && !doc.passRunning);
     assert(doc.orderState.unavailable == OrderUnavailable.none, "more records: they may have times");
+}
+
+version (unittest)
+{
+    //! What a document tells of its order (OrderStateChanged, OrderReplaced), the state read as it is told
+    private final class OrderNews
+    {
+        string[] told;
+
+        this(LogDocument doc)
+        {
+            import std.format : format;
+
+            doc.events.subscribe((const OrderReplaced e) { told ~= "replaced"; });
+            doc.events.subscribe((const OrderStateChanged e) {
+                const state = doc.orderState;
+                told ~= format("%s, asked %s, %s", state.shown, state.asked, state.unavailable);
+            });
+        }
+
+        //! What was told since the last call
+        string[] take()
+        {
+            auto taken = told;
+            told = null;
+            return taken;
+        }
+    }
+}
+
+@("LogDocument: OrderStateChanged tells a sort asked and its end after the rows replaced, the way back; nothing while nothing changes")
+unittest
+{
+    auto doc = canDocument([3, 1, 2]);
+    auto news = new OrderNews(doc);
+    foreach (_; 0 .. 5)
+        doc.dispatchEvents();
+    assert(news.take == [], "told before, once");
+
+    doc.startTimeSort();
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(news.take == ["file, asked byTime, none", "replaced", "byTime, asked byTime, none"]);
+    doc.showFileOrder();
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(news.take == ["byTime, asked file, none", "replaced", "file, asked file, none"]);
+}
+
+@("LogDocument: a sort cancelled is told at once, waiting for a pass or running; not again at its end")
+unittest
+{
+    auto format = new GatedTimes();
+    auto doc = canDocument([3, 1, 2], format);
+    scope (exit)
+        format.open();
+    auto news = new OrderNews(doc);
+    format.arm();
+    doc.startTimeSort();
+    dispatchUntil(doc, () => format.reached);
+    assert(news.take == ["file, asked byTime, none"]);
+    doc.cancelOrderChange();
+    doc.dispatchEvents();
+    assert(news.take == ["file, asked file, none"], "its pass runs still");
+    format.open();
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(news.take == []);
+}
+
+@("LogDocument.orderState: an order the index switched to is not told shown till the rows replaced are")
+unittest
+{
+    import core.thread : Thread;
+
+    auto doc = canDocument([3, 1, 2]);
+    auto news = new OrderNews(doc);
+    doc.startTimeSort();
+    const deadline = MonoTime.currTime + 3000.msecs;
+    while (doc._index.shownOrder != ViewOrder.byTime && MonoTime.currTime < deadline)
+        Thread.sleep(1.msecs);
+    assert(doc._index.shownOrder == ViewOrder.byTime && doc.passRunning, "its end is not dispatched yet");
+    const state = doc.orderState;
+    assert(state.shown == ViewOrder.file && state.asked == ViewOrder.byTime && state.phase == OrderChangePhase.runs);
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(news.take == ["file, asked byTime, none", "replaced", "byTime, asked byTime, none"]);
+}
+
+@("LogDocument: OrderStateChanged tells the load done, a log in order that grows a record back, a log of no time that grows one with a time")
+unittest
+{
+    import formats.can.candump : CandumpFormat;
+
+    auto source = new MemorySource(1 << 16);
+    source.stream = false;
+    source.write(canAtSeconds([1, 2, 3]));
+    auto doc = new LogDocument(source, new CandumpFormat());
+    auto news = new OrderNews(doc);
+    waitIdle(doc);
+    doc.dispatchEvents();
+    auto told = news.take;
+    assert(told.length && told[$ - 1] == "file, asked file, alreadyByTime");
+    source.write(canAtSeconds([4]));
+    dispatchUntil(doc, () => doc.messageCount == 4 && !doc.passRunning);
+    doc.dispatchEvents();
+    assert(news.take == [], "on in order");
+    source.write(canAtSeconds([2]));
+    dispatchUntil(doc, () => doc.messageCount == 5 && !doc.passRunning);
+    doc.dispatchEvents();
+    assert(news.take == ["file, asked file, none"], "2 after 4");
+
+    auto timeless = new MemorySource(1 << 16);
+    timeless.stream = false;
+    timeless.write("no time\n");
+    auto other = new LogDocument(timeless, new CandumpFormat());
+    waitIdle(other);
+    other.dispatchEvents();
+    auto otherNews = new OrderNews(other);
+    timeless.write(canAtSeconds([2, 3]));
+    dispatchUntil(other, () => other.messageCount == 3 && !other.passRunning);
+    other.dispatchEvents();
+    assert(otherNews.take == ["file, asked file, alreadyByTime"]);
+}
+
+@("LogDocument: OrderStateChanged tells the file lost, idle or while the sort runs")
+unittest
+{
+    MemorySource source;
+    auto idle = canDocument([3, 1, 2], null, &source);
+    auto news = new OrderNews(idle);
+    source.isLost = true;
+    foreach (_; 0 .. 3)
+        idle.dispatchEvents();
+    assert(news.take == ["file, asked file, lost"]);
+
+    auto format = new GatedTimes();
+    auto sorted = canDocument([3, 1, 2], format, &source);
+    scope (exit)
+        format.open();
+    news = new OrderNews(sorted);
+    format.arm();
+    sorted.startTimeSort();
+    dispatchUntil(sorted, () => format.reached);
+    source.isLost = true;
+    foreach (_; 0 .. 3)
+        sorted.dispatchEvents();
+    assert(news.take == ["file, asked byTime, none", "file, asked byTime, lost"], "not only at the end of its pass");
+    format.open();
+    waitIdle(sorted);
+    sorted.dispatchEvents();
+    assert(news.take == ["file, asked file, lost"]);
+}
+
+@("LogDocument: OrderStateChanged tells what a sort found, though the summary and the records are the same")
+unittest
+{
+    auto doc = canDocument([3, 1, 2]);
+    auto news = new OrderNews(doc);
+    doc._order.passEnded(true, OrderChangeEnd.inOrder, doc.messageCount); // as of a log whose summary can't tell
+    foreach (_; 0 .. 3)
+        doc.dispatchEvents();
+    assert(news.take == ["file, asked file, alreadyByTime"]);
+}
+
+@("LogDocument: the times after the summary are read once for the records there are, not in every round")
+unittest
+{
+    MemorySource source;
+    auto doc = canDocument([1, 2, 3], new GatedTimes(), &source);
+    doc.dispatchEvents();
+    doc.orderState;
+    const before = GatedTimes.timesReadHere;
+    foreach (_; 0 .. 10)
+    {
+        doc.dispatchEvents();
+        doc.orderState;
+    }
+    assert(GatedTimes.timesReadHere == before, "nothing new");
+
+    source.write(canAtSeconds([4, 5]));
+    dispatchUntil(doc, () => doc.messageCount == 5 && !doc.passRunning);
+    foreach (_; 0 .. 10)
+        doc.dispatchEvents();
+    assert(GatedTimes.timesReadHere - before == 2, "the two added, once");
+    runAndWait(doc, () => doc.applyViewFilter(new GateFilter(size_t.max)));
+    assert(GatedTimes.timesReadHere - before == 2, "a filter adds no record");
 }
 
 @("LogDocument.orderState: while the file loads the records can't be sorted, asking does nothing")
@@ -7555,7 +7794,7 @@ version (unittest)
 {
     //! A file of `blocks` blocks of the time summary, in time order, of `format`, loaded: the pass of the load, its end
     //! told, is held at the summary by the times of `format`, armed (GatedTimes). More than summaryTail records (16
-    //! blocks), or their order is read past the summary at once (timeOrderOf); less than a part of the load
+    //! blocks), or their order is read past the summary at once (TimeOrderReader); less than a part of the load
     //! (LogIndex.followRecords), so that the load ends before the summary
     private LogDocument summaryHeld(GatedTimes format, size_t blocks)
     {

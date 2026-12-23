@@ -30,10 +30,7 @@ version (unittest) import std.exception : collectException;
 //! for packet captures
 bool takesDescriptions(const(LogFormat) format) pure nothrow @nogc
 {
-    import formats.dlt.format : takesFibex;
-    import formats.pcap.format : takesServices;
-
-    return takesFibex(format) || takesServices(format);
+    return format !is null && format.info.takesDescriptions;
 }
 
 //! @brief `format` decoding by the file of descriptions at `path` (FormatChoice.descriptions),
@@ -54,7 +51,7 @@ LogFormat withDescriptions(const(LogFormat) format, string path, scope bool dele
     // Each format that takes descriptions asked by name: a new one must be added here too
     const dlt = takesFibex(format);
     const pcap = takesServices(format);
-    assert(dlt || pcap || !takesDescriptions(format), "a format that takes descriptions not composed here");
+    assert((dlt || pcap) == takesDescriptions(format), "a format that takes descriptions not composed here");
     if (!dlt && !pcap)
         return null;
     if (!path.length)

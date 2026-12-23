@@ -13,7 +13,9 @@ import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.tools.record_range : rangesData, recordsText;
 import mcp.tool_texts : toolText;
-import mcp.session : ClientInfo, clientText, notedResult, Tool, ToolError, ToolResult;
+import mcp.caller : ClientInfo, clientText;
+import mcp.tool : notedResult, Tool, ToolResult;
+import mcp.tool_error : ToolError;
 import mcp.time_text : wallTimeText;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
@@ -23,7 +25,7 @@ import utils.interval_set : Interval;
 Tool[] findingTools(InvestigationLogs logs, Investigations investigations, Findings findings,
     InvestigationResults results)
 {
-    import mcp.session : CallContext, ToolAnnotations;
+    import mcp.tool : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
     Tool add = {
@@ -104,7 +106,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     import std.datetime.systime : Clock;
 
     import mcp.tools.arguments : Arguments;
-    import mcp.log_texts : goneText, loadStatus, markGone;
+    import mcp.log_texts : goneText, loadStatus, markGone, markRenumbered;
     import std.format : format;
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
@@ -159,7 +161,8 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
     if (goneAsked)
         markGone(result, left);
-    logs.markSaid(result, info); // the numbers may be of an earlier reading of the log
+    markRenumbered(result, info); // the numbers may be of an earlier reading of the log
+    logs.renumberedSaid(info);
     return result;
 }
 
@@ -167,7 +170,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
 private ToolResult listFindings(InvestigationLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.tools.arguments : Arguments;
-    import mcp.session : answerBudget;
+    import mcp.tool : answerBudget;
     import std.format : format;
 
     auto args = Arguments(arguments, ["id", "logId", "after"]);
@@ -267,7 +270,8 @@ private string findingRecordsText(in Finding f)
 
 version (unittest)
 {
-    import mcp.session : CallContext, Caller;
+    import mcp.caller : Caller;
+    import mcp.tool : CallContext;
     import mcp.tool_testing : ToolFixture, errorOf;
     import std.json : parseJSON;
 
@@ -375,7 +379,7 @@ unittest
 @("list_findings: all or of a log, a closed log said, the rest after the budget")
 unittest
 {
-    import mcp.session : answerBudget;
+    import mcp.tool : answerBudget;
     import std.algorithm.searching : canFind;
     import std.conv : to;
 
@@ -412,7 +416,7 @@ unittest
 @("list_findings: the client that added each finding and when")
 unittest
 {
-    import mcp.session : Caller, ClientInfo;
+    import mcp.caller : Caller, ClientInfo;
     import std.algorithm.searching : canFind;
 
     auto x = Fixture.make("findings_client");
