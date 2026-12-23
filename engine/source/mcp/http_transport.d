@@ -640,9 +640,11 @@ version (unittest)
     private void waitFor(scope bool delegate() done, string what)
     {
         const deadline = MonoTime.currTime + 3.seconds;
-        while (!done() && MonoTime.currTime < deadline)
+        while (!done()) // not asked again once true: endIdle ends a session once
+        {
+            assert(MonoTime.currTime < deadline, what);
             Thread.sleep(1.msecs);
-        assert(done(), what);
+        }
     }
 
     private enum token = "0123456789abcdef0123456789abcdef";
@@ -708,7 +710,8 @@ unittest
     assert(got["result"]["result"]["content"][0]["text"].str == "done long");
     const ended = MonoTime.currTime;
     assert(f.http.endIdle(Duration.zero, ended + 1.minutes) == 0, "its result is kept: not idle");
-    assert(f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
+    // a call is counted out after its answer went: not idle at once
+    waitFor(() => f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
 }
 
 @("StreamableHttp: a request of the new era is served without a session: answered in its response, no session named")
@@ -874,7 +877,9 @@ unittest
     auto f = Fixture.make();
     const call = statelessRequest("1", "tools/call", statelessEcho);
     assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
-    assert(f.http.endIdle(Duration.zero, MonoTime.currTime + 1.seconds) == 1 && f.http.sessions == 0);
+    // a call is counted out after its answer went: not idle at once
+    waitFor(() => f.http.endIdle(Duration.zero, MonoTime.currTime + 1.seconds) == 1, "idle after its call");
+    assert(f.http.sessions == 0);
     assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
     assert(f.http.sessions == 1);
 }
@@ -965,7 +970,8 @@ unittest
     assert(f.http.endIdle(1.hours, released + 1.hours) == 0, "counted from its end, not from its start");
     const answered = MonoTime.currTime;
     assert(f.http.endIdle(1.hours, answered + 59.minutes) == 0, "counted from the end of the call");
-    assert(f.http.endIdle(1.hours, answered + 61.minutes) == 1);
+    // a call is counted out after its answer went: not idle at once
+    waitFor(() => f.http.endIdle(1.hours, answered + 61.minutes) == 1, "idle an hour after the call");
 }
 
 @("StreamableHttp: a call that tells its progress is answered as events, the response last")
