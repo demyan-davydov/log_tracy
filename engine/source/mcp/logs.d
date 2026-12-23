@@ -86,7 +86,7 @@ final class InvestigationLogs
     // go) and by the tabs (shown)
     private IdHistory _history;
 
-    //! Told the logs of the server after each change, under its lock (to take a leaf lock
+    //! Told the logs of the server after each change, of the owners of one too, under its lock (to take a leaf lock
     //! only, SharedWork.held); null: none
     void delegate(const(HeldLog)[] logs) nothrow onChanged;
 
@@ -685,13 +685,16 @@ final class InvestigationLogs
         return list[file - first];
     }
 
-    // Under the lock: `owner` holds `entry`, told to onTaken (held already too)
+    // Under the lock: `owner` holds `entry`, told to onTaken (held already too), and to onChanged if it didn't
     private void addOwner(ref Entry entry, InvestigationId owner)
     {
         import std.algorithm.searching : canFind;
 
         if (!entry.owners.canFind(owner))
+        {
             entry.owners ~= owner;
+            tellChanged();
+        }
         tellTaken(owner, entry.hold.docId.toInt);
     }
 
@@ -2491,4 +2494,37 @@ unittest
     const why = errorOf({ f.logs.info(opened.id.toInt); });
     assert(why.canFind("(attachment 0 of log " ~ parent.to!string ~ ")") && why.canFind("openLogById("
         ~ parent.to!string ~ ").openAttachment(0)") && !why.canFind("by its path"), why);
+}
+
+@("InvestigationLogs: a log another investigation takes is told with its new owner, however it takes it; taken again, not told")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.conv : to;
+
+    auto f = ToolFixture.make("owner_told");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const inner = f.logs.openAttachedLog(parent, 0, null, investigationA).id.toInt;
+    const path = f.logs.info(parent).path;
+    size_t told;
+    const(InvestigationId)[][uint] owners; // by the id of the log, as told last
+    f.logs.onChanged = (const(HeldLog)[] logs) nothrow {
+        ++told;
+        foreach (log; logs)
+            owners[log.id] = log.owners;
+    };
+    f.logs.open(path, null, investigationA);
+    assert(told == 1 && owners[parent] == [f.owner, investigationA], "opened by its path: " ~ told.to!string);
+    f.logs.take(parent, investigationB);
+    assert(told == 2 && owners[parent] == [f.owner, investigationA, investigationB], "by its id: " ~ told.to!string);
+    f.logs.openAttachedLog(parent, 0, null, investigationB);
+    assert(told == 3 && owners[inner] == [investigationA, investigationB], "a file sent in it: " ~ told.to!string);
+
+    f.logs.open(path, null, investigationA);
+    f.logs.take(parent, investigationB);
+    f.logs.openAttachedLog(parent, 0, null, investigationB);
+    assert(told == 3, "held already: nothing changed");
 }
