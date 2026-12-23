@@ -119,7 +119,7 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
             msg.clear();
             return false;
         }
-        return decodeText(msg, withoutLineBreak(cast(const(char)[]) record));
+        return decodeText(msg, lineTextOf(cast(const(char)[]) record));
     }
 
     final override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
@@ -131,7 +131,7 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
 //! @brief The dates of the records of a text format as DatedFormat tells them, by `keyOf` of the start of a text: for a format
 //! whose times have no year and that doesn't read them to tell where a record starts. Mixed into its class, not a virtual call
 //! of each record: that costs more than the key itself. The class overrides givesDateKeys: every key is 0 while it is false
-//! @param keyOf - ulong(const(char)[] start), a key of DatedFormat.dateKeysOf; `start` is dateKeyRoom bytes at most, which may
+//! @param keyOf - ulong(const(char)[] start), a key of DatedFormat.dateKeysOf; `start` has no byte order mark and is dateKeyRoom bytes at most, which may
 //!   go on past the end of the line
 mixin template DateKeysBy(alias keyOf)
 {
@@ -144,7 +144,7 @@ mixin template DateKeysBy(alias keyOf)
         }
         foreach (i, offset; offsets)
         {
-            const text = cast(const(char)[]) data[offset .. $];
+            const text = withoutByteOrderMark(cast(const(char)[]) data[offset .. $]);
             keys[i] = keyOf(text.length > dateKeyRoom ? text[0 .. dateKeyRoom] : text);
         }
     }
@@ -215,7 +215,7 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTime
             return false;
         }
         Utf8Line buffer = void;
-        return _text.decodeText(msg, withoutLineBreak(buffer[0 .. transcodeUtf16(record, encoding, buffer[])]));
+        return _text.decodeText(msg, lineTextOf(buffer[0 .. transcodeUtf16(record, encoding, buffer[])]));
     }
 
     override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
@@ -238,7 +238,7 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTime
             // Nearly every start is ASCII, and the transcoder is dear for so few characters; else as many whole ones as fit
             const length = start.length == 2 * buffer.length && narrowed!encoding(start[0 .. 2 * TextFormat.dateKeyRoom], buffer)
                 ? buffer.length : transcodeUtf16(start, encoding, buffer[]);
-            keys[i] = _text.dateKeyOfText(buffer[0 .. length]);
+            keys[i] = _text.dateKeyOfText(withoutByteOrderMark(buffer[0 .. length]));
         }
     }
 }
@@ -331,11 +331,11 @@ private bool timeIn(TextEncoding encoding)(const TextFormat format, const(ubyte)
         return false;
     const line = data[offset .. firstLineEnd!encoding(data, offset)];
     static if (encoding == TextEncoding.utf8)
-        return format.timeOfText(withoutLineBreak(cast(const(char)[]) line), ns, kind);
+        return format.timeOfText(lineTextOf(cast(const(char)[]) line), ns, kind);
     else
     {
         Utf8Line buffer = void;
-        return format.timeOfText(withoutLineBreak(buffer[0 .. transcodeUtf16(line, encoding, buffer[])]), ns, kind);
+        return format.timeOfText(lineTextOf(buffer[0 .. transcodeUtf16(line, encoding, buffer[])]), ns, kind);
     }
 }
 
@@ -389,12 +389,25 @@ private size_t recordEnd(TextEncoding encoding)(const TextFormat format, const(u
 private bool startsRecord(TextEncoding encoding)(const TextFormat format, const(ubyte)[] line, scope StartTime* time) nothrow @nogc
 {
     static if (encoding == TextEncoding.utf8)
-        return startsRecord(format, withoutLineBreak(cast(const(char)[]) line), time);
+        return startsRecord(format, lineTextOf(cast(const(char)[]) line), time);
     else
     {
         Utf8Line buffer = void;
-        return startsRecord(format, withoutLineBreak(buffer[0 .. transcodeUtf16(line, encoding, buffer[])]), time);
+        return startsRecord(format, lineTextOf(buffer[0 .. transcodeUtf16(line, encoding, buffer[])]), time);
     }
+}
+
+// A line or a record as a format is given it: without its line break and the byte order mark
+private const(char)[] lineTextOf(return scope const(char)[] text) pure nothrow @nogc @safe
+{
+    return withoutByteOrderMark(withoutLineBreak(text));
+}
+
+//! @returns `text`, of a line or a record, without the byte order mark in front of it: it was the first of a file joined
+//! to another
+const(char)[] withoutByteOrderMark(return scope const(char)[] text) pure nothrow @nogc @safe
+{
+    return text[bomLength(cast(const(ubyte)[]) text, TextEncoding.utf8) .. $];
 }
 
 private bool startsRecord(const TextFormat format, const(char)[] line, scope StartTime* time) nothrow @nogc
@@ -746,6 +759,27 @@ unittest
     auto format = new HashFormat(false);
     auto data = cast(const(ubyte)[])[0xEF, 0xBB, 0xBF] ~ bytes("#a\n#b\n");
     assert(scanAll(format, data) == [3, 6]);
+}
+
+@("TextFormat: a byte order mark inside the text, of a file joined to another, is no part of its line")
+unittest
+{
+    import log_core.text_encoding : TextEncoding;
+
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        enum text = "#1\n more\n\uFEFF#2\n more\n";
+        auto data = encoding == TextEncoding.utf8 ? bytes(text) : utf16Bytes(text, encoding);
+        auto format = inEncoding(new HashFormat(true), encoding);
+        const offsets = scanAll(format, data);
+        assert(offsets.length == 2, "the line after the mark starts a record");
+        long ns;
+        TimeKind kind;
+        assert((cast(const TimedFormat) format).timeOf(data, offsets[1], ns, kind) && ns == 2);
+        LogMessage!wchar msg;
+        assert(format.decode(msg, format.recordAt(data, offsets[1])));
+        assert(msg.payloadText == "#2\n more"w);
+    }
 }
 
 @("TextFormat: text detection and sample lines")

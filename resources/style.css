@@ -1687,7 +1687,7 @@ input[type=text].filter-name-edit {
 }
 
 /* The FIBEX: what decodes the log (muted: remembered, not decoded by), whether it
-   is a file or a folder, a note under the line (a read going on, why one failed) */
+   is a file or a folder, notes under the line (a read going on, why one failed, the files of a folder left out) */
 .file-info .descriptions-path.muted,
 .file-info .descriptions-kind,
 .file-info .descriptions-note {
@@ -1708,6 +1708,11 @@ input[type=text].filter-name-edit {
 
 .file-info .descriptions-note.error {
     color: var(--log-error);
+}
+
+/* The FIBEX works, but not whole: no failure */
+.file-info .descriptions-note.incomplete {
+    color: var(--file-incomplete);
 }
 
 /* The "·" before the format and the FIBEX: the same margin on both sides (an inline-block: the margin of

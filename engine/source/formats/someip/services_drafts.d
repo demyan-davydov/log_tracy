@@ -30,6 +30,7 @@ struct ValueDraft
     int bigEndian = -1; // not told
     int lengthField = -1, arrayLengthField = -1, typeField = -1; // bits, -1 not told
     uint bitLength;
+    uint bitAlignment; // of what follows it, 0 not told; of whole bytes, 256 at most, else taken as not told
     DimensionDraft[] dimensions;
     long dataId = -1; // of its tag (DATA-ID), -1 for none
     bool optional; // not mandatory
@@ -253,6 +254,9 @@ struct Builder
             value.dataId = cast(ushort) v.dataId;
         // Only a tagged one may be left out (SOME/IP)
         value.optional = tagged && v.optional;
+        // Tags tell where a value is: none is padded (SOME/IP)
+        if (!tagged && v.bitAlignment <= 256 && v.bitAlignment % 8 == 0)
+            value.alignment = cast(ubyte)(v.bitAlignment / 8);
         const index = v.typeRef in indices;
         if (index is null)
             return value; // noType

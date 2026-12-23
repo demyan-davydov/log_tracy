@@ -8,7 +8,10 @@
 //! and tagged parameters (tag, length, value) show their members in the order sent, one of an
 //! unknown Data ID as `0x012: <hex>`, one sent again marked `(repeated)`, then each mandatory one
 //! not sent as `name: (missing)`; a member that can't be read is `?` and the next one is read,
-//! a broken tag stops (and nothing is marked missing). Allocates nothing;
+//! a broken tag stops (and nothing is marked missing).
+//! The length and type fields are big-endian whatever the order of the values (PRS_SOMEIP_00759).
+//! After a value of variable length its description may ask for padding: a next value that isn't aligned without it
+//! is `?`, as no log was seen yet that tells which bytes senders skip. Allocates nothing;
 //! a payload built to hang it is cut by a depth and a count of values, and reading stops once
 //! the line is full (`full` of the builder): a record of thousands of messages costs no more.
 module formats.someip.payload;
@@ -68,6 +71,7 @@ struct Decoder(Builder)
     const(ubyte)[] whole; // the payload: where reading stopped is told in it
     size_t stoppedAt;
     size_t values;
+    size_t alignment; // the one the value before asks of the next (SomeipValue.alignment), 0 for none; taken by takeAlignment
 
     // Appends `{name: value, ...}` of `members`, taking their bytes from `data`; false if one
     // can't be read (its value `?`, the braces closed)
@@ -99,6 +103,17 @@ struct Decoder(Builder)
         // A full line shows no more: the values of a long record are not walked for nothing
         if (builder.full || ++values > maxSomeipValues || depth > maxSomeipDepth)
             return failed(data, separated);
+        if (!takeAlignment(data))
+            return failed(data, separated);
+        const hasLength = dimension < v.dimensions.length ? v.dimensions[dimension].lengthField != 0 : v.lengthField != 0;
+        scope (exit)
+        {
+            if (hasLength)
+                alignment = 0; // its length tells where it ends, whatever is inside
+            // Asked of the whole value, not of each element of an array
+            if (dimension == 0 && v.alignment > 1 && isVariable(v))
+                alignment = v.alignment;
+        }
         const own = v.order == SomeipOrder.inherited ? big : v.order == SomeipOrder.big;
         // An array of elements of no type is read: empty, it is [] (formats/someip/services)
         if (dimension < v.dimensions.length)
@@ -119,7 +134,7 @@ struct Decoder(Builder)
             if (!v.lengthField)
                 return members(t.members, data, own, depth + 1, separated);
             const(ubyte)[] inner;
-            if (!lengthed(v.lengthField, data, own, inner))
+            if (!lengthed(v.lengthField, data, inner))
                 return failed(data, separated);
             // A tagged one has a length field (formats/someip/services_drafts), of the size of
             // its members' of wire type 4
@@ -131,6 +146,15 @@ struct Decoder(Builder)
         case SomeipTypeKind.typedef_:
             return value(t.members[0], data, own, depth + 1, 0, separated);
         }
+    }
+
+    // Forgets the alignment the value before asked. @returns whether the next one, at `data`, has it with no padding
+    bool takeAlignment(const(ubyte)[] data) nothrow @nogc
+    {
+        const wanted = alignment;
+        alignment = 0;
+        // From the start of the message, its header of 16 bytes counted
+        return wanted == 0 || (data.ptr - whole.ptr + 16) % wanted == 0;
     }
 
     // `[element, ...]` of dimension `dimension`: a fixed count, or the elements in the bytes
@@ -145,7 +169,7 @@ struct Decoder(Builder)
         if (!d.lengthField)
             return elements(v, data, big, depth, dimension, separated);
         const(ubyte)[] inner;
-        if (!lengthed(d.lengthField, data, big, inner))
+        if (!lengthed(d.lengthField, data, inner))
             return failed(data, separated);
         return elements(v, inner, big, depth, dimension, separated);
     }
@@ -193,7 +217,7 @@ struct Decoder(Builder)
         const(ubyte)[] after = data;
         ulong length;
         ulong selector;
-        if (!unsignedOf(v.lengthField, after, big, length) || !unsignedOf(v.typeField, after, big, selector))
+        if (!unsignedOf(v.lengthField, after, true, length) || !unsignedOf(v.typeField, after, true, selector))
             return failed(data, separated);
         const(ubyte)[] inner = after;
         if (v.lengthField)
@@ -263,9 +287,10 @@ struct Decoder(Builder)
                 ok = failed(data, !first);
                 break;
             }
+            alignment = 0; // its tag tells where it is
             const start = data;
             const(ubyte)[] content;
-            if (!tagOf(data, big, container, content))
+            if (!tagOf(data, container, content))
             {
                 data = start;
                 ok = failed(data, !first);
@@ -327,7 +352,7 @@ struct Decoder(Builder)
 
     // Takes a tag and its value's bytes from `data`: of a size of wire type 0 to 3, of a length
     // field of the size `container` (4), of 1, 2, 4 bytes (5 to 7); false if they don't fit
-    static bool tagOf(ref const(ubyte)[] data, bool big, size_t container, out const(ubyte)[] content) nothrow @nogc
+    static bool tagOf(ref const(ubyte)[] data, size_t container, out const(ubyte)[] content) nothrow @nogc
     {
         if (data.length < 2)
             return false;
@@ -344,7 +369,7 @@ struct Decoder(Builder)
         }
         const size = wire == 4 ? container : size_t(1) << (wire - 5);
         ulong length;
-        if (!size || !unsignedOf(size, data, big, length) || length > data.length)
+        if (!size || !unsignedOf(size, data, true, length) || length > data.length)
             return false;
         content = data[0 .. cast(size_t) length];
         data = data[cast(size_t) length .. $];
@@ -407,7 +432,7 @@ struct Decoder(Builder)
         case SomeipTypeKind.union_:
             // Its length covers its type field (SOME/IP)
             ulong selector;
-            if (!unsignedOf(v.typeField, bytes, own, selector))
+            if (!unsignedOf(v.typeField, bytes, true, selector))
                 return failed(bytes, separated);
             return unionMember(*t, selector, bytes, own, depth, separated);
         case SomeipTypeKind.typedef_:
@@ -469,7 +494,7 @@ struct Decoder(Builder)
         if (v.lengthField)
         {
             // A fixed one longer than its length is malformed, a shorter one taken (SOME/IP)
-            if (!lengthed(v.lengthField, data, big, bytes))
+            if (!lengthed(v.lengthField, data, bytes))
                 return failed(data, separated);
         }
         else if (t.fixedLength && v.length && v.length <= data.length)
@@ -547,11 +572,11 @@ struct Decoder(Builder)
     }
 
     // The bytes a length field of `size` bytes before them tells, taken from `data`
-    bool lengthed(size_t size, ref const(ubyte)[] data, bool big, out const(ubyte)[] inner) nothrow @nogc
+    bool lengthed(size_t size, ref const(ubyte)[] data, out const(ubyte)[] inner) nothrow @nogc
     {
         const start = data;
         ulong length;
-        if (!unsignedOf(size, data, big, length) || length > data.length)
+        if (!unsignedOf(size, data, true, length) || length > data.length)
         {
             data = start;
             return false;
@@ -570,6 +595,15 @@ struct Decoder(Builder)
             stoppedAt = whole.length;
         return false;
     }
+}
+
+// Whether how many bytes `v` takes differs from message to message: only such a value is padded (SOME/IP)
+bool isVariable(ref const SomeipValue v) pure nothrow @nogc @safe
+{
+    foreach (ref d; v.dimensions)
+        if (!d.fixed)
+            return true;
+    return v.lengthField != 0;
 }
 
 // A set of Data IDs (of 12 bits), a bit each
@@ -646,6 +680,7 @@ void putEnumValue(ref ShortLine line, ulong value, bool signed) pure nothrow @no
 void putFloat(ref ShortLine line, ulong raw, size_t size) nothrow @nogc @trusted
 {
     import core.stdc.stdio : snprintf;
+    import utils.fixed_decimal : withPoint;
 
     char[64] text;
     int written;
@@ -657,7 +692,7 @@ void putFloat(ref ShortLine line, ulong raw, size_t size) nothrow @nogc @trusted
     else if (size == 8)
         written = snprintf(text.ptr, text.length, "%.15g", *cast(double*)&raw);
     if (written > 0 && written < text.length)
-        line.put(text[0 .. written]);
+        line.put(withPoint(text[0 .. written]));
     else
         line.put("?");
 }
@@ -1240,4 +1275,89 @@ unittest
     const text = decoded(input("p", "/T/Many", 0) ~ input("q", "/T/Many", 1),
         numbers ~ complexType("/T/Many", "Many", "STRUCTURE", members), bytes(0, 0, 0, 0) ~ bytes(0, 0, 0, 0));
     assert(text.canFind("(missing)") && text.canFind("?"), text.length > 60 ? text[$ - 60 .. $] : text);
+}
+
+@("appendSomeipValues: length fields and the type of a union are big-endian, whatever the order of the values")
+unittest
+{
+    enum little = false;
+    // (PRS_SOMEIP_00759) an array, a string, a structure, a union
+    assert(decoded(input("a", "/CommonDatatype_UINT16", 1, utilization(little) ~ array(0, 9)), numbers,
+        bytes(0, 0, 0, 4, 1, 0, 2, 0)) == "{a: [1, 2]}");
+    assert(decoded(input("s", "/T", 1, utilization(little, 16)), commonType("/T", "T", "/C"), bytes(0, 2, 'h', 'i'),
+        stringCoding("/C", "UTF-8", "LEADING-LENGTH-INFO-TYPE")) == `{s: "hi"}`);
+    assert(decoded(input("s", "/St", 1, utilization(little, 16)), numbers ~ complexType("/St", "St", "STRUCTURE",
+        member("x", "/CommonDatatype_UINT16", 1)), bytes(0, 2, 7, 0)) == "{s: {x: 7}}");
+    assert(decoded(input("u", "/U", 1, utilization(little, 16, -1, 16)), numbers ~ complexType("/U", "U", "UNION",
+        member("x", "/CommonDatatype_UINT8", 1) ~ member("y", "/CommonDatatype_UINT16", 2)),
+        bytes(0, 2, 0, 2, 7, 0)) == "{u: {y: 7}}");
+    // In a tagged structure: the length of a member too
+    assert(decoded(input("s", "/St", 1, utilization(little, 16)), numbers ~ complexType("/St", "St", "STRUCTURE",
+        member("a", "/CommonDatatype_UINT16", 1, array(0, 9) ~ dataId(1))),
+        bytes(0, 8, 0x60, 1, 0, 4, 1, 0, 2, 0)) == "{s: {a: [1, 2]}}");
+}
+
+@("appendSomeipValues: after a value of variable length that is padded the next one is ? unless it is aligned as it is")
+unittest
+{
+    enum padded = `<fx:UTILIZATION><fx:SERIALIZATION-ATTRIBUTES><fx:ARRAY-LENGTH-FIELD-SIZE>8</fx:ARRAY-LENGTH-FIELD-SIZE>`
+        ~ `<fx:BIT-ALIGNMENT>32</fx:BIT-ALIGNMENT></fx:SERIALIZATION-ATTRIBUTES></fx:UTILIZATION>`;
+    enum inputs = input("a", "/CommonDatatype_UINT8", 1, padded ~ array(0, 9)) ~ input("n", "/CommonDatatype_UINT8", 2);
+    assert(decoded(inputs, numbers, bytes(2, 1, 2, 0, 7)) == "{a: [1, 2], n: ?} + 0007");
+    assert(decoded(inputs, numbers, bytes(3, 1, 2, 3, 7)) == "{a: [1, 2, 3], n: 7}", "at 4 bytes: nothing to skip");
+    assert(decoded(input("a", "/CommonDatatype_UINT8", 1, padded ~ array(0, 9)), numbers, bytes(2, 1, 2)) == "{a: [1, 2]}",
+        "the last one is not padded");
+    // A fixed one is not padded (SOME/IP), nor are the elements inside
+    assert(decoded(input("a", "/CommonDatatype_UINT8", 1, `<fx:UTILIZATION><fx:SERIALIZATION-ATTRIBUTES>`
+        ~ `<fx:BIT-ALIGNMENT>32</fx:BIT-ALIGNMENT></fx:SERIALIZATION-ATTRIBUTES></fx:UTILIZATION>` ~ array(2, 2))
+        ~ input("n", "/CommonDatatype_UINT8", 2), numbers, bytes(1, 2, 7)) == "{a: [1, 2], n: 7}");
+    // The last of a structure, a value after the structure
+    assert(decoded(input("s", "/St", 1) ~ input("n", "/CommonDatatype_UINT8", 2), numbers
+        ~ complexType("/St", "St", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 1, padded ~ array(0, 9))),
+        bytes(2, 1, 2, 0, 7)) == "{s: {a: [1, 2]}, n: ?} + 0007");
+}
+
+@("appendSomeipValues: a length field tells where its value ends: the padding asked inside it doesn't reach the next one")
+unittest
+{
+    enum aligned = `<fx:BIT-ALIGNMENT>32</fx:BIT-ALIGNMENT>`;
+    static string sizes(string fields)
+    {
+        return `<fx:UTILIZATION><fx:SERIALIZATION-ATTRIBUTES>` ~ fields ~ `</fx:SERIALIZATION-ATTRIBUTES></fx:UTILIZATION>`;
+    }
+
+    enum byLength = sizes(`<fx:LENGTH-FIELD-SIZE>8</fx:LENGTH-FIELD-SIZE>`);
+    enum st = complexType("/St", "St", "STRUCTURE", member("a", "/CommonDatatype_UINT8", 1,
+        sizes(`<fx:ARRAY-LENGTH-FIELD-SIZE>8</fx:ARRAY-LENGTH-FIELD-SIZE>` ~ aligned) ~ array(0, 9)));
+    enum n = input("n", "/CommonDatatype_UINT8", 2);
+    assert(decoded(input("s", "/St", 1, byLength) ~ n, numbers ~ st, bytes(2, 1, 5, 7)) == "{s: {a: [5]}, n: 7}");
+    enum structures = sizes(`<fx:ARRAY-LENGTH-FIELD-SIZE>8</fx:ARRAY-LENGTH-FIELD-SIZE>`);
+    assert(decoded(input("s", "/St", 1, structures ~ array(0, 9)) ~ n, numbers ~ st, bytes(2, 1, 5, 7))
+        == "{s: [{a: [5]}], n: 7}", "of an array");
+
+    // Its own padding is asked all the same
+    assert(decoded(input("s", "/St", 1, sizes(`<fx:LENGTH-FIELD-SIZE>8</fx:LENGTH-FIELD-SIZE>` ~ aligned)) ~ n, numbers ~ st,
+        bytes(2, 1, 5, 7)) == "{s: {a: [5]}, n: ?} + 07");
+    // Of an array: once, after it, not between its elements
+    enum pair = complexType("/In", "In", "STRUCTURE", member("b", "/CommonDatatype_UINT8", 1));
+    enum both = sizes(`<fx:LENGTH-FIELD-SIZE>8</fx:LENGTH-FIELD-SIZE>` ~ aligned);
+    assert(decoded(input("s", "/In", 1, both ~ array(2, 2)) ~ n, numbers ~ pair, bytes(1, 5, 1, 6, 7)) == "{s: [{b: 5}, {b: 6}], n: 7}");
+    assert(decoded(input("s", "/In", 1, both ~ array(3, 3)) ~ n, numbers ~ pair, bytes(1, 5, 1, 6, 1, 7, 8))
+        == "{s: [{b: 5}, {b: 6}, {b: 7}], n: ?} + 08");
+}
+
+@("appendSomeipValues: the point of a number is a point, whatever the locale of the process")
+unittest
+{
+    import core.stdc.locale : LC_NUMERIC, setlocale;
+
+    scope (exit)
+        setlocale(LC_NUMERIC, "C");
+    foreach (name; ["de_DE.UTF-8", "de-DE", "ru_RU.UTF-8"]) // those the system has
+    {
+        if (setlocale(LC_NUMERIC, name.ptr) is null)
+            continue; // utils/fixed_decimal checks withPoint itself, with no locale
+        assert(decoded(input("f", "/CommonDatatype_FLOAT32", 1) ~ input("d", "/CommonDatatype_FLOAT64", 2), numbers,
+            bytes(0x3F, 0xC0, 0, 0, 0xC0, 0x04, 0, 0, 0, 0, 0, 0)) == "{f: 1.5, d: -2.5}", name);
+    }
 }

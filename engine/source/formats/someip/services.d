@@ -87,6 +87,7 @@ struct SomeipValue
     ubyte lengthField; //< bytes of the length before a text (a fixed one: if told), a structure, a union
     ubyte typeField; //< bytes of the type before the member of a union
     uint length; //< bytes of a text of fixed length, 0 if unknown
+    ubyte alignment; //< bytes the value after this one begins at a multiple of, if this one is of variable length; 0, 1: at any
     ushort dataId = noDataId; //< of its tag (12 bits): a member of a tagged structure, a parameter
     //< of a method whose parameters are all tagged (sent as one tagged structure, by Data ID once
     //< built)

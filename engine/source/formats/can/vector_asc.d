@@ -4,8 +4,9 @@
 //! then a record per line, after the offset in seconds:
 //!   "   0.001234 1  123   Rx   d 8 DE AD BE EF 00 11 22 33  Length = ..."   CAN, "123x": 29-bit
 //!   "   0.002000 1  123   Tx   r 4"                                          remote frame
-//!   "   0.003000 CANFD   1 Rx 123 Name 1 0 8 8 DE AD ..."                   CAN FD, name optional
-//!   "   0.004000 1  ErrorFrame"                                            error frame
+//!   "   0.003000 CANFD   1 Rx 123 Name 1 0 8 8 DE AD ..."                   CAN FD, name optional; a classic or a
+//!                                                                          remote frame too, by its flags
+//!   "   0.004000 1  ErrorFrame"                                            error frame, "CANFD 1 Rx ErrorFrame" too
 //! Other records with a time (start of measurement, statistics, LIN...) are
 //! events, their text the payload. Without a date the time is the offset from
 //! the start. With "timestamps relative" the offsets are shown as written.
@@ -28,7 +29,7 @@ struct AscHeader
 }
 
 //! How the user and the settings know AscFormat
-enum FormatInfo ascFormatInfo = FormatInfo("vector-asc", "CAN trace (Vector ASC)", "ASC");
+enum FormatInfo ascFormatInfo = FormatInfo("vector-asc", "CAN trace (Vector ASC)", "ASC", readsHead: true);
 
 final class AscFormat : TextFormat
 {
@@ -70,16 +71,23 @@ final class AscFormat : TextFormat
         if (!parseLine(_header, line, parsed))
             return false;
         timeOfLine(parsed, ns, kind);
-        return true;
+        return kind != TimeKind.None;
     }
 
-    //! The time of a line read: the start and its offset, or the offset only
+    //! The time of a line read: the start and its offset, or the offset only; None if it doesn't fit in nanoseconds
     private void timeOfLine(ref const AscLine line, out long ns, out TimeKind kind) const pure nothrow @nogc
     {
+        if (!line.hasOffset)
+            return; // None
         if (showsStart)
         {
-            ns = _header.startNs + line.offsetNs;
-            kind = TimeKind.Local;
+            import core.checkedint : adds;
+
+            bool overflow;
+            ns = adds(_header.startNs, line.offsetNs, overflow);
+            kind = overflow ? TimeKind.None : TimeKind.Local;
+            if (overflow)
+                ns = 0;
         }
         else
         {
@@ -221,6 +229,7 @@ private bool readBase(const(char)[] s, ref AscHeader header) pure nothrow @nogc 
 private struct AscLine
 {
     long offsetNs;
+    bool hasOffset; // false: a number too large for a time
     CanFrameType type;
     const(char)[] channel;
     bool hasId;
@@ -241,7 +250,7 @@ private bool parseLine(ref const(AscHeader) header, const(char)[] s, out AscLine
     skipSpaces(s);
     if (!readNumber64(s, seconds) || !readChar(s, '.') || !readFraction(s, fraction) || !skipSpaces(s))
         return false;
-    line.offsetNs = cast(long)(seconds * 1_000_000_000 + fraction);
+    line.hasOffset = secondsToNs(seconds, fraction, line.offsetNs);
 
     line.type = CanFrameType.Event;
     line.text = s;
@@ -262,19 +271,14 @@ private bool parseFrame(ref const(AscHeader) header, const(char)[] s, ref AscLin
     // "channel ErrorFrame" or "channel ID dir d|r ..."
     const(char)[] digits = first, word;
     uint channel;
-    if (!readNumber(digits, channel) || digits.length || !skipSpaces(s) || !readWord(s, word))
+    if (!readNumber(digits, channel) || digits.length || !skipSpaces(s))
         return false;
     line.channel = first;
-    if (word == "ErrorFrame")
-    {
-        line.type = CanFrameType.Error;
-        skipSpaces(s);
-        line.text = s; // the details Vector writes after it (flags, codes)
+    if (readErrorFrame(s, line))
         return true;
-    }
 
     const(char)[] dir, kind;
-    if (!readId(header, word, line) || !skipSpaces(s) || !readWord(s, dir) || (dir != "Rx" && dir != "Tx")
+    if (!readWord(s, word) || !readId(header, word, line) || !skipSpaces(s) || !readWord(s, dir) || !isDirection(dir)
         || !skipSpaces(s) || !readWord(s, kind))
         return false;
     line.dir = dir;
@@ -287,22 +291,68 @@ private bool parseFrame(ref const(AscHeader) header, const(char)[] s, ref AscLin
         readNumber(s, line.dlc); // the requested length, if written
         return true;
     }
-    if (kind != "d" || !skipSpaces(s) || !readNumber(s, line.dlc) || line.dlc > 8)
+    const(char)[] code;
+    if (kind != "d" || !skipSpaces(s) || !readWord(s, code) || !readClassicDlc(code, line.dlc))
         return false;
     line.type = CanFrameType.Can;
     line.hasDlc = true;
     return readData(header, s, line.dlc, line);
 }
 
-//! After "CANFD": "channel dir ID [name] BRS ESI DLC length data..."
+//! "ErrorFrame", a space or a tab after it, and the details Vector writes (flags, codes)
+private bool readErrorFrame(const(char)[] s, ref AscLine line) pure nothrow @nogc @safe
+{
+    enum word = "ErrorFrame";
+    if (s.length < word.length || s[0 .. word.length] != word)
+        return false;
+    s = s[word.length .. $];
+    if (s.length && s[0] != ' ' && s[0] != '\t')
+        return false;
+    while (s.length && (s[0] == ' ' || s[0] == '\t'))
+        s = s[1 .. $];
+    line.type = CanFrameType.Error;
+    line.text = s;
+    return true;
+}
+
+//! Received, sent, asked to be sent
+private bool isDirection(const(char)[] word) pure nothrow @nogc @safe
+{
+    return word == "Rx" || word == "Tx" || word == "TxRq";
+}
+
+//! The length code of a classic frame, a hex digit: 9 to 15 mean 8 bytes too
+private bool readClassicDlc(const(char)[] code, out uint bytes) pure nothrow @nogc @safe
+{
+    ulong value;
+    if (code.length != 1 || readHex(code, 1, value) == 0)
+        return false;
+    bytes = value > 8 ? 8 : cast(uint) value;
+    return true;
+}
+
+//! The flags of a frame in a record of CAN FD, a hex number
+private enum FdFlags : ulong
+{
+    remote = 0x10,
+    canFd = 0x1000,
+}
+
+//! After "CANFD": "channel dir ID [name] BRS ESI DLC length data... [duration bits flags ...]", or an error frame
+//! instead of the ID. Without the flags, or with what only CAN FD has (another bit rate, more than 8 bytes: older
+//! programs write no flag of it) it is a frame of CAN FD
 private bool parseFdFrame(ref const(AscHeader) header, const(char)[] s, ref AscLine line) pure nothrow @nogc @safe
 {
     const(char)[] channel, dir, id;
     if (!skipSpaces(s) || !readWord(s, channel) || !skipSpaces(s) || !readWord(s, dir)
-        || (dir != "Rx" && dir != "Tx") || !skipSpaces(s) || !readWord(s, id) || !readId(header, id, line))
+        || !isDirection(dir) || !skipSpaces(s))
         return false;
     line.channel = channel;
     line.dir = dir;
+    if (readErrorFrame(s, line))
+        return true;
+    if (!readWord(s, id) || !readId(header, id, line))
+        return false;
 
     // The symbolic name is optional: the fields after it start with BRS and ESI (0 or 1)
     foreach (skipName; [false, true])
@@ -320,9 +370,27 @@ private bool parseFdFrame(ref const(AscHeader) header, const(char)[] s, ref AscL
         line.type = CanFrameType.CanFd;
         line.hasDlc = true;
         line.dlc = length;
-        return readData(header, rest, length, line);
+        if (!readData(header, rest, length, line))
+            return false;
+        ulong flags;
+        if (brs == "1" || length > 8 || !readFlags(rest, flags) || (flags & FdFlags.canFd))
+            return true;
+        line.type = flags & FdFlags.remote ? CanFrameType.Remote : CanFrameType.Can;
+        if (line.type == CanFrameType.Remote)
+            readClassicDlc(dlcCode, line.dlc); // the length asked for: no data is there; 0 of a code that is none
+        return true;
     }
     return false;
+}
+
+//! "duration bits flags" after the data
+private bool readFlags(const(char)[] s, out ulong flags) pure nothrow @nogc @safe
+{
+    const(char)[] word;
+    foreach (_; 0 .. 2)
+        if (!skipSpaces(s) || !readWord(s, word))
+            return false;
+    return skipSpaces(s) && readWord(s, word) && readHex(word, 16, flags) > 0 && word.length == 0;
 }
 
 //! An ID in the base of the file, "x" after a 29-bit one
@@ -341,8 +409,8 @@ private bool readId(ref const(AscHeader) header, const(char)[] word, ref AscLine
     return line.hasId;
 }
 
-//! `count` data bytes, separated by spaces, in the base of the file
-private bool readData(ref const(AscHeader) header, const(char)[] s, uint count, ref AscLine line) pure nothrow @nogc @safe
+//! `count` data bytes, separated by spaces, in the base of the file; `s` moves past them
+private bool readData(ref const(AscHeader) header, ref const(char)[] s, uint count, ref AscLine line) pure nothrow @nogc @safe
 {
     foreach (i; 0 .. count)
     {
@@ -526,4 +594,73 @@ unittest
     decodeLine(format, "   0.250000 1  123  Rx   d 1 00", msg);
     assert(msg.timeKind == TimeKind.SinceBoot && msg.timeNs == 250 * ms, "not the start and the offset");
     assert(format.columns[0].timeKind == TimeKind.SinceBoot);
+}
+
+@("AscFormat: an error frame with a tab after it, or in a record of CAN FD")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine(ascFormat(header), "   2.000000 2  ErrorFrame\tFlags = 0xfffe\tCodeExt = 0x20a2", msg);
+    assert(msg.number(CanField.Type) == CanFrameType.Error && msg.level == LogLevel.Error && msg.text(CanField.Channel) == "2"w);
+    assert(msg.payloadText == "Flags = 0xfffe\tCodeExt = 0x20a2"w);
+
+    decodeLine(ascFormat(header), "   2.000000 CANFD   5 Tx ErrorFrame Not Acknowledge error, dominant error flag  fffe c7", msg);
+    assert(msg.number(CanField.Type) == CanFrameType.Error && msg.level == LogLevel.Error);
+    assert(msg.text(CanField.Channel) == "5"w && msg.text(CanField.Dir) == "Tx"w && !msg.hasField(CanField.Id));
+    assert(msg.payloadText == "Not Acknowledge error, dominant error flag  fffe c7"w);
+
+    decodeLine(ascFormat(header), "   2.000000 1  ErrorFrames: 5", msg);
+    assert(msg.number(CanField.Type) == CanFrameType.Event, "another word");
+}
+
+@("AscFormat: classic and remote frames in the records of CAN FD, told by the flags after the data")
+unittest
+{
+    static struct Sample
+    {
+        string rest;
+        CanFrameType type;
+        long dlc;
+    }
+
+    LogMessage!wchar msg;
+    foreach (s; [
+        // BRS ESI DLC length data duration length flags (hex: 10 remote, 1000 CAN FD) crc
+        Sample("0 0 2  2 01 02   240000  130     1000 c4", CanFrameType.CanFd, 2),
+        Sample("0 0 2  2 01 02   240000  130        0 c4", CanFrameType.Can, 2),
+        Sample("0 0 4  0         240000  130       10 c4", CanFrameType.Remote, 4),
+        Sample("0 0 2  2 01 02", CanFrameType.CanFd, 2), // no flags
+        Sample("1 0 2  2 01 02   240000  130        0 c4", CanFrameType.CanFd, 2), // another rate is of CAN FD only
+        Sample("0 0 9 12 01 02 03 04 05 06 07 08 09 0A 0B 0C  240000  130  0 c4", CanFrameType.CanFd, 12), // as is the length
+    ])
+    {
+        decodeLine(ascFormat(header), "   3.000000 CANFD   1 Rx   123  " ~ s.rest, msg);
+        assert(msg.number(CanField.Type) == s.type, s.rest);
+        assert(msg.number(CanField.Dlc) == s.dlc && msg.number(CanField.Id) == 0x123, s.rest);
+    }
+}
+
+@("AscFormat: a request to send is a frame, a code of 9 to 15 of a classic frame means 8 bytes")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine(ascFormat(header), "   1.000000 1  123  TxRq   d 2 01 02", msg);
+    assert(msg.number(CanField.Type) == CanFrameType.Can && msg.text(CanField.Dir) == "TxRq"w && msg.payloadText == "01 02"w);
+
+    foreach (code; ["9", "f"])
+    {
+        decodeLine(ascFormat(header), "   1.000000 1  123  Rx   d " ~ code ~ " 01 02 03 04 05 06 07 08", msg);
+        assert(msg.number(CanField.Type) == CanFrameType.Can && msg.number(CanField.Dlc) == 8, code);
+        assert(msg.payloadText == "01 02 03 04 05 06 07 08"w, code);
+    }
+}
+
+@("AscFormat: a time that doesn't fit in nanoseconds is none")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine(ascFormat(header), "   99999999999.5 1  123  Rx   d 1 01", msg);
+    assert(msg.timeKind == TimeKind.None && msg.number(CanField.Id) == 0x123, "the frame is read all the same");
+    decodeLine(ascFormat(header), "   9000000000.5 1  123  Rx   d 1 01", msg);
+    assert(msg.timeKind == TimeKind.None, "with the start");
 }

@@ -276,6 +276,17 @@ long toEpochNs(int year, uint month, uint day, long timeOfDayNs) pure nothrow @n
 private enum long dayNs = 86_400_000_000_000;
 private enum long untoldNs = long.min + 2 * dayNs; // toEpochNs: a date it can't tell
 
+//! @brief Seconds and nanoseconds of the second as nanoseconds: since the epoch or since a start
+//! @returns false if they don't fit in a long: a broken number, no time
+bool secondsToNs(ulong seconds, uint fractionNs, out long ns) pure nothrow @nogc @safe
+{
+    enum ulong most = long.max / 1_000_000_000 - 1;
+    if (seconds > most)
+        return false;
+    ns = cast(long) seconds * 1_000_000_000 + fractionNs;
+    return true;
+}
+
 //! @brief The time of a record whose date toEpochNs couldn't tell is none: `ns` is 0 and `kind` None then. For what
 //! reads the time of a line, once the zone is counted: the line keeps its other fields
 void dropUntold(ref long ns, ref TimeKind kind) pure nothrow @nogc @safe

@@ -156,6 +156,7 @@ final class DmesgDetector : FormatDetector
         size_t lines;
         size_t[DmesgFormat.Variant.max + 1] fits;
         size_t withPriority; // of the lines that fit Monotonic
+        size_t ofWebServer; // of the lines that fit WallClock
         DmesgLine parsed;
         forEachSampleLine(head, (const(char)[] line) {
             if (line.length == 0 || line[0] == ' ')
@@ -169,6 +170,7 @@ final class DmesgDetector : FormatDetector
                     ++fits[variant];
                     if (variant == DmesgFormat.Variant.Monotonic && parsed.hasPriority)
                         ++withPriority;
+                    ofWebServer += variant == DmesgFormat.Variant.WallClock && startsWithWebServerLevel(parsed.message);
                     break;
                 }
             }
@@ -178,6 +180,8 @@ final class DmesgDetector : FormatDetector
             if (count > fits[best])
                 best = variant;
 
+        if (best == DmesgFormat.Variant.WallClock && ofWebServer * 2 > fits[best])
+            return Detection(0);
         // Most lines with a priority: show the facility too
         auto variant = cast(DmesgFormat.Variant) best;
         if (variant == DmesgFormat.Variant.Monotonic && withPriority * 2 > fits[best])
@@ -226,8 +230,9 @@ private bool parseKmsg(const(char)[] s, ref DmesgLine line) pure nothrow @nogc @
     const semicolon = (lineEnd < 0 ? s : s[0 .. lineEnd]).indexOf(';');
     if (semicolon < 0)
         return false; // the flags and further fields end with ';'
-    line.timeNs = cast(long) microseconds * 1000;
-    line.timeKind = TimeKind.SinceBoot;
+    // Too large for a time: none, the record is read all the same
+    line.timeKind = secondsToNs(microseconds / 1_000_000, cast(uint)(microseconds % 1_000_000 * 1000), line.timeNs)
+        ? TimeKind.SinceBoot : TimeKind.None;
     line.message = s[semicolon + 1 .. $];
     return true;
 }
@@ -257,7 +262,7 @@ private bool readMonotonic(ref const(char)[] s, out long timeNs) pure nothrow @n
     return true;
 }
 
-//! "[Www Mmm dd hh:mm:ss yyyy]"
+//! "[Www Mmm dd hh:mm:ss yyyy]": no fraction, a web server writes one there
 private bool readWallClock(ref const(char)[] s, out long timeNs) pure nothrow @nogc @safe
 {
     uint month, day, year;
@@ -265,8 +270,8 @@ private bool readWallClock(ref const(char)[] s, out long timeNs) pure nothrow @n
     if (!readChar(s, '[') || s.length < 4 || s[3] != ' ')
         return false;
     s = s[4 .. $]; // the weekday
-    if (!readMonthDayTime(s, month, day, timeOfDay) || !skipSpaces(s) || !readDigits(s, 4, year)
-        || !readChar(s, ']') || !isValidDate(year, month, day))
+    if (!readMonthDayTime(s, month, day, timeOfDay) || timeOfDay % 1_000_000_000L != 0 || !skipSpaces(s)
+        || !readDigits(s, 4, year) || !readChar(s, ']') || !isValidDate(year, month, day))
         return false;
     timeNs = toEpochNs(year, month, day, timeOfDay);
     return true;
@@ -287,6 +292,25 @@ private bool readDecodedPrefix(ref const(char)[] s, out const(char)[] facility, 
         return false;
     s = s[colon2 + 1 .. $];
     return skipSpaces(s);
+}
+
+//! @returns true if `s` starts as the error log of a web server does after its time, the same as that of dmesg -T:
+//! "[error] " or "[core:error] ". Not any word in brackets: the kernel writes "[drm] " too
+private bool startsWithWebServerLevel(const(char)[] s) pure nothrow @nogc @safe
+{
+    import std.algorithm : among;
+
+    if (!readChar(s, '['))
+        return false;
+    size_t from, end;
+    for (; end < s.length && s[end] != ']' && s[end] != ' '; ++end)
+        if (s[end] == ':')
+            from = end + 1;
+    if (end == s.length || s[end] != ']')
+        return false;
+    const level = s[from .. end];
+    return level.among("emerg", "alert", "crit", "error", "warn", "notice", "info", "debug") != 0
+        || (level.length == 6 && level[0 .. 5] == "trace" && level[5] >= '1' && level[5] <= '8');
 }
 
 private bool parseLine(DmesgFormat.Variant variant, const(char)[] s, out DmesgLine line) pure nothrow @nogc @safe
@@ -518,6 +542,9 @@ unittest
     decodeLine(DmesgFormat.Variant.Kmsg, "30,12,4500000,-,caller=T1;systemd[1]: x", msg);
     assert(msg.text(DmesgField.Facility) == "daemon"w && msg.payloadText == "systemd[1]: x"w,
         "fields after the flags are skipped");
+
+    decodeLine(DmesgFormat.Variant.Kmsg, "6,1,99999999999999999,-;x", msg);
+    assert(msg.timeKind == TimeKind.None && msg.payloadText == "x"w, "too large for a time");
 }
 
 @("DmesgFormat /dev/kmsg: the dictionary lines belong to their record")
@@ -550,4 +577,24 @@ unittest
     LogMessage!wchar msg;
     decodeLine(DmesgFormat.Variant.Kmsg, "6,x,100,-;bad sequence", msg);
     assert(msg.timeKind == TimeKind.None && msg.payloadText == "6,x,100,-;bad sequence"w);
+}
+
+@("DmesgDetector: the error log of a web server, its time in brackets too, is not the kernel's")
+unittest
+{
+    auto detector = new DmesgDetector();
+    foreach (sample; [
+        "[Tue Nov  3 14:22:01.123456 2026] [core:error] [pid 12:tid 34] AH00126: Invalid URI\n",
+        "[Tue Nov  3 14:22:01 2026] [error] [client 1.2.3.4] File does not exist: /x\n"
+            ~ "[Tue Nov  3 14:22:02 2026] [notice] caught SIGTERM\n",
+        "[Tue Nov  3 14:22:01 2026] [ssl:trace3] handshake\n",
+    ])
+        assert(detector.detect("error.log", bytes(sample)).score == 0, sample);
+
+    // A word in brackets is usual in the messages of the kernel
+    foreach (sample; [
+        "[Tue Nov  3 14:22:01 2026] [drm] Initialized i915\n[Tue Nov  3 14:22:02 2026] [drm:fini] *ERROR* x\n",
+        "[Tue Nov  3 14:22:01 2026] [error] x\n[Tue Nov  3 14:22:01 2026] usb 1-1: new\n[Tue Nov  3 14:22:02 2026] eth0: up\n",
+    ])
+        assert(detector.detect("dmesg.txt", bytes(sample)).score == 1.0f, sample);
 }

@@ -702,11 +702,8 @@ export class DocumentPane {
             list.append(d.canUnload ? <li command="fibex-unload">{tr("Unload")}</li>
                 : <li command="fibex-unload" disabled>{tr("Unload")}</li>);
         }
-        if (d.note) {
-            noteBox.append(<div class={d.error ? "descriptions-note error" : "descriptions-note"}>
-                <span>{d.note}</span>
-            </div>);
-        }
+        for (const note of d.notes)
+            noteBox.append(<div class={"descriptions-note " + note.look}><span>{note.text}</span></div>);
     }
 
     // Asks the backend to read the FIBEX at `path` for the log: onFileInfoChanged

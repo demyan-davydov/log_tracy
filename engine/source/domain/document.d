@@ -40,6 +40,7 @@ struct DescriptionsState
     //! be read, those it would be opened with again (formatChoice)
     string taken;
     bool folder; /// `taken` is a folder of them, not a file
+    TrText leftOut; /// what files of the folder `taken` were left out and why; empty for none
     //! The descriptions being read (loadDescriptions, the opening of a choice with them),
     //! or that couldn't be; empty for none
     string read;

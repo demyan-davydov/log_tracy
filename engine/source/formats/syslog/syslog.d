@@ -5,7 +5,8 @@
 //! BSD and ISO lines may start with a "<priority>". A time with a zone is a
 //! moment (shown in the user's zone), one without is shown as written: each
 //! record has its own kind of time, the time column that of most lines of the
-//! head (SyslogDetector). Lines that don't fit keep their text as the payload.
+//! head (SyslogDetector). The host may be left out ("... sshd[812]: message").
+//! Lines that don't fit keep their text as the payload.
 module formats.syslog.syslog;
 
 import log_core.log_format;
@@ -200,6 +201,10 @@ final class SyslogDetector : FormatDetector
         return syslogFormatInfo;
     }
 
+    //! ISO lines without tags: under a file with nothing in it (PlainTextDetector.emptyScore), so any format
+    //! takes them before; the variant is told all the same, for the user to choose the format
+    private enum float untaggedScore = 0.02f;
+
     override Detection detect(string path, const(ubyte)[] head) const
     {
         alias Kind = SyslogFormat.Kind;
@@ -208,6 +213,7 @@ final class SyslogDetector : FormatDetector
         size_t lines;
         size_t withZone, withoutZone; // of the ISO lines, all counted as Kind.Iso; one of a year that is no time is neither
         size_t[Kind.max + 1] fits, withPriority;
+        size_t isoTagged; // a word in brackets for the host is of an application ("[main]")
         SyslogLine parsed;
         forEachSampleLine(head, (const(char)[] line) {
             if (line.length == 0)
@@ -220,6 +226,7 @@ final class SyslogDetector : FormatDetector
                     ++fits[kind];
                     if (parsed.hasPriority)
                         ++withPriority[kind];
+                    isoTagged += kind == Kind.Iso && parsed.app.length && !(parsed.host.length && parsed.host[0] == '[');
                     withZone += kind == Kind.Iso && parsed.timeKind == TimeKind.Absolute;
                     withoutZone += kind == Kind.Iso && parsed.timeKind == TimeKind.Local;
                     break;
@@ -232,7 +239,12 @@ final class SyslogDetector : FormatDetector
                 best = kind;
         const bool priority = withPriority[best] * 2 > fits[best];
         const kind = best == Kind.Iso && withoutZone > withZone ? Kind.IsoLocal : cast(Kind) best;
-        return detectionByShare(fits[best], lines, SyslogFormat.variantOf(kind, priority));
+        const found = detectionByShare(fits[best], lines, SyslogFormat.variantOf(kind, priority));
+        // Many programs begin a line with an ISO time (databases, containers, build servers), and any word after it
+        // passes for a host. A BSD time is of syslog alone, whose lines often have no tag (small devices, routers)
+        if (found.score > 0 && best == Kind.Iso && isoTagged * 2 < fits[best])
+            return Detection(untaggedScore, found.variant);
+        return found;
     }
 
     override LogFormat create(int variant, const(ubyte)[] head) const
@@ -296,12 +308,31 @@ private bool parseLine(SyslogFormat.Kind kind, const(char)[] s, out SyslogLine l
     if (!readChar(s, ' '))
         return false;
     skipSpaces(s);
+    const afterTime = s;
+    if (!readWord(s, line.host))
+        return false;
+    // No host: the tag is right after the time. The last sign tells it cheaply, every line pays for it
+    if (line.host[$ - 1] == ':')
+    {
+        readTag(afterTime, line);
+        if (line.app.length)
+        {
+            line.host = null;
+            return !isLevelWord(line.app);
+        }
+    }
     // An application log has a level where syslog has the host
-    if (!readWord(s, line.host) || isLevelWord(line.host))
+    if (isLevelWord(withoutBrackets(line.host)))
         return false;
     readChar(s, ' ');
     readTag(s, line);
     return true;
+}
+
+//! "[notice]": notice; another word as it is
+private const(char)[] withoutBrackets(return scope const(char)[] word) pure nothrow @nogc @safe
+{
+    return word.length > 2 && word[0] == '[' && word[$ - 1] == ']' ? word[1 .. $ - 1] : word;
 }
 
 //! @returns true if `word` is a level as application logs write it, in any case
@@ -729,4 +760,94 @@ unittest
 
     const pid = new SyslogFormat(SyslogFormat.Kind.Rfc5424, true).columns[3];
     assert(pid.id == "pid" && pid.kind == ColumnKind.Text && pid.field == SyslogField.ProcId);
+}
+
+@("SyslogDetector: ISO lines most of which have no tag are of an application, not syslog")
+unittest
+{
+    import formats.plain_text : PlainTextDetector;
+
+    alias Kind = SyslogFormat.Kind;
+    auto detector = new SyslogDetector();
+    foreach (sample; [
+        "2026-11-03T14:22:01.123456Z 0 [System] [MY-010116] [Server] starting as process 1\n"
+            ~ "2026-11-03T14:22:01.623456Z 1 [Warning] [MY-013576] [InnoDB] InnoDB: it has started\n", // a database
+        "2026-11-03T14:22:01.123456789Z server listening on 80\n2026-11-03T14:22:01.2Z ready: yes\n"
+            ~ "2026-11-03T14:22:01.2Z \tat a.b(c)\n", // of a container
+        "2026-11-03T14:22:01.123456789Z stdout F started\n2026-11-03T14:22:02.1Z stderr F down\n",
+        "2026-11-03T14:22:01.1234567Z ##[group]Run make\n2026-11-03T14:22:01.1234567Z make all\n",
+        "2026-11-03T14:22:01.123 [main] net.Client: up\n2026-11-03T14:22:01.200 [io-1] net.Client: down\n",
+    ])
+        assert(detector.detect("app.log", bytes(sample)).score < PlainTextDetector.emptyScore, sample);
+
+    // Chosen by the user, the lines are read as ISO all the same
+    const some = detector.detect("app.log", bytes("2026-11-03T14:22:01 host -- MARK --\n"));
+    assert(some.score > 0 && some.variant == SyslogFormat.variantOf(Kind.IsoLocal, false));
+
+    // A few lines with no tag are usual, and BSD lines need none: other programs hardly write such a time
+    foreach (sample; [
+        "2026-11-03T14:22:01Z host -- MARK --\n2026-11-03T14:22:01Z host app[1]: a\n2026-11-03T14:22:01Z host kernel: b\n",
+        "Nov  3 14:22:01 router daemon.info dnsmasq started\nNov  3 14:22:02 router user.notice up\n",
+        "Oct 10 07:55:38 [167.240.252.1.171.228] 1103: link up\n",
+    ])
+        assert(detector.detect("syslog", bytes(sample)).score > PlainTextDetector.fallbackScore, sample);
+}
+
+@("SyslogFormat: a level in brackets in place of the host is not syslog")
+unittest
+{
+    auto detector = new SyslogDetector();
+    assert(detector.detect("x.log", bytes("Oct 08 00:38:49.495 [notice] Bootstrapped 100%\nOct 08 00:38:50.100 [warn] slow\n")).score == 0);
+}
+
+@("SyslogFormat: a line with no host has its tag after the time")
+unittest
+{
+    alias Kind = SyslogFormat.Kind;
+    static struct Sample
+    {
+        Kind kind;
+        string line;
+        wstring host, app, message;
+        long pid; // 0: none
+    }
+
+    LogMessage!wchar msg;
+    foreach (s; [
+        Sample(Kind.Bsd, "Nov  3 14:22:01 sshd[812]: Accepted key", null, "sshd"w, "Accepted key"w, 812),
+        Sample(Kind.Bsd, "Nov  3 14:22:01 kernel: eth0: up", null, "kernel"w, "eth0: up"w),
+        Sample(Kind.Iso, "2026-11-03T14:22:01+01:00 systemd[1]: Started", null, "systemd"w, "Started"w, 1),
+        // What only looks like a tag is the host
+        Sample(Kind.Bsd, "Nov  3 14:22:01 fe80::1 kernel: up", "fe80::1"w, "kernel"w, "up"w),
+        Sample(Kind.Iso, "2026-11-03T14:22:01Z cpu3:2097)X: up", "cpu3:2097)X:"w, null, "up"w),
+    ])
+    {
+        decodeLine(s.kind, s.line, msg);
+        assert(msg.timeKind != TimeKind.None, s.line);
+        assert(msg.text(SyslogField.Host) == s.host && msg.text(SyslogField.App) == s.app, s.line);
+        assert(msg.payloadText == s.message, s.line);
+        assert(s.pid ? msg.number(SyslogField.Pid) == s.pid : !msg.hasField(SyslogField.Pid), s.line);
+    }
+
+    decodeLine(Kind.Iso, "2026-11-03T14:22:01Z error: disk full", msg);
+    assert(msg.timeKind == TimeKind.None, "a level is no tag");
+}
+
+@("SyslogFormat: the date of a record is told without the byte order mark of a file joined")
+unittest
+{
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
+
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        enum text = "Nov  3 14:22:01 host app: a\n\uFEFFNov  3 14:22:01 host app: b\n\uFEFFNov  4 14:22:01 host app: c\n";
+        auto data = encoding == TextEncoding.utf8 ? bytes(text) : utf16Bytes(text, encoding);
+        auto format = inEncoding(new SyslogFormat(SyslogFormat.Kind.Bsd, false), encoding);
+        size_t[4] offsets;
+        ulong[4] keys;
+        const found = format.scanRecords(data, 0, offsets[], true);
+        assert(found.count == 3);
+        (cast(const DatedFormat) format).dateKeysOf(data, offsets[0 .. 3], keys[0 .. 3]);
+        assert(keys[0] != 0 && keys[1] == keys[0] && keys[2] != 0 && keys[2] != keys[1]);
+    }
 }

@@ -282,7 +282,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
   capture, above; the script's `onDocumentReopened`). First bytes that confirm the format of a log
   chosen publish `FormatReplaced`; of a format whose creation reads the head
-  (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
+  (`FormatInfo.readsHead`: pcap, its interfaces; Vector ASC, the base of its numbers and its start) they publish `ReopenWanted` with the same choice
   instead, so the format is made by the head and its descriptions are read the usual way (a format
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
   A format detected by few lines (plain or custom text: `registry.linesToTell`) stays a guess (`KnownFormat.guess`), and

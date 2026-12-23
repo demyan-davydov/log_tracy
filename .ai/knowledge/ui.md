@@ -417,7 +417,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   or the id of a file, never none (`selectionAfter` goes back to the Summary, `selectionByKey` goes through the
   Summary then the files). The panel shows the Summary or the file by `style.display` and moves the keys from a
   part that hides to the list. The Summary: `file-info.js` (`fileSummary`, three lines: the path; the size,
-  the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it, a read going on or why one failed;
+  the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it and, as notes under it, the files of its folder left out, a read going on or why one failed;
   the format and the FIBEX are `<button type="menu">`s with a list each: the formats to reopen in,
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
   their lists made anew only when they change; the last line is the time range of the log:

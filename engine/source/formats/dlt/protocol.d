@@ -427,6 +427,7 @@ enum ServiceID : ushort
     SetDefaultTraceStatus = 0x12, //< Service ID: Set default trace status
     GetSoftwareVersion = 0x13, //< Service ID: Get software version
     MessageBufferOverflow = 0x14, //< Service ID: Message buffer overflow
+    BufferOverflowNotification = 0x23, //< Service ID: messages lost in a buffer (AUTOSAR R20-11)
     UnregisterContext = 0xf01, //< Service ID: Message unregister context
     ConnectionInfo = 0xf02, //< Service ID: Message connection info
     Timezone = 0xf03, //< Service ID: Timezone

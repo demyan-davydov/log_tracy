@@ -1396,8 +1396,8 @@ final class AppSession
     /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
-    /// takes none, else {taken, folder, choice, read, reading, problem} (Document.descriptions;
-    /// choice: those formatChoice names, problem translated), "" for none
+    /// takes none, else {taken, folder, leftOut, choice, read, reading, problem} (Document.descriptions;
+    /// choice: those formatChoice names; leftOut and problem translated), "" for none
     string documentInfoJson(DocumentId docId)
     {
         import formats.registry : takesDescriptions;
@@ -1415,6 +1415,7 @@ final class AppSession
             descriptions = JSONValue([
                 "taken": JSONValue(d.taken),
                 "folder": JSONValue(d.folder),
+                "leftOut": JSONValue(d.leftOut.empty ? "" : _catalog.translate(d.leftOut)),
                 "choice": JSONValue(document.formatChoice.descriptions),
                 "read": JSONValue(d.read),
                 "reading": JSONValue(d.reading),
@@ -4487,16 +4488,16 @@ unittest
     doc.shown = new DltFormat();
     auto none = parseJSON(f.session.documentInfoJson(id))["descriptions"];
     assert(none["taken"].str == "" && none["choice"].str == "" && none["read"].str == "");
-    assert(!none["folder"].boolean && !none["reading"].boolean && none["problem"].str == "");
+    assert(!none["folder"].boolean && !none["reading"].boolean && none["problem"].str == "" && none["leftOut"].str == "");
 
     doc.choice = FormatChoice("dlt", 0);
     doc.choice.descriptions = testPath("/fibex");
-    doc.described = DescriptionsState(testPath("/fibex"), true, testPath("/fibex/new.xml"), false,
+    doc.described = DescriptionsState(testPath("/fibex"), true, trText("one left out"), testPath("/fibex/new.xml"), false,
         trText("no such file"));
     auto d = parseJSON(f.session.documentInfoJson(id))["descriptions"];
     assert(d["taken"].str == testPath("/fibex") && d["folder"].boolean && d["choice"].str == testPath("/fibex"));
     assert(d["read"].str == testPath("/fibex/new.xml") && !d["reading"].boolean);
-    assert(d["problem"].str == "no such file", "the reason for the user");
+    assert(d["problem"].str == "no such file" && d["leftOut"].str == "one left out", "the reasons for the user");
 }
 
 @("AppSession: a format choice replaced is written to the recent list in place, the File Info told")

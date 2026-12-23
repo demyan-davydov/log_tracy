@@ -60,7 +60,9 @@
   (`readDescriptionFiles`) walks a file or the `*.xml` of a folder, reading each file once and
   giving its text to independent readers (`formats/dlt/fibex.FibexReader`,
   `formats/someip/services_fibex.SomeipServicesReader`; what they share of XML is
-  `formats/fibex_xml`); a file of nothing the format decodes by is refused.
+  `formats/fibex_xml`); a file of nothing the format decodes by is refused. A file of a folder that can't be read
+  is left out and told (`DescriptionsState.leftOut` beside `taken`; `problem` is only of what couldn't be read), so a
+  reader keeps nothing of a text it refuses: it reads a file into drafts of its own and adds them once it is read whole.
   `withDescriptions` reads the file on the caller's thread and may be stopped (its `stop`,
   asked between the files of a folder and every few thousand XML entities: null then). A
   document reads them on a thread of its own (`Document.loadDescriptions`): opened with a
@@ -146,14 +148,17 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `DltFormat(false)`. Without storage headers the format can only trust the lengths, so the
   detector takes a chain of messages from offset 0, each where the length of the one before
   ends (`headerlessChain`), each read as the split into records reads it (`messageHeadOf`,
-  `coversOf`, shared with `DltFormat.layoutOf`) and stricter (`typeOfV1`: a reserved MSTP breaks
-  the chain, an MTIN out of the range of its type, as some loggers send, goes on but counts for
-  nothing). One whole message is enough: a stream document detects by its first bytes, and again
+  `coversOf`, shared with `DltFormat.layoutOf`) and stricter (`evidenceOf`: a reserved MSTP or
+  a flag version 2 doesn't have breaks the chain; an MTIN out of the range of its type, as some loggers send, an ID
+  that is no text, a header of zeros go on but count for nothing). One whole message is enough: a stream document detects by its first bytes, and again
   while they come and no format reads them (a first message cut; `domain/first_bytes`,
   `architecture-indexing.md`). A format chosen for a source with no byte yet gets its variant by the first
   ones (`choiceFor(..., reads)`): another variant opens it anew. A chain of two or more messages up to the end of the head wins over a
-  storage header found after "garbage" (one in a payload: a DLT file sent in the log). Text
-  never fits (no zero byte).
+  storage header found after "garbage" (one in a payload: a DLT file sent in the log) if the messages before that
+  header are surely messages (`namedBeforeStored`: an ID of an ECU or an application in each), or if the records with
+  storage headers up to the same end are no more than the chain (`storedChainToEnd`): the rest of a record cut at the
+  start of a file may pass for two or three messages. Text never fits: UTF-8 has no zero byte, UTF-16 is told by
+  `guessUtf16`.
 - DLT records for unittests are built by `formats/dlt/testing_utils` (`BuildV1`, `BuildV2`,
   `buildDltMessage`, `VerboseArgs` for the arguments of a verbose record), also for the
   tests of other packages.
@@ -176,7 +181,8 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
   `formats/someip/services_drafts` (drafts into the model, references across the files of a
   folder resolved at `finish`), `formats/someip/payload` (`describedValues`: which parameters a
   message carries; `appendSomeipValues`: `{Name: value, ...}`, `@nogc`, cut by
-  `maxSomeipDepth`, `maxSomeipValues` and a full line (`full` of the payload builder), what
+  `maxSomeipDepth`, `maxSomeipValues` and a full line (`full` of the payload builder); length and
+  type fields big-endian whatever the values are; `SomeipValue.alignment` makes the next value `?` rather than skips; what
   isn't decoded `?` and the rest after `+`; a tagged structure or tagged parameters (TLV) by
   `Decoder.tagged`, which also marks a member sent again `(repeated)` and a mandatory one not
   sent `(missing)` (`SomeipValue.optional`), a member of a length told by its tag by

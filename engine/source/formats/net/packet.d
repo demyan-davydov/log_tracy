@@ -163,25 +163,14 @@ private bool linkPayload(const(ubyte)[] frame, LinkType link, out ushort etherTy
     case LinkType.ethernet:
         if (frame.length < 14)
             return false;
-        size_t at = 12;
-        ushort type = be16At(frame, at);
-        // VLAN tags: 802.1Q, 802.1ad and its old number
-        while ((type == 0x8100 || type == 0x88A8 || type == 0x9100) && frame.length >= at + 6)
-        {
-            vlan = vlan << 12 | (be16At(frame, at + 2) & 0x0FFF);
-            at += 4;
-            type = be16At(frame, at);
-        }
-        etherType = type;
-        rest = frame[at + 2 .. $];
+        rest = afterVlanTags(frame, 12, etherType, vlan);
         break;
     case LinkType.linuxSll:
         if (frame.length < 16)
             return false;
-        etherType = be16At(frame, 14);
-        rest = frame[16 .. $];
+        rest = afterVlanTags(frame, 14, etherType, vlan);
         break;
-    case LinkType.linuxSll2:
+    case LinkType.linuxSll2: // the capture leaves the VLAN tags out of it
         if (frame.length < 20)
             return false;
         etherType = be16At(frame, 0);
@@ -207,6 +196,21 @@ private bool linkPayload(const(ubyte)[] frame, LinkType link, out ushort etherTy
 }
 
 private:
+
+//! Reads the ether type at `at` of `frame`, which holds it, past the VLAN tags before it: 802.1Q, 802.1ad and its old number
+//! @param vlan - the VLAN IDs of the tags, as IpLayer.vlan
+//! @returns what follows the ether type
+const(ubyte)[] afterVlanTags(const(ubyte)[] frame, size_t at, out ushort etherType, out uint vlan) pure nothrow @nogc
+{
+    etherType = be16At(frame, at);
+    while ((etherType == 0x8100 || etherType == 0x88A8 || etherType == 0x9100) && frame.length >= at + 6)
+    {
+        vlan = vlan << 12 | (be16At(frame, at + 2) & 0x0FFF);
+        at += 4;
+        etherType = be16At(frame, at);
+    }
+    return frame[at + 2 .. $];
+}
 
 enum ushort etherIpv4 = 0x0800;
 enum ushort etherIpv6 = 0x86DD;
@@ -585,4 +589,18 @@ unittest
     packet[2 .. 4] = 0;
     const p = readPacket(ethernet(etherIpv4, packet), LinkType.ethernet);
     assert(p.ipVersion == 4 && p.transport == Transport.tcp && p.payload == [1, 2, 3]);
+}
+
+@("readPacket: the VLAN tags in Linux cooked capture v1")
+unittest
+{
+    const packet = ipv4(protoUdp, hostA, hostB, udp(1, 2, [3]));
+    const ubyte[] sll = [0, 0, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0];
+    const tagged = sll ~ be16(0x8100) ~ be16(5) ~ be16(etherIpv4) ~ packet;
+    const p = readPacket(tagged, LinkType.linuxSll);
+    assert(p.transport == Transport.udp && p.payload == [3] && p.etherType == etherIpv4);
+    IpLayer ip;
+    assert(readIpLayer(tagged, LinkType.linuxSll, ip) && ip.vlan != 0);
+    foreach (length; 0 .. tagged.length)
+        readPacket(tagged[0 .. length], LinkType.linuxSll); // cut anywhere: within its bounds
 }

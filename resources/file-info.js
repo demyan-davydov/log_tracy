@@ -117,23 +117,25 @@ export function fileSummary(info, status) {
     };
 }
 
-// The FIBEX part of `d` ({taken, folder, choice, read, reading, problem}): its value
+// The FIBEX part of `d` ({taken, folder, leftOut, choice, read, reading, problem}): its value
 // is what the log is decoded by, else the FIBEX remembered for it (muted: not
 // decoded by), else none; descriptions: {kind ("file", "folder" of the one
-// taken, else ""), muted, note (a read going on, or why one failed), error (the
-// note is a failure), canUnload (something to drop: a FIBEX, a read, a note)}
+// taken, else ""), muted, notes (lines under it, {text, look}: "incomplete", the files of the folder taken
+// that were left out; "", a read going on; "error", why one failed), canUnload (something to drop: a FIBEX, a read,
+// a failed one)}
 function descriptionsPart(d) {
     const shown = d.taken || d.choice;
-    const note = d.reading ? (d.read === shown ? tr("Reading...") : tr("Reading {path}...", { path: d.read }))
-        : d.problem;
+    const notes = [];
+    if (d.leftOut) notes.push({ text: d.leftOut, look: "incomplete" });
+    if (d.reading) notes.push({ text: d.read === shown ? tr("Reading...") : tr("Reading {path}...", { path: d.read }), look: "" });
+    else if (d.problem) notes.push({ text: d.problem, look: "error" });
     return {
         value: shown || tr("None"),
         descriptions: {
             kind: !d.taken ? "" : d.folder ? tr("folder") : tr("file"),
             muted: !d.taken,
             none: !shown, // nothing to show: "None", in italics
-            note,
-            error: !d.reading && !!d.problem,
+            notes,
             hasPath: !!shown, // a FIBEX to show: its × is on the line
             canUnload: !!(shown || d.reading || d.problem), // drops a note of a failed load too
         },

@@ -43,7 +43,7 @@ final class CandumpFormat : TextFormat
         if (!parseLine(line, parsed))
             return false;
         ns = parsed.timeNs;
-        kind = TimeKind.Absolute;
+        kind = parsed.timeKind;
         return kind != TimeKind.None;
     }
 
@@ -56,7 +56,7 @@ final class CandumpFormat : TextFormat
             return decodeAsPlainText(msg, text);
 
         msg.timeNs = line.timeNs;
-        msg.timeKind = TimeKind.Absolute;
+        msg.timeKind = line.timeKind;
         msg.setText(CanField.Channel, line.channel);
         msg.setNumber(CanField.Id, cast(long) line.id);
         msg.setNumber(CanField.Type, line.type);
@@ -111,6 +111,7 @@ private enum uint errorFlag = 0x2000_0000;
 private struct CandumpLine
 {
     long timeNs;
+    TimeKind timeKind; // None: a number too large for a time
     const(char)[] channel;
     ulong id;
     CanFrameType type;
@@ -127,7 +128,7 @@ private bool parseLine(const(char)[] s, out CandumpLine line) pure nothrow @nogc
     if (!readChar(s, '(') || !readNumber64(s, seconds) || !readChar(s, '.') || !readFraction(s, fraction)
         || !readChar(s, ')') || !readChar(s, ' ') || !readWord(s, line.channel) || !readChar(s, ' '))
         return false;
-    line.timeNs = cast(long)(seconds * 1_000_000_000 + fraction);
+    line.timeKind = secondsToNs(seconds, fraction, line.timeNs) ? TimeKind.Absolute : TimeKind.None;
 
     const digits = readHex(s, 8, line.id);
     if ((digits != 3 && digits != 8) || !readChar(s, '#'))
@@ -272,4 +273,12 @@ unittest
     foreach (other; ["Nov  3 14:22:01 host sshd[812]: a\n", "[    0.000000] Linux version\n",
             "just some\ntext lines\n"])
         assert(detector.detect("x.log", bytes(other)).score == 0, other);
+}
+
+@("CandumpFormat: a time that doesn't fit in nanoseconds is none, the frame stays")
+unittest
+{
+    LogMessage!wchar msg;
+    decodeLine("(99999999999.123456) can0 123#DEAD", msg);
+    assert(msg.timeKind == TimeKind.None && msg.timeNs == 0 && msg.number(CanField.Id) == 0x123);
 }

@@ -121,7 +121,7 @@ final class FibexReader
     //! @brief Adds the messages of the FIBEX `text`
     //! @param stop - asked while it is read: true gives the read up
     //! @returns false if `stop` gave it up
-    //! @throws Exception if it isn't FIBEX
+    //! @throws Exception if it isn't FIBEX: nothing of it is added then
     bool read(string text, scope bool delegate() nothrow stop = null)
     {
         return readInto(_fibex, text, stop);

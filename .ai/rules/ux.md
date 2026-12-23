@@ -474,7 +474,9 @@ modules stay: without them an agent makes its own.
     log or a packet capture the FIBEX last: a menu button "FIBEX" (Load file..., Load folder...: the
     system dialogs pick files or folders, not both; Unload), then on a grey plate the path of the
     FIBEX with "file" or "folder" after it (or "None"; the remembered one muted while it is read or if
-    it can't be), a note under the line (reading, or why it can't be read: the one before stays). No name
+    it can't be), notes under the line: reading, or why it can't be read (the one before stays; in the
+    color of an error), and what files of the folder taken were left out and why (one bad file doesn't fail a folder; the
+    FIBEX works, so in the color of what is incomplete, and it stays beside a note of another read). No name
     (the tab shows it). Every value that carries information is selectable. The list of the files and
     the file selected look as the sections and a section of Settings, but both on the ground of the
     window, as every page of the panel: the list has a line on its right edge. A file of the list: its

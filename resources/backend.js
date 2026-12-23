@@ -220,7 +220,7 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
 // openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else
-// {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
+// {taken, folder, leftOut, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
 // end "shown" | "cancelled" | "noTimes" | "inOrder" (source/ui/order_json.d). A log that can't be sorted

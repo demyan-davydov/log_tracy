@@ -64,6 +64,7 @@ private struct DescriptionsLoaded
     LogFormat format; // read; null if it failed or was given up
     bool folder; // `path` is a folder
     TrText problem; // why it failed; empty if given up
+    TrText leftOut; // what of the folder was left out (DescriptionsState.leftOut)
 }
 
 //! A log document: a log of any format with its main and search views
@@ -83,7 +84,9 @@ class LogDocument : Document
     // its own, which a cancel of the filter or the search doesn't drop
     private LogFormat _pendingFormat;
     private FormatChoice _pendingChoice; // of the format asked for: told with it
-    private bool _pendingFolder; // its descriptions are a folder
+    // Of its descriptions, as DescriptionsState tells them once taken
+    private bool _pendingFolder;
+    private TrText _pendingLeftOut;
 
     // The number of the last loadDescriptions: a read of another one is dropped
     private uint _descriptionsRequest;
@@ -385,8 +388,10 @@ class LogDocument : Document
         _descriptionsSlot.runTask((BackgroundSlot.Ctx* ctx) {
             try
             {
-                loaded.format = withDescriptions(base, path, () => ctx.cancelled);
+                TrText leftOut;
+                loaded.format = withDescriptions(base, path, () => ctx.cancelled, &leftOut);
                 loaded.problem = TrText.init;
+                loaded.leftOut = leftOut;
                 if (loaded.format !is null)
                 {
                     try
@@ -423,14 +428,15 @@ class LogDocument : Document
             return;
         }
         // Still read until the format is taken, once no pass runs
-        replaceFormat(cast() e.format, e.path, e.folder);
+        replaceFormat(cast() e.format, e.path, e.folder, e.leftOut);
     }
 
     //! @brief Decodes the records by `format`, the format of the document with the
     //! descriptions at `descriptions` (none for empty), once no pass runs: the views are
     //! built again, formatChoice takes `descriptions` then (FormatReplaced). A document
     //! that can't be read keeps its format and takes the choice at once
-    private void replaceFormat(LogFormat format, string descriptions, bool folder = false)
+    //! @param folder, leftOut - as DescriptionsState tells them, once taken
+    private void replaceFormat(LogFormat format, string descriptions, bool folder = false, const TrText leftOut = TrText.init)
     {
         FormatChoice choice = _formatChoice;
         choice.descriptions = descriptions;
@@ -439,8 +445,9 @@ class LogDocument : Document
         _pendingFormat = format;
         _pendingChoice = choice;
         _pendingFolder = folder;
+        _pendingLeftOut = TrText(leftOut.tupleof);
         if (sourceLost || _failed)
-            takePendingChoice();
+            giveUpPendingFormat();
         else
             applyPending();
     }
@@ -497,7 +504,7 @@ class LogDocument : Document
             _pendingViewFilter = PendingRequest.init;
             _pendingSearch = PendingRequest.init;
             _pendingAnchors = null;
-            takePendingChoice();
+            giveUpPendingFormat();
             _events.publish(SourceLost());
             stopTakingIfDone();
             // A filter or search put off till the first bytes are told has no pass to end it;
@@ -1050,9 +1057,7 @@ class LogDocument : Document
         {
             _index.replaceFormat(_pendingFormat);
             _pendingFormat = null;
-            _formatChoice = _pendingChoice;
-            _descriptions.taken = _pendingChoice.descriptions;
-            _descriptions.folder = _pendingChoice.descriptions.length && _pendingFolder;
+            applyPendingChoice();
             rebuildViews(true);
             _events.publish(FormatReplaced(true));
             endRead(_descriptions.taken);
@@ -1347,7 +1352,7 @@ class LogDocument : Document
         _pendingViewFilter = PendingRequest.init;
         _pendingSearch = PendingRequest.init;
         _pendingAnchors = null;
-        takePendingChoice();
+        giveUpPendingFormat();
         // The index is told so once no pass runs: it asks for no pass of the order
         if (_order.drop(_index.shownOrder))
             _events.publish(OrderChangeEnded(OrderChangeEnd.cancelled));
@@ -1419,17 +1424,25 @@ class LogDocument : Document
         applyPending();
     }
 
+    //! The choice of the format that waited (replaceFormat) is the one of the document, its descriptions those taken; what is
+    //! told of those read or not read stays: they may have been asked for since (endRead)
+    private void applyPendingChoice()
+    {
+        _formatChoice = _pendingChoice;
+        _descriptions.taken = _pendingChoice.descriptions;
+        _descriptions.folder = _pendingFolder;
+        _descriptions.leftOut = _pendingLeftOut;
+    }
+
     //! The file can't be read any more: a format that waits (replaceFormat) has nothing to decode and is let go, but its
     //! choice is taken at once, so a Retry opens the file by it, and its descriptions are told taken as a Retry would
     //! take them
-    private void takePendingChoice()
+    private void giveUpPendingFormat()
     {
         if (_pendingFormat is null)
             return;
         _pendingFormat = null;
-        _formatChoice = _pendingChoice;
-        _descriptions.taken = _pendingChoice.descriptions;
-        _descriptions.folder = _pendingChoice.descriptions.length && _pendingFolder;
+        applyPendingChoice();
         _events.publish(FormatReplaced(false));
         if (!endRead(_pendingChoice.descriptions))
             _events.publish(DescriptionsChanged());
@@ -5852,6 +5865,88 @@ unittest
     assert(doc.descriptions == DescriptionsState(folder, true));
 }
 
+@("LogDocument.loadDescriptions: the files of a folder left out are told once the others are taken, until the next load")
+unittest
+{
+    import formats.dlt.fibex : fibexOf, logFrame, textPdu;
+    import std.file : mkdirRecurse, remove, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+
+    auto path = writeNonVerboseDlt("dlt_document_left_out.dlt", 3);
+    scope (exit)
+        remove(path);
+    const folder = buildPath(tempDir(), "dlt_document_left_out_folder");
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const good = buildPath(folder, "ecu.xml");
+    write(good, fibexOf(textPdu("P_T", "Started"), logFrame("ID_3", "APP1", "CON1", "P_T")));
+    write(buildPath(folder, "broken.xml"), "<dltfilter/>");
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    doc.loadDescriptions(folder);
+    waitDescriptions(doc);
+    waitIdle(doc);
+    assert(doc.descriptions.taken == folder && doc.descriptions.folder && !doc.descriptions.read.length);
+    assert(!doc.descriptions.leftOut.empty && doc.descriptions.problem.empty, "told beside those taken");
+
+    const missing = buildPath(folder, "none.xml");
+    doc.loadDescriptions(missing);
+    waitDescriptions(doc);
+    waitIdle(doc);
+    assert(doc.descriptions.taken == folder && doc.descriptions.read == missing && !doc.descriptions.problem.empty);
+    assert(!doc.descriptions.leftOut.empty, "still decoded by the folder without them");
+
+    doc.loadDescriptions("");
+    waitIdle(doc);
+    assert(doc.descriptions == DescriptionsState.init, "unloaded, nothing is told");
+    doc.loadDescriptions(folder);
+    waitDescriptions(doc);
+    waitIdle(doc);
+    assert(!doc.descriptions.leftOut.empty);
+
+    doc.loadDescriptions(good);
+    waitDescriptions(doc);
+    waitIdle(doc);
+    assert(doc.descriptions == DescriptionsState(good, false));
+}
+
+@("LogDocument.loadDescriptions: descriptions dropped that wait for a pass leave the reason told since of others that failed")
+unittest
+{
+    import std.file : remove;
+
+    auto path = writeNonVerboseDlt("dlt_document_drop_waits.dlt", 3);
+    scope (exit)
+        remove(path);
+    const fibexPath = writeTestFibex("dlt_document_drop_waits.xml");
+    scope (exit)
+        remove(fibexPath);
+    auto doc = new LogDocument(path);
+    scope (exit)
+        doc.destroy();
+    doc.loadDescriptions(fibexPath);
+    waitDescriptions(doc);
+    waitIdle(doc);
+
+    doc.applySearchFilter(new ConstFilter(true));
+    assert(doc.passRunning);
+    doc.loadDescriptions("");
+    assert(doc.descriptions.taken == fibexPath, "waits for the pass");
+    const missing = fibexPath ~ ".none.xml";
+    doc.loadDescriptions(missing);
+    // The read ends before the pass does
+    doc.descriptionsLoaded(DescriptionsLoaded(doc._descriptionsRequest, missing, null, false, trText("no such file")));
+    size_t taken;
+    doc.events.subscribe((const FormatReplaced e) {
+        ++taken;
+        assert(!doc.descriptions.taken.length && doc.descriptions.read == missing && !doc.descriptions.problem.empty);
+    });
+    dispatchUntil(doc, () => taken != 0);
+    waitIdle(doc);
+}
+
 @("LogDocument.loadDescriptions: DescriptionsChanged tells the read started and taken")
 unittest
 {
@@ -7960,3 +8055,29 @@ version (unittest)
     }
 }
 
+@("LogDocument: a CAN trace empty when opened is opened anew by its header, which tells the base of its numbers")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_empty.asc");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("vector-asc"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    size_t wanted;
+    doc.events.subscribe((const ReopenWanted e) {
+        ++wanted;
+        assert(e.why == ReopenWanted.Why.formatTold && e.told.id == "vector-asc");
+    });
+    appendTo(path, "date Tue Nov 3 02:22:01.123 pm 2026\nbase dec  timestamps absolute\n"
+        ~ "   0.500000 1  291             Rx   d 2 16 32\n");
+    pollAfter(doc, LogDocument.detectWait);
+    pollAfter(doc, LogDocument.detectWait);
+    doc.dispatchEvents();
+    assert(wanted == 1);
+}

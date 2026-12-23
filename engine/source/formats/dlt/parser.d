@@ -541,7 +541,11 @@ bool readArgument(ref const(ubyte)[] payload, bool msbf, out VerboseArgument arg
     else if (typeInfo & F.TypeTraceInfo)
         kind = Kind.Trace;
     else
-        return false; // arrays, structs, nothing at all
+        return false; // nothing at all
+    // An array of numbers begins with its sizes, a structure with the count of its members: no number is there
+    if ((typeInfo & (F.TypeArray | F.TypeStruct))
+        && (kind == Kind.Bool || kind == Kind.Signed || kind == Kind.Unsigned || kind == Kind.Float))
+        return false;
 
     const bool hasLength = kind == Kind.String || kind == Kind.Raw || kind == Kind.Trace;
     const bool isNumber = kind == Kind.Signed || kind == Kind.Unsigned || kind == Kind.Float;
@@ -1083,6 +1087,18 @@ private void decodeControl(Builder)(ref Builder builder, uint serviceId, ubyte c
         }
         break;
 
+    case ServiceID.MessageBufferOverflow:
+    case ServiceID.BufferOverflowNotification:
+        // uint32 how many messages were lost; the first of the two has a flag before it
+        const flag = serviceId == ServiceID.MessageBufferOverflow ? 1 : 0;
+        if (p.length == flag + 4)
+        {
+            builder.append(readValue!uint(p[flag .. flag + 4], msbf));
+            builder.appendAscii("messages lost");
+            return;
+        }
+        break;
+
     default:
         break;
     }
@@ -1315,6 +1331,8 @@ const(char)[] controlServiceName(uint id) pure nothrow @nogc
         return "get_software_version";
     case ServiceID.MessageBufferOverflow:
         return "message_buffer_overflow";
+    case ServiceID.BufferOverflowNotification:
+        return "buffer_overflow_notification";
     case ServiceID.UnregisterContext:
         return "unregister_context";
     case ServiceID.ConnectionInfo:
@@ -2830,4 +2848,33 @@ unittest
     controlV2.messageInfo = ControlType.Request << 4 | MessageType.Control << 1;
     controlV2.payload = bytesOf(19u, false);
     same(controlV2.bytes(), false, "control v2");
+}
+
+@("parseDltItem: an array of numbers and a structure are shown in hex, not as a number they don't hold")
+unittest
+{
+    enum uint array = TypeInfoFlags.TypeArray;
+    enum uint u32 = TypeInfoFlags.TypeUnsigned | Tyle.Tyle32Bit, f32 = TypeInfoFlags.TypeFloat | Tyle.Tyle32Bit;
+    // The count of dimensions and their sizes come before the numbers
+    const sizes = bytesOf(cast(ushort) 1) ~ bytesOf(cast(ushort) 2);
+    assert(payloadOf(verbose(argument(array | u32, sizes ~ bytesOf(7u) ~ bytesOf(8u)), 1))
+        == "00000143 00010002 00000007 00000008");
+    assert(payloadOf(verbose(argument(array | f32, sizes), 1)) == "00000183 00010002");
+    assert(payloadOf(verbose(argument(TypeInfoFlags.TypeStruct | u32, bytesOf(cast(ushort) 1)), 1)) == "00004043 0001");
+}
+
+@("parseDltItem: how many messages were lost by an overflow of a buffer")
+unittest
+{
+    foreach (msbf; [true, false])
+    {
+        // Of the DLT daemon: a flag, then the count
+        assert(payloadOf(control(ServiceID.MessageBufferOverflow, ControlType.Response,
+            cast(ubyte[])[0, 1] ~ bytesOf(42u, msbf), msbf)) == "[message_buffer_overflow ok] 42 messages lost");
+        // Of AUTOSAR: the count alone
+        assert(payloadOf(control(ServiceID.BufferOverflowNotification, ControlType.Response,
+            cast(ubyte[])[0] ~ bytesOf(42u, msbf), msbf)) == "[buffer_overflow_notification ok] 42 messages lost");
+    }
+    assert(payloadOf(control(ServiceID.MessageBufferOverflow, ControlType.Response, [0, 1]))
+        == "[message_buffer_overflow ok] 01", "not laid out so: as it is");
 }
