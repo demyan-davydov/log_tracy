@@ -607,16 +607,15 @@ modules stay: without them an agent makes its own.
     "Configure..." (rule 53, not a button: user, 2026-12-14) opening Settings at that section,
     and why the feature isn't working (server off, port busy) with the same link; what is live (investigations, findings, calls, a permission asked for
     in the middle of work) stays on the page.
-65. **Radio buttons over a drop-down for few choices.** When the choices are few and known to
-    stay few (two to four: threads, priority, a client), show them all as radio buttons in one
-    row, not a drop-down list: every choice is seen at once and takes one click; the choices far
-    enough
-    apart that a circle doesn't read as part of the label before it. A choice that
-    switches what is shown below it (the command of a client) is a row of toggle buttons
-    joined into one group, the checked one in the primary color. Every such choice is one segmented
-    control in that look (`.segmented`, style.css): the clients of MCP, the order of the date, the
-    kind of a rule, the values of an enum column of the rule editor (Type) (user, 2026-12-17: the
-    mockup's segment raised on a grey ground read worse than the primary color).
+65. **Few choices are all on the screen.** When the choices are few and known to stay few (two
+    to four), show them all at once, each one click away, not in a drop-down list, which hides
+    them and takes two clicks. In this radio buttons and a segmented control are the same thing:
+    either will do (user, 2026-12-23). Radio buttons (threads, priority) stand in one row, far
+    enough apart that a circle doesn't read as part of the label before it. A segmented control
+    (`.segmented`, style.css: the clients of MCP, the order of the date, the kind of a rule, the
+    values of an enum column of the rule editor) is a row of buttons joined into one group, the
+    checked one in the primary color (user, 2026-12-17: the mockup's segment raised on a grey
+    ground read worse than the primary color).
     A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
     2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats, font sizes).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item

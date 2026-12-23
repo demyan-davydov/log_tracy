@@ -18,5 +18,5 @@ didn't stops the build: a new Sciter not packed yet.
    through the table (fast scroll, scrollbar drag), popups, the menu and the text selection:
    the behaviours of `.ai/knowledge/sciter.md` may change between versions. Update that file
    for what changed. Code of Windows only (`version (Windows)` in `sciter-capi/source/sciter/capi`) is
-   compiled only by the Windows job of CI: push the branch and wait for it before the merge.
+   compiled only by the Windows job of CI: say in the report that it is not checked yet.
 5. Update `docs/building.md` if the steps for people changed.
