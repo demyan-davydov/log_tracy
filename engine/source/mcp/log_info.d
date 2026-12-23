@@ -34,7 +34,7 @@ struct AttachedFrom
     DocumentId parent; // invalid: no file of a log
     uint generation; // of the parent when the file was read: the same file of the parent read anew is another
     size_t file; // its id in the catalog of the parent
-    bool whole; // every packet came: else it is its bytes up to its first missing packet
+    bool complete; // every packet came (AttachmentState.complete): else it is its bytes up to its first missing packet
     ulong bytes; // written
     ulong size; // as the parent says, 0 if unknown
     string format; // the id of the format it was asked in, null: detected; another format is another log
@@ -43,6 +43,14 @@ struct AttachedFrom
     bool isSet() const pure nothrow @nogc
     {
         return parent.isValid;
+    }
+
+    //! @returns true if all of the file is there: every packet came, with all the bytes told
+    bool whole() const pure nothrow @nogc
+    {
+        import domain.attachments : missingBytesOf;
+
+        return complete && missingBytesOf(size, bytes) == 0;
     }
 }
 

@@ -1028,7 +1028,8 @@ class LogDocument : Document
     //! is not stopped so (only its own cancel or the closing stops it): what it was asked waits,
     //! told so (tellWaiting, OperationWaits).
     //! With no pass started, the filter and the search asked end Completed (nothing to build,
-    //! or ReopenWanted), wait for the pass put off till the first bytes are told, or fail when
+    //! or ReopenWanted), wait for the pass put off till the first bytes are told or for the next bytes of a file
+    //! being made, or fail when
     //! the source got lost meanwhile (endRunning: the document is not marked failed)
     private void applyPending()
     {
@@ -1102,6 +1103,10 @@ class LogDocument : Document
         // Put off while the first bytes are told (detectPending, the only wait with the views
         // behind): the pass that dispatchEvents starts after builds them and tells their end
         if (_index.viewsBehind && !_reopenWanted)
+            return;
+        // Caught up while the load goes on: of a file being made (of any other viewsBehind is true till its load is
+        // over). They go on with it (passFinished)
+        if (_loading && !_reopenWanted)
             return;
         // Nothing to bring up to date (no record, no row to search), or no pass comes
         endWithNoPass();
@@ -1265,8 +1270,12 @@ class LogDocument : Document
             // being made that the pass caught up with: its load goes on till it ended
             if (_index.loadReached)
                 finish(Operation.BuildOffsetIndex, Result.Completed);
-            finish(Operation.BuildFilterIndex, Result.Completed);
-            finish(Operation.BuildSearchIndex, Result.Completed);
+            // Nor are the filter and the search over it: a view told ready counts no more rows of the load
+            if (!_loading)
+            {
+                finish(Operation.BuildFilterIndex, Result.Completed);
+                finish(Operation.BuildSearchIndex, Result.Completed);
+            }
             // Lost after its last read, seen by dispatchEvents while this pass still counted as
             // running: no pass comes, the load of a file being made is over
             if (sourceLost)
@@ -1510,7 +1519,8 @@ class LogDocument : Document
         }
         if (!passRunning)
         {
-            // Put off till the first bytes are told (applyPending): no pass to stop, it ends here
+            // Put off till the first bytes are told, or waiting for more of a file being made (applyPending): no pass
+            // to stop, it ends here
             _cancelFilter = _cancelSearch = false;
             endCancelled(filter);
             return CancelOutcome.stopped;
@@ -2874,6 +2884,145 @@ unittest
     tickUntil(doc, pastPoll, () => loads.length != 0);
     assert(loads == [OperationFinished.Result.Completed] && doc.state.loaded);
     assert(doc.messageCount == 4, "the last line let out at its end");
+}
+
+@("LogDocument: a search over a file being unpacked runs till it is unpacked: the rows it finds later are told")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.stream = false;
+    source.filling = true;
+    source.write("x one\ntwo\n");
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    size_t[] foundAtEnd; // the rows a table counts at the end of the search
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildSearchIndex)
+            foundAtEnd ~= doc.searchView.itemsCount;
+    });
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("x")]));
+    tickUntil(doc, pastPoll, () => doc.searchView.itemsCount == 1);
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(foundAtEnd.length == 0, "what is unpacked is searched, more is to come");
+
+    source.write("x three\nx four\n");
+    source.end();
+    tickUntil(doc, pastPoll, () => foundAtEnd.length != 0);
+    waitIdle(doc);
+    assert(foundAtEnd == [3], "ended once, with every row: " ~ foundAtEnd.to!string);
+}
+
+@("LogDocument: a filter over a file being unpacked ends after its last records, not at the end of the load")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import std.conv : to;
+
+    auto source = new MemorySource(4096);
+    source.stream = false;
+    source.filling = true;
+    const all = testDlt(5);
+    const first = testDlt(2).length;
+    source.write(cast(string) all[0 .. first].idup);
+    auto doc = new LogDocument(source, new DltFormat());
+    testNow = MonoTime.currTime;
+    doc._clock = &testClock;
+    auto gate = new GateFilter(2); // holds the records unpacked last
+    scope (exit)
+    {
+        gate.open();
+        doc.destroy();
+    }
+    size_t[] shownAtEnd; // the rows a table counts at the end of the filter
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildFilterIndex)
+            shownAtEnd ~= doc.mainView.itemsCount;
+    });
+    doc.applyViewFilter(gate);
+    tickUntil(doc, pastPoll, () => doc.mainView.itemsCount == 2);
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(shownAtEnd.length == 0, "what is unpacked is filtered, more is to come");
+
+    source.write(cast(string) all[first .. $].idup);
+    source.end();
+    tickUntil(doc, pastPoll, () => doc.state.loaded);
+    assert(shownAtEnd.length == 0, "the load is over, the filter holds its last records");
+    gate.open();
+    tickUntil(doc, pastPoll, () => shownAtEnd.length != 0);
+    waitIdle(doc);
+    assert(shownAtEnd == [5], "ended once, with every row: " ~ shownAtEnd.to!string);
+}
+
+@("LogDocument: a search asked while the filter shows no row of a file being unpacked yet waits for the rows to come")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+    import std.conv : to;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.stream = false;
+    source.filling = true;
+    source.write("one\ntwo\n");
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    doc.applyViewFilter(SearchFilter.fromChips([SearchChip("x")]));
+    tickUntil(doc, pastPoll, () => doc.messageCount == 2);
+    waitIdle(doc);
+    doc.dispatchEvents();
+    assert(doc.mainView.itemsCount == 0);
+    size_t[] foundAtEnd;
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildSearchIndex)
+            foundAtEnd ~= doc.searchView.itemsCount;
+    });
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("four")])); // no row to search: no pass starts
+    doc.dispatchEvents();
+    doc.dispatchEvents();
+    assert(foundAtEnd.length == 0, "more is to come");
+
+    source.write("x three\nx four\n");
+    source.end();
+    tickUntil(doc, pastPoll, () => foundAtEnd.length != 0);
+    waitIdle(doc);
+    assert(foundAtEnd == [1], "ended once, with every row: " ~ foundAtEnd.to!string);
+}
+
+@("LogDocument: a search over a file being unpacked is cancelled between its passes")
+unittest
+{
+    import log_core.search_filter : SearchChip, SearchFilter;
+
+    StreamStatus[] told;
+    auto source = new MemorySource(64);
+    source.stream = false;
+    source.filling = true;
+    source.write("x one\ntwo\n");
+    auto doc = streamDocument(source, told);
+    scope (exit)
+        doc.destroy();
+    OperationFinished.Result[] ends;
+    doc.events.subscribe((const OperationFinished e) {
+        if (e.operation == Document.Operation.BuildSearchIndex)
+            ends ~= e.result;
+    });
+    doc.applySearchFilter(SearchFilter.fromChips([SearchChip("x")]));
+    tickUntil(doc, pastPoll, () => doc.searchView.itemsCount == 1);
+    waitIdle(doc);
+    assert(doc.requestCancel(Document.Operation.BuildSearchIndex), "it runs till the file is unpacked");
+    source.write("x three\n");
+    source.end();
+    tickUntil(doc, pastPoll, () => doc.state.loaded);
+    waitIdle(doc);
+    assert(ends == [OperationFinished.Result.Cancelled] && doc.searchView.itemsCount == 0);
 }
 
 @("LogDocument: a source that ended with a failure fails its load with it")

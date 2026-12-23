@@ -21,7 +21,7 @@ import { wheelAtLimit } from "geometry.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
-// progress}), or the last one ended ({running: false, name, path, error, cancelled}); null if none
+// progress}), or the last one ended ({running: false, name, path, error, cancelled, missingBytes}); null if none
 let save = null;
 
 // How far the save got (onAttachmentSaveProgress: {written, packets})
@@ -29,10 +29,11 @@ export function attachmentSaveProgress(progress) {
     if (save?.running) save.progress = progress;
 }
 
-// The save ended (onAttachmentSaved: {path, error, cancelled}): its line tells it till the next one
+// The save ended (onAttachmentSaved: {path, error, cancelled, missingBytes}): its line tells it till the next one
 // @returns what its line says now, null if nothing (a cancel)
 export function attachmentSaveEnded(result) {
-    save = { running: false, name: save?.name ?? "", path: result.path, error: result.error, cancelled: result.cancelled };
+    save = { running: false, name: save?.name ?? "", path: result.path, error: result.error, cancelled: result.cancelled,
+        missingBytes: result.missingBytes };
     return saveStatus(save);
 }
 

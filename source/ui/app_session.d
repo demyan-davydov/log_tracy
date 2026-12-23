@@ -1652,7 +1652,7 @@ final class AppSession
 
     /// Starts saving the attachment `id` of the document to the file `path` in the background
     /// (ui/attachment_saves): the script is told its progress (onAttachmentSaveProgress, {id,
-    /// written, packets}) and its end (onAttachmentSaved, {id, path, error, cancelled}). The file
+    /// written, packets}) and its end (onAttachmentSaved, {id, path, error, cancelled, missingBytes}). The file
     /// is opened now (Document.openAttachment): the save goes on after its document is closed or
     /// opened anew. One save at a time in the application.
     /// Returns: why it can't start, "" if it did

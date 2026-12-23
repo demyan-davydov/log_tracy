@@ -5,7 +5,7 @@
 //! thread starts it, reads its progress, cancels it and joins it. Free of Sciter.
 module ui.attachment_save;
 
-import domain.attachments : AttachmentBytes;
+import domain.attachments : AttachmentBytes, missingBytesOf;
 import ui.attachment_job : AttachmentJob;
 import utils.tr_text : trText;
 
@@ -29,6 +29,7 @@ final class AttachmentSave
 
     private immutable size_t _packets; // of the file
     private shared size_t _written; // packets
+    private ulong _missingBytes; // set by the work before the job ended, read after it
     private AttachmentJob _job;
 
     //! Starts the save of `file` to `path`; `file` is closed once it ended
@@ -73,6 +74,15 @@ final class AttachmentSave
         return outcome;
     }
 
+    //! The bytes the file written is shorter than its size in the log though all its packets came (missingBytesOf): 0 for a
+    //! file still coming or with packets missing (its name says so: saveName of the script), and if it failed or was
+    //! cancelled. Once ended()
+    ulong missingBytes() const
+    {
+        assert(ended, "it runs");
+        return _missingBytes;
+    }
+
     //! The work of the job: the bytes to "<path>.part", then in the place of `path`; nothing is left of
     //! them unless they all got there, whatever ends it (a cancel, a failure, an Error)
     private bool write(AttachmentBytes file, scope bool delegate() cancelled)
@@ -86,7 +96,7 @@ final class AttachmentSave
             if (!done)
                 removePart(written, part);
         written = File(part, "wb");
-        file.write((const(ubyte)[] bytes) {
+        const length = file.write((const(ubyte)[] bytes) {
             written.rawWrite(bytes);
             atomicOp!"+="(_written, 1);
         }, cancelled);
@@ -95,6 +105,7 @@ final class AttachmentSave
         written.close();
         rename(part, path);
         done = true;
+        _missingBytes = file.complete ? missingBytesOf(file.size, length) : 0;
         return true;
     }
 

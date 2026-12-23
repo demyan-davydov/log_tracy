@@ -51,6 +51,8 @@ test("a row: how much came, while it comes and when it is incomplete; nothing fo
     assert.equal(attachmentRow(file).progress, "32\u00a0590 of 116\u00a0681 packets, 27%");
     assert.equal(attachmentRow({ ...file, state: "sending", received: 116_680 }).progress,
         "116\u00a0680 of 116\u00a0681 packets, 99%", "not 100% before the last one");
+    assert.equal(attachmentRow({ ...file, packets: 3, received: 5 }).progress, "3 of 3 packets, 100%",
+        "a packet that came again past a missing one is counted: never more than there are");
     assert.equal(attachmentRow({ ...file, state: "complete", received: 116_681 }).progress, null);
     assert.equal(attachmentRow({ ...file, state: "failed" }).progress, null);
 });
@@ -242,6 +244,15 @@ test("the line of the save of the application: running, written where, failed; n
         { text: "Can't save the file: x", running: false, error: true });
     assert.equal(saveStatus({ running: false, name: "a.bin", path: "/tmp/a.bin", error: "", cancelled: true }), null,
         "the user cancelled it: nothing to tell");
+});
+
+test("the line of a save tells a file shorter than its size in the log", () => {
+    const ended = { running: false, name: "a.bin", path: "/tmp/a.bin", error: "", cancelled: false };
+    const { text, error } = saveStatus({ ...ended, missingBytes: 500 });
+    assert.ok(text.startsWith("a.bin saved") && text.includes("500 bytes") && text.endsWith(": /tmp/a.bin"), text); // the path last, to be copied
+    assert.equal(error, false, "it is saved");
+    assert.equal(saveStatus({ ...ended, missingBytes: 0 }).text, saveStatus(ended).text);
+    assert.ok(!saveStatus({ ...ended, error: "Can't save the file: x", missingBytes: 500 }).text.includes("500"));
 });
 
 test("why Save... can't save a file now: its start is missing, another file is being saved; null if it can", () => {

@@ -3961,6 +3961,9 @@ was loaded…» и `whileLoading`. Массив сохраняется в пол
 - архив (вид файла — архив: `tar.lz4`, zip): «attachment 4 of log 3 is an archive (LZ4 archive): it can't
   be opened as a log». Ограничение сознательное (решение 5).
 
+(С 2026-12-23: у файла, чьи пакеты пришли все, а байт меньше указанного, тоже `whole: false`, но пометка другая —
+«shorter than told: K of S bytes»; в `log.attachments()` он `complete`.)
+
 Неполный файл (`incomplete`, `failed`) открывается с начала до первого потерянного пакета. Ответ запуска
 говорит это у лога: в тексте строка лога «Log 7: attachment 4 of log 3, incomplete: bytes [0, K) of S», в
 данных у элемента `opened[]` — `"attachmentOf": {"logId": 3, "id": 4, "whole": false}`. `list_tasks`

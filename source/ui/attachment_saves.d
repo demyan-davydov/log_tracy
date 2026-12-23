@@ -1,7 +1,7 @@
 //! The save of a file sent in a log the application runs, one at a time (ui/attachment_save): of
 //! which document, and what the script is told of it: its progress as it changes
 //! (onAttachmentSaveProgress, {id, packets, written}), its end (onAttachmentSaved, {id, path,
-//! error, cancelled}). Polled by the session on the UI thread. Free of Sciter.
+//! error, cancelled, missingBytes}). Polled by the session on the UI thread. Free of Sciter.
 module ui.attachment_saves;
 
 import domain.attachments : AttachmentBytes;
@@ -71,6 +71,7 @@ final class AttachmentSaves
                 "path": JSONValue(_save.path),
                 "error": JSONValue(outcome.failed ? translate(outcome.failure) : ""),
                 "cancelled": JSONValue(outcome.cancelled),
+                "missingBytes": JSONValue(_save.missingBytes),
             ]);
             dropSave();
             return [SaveNews("onAttachmentSaved", _docId, told.toString())];
@@ -155,6 +156,28 @@ unittest
     assert(told["id"].integer == 3 && told["path"].str == buildPath(dir, "a.bin"));
     assert(told["error"].str == "" && !told["cancelled"].boolean);
     assert(saves.take((TrText t) => english(t)).length == 0, "told once");
+}
+
+@("AttachmentSaves: the end of a save tells the bytes a file is shorter than told, once all its packets came")
+unittest
+{
+    const dir = testDir("saves_missing");
+    scope (exit)
+        rmdirRecurse(dir);
+    auto saves = new AttachmentSaves;
+    long missingOf(ulong told, bool complete = true)
+    {
+        auto bytes = new FakeBytes;
+        bytes.told = told;
+        bytes.partial = !complete;
+        saves.start(DocumentId(1), 0, buildPath(dir, "a.bin"), bytes);
+        return parseJSON(newsTillEnd(saves)[$ - 1].json)["missingBytes"].integer;
+    }
+
+    assert(missingOf(5) == 0, "all of them came");
+    assert(missingOf(12) == 7, "5 of 12");
+    assert(missingOf(0) == 0, "its size is not known");
+    assert(missingOf(12, false) == 0, "packets are to come, or are missing: not a word of its size");
 }
 
 @("AttachmentSaves: the progress is told as it changes, in packets")

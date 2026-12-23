@@ -617,7 +617,9 @@ the one place. The tests make their archives with `utils/archive/samples`.
   a thread of its own into an `AnonFile` (in `sourceTempFolder()`), the reader maps it (see the Windows item below).
   Its state is `filling` till the thread is done (`ByteSource.State.filling`, `expected`: the
   size of the file), so the load of the index goes on till it ended and its progress is of the
-  whole file (`LogIndex`: `loadReached`, the pass keeps `loading` while the source fills); a file
+  whole file (`LogIndex`: `loadReached`, the pass keeps `loading` while the source fills). The filter
+  and the search asked meanwhile end with the load too, not with the pass that caught up
+  (`LogDocument.passFinished`, `applyPending`): a view told ready counts no more rows of a load; a file
   that couldn't be unpacked to its end ends with `State.failure`, which fails the load with it
   (the tab: "Failed to load the file" and why). Nothing else changes for a source that doesn't fill.
   The thread (`Unpacking`) is asked to stop where it unpacks and where it looks for the file in the

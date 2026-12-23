@@ -513,6 +513,7 @@
     "{ms} ms": "{ms} мс",
     "{name} is compressed in a way this version can't read": "{name} сжат способом, который эта версия не читает",
     "{name} is encrypted": "{name} зашифрован",
+    "{name} saved, but it is {size} shorter than the log says: {path}": "{name} сохранён, но он на {size} короче, чем указано в журнале: {path}",
     "{name} saved: {path}": "{name} сохранён: {path}",
     "{n} anchor at most": {
       "many": "Максимум {n} якорей",

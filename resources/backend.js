@@ -273,7 +273,9 @@ export const attachments = docId => parsed(xcall("getAttachments", docId), []);
 export const startAttachmentText = (docId, id) => parsed(xcall("startAttachmentText", docId, id), { error: "" });
 // Starts saving the file `id` to `path` in the background: its bytes from its first packet in
 // turn. onAttachmentSaveProgress(docId, {id, written, packets}) tells how far it got,
-// onAttachmentSaved(docId, {id, path, error, cancelled}) its end. One save at a time.
+// onAttachmentSaved(docId, {id, path, error, cancelled, missingBytes}) its end; missingBytes: how much
+// shorter the file written is than its size in the log, though all its packets came; else 0 (also of a file with packets
+// missing or to come, failed, cancelled). One save at a time.
 // Returns: why it can't start, "" if it did
 export const startSaveAttachment = (docId, id, path) => message(xcall("startSaveAttachment", docId, id, path));
 // Stops the save running: onAttachmentSaved tells it was cancelled

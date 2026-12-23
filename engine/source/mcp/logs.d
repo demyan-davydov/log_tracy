@@ -2206,6 +2206,25 @@ unittest
     assert(!exists(opened.path), "let go: its file removed");
 }
 
+@("InvestigationLogs.openAttachedLog: a file with fewer bytes than its start told is no whole one, though every packet came")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
+
+    auto f = ToolFixture.make("open_attached_short");
+    scope (exit)
+        f.close();
+    const inner = buildDltMessage() ~ buildDltMessage();
+    const told = cast(uint) inner.length * 2;
+    ubyte[] data = VerboseArgs().str("FLST").u32(1).str("inner.dlt").u32(told).str("today").u32(1).u32(4096)
+        .str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner).str("FLDA").record();
+    data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+    const from = f.logs.openAttachedLog(f.open("outer.dlt", data), 0, null, investigationA).attachedFrom;
+    assert(from.complete && !from.whole && from.bytes == inner.length && from.size == told);
+}
+
 @("InvestigationLogs.openAttachedLog: refused for a file not in the log, without its start, an archive, no log; a log of no investigation")
 unittest
 {

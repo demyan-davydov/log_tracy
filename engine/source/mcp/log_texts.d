@@ -18,13 +18,16 @@ import mcp.tool : ToolResult;
 import std.json : JSONValue;
 
 //! @returns how a log that is a file sent in another is named: `attachment 4 of log 3`, and how much of it there is if
-//!   not all: `, incomplete: bytes [0, 6) of 9`
+//!   not all: `, incomplete: bytes [0, 6) of 9` with packets missing; `, shorter than told: 6 of 9 bytes` when all came
+//!   (log.attachments() calls it complete)
 string attachedText(in AttachedFrom from) pure
 {
     import std.format : format;
 
     auto text = format!"attachment %s of log %s"(from.file, from.parent.toInt);
-    if (!from.whole)
+    if (from.complete && !from.whole)
+        text ~= format!", shorter than told: %s of %s bytes"(from.bytes, from.size);
+    else if (!from.complete)
         text ~= from.size ? format!", incomplete: bytes [0, %s) of %s"(from.bytes, from.size)
             : format!", incomplete: bytes [0, %s)"(from.bytes);
     return text;
@@ -468,7 +471,11 @@ unittest
     info.attachedFrom = AttachedFrom(DocumentId(3), 1, 4, true, 9, 9);
     assert(logLine(info).canFind("log 7: attachment 4 of log 3, format"), logLine(info));
     assert(logLineData(info)["attachmentOf"]["logId"].integer == 3);
-    info.attachedFrom.whole = false;
+    info.attachedFrom.bytes = 6; // of 9 told, though every packet came: its list calls it complete
+    const shorter = attachedText(info.attachedFrom);
+    assert(shorter == "attachment 4 of log 3, shorter than told: 6 of 9 bytes", shorter);
+    assert(!attachedData(info.attachedFrom)["whole"].boolean);
+    info.attachedFrom.complete = false;
     info.attachedFrom.bytes = 6;
     const sized = attachedText(info.attachedFrom);
     assert(sized.canFind("attachment 4 of log 3") && sized.canFind("incomplete") && sized.canFind("[0, 6)")
@@ -560,7 +567,7 @@ unittest
     const ofFile = pastText(3, closed, true);
     assert(ofFile.canFind("log 3") && ofFile.canFind("close_log") && ofFile.canFind(`"boot"`) && ofFile.canFind("path")
         && !ofFile.canFind("openAttachment"), ofFile);
-    closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, whole: true);
+    closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, complete: true);
     const attached = pastText(3, closed, true);
     assert(attached.canFind("log 3") && attached.canFind("close_log") && attached.canFind(`"boot"`)
         && attached.canFind("attachment 0 of log 2") && attached.canFind("openLogById(2).openAttachment(0)"), attached);

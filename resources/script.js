@@ -923,7 +923,7 @@ globalThis.onAttachmentSaveProgress = function (docId, json) {
     shownPane?.attachments.saveChanged();
 };
 
-// Native: the save of a file sent in the log ended: json {id, path, error, cancelled}. Its tab
+// Native: the save of a file sent in the log ended: json {id, path, error, cancelled, missingBytes}. Its tab
 // may be closed already: the line of the tab shown tells it; with no tab, only the log does
 globalThis.onAttachmentSaved = function (docId, json) {
     const status = attachmentSaveEnded(JSON.parse(json));

@@ -19,7 +19,7 @@ struct AttachedFile
     bool sizeKnown; //!< size and packets are known
     ulong size; //!< bytes
     uint packets;
-    size_t received; //!< packets come, in turn or not
+    size_t received; //!< packets come, in turn or not; one that came again isn't counted
     size_t inTurn; //!< packets come from the first one
     string state; //!< sending, complete, incomplete, failed
     size_t firstRecordNumber; //!< the record that opened it

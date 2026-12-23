@@ -502,7 +502,9 @@ bool isSearchOperation(Document.Operation operation) pure nothrow @nogc @safe
 // operation: [Waits], Started, Progress*, Finished; one that waits may end with
 // no Started (OperationWaits). Operations overlap: a filter and a
 // search asked for while the file loads run with the load, each over what the
-// one before it has found so far; a search runs with a filter likewise.
+// one before it has found so far; a search runs with a filter likewise. They end no sooner than
+// the load: over a file being made (unpacked from an archive) also between the passes that catch
+// up with it, so their Finished comes once every row is there.
 
 struct OperationStarted
 {
@@ -619,7 +621,8 @@ struct OrderReplaced
 }
 
 //! A change of the order the views show the records in (Document.startTimeSort, showFileOrder) ended, however it
-//! ended: `shown` once the order asked for is shown (OrderReplaced before, if the rows moved)
+//! ended: `shown` once the order asked for is shown (OrderReplaced before, if the rows moved). The order shown asked back
+//! at the last moment of a sort: the sort may still end `shown`, and the change back ends by itself after it
 struct OrderChangeEnded
 {
     enum isOverridable = true;
