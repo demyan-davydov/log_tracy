@@ -9,7 +9,7 @@ import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
 import mcp.tools.record_range : rangesData, recordsText;
 import utils.interval_set : intervalsText;
-import mcp.log_texts : realText;
+import mcp.log_texts : decimalText, realText;
 import mcp.tools.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.tools.script_logs : ScriptLogs;
 import mcp.tool : ToolResult;
@@ -465,18 +465,4 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
             break;
     }
     return rows.answer(head, data, "spans", all.length, "spans.slice(from, to) or spans.at(k) reads them");
-}
-
-// `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
-string decimalText(long units, long perUnit)
-{
-    import std.format : format;
-    import std.string : stripRight;
-
-    const magnitude = units < 0 ? -units : units;
-    size_t digits;
-    for (long p = perUnit; p > 1; p /= 10)
-        ++digits;
-    auto fraction = format!"%0*d"(digits, magnitude % perUnit).stripRight("0");
-    return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
 }

@@ -154,7 +154,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `runNode` / `countRun` are what a run asks (the tree bound and what is computed apart decided by `node_bind`'s
   `Binder`; `node_scan.computed` computes it): a node more than one node was built on and a slice are
   computed first (the nodes are immutable; how many each is built on is `node_uses.NodeUses`, each edge counted
-  once: of a program, every set it makes a value of, `ScriptRun.uses`, given to each `TreeCache` of the run;
+  once: of a program, every set it makes a value of, `ScriptRun.uses`, given to each `TreeCache` of the run, a node
+  new to it counted in the memory of the program, `holdNodes`: the run keeps each to its end;
   otherwise the cache's own, of the trees it is asked about), once for the run (`TreeCache`, a module of its own, `log_algebra/tree_cache`, so that `log_source` passes it along without the engine; the sets it keeps, their room and the order they give way in are `kept_sets.KeptSets`), unless it reads records, is no slice and the whole tree
   can have a few records only (a sixteenth of the log at most, in all the trees the node is left in): then
   it stays in the tree, nothing of it cached; a node asked for a part of twice is computed whole; a set past

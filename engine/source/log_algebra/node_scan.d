@@ -989,7 +989,7 @@ version (unittest)
     {
         auto uses = new NodeUses;
         foreach (value; values)
-            uses.count(value);
+            uses.addTree(value);
         return new TreeCache(uses);
     }
 
@@ -1014,8 +1014,8 @@ unittest
     const both = RecordNode.unite(a, b); // reads none
     const lines = RecordNode.where(both, has("line")), sevens = RecordNode.where(both, has("seven"));
     auto uses = new NodeUses;
-    uses.count(lines);
-    uses.count(sevens); // two values on both: shared
+    uses.addTree(lines);
+    uses.addTree(sevens); // two values on both: shared
     auto cache = TreeCache.ofTail(uses);
     assert(runOf(env, RecordNode.range(lines, 30_000, ulong.max), reading, cache, 1) == [40_000]);
     assert(cache.of(both) is null, "computed whole at every look of a wait: the tail of it is what is asked");

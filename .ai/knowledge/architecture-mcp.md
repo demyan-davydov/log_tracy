@@ -42,13 +42,14 @@ log of an archive (`architecture-indexing.md`, Archives).
   `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
-  reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
+  reading of its parent and a format, until more packets of the file come: then it is written and opened anew; named by `attachedText`, not its file, in every text and the status; the
+  zones an answer says are kept name it by `LogInfo.fileKey` instead, by the path of its log: a zone is of the file, not of a log open);
   its file goes once the store closed it;
   `mcp/findings`
   (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
-  server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
+  server opened it or found it read anew (a tab still showing that generation is gone to whatever the file is now), so it leads to that reading after the log is let go, and the name of the investigation the model
   gave; its id is the number the user sees, "5.", and names to the model (`Findings.get`); in memory only, the ids
   start again with Log Tracy; its tools, `mcp/tools/finding_tools`: `add_finding` reads the records and checks the
   investigation as it adds one, `list_findings` with `id` gives that one, `remove_finding` removes one by its id),
@@ -80,7 +81,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
-  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by path;
+  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by `LogInfo.fileKey`: the path, of a file sent in a log its number and the key of that log;
   nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and

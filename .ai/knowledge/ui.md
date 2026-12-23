@@ -108,9 +108,10 @@ of the past), else who called last or why it was closed. The page hears the pres
   of the item); the call that closed it in the color of a thing done, those after it
   (refused) grey but for the one that set its result ("concludes"), the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
-  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
+  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab that still shows the reading its numbers are of (the document
+  and its generation), though the file grew since; else the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
-  gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
+  gone: grey, a notice on a click; gone: with its tab open too). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
   all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
   jump selects the range: `record`..`last` (`goToMcpFinding` gives the document alone). A jump waits in `script.js` (`pendingJump`) until its

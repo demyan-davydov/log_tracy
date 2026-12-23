@@ -107,6 +107,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
 
     import mcp.tools.arguments : Arguments;
     import mcp.log_texts : goneText, loadStatus, markGone, markRenumbered;
+    import std.algorithm.comparison : among;
     import std.format : format;
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
@@ -118,7 +119,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     if (investigation.length)
         cast(void) investigations.idOf(investigation); // one there is: its name as the model knows it
     IntervalSet records;
-    if (args.has("records") && arguments["records"].type == JSONType.integer)
+    if (args.has("records") && among(arguments["records"].type, JSONType.integer, JSONType.uinteger, JSONType.float_))
         records.add(cast(size_t) args.integer("records", 0, long.max));
     else
     {
@@ -647,6 +648,21 @@ private const(char)[] intervalText(const(char)[] text)
         at = close + 1;
     }
     return read;
+}
+
+@("add_finding: a record number written 13.0 is read as 13, as every integer argument")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("add_real");
+    scope (exit)
+        x.f.close();
+    const id = x.f.openText(20);
+    const added = x.call("add_finding", `{"logId": ` ~ id ~ `, "records": 13.0, "comment": "c"}`);
+    assert(added.text.canFind("13") && !added.text.canFind("13.0"), added.text);
+    const refused = errorOf({ x.call("add_finding", `{"logId": ` ~ id ~ `, "records": 13.5, "comment": "c"}`); });
+    assert(refused.canFind(`"records"`), refused);
 }
 
 @("add_finding: records in quotes of their own, as a model writes a string of a string, are read without them")

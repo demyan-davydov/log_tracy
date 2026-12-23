@@ -2048,7 +2048,8 @@ final class AppSession
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
             DocumentId docId;
-            if (isStreamAddress(f.path)) // the tab of its document, never another connection
+            // The tab of its document: of a stream never another connection, of a file though it grew since
+            if (isStreamAddress(f.path) || showsReadingOf(f))
             {
                 docId = DocumentId(f.log);
                 showTab(docId);
@@ -2083,10 +2084,19 @@ final class AppSession
             return streamJump(f.generation, shown ? _documents.generation(id) : 0, f.records[$ - 1].last,
                 shown ? _documents.doc(id).state.firstRecord : 0);
         }
-        const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
+        const sameReading = showsReadingOf(f);
+        const tab = sameReading ? DocumentId(f.log)
+            : _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
         const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
         // The file may be opened since by the variant its lines have now: the same numbers
-        return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null);
+        return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null, sameReading);
+    }
+
+    // Whether a tab shows the document of the finding `f` as it was read when the finding was added
+    private bool showsReadingOf(in McpFinding f)
+    {
+        const id = DocumentId(f.log);
+        return _tabs.has(id) && _documents.generation(id) == f.generation;
     }
 
     /// The commands that connect a client to the server on `port` with `token`, saved or not (ui/mcp_json connectJson);
@@ -6165,6 +6175,14 @@ unittest
     assert(parseJSON(f.session.goToMcpFinding(3))["refused"].str == "fileMissing");
     assert(parseJSON(f.session.goToMcpFinding(4))["refused"].str == "fileChanged");
     assert(parseJSON(f.session.goToMcpFinding(9))["refused"].str == "gone");
+
+    // Of the reading its tab shows: the file grew since, the numbers are the same; of an earlier reading they aren't
+    const generation = f.session._documents.generation(DocumentId(cast(uint) first));
+    mcp.findingsOf = [McpFinding(5, a, text, changed, [Interval(0, 0)], 1, "grown", cast(uint) first, generation),
+        McpFinding(6, a, text, changed, [Interval(0, 0)], 1, "read anew", cast(uint) first, generation + 1)];
+    assert(jumps() == ["tab", "fileChanged"], jumps().to!string);
+    f.session.switchTab(cast(int) opened["docId"].integer);
+    assert(parseJSON(f.session.goToMcpFinding(5))["docId"].integer == first);
 }
 
 @("AppSession: a finding leads to the tab of its file whatever variant of its text format the tab reads, not of DLT")

@@ -62,7 +62,7 @@ final class TreeCache
     package void noteAsked(const RecordNode root)
     {
         if (_countsQuestions)
-            _uses.count(root);
+            _uses.addTree(root);
     }
 
     //! @brief From now on the cache takes `more` bytes more than it holds, at most (KeptSets.allow): a set past them
@@ -193,7 +193,7 @@ unittest
     const all = RecordNode.all(log1);
     const a = RecordNode.where(all, has("a")), b = RecordNode.where(all, has("b")), c = RecordNode.where(all, has("c"));
     foreach (on; [a, a, b, b, c, c])
-        uses.count(RecordNode.where(on, has("x"))); // two on each: shared
+        uses.addTree(RecordNode.where(on, has("x"))); // two on each: shared
     auto cache = new TreeCache(uses);
     const set = ComputedRecords(LogReading(log1, 100), RecordNumbers.of([1, 2, 3]));
     foreach (node; [a, b, c])

@@ -25,7 +25,7 @@ import log_algebra.time_windows : TimeWindows;
 import log_algebra.value : Elapsed, milliseconds, Moment, RecordRef;
 import log_algebra.log_ref : LogRef;
 import log_algebra.record_node : RecordNode;
-import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, JsRecords, plain, plainNull, position, regexOfValue,
+import log_script.script_api : checkPredicate, force, recordAt, clockNow, guarded, hold, holdNodes, lastOf, JsRecords, plain, plainNull, position, regexOfValue,
     positionInSet, ScriptRun, textOf;
 import quickjs_ng;
 import std.typecons : Nullable;
@@ -73,7 +73,10 @@ package Value atMethod(Context context, ref JsRecords self, scope Value[] args)
         if (k >= 0)
             return record(context, run, recordAt(run, self.node, cast(size_t) k, "at"));
         notBelowZeroWhileLoading(run, self.node, args[0], "at", "a position");
+        if (k == -1)
+            return record(context, run, recordAt(run, lastOf(run, self), 0, "at"));
         // from the end: the last records, without the count of the set
+        holdNodes(run, 1);
         const last = RecordNode.sliceByCount(self.node, cast(size_t) (-k - 1), 1, true);
         return record(context, run, recordAt(run, last, 0, "at"));
     });
@@ -234,8 +237,7 @@ private Caveated!(Nullable!long) bootEdge(ref ScriptRun run, const RecordNode se
     if (tree is null)
     {
         const made = RecordNode.sliceByCount(bootRange(run, set, column, 0, most, op), 0, 1, !first);
-        run.uses.count(made); // built on `set` as a value of the program would be
-        hold(run, 2 * __traits(classInstanceSize, RecordNode)); // its two nodes live as long as the run
+        holdNodes(run, run.uses.addTree(made)); // built on `set` as a value of the program would be
         run.bootEdges.require(set)[end] = made;
         tree = end in run.bootEdges[set];
     }
@@ -736,12 +738,12 @@ unittest
 @("firstBootMs: the trees it keeps for the run count in the memory of values")
 unittest
 {
-    import log_algebra.record_node : RecordNode;
+    import log_script.script_api : nodeBytes;
     import std.format : format;
 
-    enum sets = 50, node = __traits(classInstanceSize, RecordNode);
+    enum sets = 50;
     ScriptLimits limits;
-    limits.valueBytes = 2 * sets * node; // the sets alone fit; with a tree of two nodes kept for each, they don't
+    limits.valueBytes = 2 * sets * nodeBytes; // the sets alone fit; with a tree of two nodes kept for each, they don't
     enum code = `const all = openLogById(1).records(), sets = [];
         for (let i = 0; i < %d; ++i) sets.push(all.slice(0, i + 1));
         %s

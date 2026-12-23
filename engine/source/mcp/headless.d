@@ -186,8 +186,10 @@ private final class LoggedSink : MessageSink
 string messageSummary(const(char)[] message)
 {
     import std.format : format;
+    import utils.utf : repairedUtf8;
 
-    const head = message[0 .. (message.length < 300 ? message.length : 300)];
+    // Of bytes of any client, the last character cut perhaps: read as characters below
+    const head = repairedUtf8(message[0 .. (message.length < 300 ? message.length : 300)].idup);
     const method = stringOf(head, `"method"`), id = tokenOf(head, `"id"`);
     const size = format!"%s bytes"(message.length);
     if (method.length)
@@ -198,8 +200,8 @@ string messageSummary(const(char)[] message)
 // The value of `key` in `text` up to the next "," or "}": a number or a string, quotes kept
 private const(char)[] tokenOf(const(char)[] text, string key)
 {
-    import std.algorithm.searching : countUntil, find;
-    import std.string : strip;
+    import std.algorithm.searching : find;
+    import std.string : indexOfAny, strip;
 
     auto rest = text.find(key);
     if (rest.length == 0)
@@ -208,7 +210,7 @@ private const(char)[] tokenOf(const(char)[] text, string key)
     if (rest.length == 0 || rest[0] != ':')
         return null;
     rest = rest[1 .. $].strip;
-    const end = rest.countUntil!(c => c == ',' || c == '}');
+    const end = rest.indexOfAny(",}");
     return end < 0 ? null : rest[0 .. end].strip;
 }
 
@@ -228,6 +230,14 @@ unittest
         == "notifications/initialized, 54 bytes");
     assert(messageSummary(`{"id":"a-1","jsonrpc":"2.0","result":{}}`) == "answer #\"a-1\", 40 bytes");
     assert(messageSummary(`not json`) == "8 bytes");
+    // Bytes that are no UTF-8, and a character the first 300 bytes cut
+    const broken = messageSummary("{\"id\": \"\xFF\", \"method\": \"x\"}");
+    assert(broken == "x #\"\uFFFD\", 26 bytes", broken);
+    string cut = `{"id": "`;
+    foreach (_; 0 .. 200)
+        cut ~= "ж";
+    foreach (pad; ["", " "])
+        assert(messageSummary(pad ~ cut) == (pad.length ? "409 bytes" : "408 bytes"));
 }
 
 @("serveHeadless: a session over pipes answers, opens a log and finds its errors by a program (its scans told busy, then idle), ends at the end of the input")

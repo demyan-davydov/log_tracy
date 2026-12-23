@@ -321,13 +321,16 @@ final class Investigations
         import mcp.tool_error : ToolError;
         import std.format : format;
         import std.json : JSONValue;
+        import std.range.primitives : walkLength;
         import std.string : strip;
+        import std.utf : byDchar;
 
         checkInvestigationName(name);
         if (goal.strip.length == 0)
             throw new ToolError("the goal is empty: say in one sentence what the investigation is to find out");
-        if (goal.length > maxGoal)
-            throw new ToolError(format!"the goal is too long: %s characters, at most %s; one sentence"(goal.length,
+        const characters = goal.byDchar.walkLength; // an invalid sequence counts as one, never throws
+        if (characters > maxGoal)
+            throw new ToolError(format!"the goal is too long: %s characters, at most %s; one sentence"(characters,
                 maxGoal));
         _lock.lock();
         scope (exit)
@@ -933,6 +936,7 @@ unittest
 unittest
 {
     import std.array : replicate;
+    import std.format : format;
 
     auto f = Fixture.make();
     f.investigations.create("boot", "a goal", Caller.init);
@@ -941,7 +945,10 @@ unittest
     assert(errorOf({ f.investigations.create("x", "", Caller.init); }).canFind("goal"));
     assert(errorOf({ f.investigations.create("x", " \n ", Caller.init); }).canFind("goal"));
     assert(errorOf({ f.investigations.create("x", "g".replicate(maxGoal + 1), Caller.init); }).canFind("goal"));
+    const long_ = errorOf({ f.investigations.create("x", "ж".replicate(maxGoal + 1), Caller.init); });
+    assert(long_.canFind(format!"%s characters"(maxGoal + 1)), long_);
     assert(f.investigations.names == ["boot"]);
+    f.investigations.create("ru", "ж".replicate(maxGoal), Caller.init); // characters, not bytes
 }
 
 @("quotedNames: each name quoted as JSON, joined by commas")

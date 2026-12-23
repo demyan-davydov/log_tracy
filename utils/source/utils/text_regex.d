@@ -18,7 +18,7 @@ import pcre2 : CompileError, Flags, getErrorMessage, MatchData, MatchStatus, Reg
 import utils.portable_regex : GroupKind, Node, NodeKind, PortableRegex, RegexFlags, Shorthand;
 import utils.text_search : TextPattern;
 
-//! A regular expression that is not valid; its message says why
+//! A regular expression the library refused: not valid, or too large for it; its message says why
 class RegexError : Exception
 {
     this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe

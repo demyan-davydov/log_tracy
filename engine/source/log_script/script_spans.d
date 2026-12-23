@@ -169,7 +169,9 @@ package Value atDepthMethod(Context context, ref JsSpans self, scope Value[] arg
         const min = position(args[0], op, "a depth", usage), max = position(args[1], op, "a depth", usage);
         if (min > max)
             throw badArgument(op, "the least depth is above the most", usage);
-        return spans(context, run, atDepth(self.spans, cast(uint) min, cast(uint) max));
+        // No block is as deep as uint.max: a bound past it is it
+        static uint bound(size_t depth) => depth < uint.max ? cast(uint) depth : uint.max;
+        return spans(context, run, atDepth(self.spans, bound(min), bound(max)));
     });
 }
 
@@ -475,6 +477,8 @@ unittest
     assert(spansOf(runOver(stores, blocks ~ `return s.orphans();`)) == [Interval(4, 4)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.overLimit();`)) == [Interval(0, 3)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(1, 1);`)) == [Interval(1, 2)]);
+    assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(1, 2 ** 32);`)) == [Interval(1, 2)], "a bound past any depth");
+    assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(2 ** 32, 2 ** 32 + 1);`)) == []);
     assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(0, 0).unclosed();`)) == [Interval(5, 5)]);
     foreach (code; [`s.unclosed(1)`, `s.orphans(1)`, `s.overLimit(1)`, `s.atDepth(0)`, `s.atDepth(1, 0)`,
             `s.atDepth(-1, 2)`])

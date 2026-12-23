@@ -70,7 +70,8 @@ CoreException cancelled(string where) pure nothrow @safe
 }
 
 //! @returns the error `e` as a CoreError of the operation `where` (kept if `e` names one):
-//!   a CoreException as it is; a regular expression refused (with its position), a value of a
+//!   a CoreException as it is; a regular expression refused (PortableRegexError, with its position; RegexError, by the
+//!   library: too large for it), a value of a
 //!   condition that can't be read: badArgument; a text for the window (thrown for wrong
 //!   arguments and for logs no longer there alike): `windowText`, which its caller knows; any
 //!   other: internal
@@ -79,6 +80,7 @@ CoreError coreErrorOf(Exception e, string where, CoreErrorKind windowText = Core
     import log_core.condition_values : ConditionValueError;
     import std.format : format;
     import utils.portable_regex : PortableRegexError, Refusal;
+    import utils.text_regex : RegexError;
     import utils.tr_text : english, trTextOf, TrTextException;
 
     const message = cast(TrTextException) e ? english(trTextOf(e)) : e.msg;
@@ -94,6 +96,8 @@ CoreError coreErrorOf(Exception e, string where, CoreErrorKind windowText = Core
         return CoreError(CoreErrorKind.badArgument, where, format!"%s, at character %s of the %s"(regex.msg,
             regex.position, regex.refusal == Refusal.badFlag ? "flags" : "expression"),
             regex.refusal == Refusal.unsupported ? "write it in the portable dialect" : null);
+    if (cast(RegexError) e)
+        return CoreError(CoreErrorKind.badArgument, where, e.msg, "a shorter expression, its repeats {n,m} smaller");
     if (cast(ConditionValueError) e)
         return CoreError(CoreErrorKind.badArgument, where, e.msg);
     return CoreError(cast(TrTextException) e ? windowText : CoreErrorKind.internal, where, message);

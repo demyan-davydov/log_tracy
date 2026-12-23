@@ -22,7 +22,7 @@ struct FindingLog
     uint generation; // of its document when the finding was added
     string path;
     FormatChoice choice; // the format it was read in
-    FileStamp stamp; // of the file when it was opened
+    FileStamp stamp; // of the file when the server opened it, or found it read anew (LogInfo.stamp)
 }
 
 //! A finding of the server

@@ -76,6 +76,7 @@ private string conditionText(const(ColumnInfo)[] columns, const ref Condition co
 {
     import log_core.column_lookup : columnIndex;
     import log_core.rule_filter : Check, levelNames;
+    import mcp.log_texts : decimalText;
     import std.conv : to, ConvException;
     import std.format : format;
 
@@ -91,7 +92,7 @@ private string conditionText(const(ColumnInfo)[] columns, const ref Condition co
             return levelNames[value];
         if (!duration)
             return value.to!string;
-        return (value % units == 0 ? (value / units).to!string : format!"%g"(cast(double) value / units)) ~ " s";
+        return decimalText(value, units) ~ " s";
     }
 
     const anyCase = condition.ignoreCase && condition.check != Check.Range ? " (any case)" : "";
@@ -203,6 +204,18 @@ unittest
         ~ ` "crash" (any case)`, "the broken rule and the marker left out");
     assert(rulesText(columns, [sets[2]]) == `every record, except those where app is "PLAY"`);
     assert(rulesText(columns, [sets[1]]) is null && rulesText(columns, null) is null);
+}
+
+@("rulesText: a duration has all its digits")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto rule = FilterRule("late", RuleKind.Include, true, "", [Condition("ts", Check.Range, null, 123_456_789,
+        123_459_999, false)]);
+    const words = rulesText([ColumnInfo("ts", "Timestamp", ColumnKind.Duration, 0, TimeKind.None, 10_000)],
+        [FilterSet("a", "", true, [rule])]);
+    assert(words.canFind("12345.6789 s") && words.canFind("12345.9999 s"), words);
 }
 
 @("markersText: the marker rules that work, with their name and color; the rest left out")

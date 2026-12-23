@@ -26,7 +26,7 @@ import std.typecons : Rebindable;
 BoundNode bind(const RecordNode node, in LogReading current, const(ColumnInfo)[] columns, string where)
 {
     auto uses = new NodeUses; // of this tree alone: a chain of wheres is one filter down to a node built on twice in it
-    uses.count(node);
+    uses.addTree(node);
     auto binder = Binder.alone(readingOf(node, current, where), columns, where, uses);
     return binder.bound(node, true);
 }

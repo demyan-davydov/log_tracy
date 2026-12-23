@@ -232,8 +232,7 @@ final class RunningCalls
 
             scope (exit)
                 countOut(call); // whatever happens, an Error too: end() waits for it
-            if (_observer !is null)
-                _observer.callStarted(call._number, tool, client, arguments);
+            tell(() => _observer.callStarted(call._number, tool, client, arguments));
             CallOutcome outcome;
             Throwable broken;
             try
@@ -246,11 +245,10 @@ final class RunningCalls
             }
             bool toTask;
             const cancelled = deliver(call, outcome, toTask);
-            if (_observer !is null && toTask)
-                _observer.callBecameTask(call._number); // before its end, whenever the alarm told it
-            if (_observer !is null)
-                _observer.callEnded(call._number, cancelled ? CallState.cancelled : outcome.failure.length
-                    ? CallState.failed : CallState.done, outcome.failure, outcome.result);
+            if (toTask)
+                tell(() => _observer.callBecameTask(call._number)); // before its end, whenever the alarm told it
+            tell(() => _observer.callEnded(call._number, cancelled ? CallState.cancelled : outcome.failure.length
+                ? CallState.failed : CallState.done, outcome.failure, outcome.result));
             if (broken !is null)
             {
                 import utils.fatal : dieOn;
@@ -259,6 +257,19 @@ final class RunningCalls
                 throw broken;
             }
         });
+    }
+
+    // Tells the observer, if there is one: what it throws is of what the user sees of a call, and keeps no call from
+    // its answer
+    private void tell(scope void delegate() told) nothrow
+    {
+        if (_observer is null)
+            return;
+        try
+            told();
+        catch (Exception)
+        {
+        }
     }
 
     //! @brief Cancels the call that answers the request `key` (notifications/cancelled); not one that became a task
@@ -369,8 +380,7 @@ final class RunningCalls
                 return _tasks.drop(id); // it answered, or was cancelled, meanwhile
             synchronized (_lock)
                 call._key = null; // before the answer: the client may use the id again at once
-            if (_observer !is null)
-                _observer.callBecameTask(call._number); // the call may have ended meanwhile: run tells it too
+            tell(() => _observer.callBecameTask(call._number)); // the call may have ended meanwhile: run tells it too
             call._responder.becameTask(created);
         }
         catch (Exception)
@@ -382,27 +392,13 @@ final class RunningCalls
     // The client fetched the result of the task of `call`: to the observer
     private void tellFetched(Call call) nothrow
     {
-        if (_observer is null)
-            return;
-        try
-            _observer.taskFetched(call._number);
-        catch (Exception)
-        {
-            // what the user sees of a task, not its answer: the client has its result all the same
-        }
+        tell(() => _observer.taskFetched(call._number));
     }
 
     // The result of the task of `call` went unfetched: to the observer
     private void tellDropped(Call call) nothrow
     {
-        if (_observer is null)
-            return;
-        try
-            _observer.taskDropped(call._number);
-        catch (Exception)
-        {
-            // what the user sees of a task only
-        }
+        tell(() => _observer.taskDropped(call._number));
     }
 
     // `call` ended: end() no longer waits for it. In a cleanup: plain calls only (ldc for Windows breaks on a
@@ -693,6 +689,46 @@ unittest
     });
     calls.end();
     assert(seen.told[$ - 1] == "dropped", "the result never fetched went with the end: " ~ seen.told.to!string);
+}
+
+@("RunningCalls: an observer that throws keeps no call from its answer")
+unittest
+{
+    import mcp.call_journal : CallState;
+
+    static final class Broken : CallObserver
+    {
+        void callStarted(string key, string tool, string client, const JSONValue arguments)
+        {
+            throw new Exception("started");
+        }
+
+        void callEnded(string key, CallState state, string error, const JSONValue result)
+        {
+            throw new Exception("ended");
+        }
+
+        void callBecameTask(string key)
+        {
+        }
+
+        void taskFetched(string key)
+        {
+        }
+
+        void taskDropped(string key)
+        {
+        }
+    }
+
+    auto calls = new RunningCalls(new McpTasks, toDelegate(&inline), new Broken, new ManualAlarms);
+    auto answers = new Answers;
+    bool ran;
+    calls.run(calls.begin("1", Duration.zero, answers.responder), "t", null, JSONValue(null), () {
+        ran = true;
+        return said("done");
+    });
+    assert(ran && !calls.keepsWork(MonoTime.currTime));
 }
 
 @("RunningCalls: tasks/cancel reaches a task's call, notifications/cancelled doesn't; keepsWork till its end expires")

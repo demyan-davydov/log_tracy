@@ -420,8 +420,8 @@ package final class ScriptRunner
         }
         foreach (ref zone; zones)
         {
-            investigation.zones.give(zone.path, zone.minutes);
-            saving.zoned ~= zone.path;
+            investigation.zones.give(zone.fileKey, zone.minutes);
+            saving.zoned ~= zone.fileKey;
         }
         return saving;
     }
@@ -502,6 +502,7 @@ version (unittest)
 {
     import core.time : msecs;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
+    import mcp.store_thread : StoreThread;
     import mcp.tool_testing : errorOf, notesOf, ToolFixture, TurnHeld;
     import std.string : indexOf;
     import mcp.tools.script_reference : apiReference, scriptApiNames;
@@ -528,10 +529,10 @@ version (unittest)
         Rebindable!(immutable TimeZone) zone; // of the user: UTC unless set
 
         // A fixture of the server `name` with the investigation "t", the one of program()
-        static Fixture make(string name)
+        static Fixture make(string name, StoreThread thread = null)
         {
             Fixture f;
-            f.base = ToolFixture.make("run_script_" ~ name);
+            f.base = ToolFixture.make("run_script_" ~ name, thread);
             f.fields = new InvestigationFields;
             f.investigations = new Investigations(f.fields, &f.logs.release);
             f.investigations.create("t", "the tests", Caller.init);
@@ -2558,4 +2559,73 @@ unittest
     // Of the fields saved, one note of the log: its files were listed, its records were read once it was loaded
     const ofSaved = notesOf(result).filter!(n => n.canFind("log " ~ id ~ " ")).array;
     assert(ofSaved.length == 1 && ofSaved[0].canFind("listed"), result.text);
+}
+
+@("run_script: a program stopped by its memory: the log it opened is told as it is now, not as it was when opened")
+unittest
+{
+    import mcp.tool_testing : RefusingWhenCancelled;
+    import std.array : replicate;
+    import std.path : buildPath;
+    static import std.file;
+
+    auto f = Fixture.make("opened_stopped", new RefusingWhenCancelled);
+    scope (exit)
+        f.close();
+    f.settings.limits.passGroups = 10;
+    const path = buildPath(f.folder, "big.log");
+    std.file.write(path, "a 1\na 2\na 3\n".replicate(200_000) ~ "b 4\nb 5\nb 6\nb 7\nb 8\nb 9\nb 10\nb 11\nb 12\n");
+    const result = f.call(Fixture.program(`const l = openLog(` ~ JSONValue(path).toString
+        ~ `); l.waitRecords(600009); return l.records().groupBy(re("(\\d+)"), 1);`));
+    assert(result.isError && result.structured["error"]["kind"].str == "memory", result.text);
+    assert(result.structured["opened"][0]["records"].integer == 600_009, result.text);
+}
+
+@("run_script: the text of an error is cut, and how long it was is said")
+unittest
+{
+    auto f = Fixture.make("long_error");
+    scope (exit)
+        f.close();
+    const result = f.call(Fixture.program(`throw new Error("ж".repeat(5000000));`));
+    assert(result.isError && result.text.length < 20_000, result.text[0 .. 200]);
+    assert(result.structured["error"]["message"].str.length < 10_000);
+    assert(notesOf(result).canFind!(n => n.canFind("5,000,0")), result.structured["notes"].toString);
+}
+
+@("run_script: the next part of a string cut goes on where the shown one ends, in the units of JS")
+unittest
+{
+    import std.conv : text;
+    import std.utf : count;
+
+    auto f = Fixture.make("long_string");
+    scope (exit)
+        f.close();
+    const result = f.call(Fixture.program(`return "\ud83d\ude00".repeat(50000);`)); // two units each
+    const shown = result.structured["text"].str.count - 1; // but the "…"
+    assert(notesOf(result)[0].canFind(text("s.slice(", 2 * shown, ")")), notesOf(result)[0]);
+}
+
+@("run_script: the zone given to a file of a log is kept as that of a file is: opened again, it reads its time by it")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+
+    auto f = Fixture.make("attached_zone");
+    scope (exit)
+        f.close();
+    f.investigations = new Investigations(f.fields, &f.logs.release, &f.logs.releaseOne);
+    f.investigations.create("t", "the tests", Caller.init);
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage())).to!string;
+    const first = f.call(Fixture.program(`const l = openLogById(` ~ parent
+        ~ `).openAttachment(0); l.setTimeZone(180); return l.id();`));
+    assert(!first.isError, first.text);
+    const path = f.logs.info(parent.to!uint).path;
+    assert(first.text.canFind("the zone of attachment 0 of " ~ path), "named by its log, not a file of the server: "
+        ~ first.text);
+    cast(void) f.investigations.closeLog(f.investigations.idOf("t"), valueLine(first).to!uint, Caller.init);
+    const again = f.call(Fixture.program(`return openLogById(` ~ parent ~ `).openAttachment(0).id();`));
+    assert(again.text.canFind("UTC+03:00"), again.text);
 }

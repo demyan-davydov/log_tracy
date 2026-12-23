@@ -153,6 +153,19 @@ unittest
     assert(lines == [`{"a": 1}`, `{"b": 2}`, `{"c": 3}`], "a line of spaces is empty too, the last needs no end");
 }
 
+@("readLines: a line that ends with a byte that is no UTF-8 is given as it is, the next ones too")
+unittest
+{
+    import std.process : pipe;
+
+    auto p = pipe();
+    p.writeEnd.write("a\xFF\n\xFF\r\nb\n");
+    p.writeEnd.close();
+    string[] lines;
+    readLines(p.readEnd, (const(char)[] line) { lines ~= line.idup; });
+    assert(lines == ["a\xFF", "\xFF", "b"]);
+}
+
 @("readLines: a signal while it waits for a line loses nothing (the read ends with EINTR: the GC on macOS does so)")
 unittest
 {

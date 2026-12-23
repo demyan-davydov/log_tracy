@@ -57,9 +57,12 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         {
             import mcp.tool : addNote;
             import std.format : format;
+            import std.utf : codeLength, toUTFindex;
 
             answer.structured["truncated"] = true;
-            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(shown));
+            // slice of JS counts UTF-16 units
+            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(
+                result.text[0 .. result.text.toUTFindex(shown)].codeLength!wchar));
         }
         break;
     case ScriptResult.Kind.flag:
@@ -229,29 +232,41 @@ ErrorPlace errorPlaceOf(const JSONValue result)
 }
 
 //! @returns the answer of `error` of the program `script`: an error of the call. Its column, of QuickJS in bytes, is
-//!   told and marked in characters of its line
+//!   told and marked in characters of its line. Its texts are cut (maxErrorChars): a program throws a text of any
+//!   length
 ToolResult errorAnswer(in ScriptError error, string script)
 {
+    import mcp.tool : addNote;
     import std.array : join;
     import std.format : format;
     import std.json : JSONValue;
+    import std.utf : count;
 
-    const line = lineOf(script, error.line);
-    const charColumn = line.isNull || error.column <= 0 ? 0 : characterColumn(line.get, error.column);
+    ScriptError shown = error;
+    string[] cut;
+    static foreach (field; ["message", "where", "hint"])
+    {
+        __traits(getMember, shown, field) = cutText(__traits(getMember, error, field), maxErrorChars);
+        if (__traits(getMember, shown, field).length != __traits(getMember, error, field).length)
+            cut ~= format!"The %s of the error is cut: it has %,d characters"(field,
+                __traits(getMember, error, field).count);
+    }
+    const line = lineOf(script, shown.line);
+    const charColumn = line.isNull || shown.column <= 0 ? 0 : characterColumn(line.get, shown.column);
     string[] at;
-    if (error.where.length)
-        at ~= format!"in `%s`"(error.where);
-    if (error.line > 0)
-        at ~= (at.length ? "" : "at ") ~ format!"line %s"(error.line)
+    if (shown.where.length)
+        at ~= format!"in `%s`"(shown.where);
+    if (shown.line > 0)
+        at ~= (at.length ? "" : "at ") ~ format!"line %s"(shown.line)
             ~ (charColumn > 0 ? format!", column %s"(charColumn) : "");
-    auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(error.kind)) ~ ": " ~ error.message;
-    JSONValue data = ["kind": error.kind.to!string, "message": error.message];
-    if (error.where.length)
-        data["where"] = error.where;
-    if (error.hint.length)
-        data["hint"] = error.hint;
-    if (error.line > 0)
-        data["line"] = error.line;
+    auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(shown.kind)) ~ ": " ~ shown.message;
+    JSONValue data = ["kind": shown.kind.to!string, "message": shown.message];
+    if (shown.where.length)
+        data["where"] = shown.where;
+    if (shown.hint.length)
+        data["hint"] = shown.hint;
+    if (shown.line > 0)
+        data["line"] = shown.line;
     if (charColumn > 0)
         data["column"] = charColumn;
     if (!line.isNull && line.get.length)
@@ -267,16 +282,22 @@ ToolResult errorAnswer(in ScriptError error, string script)
             text ~= "\n  " ~ " ".replicate(caret) ~ "^";
         }
     }
-    if (error.hint.length)
-        text ~= "\nHint: " ~ error.hint;
+    if (shown.hint.length)
+        text ~= "\nHint: " ~ shown.hint;
     JSONValue answer = ["kind": JSONValue("error"), "error": data];
-    return ToolResult(text, answer, true);
+    auto result = ToolResult(text, answer, true);
+    foreach (note; cut)
+        addNote(result, note);
+    return result;
 }
 
 private:
 
 import std.conv : to;
 import std.typecons : Nullable;
+
+// The characters of a text of an error shown at most
+enum size_t maxErrorChars = 4000;
 
 // The characters of a line of the program shown around its column at most
 enum size_t codeChars = 120;

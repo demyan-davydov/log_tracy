@@ -34,7 +34,7 @@ struct McpFinding
     uint id;
     string path; /// of the file its numbers are of
     FormatChoice choice; /// the format they are of
-    FileStamp stamp; /// of the file when they were taken
+    FileStamp stamp; /// of the file when the server opened it, or found it read anew (LogInfo.stamp)
     const(Interval)[] records; /// ascending, disjoint
     size_t count; /// of the records
     string comment;

@@ -186,6 +186,25 @@ version (unittest)
             return id;
         }
 
+        //! Appends `bytes` to the file of the log `id` and waits, 5 s at most, until its `records` records are there. The
+        //!   log holds the file open: Windows writes to it only by File
+        void grow(uint id, const(ubyte)[] bytes, size_t records)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.stdio : File;
+
+            const before = logs.info(id);
+            File(before.path, "ab").rawWrite(bytes);
+            const deadline = MonoTime.currTime + 5.seconds;
+            while (logs.info(id).state.records < before.state.records + records && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(logs.info(id).state.records == before.state.records + records);
+        }
+
         //! @returns the id, as text, of a text log of `lines` lines: "line <i> of the test log"
         string openText(size_t lines)
         {
