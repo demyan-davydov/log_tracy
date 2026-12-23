@@ -14,6 +14,7 @@ import ptable.model : ItemKind;
 import ptable.column : Unit;
 import ptable.ports : Rect;
 import ptable.selection : Position, Selection;
+import ptable.texthit : CellText;
 import ptable.viewport : RowViewport;
 
 final class RowHits
@@ -63,30 +64,31 @@ final class RowHits
     }
 
     /// The row at the height `y` of the table, for picking rows: the one under the point, the first in sight above the rows, the
-    /// last in sight below them (a margin belongs to the row under it); false with no rows on the screen
+    /// last in sight below them (a margin belongs to the row under it); false with no rows on the screen, or if the row there is one
+    /// the model has no more (the rows are fewer since they were laid out)
     bool rowAt(double y, out size_t row)
     {
         _store.ensure();
         if (_viewport.slots.length == 0)
             return false;
-        const by = y - _store.space.regions.rows.y;
+        row = slotNear(y - _store.space.regions.rows.y).index;
+        return row < _store.itemCount;
+    }
+
+    // The slot under `by` (from the top of the room of the rows): the first one above it, the last in sight below it
+    private RowSlot slotNear(double by) const
+    {
         const slots = _viewport.slots;
         if (by < 0)
-        {
-            row = slots[0].index;
-            return true;
-        }
-        if (by >= _store.space.regions.rows.h)
-        {
-            size_t last = 0;
-            foreach (i, ref slot; slots)
-                if (slot.top < _store.space.regions.rows.h)
-                    last = i;
-            row = slots[last].index;
-            return true;
-        }
-        row = slots[_viewport.slotAt(by)].index;
-        return true;
+            return slots[0];
+        const room = _store.space.regions.rows.h;
+        if (by < room)
+            return slots[_viewport.slotAt(by)];
+        size_t last = 0;
+        foreach (i, ref slot; slots)
+            if (slot.top < room)
+                last = i;
+        return slots[last];
     }
 
     /// The real row under the height `y` of the table, strictly: none above or below the rows, in a margin or over a separator
@@ -109,8 +111,19 @@ final class RowHits
         return false;
     }
 
-    /// The word the point is on (not the room right of the text, not a margin): the caret nearest to the point in the text of the cell
-    /// and the word at it, as its column takes a double click there; false if the point is off the word
+    // The place in the cell of the character under the point, `at` being the caret nearest to the point: right of the middle of a character that
+    // caret is after it, and what is there may be another word
+    private static size_t characterAt(ref CellText info, size_t at, double x, double y)
+    {
+        if (at == 0)
+            return at;
+        bool before;
+        info.column.rects(info.input, info.area, info.view, at - 1, at, (Rect r) { before = before || (x < r.right && y >= r.y && y < r.bottom); });
+        return before ? at - 1 : at;
+    }
+
+    /// The word the point is on (not the room right of the text, not a margin): the place of the character under the point in the text of the cell
+    /// and the word it is of, as its column takes a double click there; false if the point is off the word
     bool textAt(double x, double y, ref const RowRanges selected, out long offset, out wstring word)
     {
         RowUnder under;
@@ -121,7 +134,8 @@ final class RowHits
         auto cells = _rows.focused(under.entry, under.row, _store.columns.selectable(p), _rows.panesOf(p));
         auto info = cells.cell(at.col);
         const text = info.text;
-        const range = info.column.expand(info.input, at.at, Unit.word);
+        const place = characterAt(info, at.at, x, y);
+        const range = info.column.expand(info.input, place, Unit.word);
         const from = range[0] < text.length ? range[0] : text.length, to = range[1] < text.length ? range[1] : text.length;
         if (to <= from)
             return false;
@@ -129,7 +143,7 @@ final class RowHits
         info.column.rects(info.input, info.area, info.view, from, to, (Rect r) { on = on || (x >= r.x && x < r.right && y >= r.y && y < r.bottom); });
         if (!on)
             return false;
-        offset = cast(long) at.at;
+        offset = cast(long) place;
         word = text[from .. to].idup;
         return true;
     }
@@ -192,7 +206,8 @@ final class RowHits
         const p = _store.places();
         auto cells = _rows.focused(under.entry, under.row, _store.columns.selectable(p), _rows.panesOf(p));
         auto info = cells.cell(at.col);
-        const range = info.column.expand(info.input, at.at, word ? Unit.word : Unit.cell);
+        const range = word ? info.column.expand(info.input, characterAt(info, at.at, x, y), Unit.word)
+            : info.column.expand(info.input, at.at, Unit.cell);
         const length = info.text.length;
         if ((range[1] < length ? range[1] : length) <= (range[0] < length ? range[0] : length))
             return true;

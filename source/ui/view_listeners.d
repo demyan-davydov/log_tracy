@@ -1,6 +1,6 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
 //! its content (and whether it is the content before reordered: `ViewVersion.reordering`), the filter rules of a document changed, the
-//! columns changed, the head of a stream's log gone, the same log read anew (`reread`), the order the views show (`OrderShown`: the
+//! columns changed, an anchor set or cleared (`anchorChanged`), the head of a stream's log gone, the same log read anew (`reread`), the order the views show (`OrderShown`: the
 //! sort marks of the tables, ui/log_table/order_marks); and the list of the
 //! listeners, each of one document. Knows no table: what a table makes of the views is ui/log_table/view_events, of the order ui/log_table/order_marks. The rule of the version is
 //! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; the ring of a
@@ -8,6 +8,7 @@
 //! round: `headTrimmed`). Free of Sciter.
 module ui.view_listeners;
 
+import domain.document : AnchorRows;
 import domain.document_id : DocumentId;
 import std.sumtype : match;
 import ui.main_view_fsm : MainViewModel;
@@ -93,6 +94,11 @@ struct ViewListener
     /// the order the views show, or the change of it under way, may be another one (AppSession.lastOrderShown has it): told in the
     /// round after the views shown, so a reorder comes after the rows reordered; and once for a document opened in its tab
     void delegate(in OrderShown order) orderChanged;
+    /// an anchor was set or cleared, and which views its row came into or left (none: it only looks another way). One the views take
+    /// later is told twice: as it is set, with no view, and when its row came or went. Told as the
+    /// document changes, before any view shown after it: a view's rows are counted anew here, else the ones appended next
+    /// would be taken for the row of the anchor, or for another list
+    void delegate(in AnchorRows rows) anchorChanged;
 }
 
 /// The listeners to the views, each of one document: a view shown is told to those of its document, a change of the columns to all.
@@ -162,6 +168,15 @@ struct ViewListeners
         tell((ref Entry e) {
             if (e.doc == doc && e.listener.orderChanged !is null)
                 e.listener.orderChanged(order);
+        });
+    }
+
+    /// An anchor of `doc` was set or cleared
+    void anchorChanged(DocumentId doc, in AnchorRows rows)
+    {
+        tell((ref Entry e) {
+            if (e.doc == doc && e.listener.anchorChanged !is null)
+                e.listener.anchorChanged(rows);
         });
     }
 

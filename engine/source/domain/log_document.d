@@ -5024,7 +5024,7 @@ unittest
     const found = realIndexes(doc.searchView);
     assert(found == found.uniq.array, "a row found twice");
     assert(found == main, "the search, which finds every row, lists it too");
-    assert(applied.rows.length == 1 && applied.rows[0].message == 51 && applied.rows[0].anchored
+    assert(applied.rows.length == 1 && applied.rows[0].message == 51
         && applied.rows[0].main, "the row the main view got is told");
 }
 
@@ -5087,11 +5087,11 @@ unittest
 
     auto change = doc.setAnchor(51, true);
     assert(change && !change.pending);
-    assert(change.rows == AnchorRows(51, true, true, true), "the main view and the search (its anchors) got it");
+    assert(change.rows == AnchorRows(51, true, true), "the main view and the search (its anchors) got it");
     change = doc.setAnchor(50, true);
-    assert(change.rows == AnchorRows(50, true, false, true), "shown by the filter already");
+    assert(change.rows == AnchorRows(50, false, true), "shown by the filter already");
     change = doc.setAnchor(51, false);
-    assert(change.rows == AnchorRows(51, false, true, true));
+    assert(change.rows == AnchorRows(51, true, true));
 }
 
 @("LogDocument anchors: a refusal tells why: no such message, or the limit")

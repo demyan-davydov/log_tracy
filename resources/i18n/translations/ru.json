@@ -56,6 +56,8 @@
     "Connected, nothing coming": "Подключено, данных нет",
     "Connecting...": "Подключение...",
     "Copied": "Скопировано",
+    "Copied only the beginning of the first of {total} rows: a copy holds at most a million characters": "Скопировано только начало первой строки, всего строк: {total}. Копия вмещает не больше миллиона знаков",
+    "Copied only the beginning of the row: a copy holds at most a million characters": "Скопировано только начало строки, копия вмещает не больше миллиона знаков",
     "Copied {copied} of {total} rows: a copy holds at most a million characters": "Скопировано строк: {copied} из {total}, копия вмещает не больше миллиона знаков",
     "Copy": "Копировать",
     "Copy Address": "Копировать адрес",

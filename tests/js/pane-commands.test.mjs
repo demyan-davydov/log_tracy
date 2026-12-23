@@ -4,7 +4,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { noSearch, runSearch, rerunSearch, keptSearch, searchPending, searchActive, editRule, anchorRefusalText, filterFilesToLoad, filterExportDialog }
+import { noSearch, runSearch, rerunSearch, keptSearch, searchPending, searchActive, editRule, anchorRefusalText, copyCutText, filterFilesToLoad, filterExportDialog }
     from "../../resources/pane-commands.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
@@ -101,6 +101,13 @@ test("an anchor refused at the limit says the limit, in the plural form of its n
     } finally {
         setCatalog(null);
     }
+});
+
+test("a copy cut by its limit says how many rows went, or that only the beginning of one did", () => {
+    assert.equal(copyCutText({ copied: 120, total: 5000, part: false }), "Copied 120 of 5000 rows: a copy holds at most a million characters");
+    assert.equal(copyCutText({ copied: 1, total: 1, part: true }), "Copied only the beginning of the row: a copy holds at most a million characters");
+    assert.equal(copyCutText({ copied: 1, total: 3, part: true }),
+        "Copied only the beginning of the first of 3 rows: a copy holds at most a million characters");
 });
 
 const native = ["Log Tracy Filters", "*.logfilter"];

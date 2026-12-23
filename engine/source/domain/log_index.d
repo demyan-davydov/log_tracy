@@ -812,7 +812,7 @@ struct LogIndex
         assert(!_backgroundSlot.busy(), "indexes are being built");
 
         _anchors = anchors;
-        auto rows = AnchorRows(msgIndex, anchored);
+        auto rows = AnchorRows(msgIndex);
         if (msgIndex < _store.first)
             return rows; // gone with the head of the log: no row shows it
         if (msgIndex >= _views.recordsInOrder(_store.length))
@@ -2537,20 +2537,20 @@ unittest
     size_t[] mainRows() { size_t[] r; foreach (i; 0 .. index._views.mainLength(100)) r ~= index._views.mainRecordAt(i); return r; }
     size_t[] searchRows() { size_t[] r; foreach (i; 0 .. index._views.searchLength) r ~= index._views.searchRecordAt(i); return r; }
 
-    assert(anchor(65, true) == AnchorRows(65, true, false, false), "past the filter: the pass lists it");
+    assert(anchor(65, true) == AnchorRows(65, false, false), "past the filter: the pass lists it");
     assert(mainRows == [0, 10, 20, 30, 40] && index._search.scanned == 3);
 
-    assert(anchor(15, true) == AnchorRows(15, true, true, true), "in both, searched");
+    assert(anchor(15, true) == AnchorRows(15, true, true), "in both, searched");
     assert(mainRows == [0, 10, 15, 20, 30, 40] && searchRows == [0, 10, 15, 20]);
     assert(index._search.scanned == 4, "the rows the search covered moved down");
 
-    assert(anchor(45, true) == AnchorRows(45, true, true, false), "past the search: the pass lists it");
+    assert(anchor(45, true) == AnchorRows(45, true, false), "past the search: the pass lists it");
     assert(index._search.scanned == 4);
 
-    assert(anchor(25, true) == AnchorRows(25, true, true, true), "the row the search takes next");
+    assert(anchor(25, true) == AnchorRows(25, true, true), "the row the search takes next");
     assert(searchRows == [0, 10, 15, 20, 25] && index._search.scanned == 5);
 
-    assert(anchor(15, false) == AnchorRows(15, false, true, true), "it matches neither");
+    assert(anchor(15, false) == AnchorRows(15, true, true), "it matches neither");
     assert(mainRows == [0, 10, 20, 25, 30, 40, 45] && searchRows == [0, 10, 20, 25]);
     assert(index._search.scanned == 4, "the rows the search covered moved up");
 

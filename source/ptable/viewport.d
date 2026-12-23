@@ -8,6 +8,7 @@
 //! it tells outside are the items themselves. Pure. See docs/stories/painted-table.md.
 module ptable.viewport;
 
+import ptable.destination : Destination;
 import ptable.edgemargins : EdgeMargins, MarginsInView, marginsInViewOf = marginsInView;
 import ptable.rowlayout;
 import ptable.scrollscale : anchorFraction, anchorPlace, exactPixels, exactRows, pixelFraction, pixelSpan, pixelState, rowsShown;
@@ -27,6 +28,7 @@ struct ScrollMetrics
 struct RevealPlan
 {
     bool needed; /// it is not shown yet
+    bool fromAbove; /// it comes from above the window
     double dy = 0; /// where its top is to stand, from the top of the window
     double top = double.nan; /// where its top stands now; NaN if it is more than two screens off
 }
@@ -36,7 +38,7 @@ struct Approach
 {
     double peek = 0; /// near: how much of an item out of the window shows at once, at most half of it
     /// How many windows from its place an item is far: a glide to it begins that many windows before the place. At most 2: an
-    /// item `topOf` does not know is more than two windows off the window, so it never begins farther than it was
+    /// item `topOf` does not know is more than two windows off the window, so it hardly ever begins farther than it was
     double lead = 0;
 }
 
@@ -95,6 +97,7 @@ final class RowViewport
     private EdgeMargins _margins; // above the first item and under the last one
     private ViewState _state; // in the padded heights: offset 0 of the first item is the top of the margin above it
     private RowSlot[] _slots, _paddedSlots; // the items on the screen, and the same with the margins: what the scroll scale reads
+    private bool _stale = true; // the window was moved (`place`) since the items were laid out: the slots are of where it stood
     private double _pending = 0;
     private ScrollAnchor _anchor;
     private double _minHeight = 0;
@@ -192,6 +195,20 @@ final class RowViewport
         return _state;
     }
 
+    /// Whether the window was moved since `layout` put the items: `slots` are those of the place before, maybe of another list
+    bool stale() const
+    {
+        return _stale;
+    }
+
+    // The window stands at `state` from now on; a place kept is of no use any more
+    private void place(ViewState state)
+    {
+        _anchor = ScrollAnchor.init;
+        _state = state;
+        _stale = true;
+    }
+
     /// The slot of the item under `y` (from the top of the window): above the items it is the first, below them the last.
     /// There must be items on the screen.
     size_t slotAt(double y) const
@@ -219,6 +236,7 @@ final class RowViewport
     void layout()
     {
         screenRows(_state, _paddedSlots, _height, _count, &padded);
+        _stale = false;
         _slots.length = _paddedSlots.length;
         assumeSafeAppend(_slots);
         foreach (i, ref slot; _paddedSlots)
@@ -255,9 +273,12 @@ final class RowViewport
     }
 
     /// The heights are about to change: keeps the place the policy chooses (`topAnchor` if null) among the rows on the
-    /// screen, to be put back by `restorePlace` once the new heights are known. A scroll before that wins.
+    /// screen, to be put back by `restorePlace` once the new heights are known. A scroll before that wins, and so does one since the
+    /// items were laid out (a jump, another list): where the window stands now is the place, the slots are of the one before.
     void keepPlace(AnchorPolicy policy = null)
     {
+        if (_stale)
+            return;
         const chosen = policy !is null ? policy(_slots) : topAnchor(_slots);
         if (chosen.valid)
             _anchor = chosen;
@@ -282,7 +303,7 @@ final class RowViewport
         size_t first = kept.row;
         while (offset < 0 && first > 0) // the point is lower than the top of the window: rows above come first
             offset += padded(--first);
-        _state = ViewState(first, max(0.0, offset));
+        place(ViewState(first, max(0.0, offset)));
         return true;
     }
 
@@ -303,7 +324,7 @@ final class RowViewport
         }
         if (_state.first < gone)
         {
-            _state = ViewState(0, 0);
+            place(ViewState(0, 0));
             _slots.length = _paddedSlots.length = 0;
             return true;
         }
@@ -339,15 +360,13 @@ final class RowViewport
     /// The window moves by `pixels` now
     void scrollBy(double pixels, double fallbackHeight)
     {
-        _anchor = ScrollAnchor.init;
-        _state = .scrollBy(_state, pixels, _height, _count, &padded, meanHeight(fallbackHeight));
+        place(.scrollBy(_state, pixels, _height, _count, &padded, meanHeight(fallbackHeight)));
     }
 
     /// The item `index` is the first one on the screen
     void scrollTo(size_t index)
     {
-        _anchor = ScrollAnchor.init;
-        _state = ViewState(index, 0);
+        place(ViewState(index, 0));
     }
 
     /// How the item `index` is to be shown: whether it has to be, where it is to stand, and where it stands now. The first and the last item come
@@ -363,19 +382,72 @@ final class RowViewport
 
         const height = _heightOf(index);
         const top = topOf(index);
-        const over = above(index), under = below(index); // the first and the last item are shown with their margins
+        const over = above(index), under = below(index);
         if (!top.isNaN)
         {
             if (top - over >= 0 && top + height + under <= _height)
-                return RevealPlan(false, 0, top);
+                return RevealPlan(false, false, 0, top);
             if (height > _height && top <= 0 && top + height >= _height)
-                return RevealPlan(false, 0, top);
+                return RevealPlan(false, false, 0, top);
         }
         const fromAbove = top.isNaN ? (_slots.length > 0 && index < _slots[0].index) : top - over < 0;
-        const room = max(margin, fromAbove ? over : under);
-        const fits = height + room <= _height;
-        const dy = fits ? (fromAbove ? room : _height - room - height) : (fromAbove && height > _height ? _height - height : 0);
-        return RevealPlan(true, dy, top);
+        return RevealPlan(true, fromAbove, shownTop(index, fromAbove, margin), top);
+    }
+
+    // Where the top of the item `index` is to stand when it is brought into view from above the window or from below it (`revealPlan`)
+    private double shownTop(size_t index, bool fromAbove, double margin)
+    {
+        const height = _heightOf(index);
+        const room = max(margin, fromAbove ? above(index) : below(index)); // the first and the last item are shown with their margins
+        if (height + room <= _height)
+            return fromAbove ? room : _height - room - height;
+        return fromAbove && height > _height ? _height - height : 0;
+    }
+
+    /// The item `to` (some place) is about: the last one now for the end of the list
+    size_t rowOf(const Destination to) const
+    {
+        return to.kind == Destination.Kind.end && _count > 0 ? _count - 1 : to.row;
+    }
+
+    /// Where the top of the item of `to` (some place) is to stand from the top of the window by the heights as they are now, or as near it
+    /// as the ends of the list let it (`reachableTop`)
+    double topFor(const Destination to)
+    {
+        final switch (to.kind)
+        {
+        case Destination.Kind.none:
+            assert(false, "nowhere to stand");
+        case Destination.Kind.top:
+            return reachableTop(to.row, to.at);
+        case Destination.Kind.fromAbove:
+        case Destination.Kind.fromBelow:
+            return reachableTop(to.row, shownTop(to.row, to.kind == Destination.Kind.fromAbove, to.at));
+        case Destination.Kind.end:
+            return _count == 0 ? 0 : reachableTop(_count - 1, endTop);
+        }
+    }
+
+    /// Whether the window stands where `to` says, as `layout` last put the items; it does if `to` is nowhere
+    bool standsAt(const Destination to)
+    {
+        import std.math : abs;
+
+        enum hair = 1e-6;
+        if (!to.known)
+            return true;
+        return to.kind == Destination.Kind.end ? endInView : abs(topOf(to.row) - topFor(to)) < hair; // NaN: far off
+    }
+
+    /// The window goes to where `to` says, by the heights as they are now; it stays if `to` is nowhere
+    void goTo(const Destination to)
+    {
+        if (!to.known)
+            return;
+        if (to.kind == Destination.Kind.end)
+            scrollToEnd();
+        else
+            scrollToRow(to.row, topFor(to));
     }
 
     /// Before a glide that brings the top of the item `index`, now at `top` (NaN: far off, `topOf`), to `dy` from the top of the
@@ -496,8 +568,7 @@ final class RowViewport
             return;
         if (exact)
         {
-            _anchor = ScrollAnchor.init;
-            _state = pixelState(fraction, _count, _height, &paddedEstimate);
+            place(pixelState(fraction, _count, _height, &paddedEstimate));
             return;
         }
         const at = anchorPlace(fraction, _count, _height, &padded);
@@ -539,12 +610,17 @@ final class RowViewport
     /// of the items far off are not known (the caller then jumps to it)
     double topOf(size_t row)
     {
+        return topWithin(row, 2 * _height);
+    }
+
+    /// The same for an item at most `limit` pixels off the window: every item between is measured, so for one known to be near it
+    double topWithin(size_t row, double limit)
+    {
         foreach (ref slot; _slots)
             if (slot.index == row)
                 return slot.top;
         if (_slots.length == 0)
             return double.nan;
-        const limit = 2 * _height;
         const first = _slots[0], last = _slots[$ - 1];
         double top = first.top;
         if (row < first.index)
@@ -578,12 +654,11 @@ final class RowViewport
     // The window stands so that the top of the padded height of the item `row` is `dy` pixels from the top of the window
     private void scrollToPadded(size_t row, double dy)
     {
-        _anchor = ScrollAnchor.init;
         const last = _count > 0 ? _count - 1 : 0;
         auto first = min(row, last);
         if (dy <= 0)
         {
-            _state = ViewState(first, -dy);
+            place(ViewState(first, -dy));
             return;
         }
         double need = dy;
@@ -592,12 +667,12 @@ final class RowViewport
             const height = padded(--first);
             if (height >= need)
             {
-                _state = ViewState(first, height - need);
+                place(ViewState(first, height - need));
                 return;
             }
             need -= height;
         }
-        _state = ViewState(first, 0);
+        place(ViewState(first, 0));
     }
 }
 

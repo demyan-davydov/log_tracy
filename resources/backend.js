@@ -189,14 +189,13 @@ export const systemDateOrder = () => parsed(xcall("systemDateOrder"), "ymd");
 
 // All the columns of the document (the rules may test any of them)
 export const columns = docId => parsed(xcall("getColumns", docId), []);
-// Sets or clears the anchor of a message: { refused, stream, max, full, pending, rows },
+// Sets or clears the anchor of a message: { refused, stream, max, full, pending },
 // refused: "limit" | "unavailable" | "gone" (nothing changed then), null if done; max: the
 // anchor limit; full: no room for another anchor (the text: anchorRefusalText in
-// pane-commands.js); pending: taken while a pass runs, onAnchorApplied tells its
-// rows later; rows: the rows it changed now, { message, anchored, main, search },
-// null if refused, pending or no row came or went
+// pane-commands.js); pending: taken while a pass runs, the views
+// list it later. The tables are told by D; onAnchorApplied comes whenever a row came or went, now or later
 export const setAnchor = (docId, messageIndex, value) =>
-    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
+    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
 // Cancel of the search view. A search that waited for the sort dropped: the chips of the search kept, whose results
 // the view shows, each with its color ([] for none), for the bar to take back; null if nothing was dropped

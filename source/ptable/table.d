@@ -10,7 +10,8 @@ version (unittest) import ptable.testing : portsOf, withBoxes;
 import ptable.column : TableColumn;
 import ptable.columnhost : ColumnHost;
 import ptable.columnset;
-import ptable.endfollow : EndFollow, EndStep;
+import ptable.destination : Destination;
+import ptable.endfollow : EndFollow, EndStep, Whereabouts;
 import ptable.layout;
 import ptable.lookchange : LookChange;
 import ptable.navigation;
@@ -90,8 +91,9 @@ struct TableEvents
     /// The table follows the end of its rows now (`on`) or no more: it reached the end, or it was moved away from it. Told once for each change,
     /// after a paint
     void delegate(bool on) followingEnd;
-    /// A copy of rows took only `copied` of the `total` rows asked: the limit of the copy format stopped it (the user is to know)
-    void delegate(size_t copied, size_t total) copyCut;
+    /// A copy, of rows or of the text selected, took less than it was asked (`CopiedRows.cut`): the limit of the copy format stopped it (the
+    /// user is to know)
+    void delegate(CopiedRows copied) copyCut;
 }
 
 // What the host was last told of the scrolls, to tell it again only when it changes
@@ -134,11 +136,13 @@ final class Table
     /// glides quickly (`farShape`), so a jump across the document reads as a rush. Trial values, to be tuned by eye
     enum Approach approach = Approach(20, 2);
     static assert(approach.lead <= 2, "topOf knows no row farther: a far glide would begin farther than the row was");
+    private enum landRounds = 8; // a safeguard of `land`: after the first of them the widths of the columns only widen
 
     private bool _tableHasFocus = true; // the host says it (`tableHasFocus`): told to the painter with the hooks that may draw by it
     private bool _followEndAble; // `followEnd`: the table may follow the end of its rows
     private EndFollow _follow; // whether it does now
-    private ViewState _placed = ViewState(size_t.max, 0); // where the rows stood when the table last put them (invalid: not yet): another place is a move of another's
+    private Whereabouts _placed; // where the table last put the rows by itself, and whether somebody moved them up since
+    private Destination _goal; // where the rows are told to come to stand and do not yet surely (none: nowhere): a glide on its way, or a jump to be painted
     private bool _newList = true; // the rows are other ones (or not yet any): the mode is read anew at the next paint
     private bool _toldFollowing; // what the host was told of the mode last
 
@@ -180,7 +184,7 @@ final class Table
         if (_detached)
             return;
         _detached = true;
-        _motion.stop(); // a coast or a glide would move the rows nobody sees
+        halt(); // a coast or a glide would move the rows nobody sees
         _store.detachHost();
         invalidate();
     }
@@ -193,7 +197,7 @@ final class Table
         if (_detached)
             return;
         _detached = true;
-        _motion.stop();
+        halt();
         _store.detachHostSilently();
     }
 
@@ -402,14 +406,16 @@ final class Table
             setSelection(false);
         if (change.kind == ModelChange.Kind.headGone)
             dropHead(change.last);
+        if (change.kind == ModelChange.Kind.count)
+            _goal.replacedFrom(change.first); // a glide to a row that is no more goes its pixels and lands on none
         if (change.kind == ModelChange.Kind.everything)
         {
-            _motion.stop(); // the rows are other ones: what coasted along the old ones is over, they start at their top
+            halt(); // the rows are other ones: what coasted along the old ones is over, they start at their top
             _viewport.forgetPlace(); // the place kept would be a row of the old list
             _viewport.dropPending();
             _viewport.scrollToRow(0, 0);
             if (change.keepsFollowing && _follow.following)
-                _placed = _viewport.state; // the same rows read anew: no list of another's, nor a move; the next paint puts the end in view
+                _placed.put(_viewport.state); // the same rows read anew: no list of another's, nor a move; the next paint puts the end in view
             else
                 _newList = true;
             forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
@@ -419,24 +425,30 @@ final class Table
 
     // The rows from `change.first` on replaced as they grew (`ModelChange.Kind.tailReplaced`), each with its id: the window
     // stays, as does a scroll under way (its moves are pixels, the rows above `first` the same); all that is picked stays if it
-    // is above the rows replaced (`picksFrom`), else the current row alone, by its id, nobody told (the same row)
+    // is above the rows replaced (`picksFrom`), else the current row alone, by its id, nobody told (the same row). A current row among them
+    // that was not picked is no reason to let go of the others, nor is it picked now
     private void replaceTail(const ModelChange change)
     {
         const current = _current;
+        const picked = _picker.selected >= 0;
         const touched = picksFrom(change.first);
         _store.modelChanged(change);
-        if (touched)
+        size_t at;
+        const found = rowOfKey(current, at);
+        if (!touched)
+            _picker.tailReplaced(change.first, found ? at : -1);
+        else
         {
             forgetPicks();
-            size_t at;
-            if (rowOfKey(current, at))
-                _picker.pick(at, Pick.replace);
+            if (found)
+                _picker.restore(at, picked);
         }
-        // `_placed` stays: the table moved nothing, so a move since the last paint is the user's (followStep)
+        _goal.replacedFrom(change.first); // a glide to a row that is no more goes its pixels and lands on none
+        // `_placed` stays: the table moved nothing (followStep)
     }
 
     // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
-    // and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
+    // (picked if it was) and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
     // would take it for a pick of the user's); the row the user
     // saw first (`firstSeenAnchor`) stands where it stood, unless the table follows the end (it goes on). What else was picked, the text selected, a press, a scroll under way, a place kept:
     // gone with the old order. An id not found (the model broke its promise): at the top, nothing current. The id of the row seen
@@ -447,14 +459,15 @@ final class Table
         const seen = firstSeenAnchor(_viewport.slots, _viewport.height);
         const seenKey = seen.valid ? heldKeyOf(seen.row) : RowKey.init;
         const current = _current;
+        const picked = _picker.selected >= 0;
         _store.modelChanged(change);
-        _motion.stop();
+        halt();
         _viewport.forgetPlace();
         _viewport.dropPending();
         forgetPicks();
         size_t at;
         if (rowOfKey(current, at))
-            _picker.pick(at, Pick.replace); // nobody is told, as of rows gone from the top: the same row
+            _picker.restore(at, picked); // nobody is told, as of rows gone from the top: the same row
         if (_follow.following)
             return; // the end stays in view: the next paint puts it there
         if (rowOfKey(seenKey, at))
@@ -464,16 +477,15 @@ final class Table
             _viewport.scrollToRow(0, 0);
             _newList = true;
         }
-        _placed = _viewport.state; // no move of the user's
+        _placed.put(_viewport.state); // no move of the user's
     }
 
-    // Whether something picked is at the row `row` or after it: the current row, the rows picked or where a range of them
-    // starts, the text selected, a press
+    // Whether something picked is at the row `row` or after it: the rows picked, the text selected, a press
     private bool picksFrom(size_t row) const
     {
         const at = cast(long) row;
         const ranges = _picker.rows.ranges;
-        if (_picker.currentRow >= at || _picker.anchorRow >= at || ranges.length && ranges[$ - 1].last >= row)
+        if (ranges.length && ranges[$ - 1].last >= row)
             return true;
         if (_picker.text.hasText && _picker.text.range.end.row >= row)
             return true;
@@ -514,11 +526,11 @@ final class Table
     // the rows, nobody else did
     private void dropHead(size_t gone)
     {
-        const placed = _placed == _viewport.state;
+        const before = _viewport.state;
+        _goal.dropHead(gone);
         if (_viewport.dropHead(gone))
-            _motion.stop(); // what coasted along the rows on screen is over: they went
-        if (placed)
-            _placed = _viewport.state;
+            halt(); // what coasted along the rows on screen is over: they went
+        _placed.dropHead(gone, before, _viewport.state);
         _picker.dropHead(gone);
         auto capture = _mouse.dropHead(gone);
         if (!_picker.text.dropHead(gone) && capture != Capture.letGo)
@@ -575,8 +587,9 @@ final class Table
 
     // Lays out the rows on the screen; when they are other rows (or other ones may stand on the screen), the host settles the widths of
     // the columns for its tables, this one among them (`measureWindow`): the rows seen set the widths, the widths set the heights of the
-    // rows, the heights set which rows are seen (`ColumnHost.settle`)
-    private void layout()
+    // rows, the heights set which rows are seen (`ColumnHost.settle`). `widenOnly`: the widths only widen, for a layout repeated until the
+    // rows stand where they are to (`land`): from the least widths each time, two sets of rows could take turns for ever
+    private void layout(bool widenOnly = false)
     {
         prepare();
         _viewport.layout();
@@ -585,7 +598,7 @@ final class Table
             return; // its rows set no widths: the host settles when it is back
         if (auto start = _store.fitStart(_viewport.slots))
         {
-            _store.host.settle(start);
+            _store.host.settle(widenOnly ? _store.host.fits : start);
             _fitRounds = _store.host.rounds;
         }
     }
@@ -600,10 +613,48 @@ final class Table
 
     // ---- scrolling ----
 
+    // What moves the rows by itself stops, and with it the place they were on their way to
+    private void halt()
+    {
+        _motion.stop();
+        _goal = Destination.init;
+    }
+
+    // The rows, laid out, are put where `to` says by the heights as they are, until they stand there: the rows that come into view set the
+    // widths of the columns, the widths the heights, the heights where the place is. From the second round on the widths only widen, so the
+    // rounds come to an end
+    private void land(const Destination to)
+    {
+        foreach (round; 0 .. landRounds)
+        {
+            if (_viewport.standsAt(to))
+                return;
+            _viewport.goTo(to);
+            layout(round > 0);
+        }
+    }
+
+    // The rows, laid out, are where a glide or a jump left them: they are put where it was told to bring them
+    private void landGoal()
+    {
+        if (!_goal.known || _motion.active)
+            return;
+        land(_goal);
+        _goal = Destination.init;
+    }
+
+    // Somebody else than the table is about to move the rows (a bar, a key, a jump): what moves them by itself stops, and the move counts
+    // for following the end (`Whereabouts`). Who moves `_viewport` in another way tells `_placed` itself
+    private void foreignMove()
+    {
+        halt();
+        _placed.noteMove();
+    }
+
     /// The rows move by `pixels` (down is positive) at the next paint; what piled up stays within a screen
     void queueScroll(double pixels)
     {
-        _motion.stop();
+        foreignMove();
         prepare();
         _viewport.queueScroll(pixels);
         invalidate();
@@ -617,8 +668,15 @@ final class Table
         prepare();
         if (events.needFrame is null)
             queueScroll(pixels);
-        else if (_motion.wheel(pixels, timestampMs, _store.space.regions.rows.h))
-            events.needFrame();
+        else
+        {
+            const glided = _motion.active;
+            const glides = _motion.wheel(pixels, timestampMs, _store.space.regions.rows.h);
+            if (glides || glided && !_motion.active)
+                _goal = Destination.init; // the wheel took over from a glide to a place, or put an end to it
+            if (glides)
+                events.needFrame();
+        }
     }
 
     /// The fingers moved the rows by `pixels` on the trackpad at `timestampMs` (the clock of `tick`): they move now
@@ -626,6 +684,8 @@ final class Table
     {
         _motion.dragStop(); // the fingers take over from a drag past the rows
         _motion.pan(pixels, timestampMs);
+        _goal = Destination.init;
+        _placed.noteMove();
         prepare();
         _viewport.scrollBy(pixels, _store.fallbackHeight);
         invalidate();
@@ -637,7 +697,7 @@ final class Table
     {
         if (events.needFrame is null || !_motion.release(timestampMs, coastPolicy))
         {
-            _motion.stop();
+            halt();
             return false;
         }
         events.needFrame();
@@ -647,7 +707,7 @@ final class Table
     /// The rows move by `pixels` now
     void scrollBy(double pixels)
     {
-        _motion.stop();
+        foreignMove();
         prepare();
         _viewport.scrollBy(pixels, _store.fallbackHeight);
         invalidate();
@@ -692,16 +752,18 @@ final class Table
     /// The rows stand where a bar at `fraction` (0 .. 1) says (`RowViewport.scrollToFraction`): 0 the start, 1 the end
     void scrollToFraction(double fraction)
     {
-        _motion.stop();
+        foreignMove();
         prepare();
         _viewport.scrollToFraction(fraction);
+        if (fraction >= 1)
+            _goal = Destination.atEnd; // the thumb is at the bottom: so is the last row, however high the rows there are
         invalidate();
     }
 
     /// The item `index` is the first row
     void scrollTo(size_t index)
     {
-        _motion.stop();
+        foreignMove();
         _viewport.scrollTo(index);
         invalidate();
     }
@@ -771,9 +833,9 @@ final class Table
     {
         if (!_followEndAble || on == _follow.following)
             return;
-        _motion.stop(); // what coasted is over: the table stands where it is put
+        halt(); // what coasted is over: the table stands where it is put
         _follow.following = on;
-        _placed = _viewport.state; // where the rows stand now is no move of another's: it would turn the mode off before it began
+        _placed.put(_viewport.state); // where the rows stand now is no move of another's: it would turn the mode off before it began
         _newList = false; // nor are rows replaced since the last paint: the user asked for the end of these
         invalidate();
     }
@@ -782,15 +844,12 @@ final class Table
     /// `scrollToPosition` does
     void scrollToEnd(double timestampMs = double.nan)
     {
-        _motion.stop();
+        halt();
         prepare();
-        const count = _store.itemCount;
-        if (count == 0)
+        if (_store.itemCount == 0)
             return;
-        auto at = firstVisible;
-        at.row = count - 1;
-        at.dy = _viewport.endTop; // the margin under the last row is the viewport's
-        scrollToPosition(at, timestampMs);
+        bringRows(Destination.atEnd, timestampMs);
+        invalidate();
     }
 
     /// The width and the height of the room the rows lie in (the table less the header, the footer and the margins at the sides)
@@ -901,23 +960,32 @@ final class Table
     void scrollToPosition(CellPosition position, double timestampMs = double.nan)
     {
         import std.algorithm.comparison : min;
-        import std.math : isFinite;
 
-        _motion.stop();
+        halt();
         prepare();
         const row = min(position.row, _store.itemCount > 0 ? _store.itemCount - 1 : 0);
-        if (events.needFrame !is null && timestampMs.isFinite)
-        {
-            layout();
-            jumpThenGlide(row, position.dy, _viewport.topOf(row), timestampMs);
-        }
-        else
-            _viewport.scrollToRow(row, position.dy);
+        bringRows(Destination(Destination.Kind.top, row, position.dy), timestampMs);
         const p = places();
         foreach (ref c; p.columns)
             if (c.defIndex == position.column && c.area == Pin.none)
                 setScrollX(c.x - p.leftWidth + p.scrollX - position.dx); // the left of the column in the scrolling content, less where it is to stand
         invalidate();
+    }
+
+    // The rows go to where `to` (some place) says: by a glide on the frames of the host if it gave the time (`timestampMs`), else now
+    private void bringRows(const Destination to, double timestampMs)
+    {
+        import std.math : isFinite;
+
+        if (events.needFrame !is null && timestampMs.isFinite)
+        {
+            layout();
+            jumpThenGlide(to, _viewport.topOf(_viewport.rowOf(to)), timestampMs);
+            return;
+        }
+        _placed.noteMove();
+        _viewport.goTo(to);
+        _goal = to; // the paint finds the place again by the heights of the rows there
     }
 
     // ---- painting ----
@@ -937,6 +1005,7 @@ final class Table
         prepare();
         _viewport.applyPending(_store.fallbackHeight);
         layout();
+        landGoal();
         followStep();
         refreshHover(); // the rows may have moved under a mouse that did not
         const p = places();
@@ -962,25 +1031,18 @@ final class Table
         tellPointer(); // the rows may have moved under the mouse
     }
 
-    // The table follows the end of its rows as a terminal does (`EndFollow`): where the rows stand now, if the table did not put them there, is a move
-    // of another's (one away from the end turns following off); while following, the end is put in view again at every paint (a growth, a larger
-    // window, a row that came out taller)
+    // The table follows the end of its rows as a terminal does (`EndFollow`): a move of another's up from where the table put them, away from the
+    // end, turns following off (`Whereabouts`); while following, the end is put in view again at every paint (a growth, a larger window, a row
+    // that came out taller)
     private void followStep()
     {
         if (!_followEndAble)
             return;
-        const foreign = _viewport.state != _placed;
-        const step = _follow.step(foreign, _viewport.endInView(), _newList);
+        const step = _follow.step(_placed.movedUp(_viewport.state), _viewport.endInView(), _newList);
         _newList = false;
         if (step == EndStep.stick)
-            foreach (i; 0 .. 4) // a row that comes into view may be taller than it was guessed: laid out again until the end is in view
-            {
-                _viewport.scrollToEnd();
-                layout();
-                if (_viewport.endInView())
-                    break;
-            }
-        _placed = _viewport.state;
+            land(Destination.atEnd);
+        _placed.put(_viewport.state);
         if (_toldFollowing != _follow.following)
         {
             _toldFollowing = _follow.following;
@@ -1021,7 +1083,7 @@ final class Table
     /// Selects the part of the text under the point a double click (a word) or a triple click (the cell) takes
     bool selectAt(double x, double y, bool word)
     {
-        layoutIfNeeded();
+        layoutNow();
         size_t cellRow, cellColumn;
         if (clickableCellAt(x, y, cellRow, cellColumn))
             return true; // a double click on a cell of a clickable column selects nothing, and nothing else takes it
@@ -1038,11 +1100,23 @@ final class Table
         return true;
     }
 
-    // The rows are laid out at least once (a hit before the first paint)
+    // The rows are laid out at least once: enough for what is asked of the rows on the screen, as the last paint showed them, and for what
+    // the next paint finds again by itself (the hover, the pointer: asked at every move of the mouse, many between two paints of a dragged
+    // thumb, each of which would lay out rows nobody sees)
     private void layoutIfNeeded()
     {
         if (_viewport.slots.length == 0)
             layout();
+    }
+
+    // The rows are laid out where the window stands now: for a press, a key, a hit whose answer is kept. The window may have moved since
+    // the paint (a jump, another list), and what is chosen is what the next paint is about to show, so a jump not painted lands here too
+    private void layoutNow()
+    {
+        if (_viewport.slots.length > 0 && !_viewport.stale)
+            return;
+        layout();
+        landGoal();
     }
 
     // Where a drag reaches, wherever the mouse is: see `RowHits.dragPositionAt`
@@ -1054,7 +1128,7 @@ final class Table
     /// Selects the text from the point to the point, as a drag does
     void selectBetween(double x1, double y1, double x2, double y2)
     {
-        layoutIfNeeded();
+        layoutNow();
         Position a, b;
         if (positionAt(x1, y1, a) && positionAt(x2, y2, b))
             setSelection(true, Selection(a, b));
@@ -1082,7 +1156,7 @@ final class Table
         const text = target == CopyTarget.cell ? _picker.text.cellText(row, column, wanted)
             : _picker.text.copyText(wanted, p, true, _picker.ranges, target == CopyTarget.rows, copied);
         if (copied.cut && events.copyCut !is null)
-            events.copyCut(copied.copied, copied.asked);
+            events.copyCut(copied);
         return text;
     }
 
@@ -1097,7 +1171,7 @@ final class Table
     /// of the menu decides what a click picks
     TableHit hitTest(double x, double y)
     {
-        layoutIfNeeded();
+        layoutNow();
         TableHit hit;
         hit.columnIndex = _store.columns.columnAt(places(), x); // the column under x, of a free point too
         hit.column = _store.columns.idOf(hit.columnIndex);
@@ -1276,7 +1350,7 @@ final class Table
     /// Selects an item alone and shows it (a virtual item is not selected); the host is told, even if it was selected
     void select(long index)
     {
-        _motion.stop(); // the row is shown: no glide takes it away
+        halt(); // the row is shown: no glide takes it away
         _picker.select(index);
     }
 
@@ -1335,7 +1409,7 @@ final class Table
     /// the current row when it changed, or always if `always`.
     void selectRow(long index, Pick mode, bool always = false, double timestampMs = double.nan)
     {
-        _motion.stop();
+        halt();
         _picker.selectRow(index, mode, always, timestampMs);
     }
 
@@ -1393,40 +1467,36 @@ final class Table
     // `tick`), so the eye sees where they go (`jumpThenGlide`: a jump to where the glide begins first); else they are moved now
     private void revealRow(size_t index, double timestampMs)
     {
-        import std.math : isFinite, isNaN;
-
         const plan = _viewport.revealPlan(index, revealMargin);
-        if (!plan.needed)
-            return;
-        if (events.needFrame !is null && timestampMs.isFinite)
-            jumpThenGlide(index, plan.dy, plan.top, timestampMs);
-        else if (plan.top.isNaN)
-            _viewport.scrollToRow(index, plan.dy); // far off: it stands there at once
-        else
-            _viewport.scrollBy(plan.top - plan.dy, _store.fallbackHeight);
+        if (plan.needed)
+            bringRows(Destination(plan.fromAbove ? Destination.Kind.fromAbove : Destination.Kind.fromBelow, index, revealMargin), timestampMs);
     }
 
-    // The rows glide on the frames of the host until the top of the row `index`, now at `top` (NaN: far off, not laid out), stands
-    // `dy` from the top of the window, or as near it as the ends of the rows let it (`RowViewport.reachableTop`): they jump first
+    // The rows glide on the frames of the host to where `to` says, its row now at `top` (NaN: far off, not laid out): they jump first
     // to where the glide begins (`approach`, `RowViewport.jumpToGlide`). A far place glides quickly and a press stops it where it
-    // is; a near one a press lands. The rows are laid out
-    private void jumpThenGlide(size_t index, double dy, double top, double timestampMs)
+    // is; a near one a press lands. The way is counted once, by the heights known now; where it ends the place is found again (`landGoal`).
+    // The rows are laid out
+    private void jumpThenGlide(const Destination to, double top, double timestampMs)
     {
         import std.math : abs, isNaN;
 
         enum hair = 1e-6; // what a glide leaves of a pixel is no way to go
-        dy = _viewport.reachableTop(index, dy);
-        const jump = _viewport.jumpToGlide(index, dy, top, approach, _store.fallbackHeight);
+        const row = _viewport.rowOf(to);
+        const dy = _viewport.topFor(to);
+        const jump = _viewport.jumpToGlide(row, dy, top, approach, _store.fallbackHeight);
         if (jump != Jump.none)
         {
+            _placed.noteMove();
             layout();
-            top = _viewport.topOf(index);
+            // the row was put `lead` windows from `dy`, itself more than a window above the top for a tall row: wherever it is now
+            top = _viewport.topWithin(row, double.infinity);
         }
-        if (top.isNaN || abs(top - dy) < hair)
-            return;
+        if (top.isNaN)
+            return; // no rows on the screen
         const far = jump == Jump.far;
-        if (_motion.glideTo(top - dy, timestampMs, far ? farShape : wheelShape, !far))
+        if (abs(top - dy) >= hair && _motion.glideTo(top - dy, timestampMs, far ? farShape : wheelShape, !far))
             events.needFrame();
+        _goal = to;
     }
 
     /// The row `index` is shown: when it is not in view the rows move so that it stands with `revealMargin` pixels left on the side it came
@@ -1434,7 +1504,7 @@ final class Table
     /// window (see `RowViewport.revealPlan`). With the time of the host the rows glide
     void reveal(size_t index, double timestampMs = double.nan)
     {
-        _motion.stop();
+        halt();
         layout();
         revealRow(index, timestampMs);
         invalidate();
@@ -1451,14 +1521,16 @@ final class Table
     /// A press of the main button at the point; true if the table took it
     bool mouseDown(double x, double y, Pick mode = Pick.replace)
     {
-        layoutIfNeeded();
+        layoutNow();
         // a press that began before it never ended is over, a coast too, wherever it is pressed; a row gliding into view
         // lands now, so what is pressed (the second click of a double one) is where it is going to stay
-        const rest = _motion.press();
-        if (rest != 0)
+        const goal = _goal;
+        const lands = _motion.press();
+        halt();
+        if (lands)
         {
-            _viewport.scrollBy(rest, _store.fallbackHeight);
-            layout();
+            _placed.noteMove();
+            land(goal);
             invalidate();
         }
         _mouse.at(x, y);
@@ -1528,8 +1600,10 @@ final class Table
             beginPass();
             _passOfTick = true;
             prepare();
+            _placed.noteMove();
             _viewport.scrollBy(step.pixels, _store.fallbackHeight);
             layout();
+            landGoal(); // the last frame of a glide
             invalidate();
         }
         Position at;
@@ -1604,7 +1678,7 @@ final class Table
         captured(_mouse.release(target, !release.click));
         if (release.click && !rowDrag)
         {
-            _motion.stop();
+            halt();
             _picker.click(release.position.row, timestampMs);
         }
         return true;
@@ -1613,8 +1687,8 @@ final class Table
     /// A key; true if the table used it
     bool key(Key k, Pick mode = Pick.replace, double timestampMs = double.nan)
     {
-        _motion.stop();
-        layoutIfNeeded();
+        layoutNow();
+        halt();
         if (k == Key.escape)
         {
             if (!_picker.escape())
@@ -1822,7 +1896,7 @@ unittest
     table.resize(400, 121);
     table.paint(f.canvas);
     size_t[2][] told;
-    table.events.copyCut = (size_t copied, size_t total) { told ~= [copied, total]; };
+    table.events.copyCut = (CopiedRows cut) { told ~= [cut.copied, cut.asked]; };
     table.selectAll();
     assert(table.textToCopy(CopyTarget.rows) == "0\trow 0\n1\trow 1"w && told == [[2, 50]]);
     table.selectRow(3, Pick.replace);
@@ -2882,6 +2956,72 @@ unittest
     assert(f.table.position == moved && f.table.tick(32), "the glide goes on");
     f.table.paint(f.canvas);
     assert(f.table.position != moved);
+}
+
+@("Table: rows reordered, or replaced as they grew, leave a current row that was not picked not picked, and the rows picked above them")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota, retro;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    long row;
+    f.table.selectRow(5, Pick.replace);
+    f.table.key(Key.escape); // the marker stays, no row is picked
+    f.model.reorder(iota(1000UL).retro.array);
+    f.table.paint(f.canvas);
+    assert(f.table.selectedCount == 0 && !f.table.currentRow(row), "Escape let go of it: a new order does not pick it back");
+    f.table.key(Key.up);
+    assert(f.table.currentRow(row) && row == 993, "the arrows go on from it, where it went");
+
+    f.model.reorder(iota(1000UL).array);
+    f.table.selectRow(2, Pick.replace);
+    f.table.selectRow(50, Pick.toggle);
+    f.table.selectRow(50, Pick.toggle); // taken out again: current, not picked
+    f.model.reorderGrown(chain(iota(20UL), iota(1000UL, 1005UL), iota(20UL, 1000UL)).array, 20);
+    f.table.paint(f.canvas);
+    assert(f.table.selectedRanges == [RowRange(2, 2)], "the rows picked are above the ones replaced");
+    f.table.selectRow(57, Pick.extend);
+    assert(f.table.selectedRanges == [RowRange(55, 57)], "the row taken out went to 55: a range starts there");
+}
+
+@("Table: a press before the first paint of another list picks a row of it, or none, never a row it has not")
+unittest
+{
+    auto f = make(5000);
+    f.table.scrollTo(500);
+    f.table.paint(f.canvas);
+    f.model.count = 3;
+    f.model.tell(ModelChange(ModelChange.Kind.everything));
+    f.table.mouseDown(30, 21 + 40, Pick.toggle);
+    f.table.mouseUp(30, 21 + 40);
+    assert(f.table.selectedRanges == [RowRange(2, 2)], "row 2 is at 32 to 48 of the new list");
+
+    auto shorter = make(5000);
+    shorter.table.scrollTo(500);
+    shorter.table.paint(shorter.canvas);
+    shorter.model.count = 3;
+    shorter.model.tell(ModelChange(ModelChange.Kind.count, 3, 3)); // the rows after went
+    shorter.table.mouseDown(30, 21 + 40, Pick.toggle);
+    shorter.table.mouseUp(30, 21 + 40);
+    assert(shorter.table.selectedCount == 0 || shorter.table.selectedRanges[$ - 1].last < 3);
+}
+
+@("Table: a copy of the text selected the limit of the format cut tells the host too")
+unittest
+{
+    auto model = new NumbersModel(1000);
+    auto ports = portsOf(new Painter);
+    ports.copyFormat = CopyFormat("\t"w, "\n"w, 20);
+    auto table = new Table(model, new ColumnHost(new ColumnLayout), ports);
+    table.resize(400, 121);
+    table.paint(new RecordingCanvas);
+    size_t[2][] told;
+    table.events.copyCut = (CopiedRows cut) { told ~= [cut.copied, cut.asked]; };
+    table.selectBetween(3, 21 + 3, 60, 21 + 16 * 4 + 3);
+    assert(table.hasTextSelected && table.textToCopy().length <= 20 && told.length == 1);
+    assert(told[0][0] < told[0][1] && told[0][1] == 5);
 }
 
 @("Table: rows reordered of which the current one and the one seen first are not found: at the top, nothing current")
@@ -4967,4 +5107,318 @@ unittest
     Rect pinned;
     assert(table.targetRect(PointerTarget.header(0), pinned));
     assert(painter.notes.length == 1 || painter.notes[1].x >= pinned.x, "in the column pinned at the right, or none if it has no room");
+}
+
+version (unittest)
+{
+    // A table of names and texts broken into lines, on a host that gives frames
+    private struct Wrapped
+    {
+        import ptable.testing : LinesModel;
+
+        LinesModel model;
+        Table table;
+        RecordingCanvas canvas;
+        double now = 1000;
+
+        this(const(size_t)[] names, const(size_t)[] texts, double width, double height)
+        {
+            model = new LinesModel(names, texts);
+            canvas = new RecordingCanvas;
+            table = new Table(model, new ColumnHost(new ColumnLayout), portsOf(new Painter));
+            table.events.needFrame = () {};
+            table.revealMargin = 24;
+            table.followEnd(true);
+            table.resize(width, height);
+            table.paint(canvas);
+        }
+
+        // Names of 4 to 25 characters, most of them short, and texts of a line to a dozen, as in a log of an application
+        static Wrapped logLike(uint seed, size_t rows = 600)
+        {
+            import std.random : Random, uniform;
+
+            auto random = Random(seed);
+            auto names = new size_t[rows], texts = new size_t[rows];
+            foreach (i; 0 .. rows)
+            {
+                names[i] = uniform(0, 12, random) == 0 ? uniform(16, 26, random) : uniform(4, 13, random);
+                texts[i] = uniform(0, 4, random) == 0 ? uniform(100, 300, random) : uniform(20, 100, random);
+            }
+            return Wrapped(names, texts, 900, 421);
+        }
+
+        // The frames of the host until nothing moves
+        void settle()
+        {
+            table.paint(canvas);
+            foreach (frame; 0 .. 500)
+            {
+                const more = table.tick(now += 16);
+                table.paint(canvas);
+                if (!more)
+                    return;
+            }
+            assert(false, "it glides for ever");
+        }
+
+        // Whether all of the row is in the window
+        bool whole(size_t row)
+        {
+            foreach (ref slot; table._viewport.slots)
+                if (slot.index == row)
+                    return slot.top > -0.5 && slot.top + slot.height < table._viewport.height + 0.5;
+            return false;
+        }
+    }
+}
+
+@("Table: a glide from far below to a row taller than the window brings it into view, though it begins farther above than its place is")
+unittest
+{
+    auto texts = new size_t[1000];
+    texts[] = 10;
+    texts[0] = texts[300] = 2500; // more than two windows high
+    auto f = Wrapped(null, texts, 500, 221);
+    foreach (row; [0, 300])
+    {
+        f.table.scrollToFraction(0.8);
+        f.table.paint(f.canvas);
+        f.table.reveal(row, f.now);
+        f.settle();
+        const seen = f.table.partlyVisibleRows;
+        assert(seen[0] <= row && seen[1] > row);
+        assert(f.table.rowHeight(row) > 2 * f.table.size.h, "a tall one");
+    }
+}
+
+@("Table: a glide, a jump and the thumb land where they were told, though the rows on the way and at the place set other widths and heights")
+unittest
+{
+    import std.math : abs;
+    import std.random : Random, uniform;
+
+    foreach (uint seed; 0 .. 30)
+    {
+        auto f = Wrapped.logLike(seed);
+        const last = f.model.count - 1;
+        f.table.key(Key.end, Pick.replace, f.now);
+        f.settle();
+        assert(f.whole(last) && f.table._viewport.endInView, "End");
+        f.table.key(Key.home, Pick.replace, f.now);
+        f.settle();
+        assert(f.table.position == ViewState(0, 0), "Home");
+        auto random = Random(seed);
+        foreach (i; 0 .. 6)
+        {
+            const row = uniform(0, last, random);
+            f.table.reveal(row, i % 2 ? double.nan : f.now);
+            f.settle();
+            assert(f.whole(row), "a row shown, by a glide and at once");
+        }
+        f.table.scrollToPosition(CellPosition(300, 0, 100, 0), f.now);
+        f.settle();
+        assert(abs(f.table._viewport.topOf(300) - 100) < 1e-4, "a place asked for");
+        f.table.scrollToFraction(1);
+        f.table.paint(f.canvas);
+        assert(f.table._viewport.endInView, "the thumb at the bottom, one move of it");
+    }
+}
+
+@("Table: a press lands a glide to a near row where the row belongs by the heights as they are then")
+unittest
+{
+    foreach (uint seed; 0 .. 30)
+    {
+        auto f = Wrapped.logLike(seed);
+        f.table.scrollTo(200);
+        f.table.paint(f.canvas);
+        const next = f.table.partlyVisibleRows[1];
+        f.table.reveal(next, f.now);
+        f.table.tick(f.now += 16);
+        f.table.mouseDown(30, 21 + 100);
+        f.table.paint(f.canvas);
+        assert(f.whole(next) && !f.table.tick(f.now += 16));
+        f.table.mouseUp(30, 21 + 100, f.now);
+    }
+}
+
+@("Table: following the end: a growth, a resize and the other table's widths keep the last row whole in view and the mode on")
+unittest
+{
+    import std.random : Random, uniform;
+
+    foreach (uint seed; 0 .. 10)
+    {
+        auto f = Wrapped.logLike(seed);
+        auto random = Random(seed);
+        const all = f.model.count;
+        f.model.count = all / 2;
+        f.model.tell(ModelChange(ModelChange.Kind.everything));
+        f.table.setFollowingEnd(true);
+        f.table.paint(f.canvas);
+        while (f.model.count + 4 < all)
+        {
+            f.model.append(uniform(1, 4, random));
+            f.table.paint(f.canvas);
+            assert(f.table.isFollowingEnd && f.whole(f.model.count - 1), "a growth");
+        }
+        double width = 900, height = 421;
+        foreach (step; 0 .. 60)
+        {
+            width -= uniform(0, 6, random);
+            height += uniform(-3, 5, random);
+            f.table.resize(width, height);
+            f.table.paint(f.canvas);
+            assert(f.table.isFollowingEnd && f.whole(f.model.count - 1), "a drag of the window's edge");
+        }
+        auto other = new Table(Wrapped.logLike(seed + 100).model, f.table._store.host, portsOf(new Painter));
+        other.resize(900, 421);
+        foreach (step; 0 .. 20)
+        {
+            other.scrollBy(60);
+            other.paint(f.canvas);
+            f.table.paint(f.canvas);
+            assert(f.table.isFollowingEnd && f.whole(f.model.count - 1), "the other table of the host scrolls");
+        }
+        other.dispose();
+    }
+}
+
+@("Table: following the end: the wheel down on the frame of a growth keeps it, the wheel up ends it")
+unittest
+{
+    auto f = make(30, 100, 121);
+    f.table.followEnd(true);
+    f.table.setFollowingEnd(true);
+    f.table.paint(f.canvas);
+    f.model.append(10);
+    f.table.queueScroll(20);
+    f.table.paint(f.canvas);
+    assert(f.table.isFollowingEnd && f.table.lastVisible.row == 39, "down is towards the end");
+    f.model.append(10);
+    f.table.queueScroll(-20);
+    f.table.paint(f.canvas);
+    assert(!f.table.isFollowingEnd && f.table.lastVisible.row < 49);
+}
+
+@("Table: a change of the width before the first paint of a new list, a new order or a jump keeps the new place, not the one painted last")
+unittest
+{
+    import std.array : array;
+    import std.range : iota, retro;
+
+    Fixture at3000()
+    {
+        auto f = make(5000);
+        f.table.scrollTo(3000);
+        f.table.paint(f.canvas);
+        return f;
+    }
+
+    auto list = at3000();
+    list.model.count = 4000;
+    list.model.tell(ModelChange(ModelChange.Kind.everything));
+    list.table.resize(390, 121);
+    list.table.paint(list.canvas);
+    assert(list.table.firstVisible.row == 0, "a new list: its top");
+
+    auto order = at3000();
+    order.model.reorder(iota(5000UL).retro.array);
+    order.table.resize(390, 121);
+    order.table.paint(order.canvas);
+    assert(order.table.firstVisible.row == 1999, "the record seen first, where it went");
+
+    auto jump = at3000();
+    jump.table.scrollTo(100);
+    jump.table.resize(390, 121);
+    jump.table.paint(jump.canvas);
+    assert(jump.table.firstVisible.row == 100);
+}
+
+@("Table: a press while the rows glide to a row that was replaced on the way stops them where they are")
+unittest
+{
+    foreach (kind; [ModelChange.Kind.count, ModelChange.Kind.tailReplaced])
+    {
+        auto f = Wrapped.logLike(1);
+        f.table.scrollTo(300);
+        f.table.paint(f.canvas);
+        f.table.reveal(f.table.lastVisible.row + 3, f.now);
+        f.table.tick(f.now += 16);
+        f.table.tick(f.now += 16);
+        assert(f.table._motion.active && f.table._goal.known);
+        f.model.tell(ModelChange(kind, 301, 600));
+        assert(f.table._motion.active && !f.table._goal.known);
+        f.table.mouseDown(50, 100);
+        f.table.mouseUp(50, 100);
+        assert(!f.table._motion.active);
+        f.settle();
+    }
+}
+
+@("Table: a step of the wheel that ends a glide to a row leaves the rows there: they do not go to the row at the next paint")
+unittest
+{
+    auto f = Wrapped.logLike(1);
+    f.table.scrollTo(300);
+    f.table.paint(f.canvas);
+    f.table.reveal(f.table.lastVisible.row + 3, f.now);
+    const left = f.table._viewport.topOf(f.table._goal.row) - f.table._viewport.topFor(f.table._goal);
+    f.table.wheel(-left, f.now);
+    assert(!f.table._motion.active, "a step as long as the way left");
+    const before = f.table.position;
+    f.table.paint(f.canvas);
+    assert(f.table.position == before);
+}
+
+@("Table: the mouse over the rows between two moves of the thumb reads no rows: the next paint finds what is under it")
+unittest
+{
+    import std.algorithm.iteration : sum;
+    import ptable.testing : DatedModel;
+
+    // The rows read by nine moves of the thumb, with the mouse asked about at each, or not
+    size_t readsOf(bool asked)
+    {
+        auto model = new DatedModel(10_000, 10);
+        auto table = new Table(model, new ColumnHost(new ColumnLayout), portsOf(new Painter));
+        table.resize(400, 321);
+        auto canvas = new RecordingCanvas;
+        table.paint(canvas);
+        const before = model.reads.byValue.sum;
+        foreach (i; 1 .. 10)
+        {
+            table.scrollToFraction(i / 10.0);
+            if (!asked)
+                continue;
+            table.hoverAt(double.nan, double.nan);
+            table.hoverAt(20, 100);
+            table.pointerAt(20, 100);
+        }
+        const reads = model.reads.byValue.sum - before;
+        table.paint(canvas);
+        assert(!asked || table._mouse.overRow >= table.firstVisible.row, "what the paint put under it");
+        return reads;
+    }
+
+    assert(readsOf(true) <= readsOf(false) + 1, "the row under the mouse as it was painted at most");
+}
+
+@("Table: a key after a jump, or after another list, goes from the rows about to be shown, not from those painted last")
+unittest
+{
+    auto f = Wrapped.logLike(1);
+    f.table.scrollTo(300);
+    f.table.paint(f.canvas);
+    f.model.tell(ModelChange(ModelChange.Kind.everything));
+    f.table.key(Key.down);
+    assert(f.table.selected == 0, "the first row of the new list");
+    f.table.paint(f.canvas);
+    f.table.key(Key.escape);
+    f.table.forgetPicks();
+    f.table.scrollToEnd();
+    f.table.key(Key.up);
+    f.table.paint(f.canvas);
+    assert(f.table.selected == 599 && f.whole(599), "the last one, at the end");
 }

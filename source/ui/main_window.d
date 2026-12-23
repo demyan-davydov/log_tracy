@@ -381,7 +381,7 @@ class MainWindow : SciterWindow
             answer(columnsJson(document.columns, document.formatInfo.id));
             return true;
         case "setAnchor":
-            // setAnchor(docId, messageIndex, value) -> {"refused", "max", "full", "pending", "rows"}: AppSession.setAnchor
+            // setAnchor(docId, messageIndex, value) -> {"refused", "stream", "max", "full", "pending"}: AppSession.setAnchor
             // The index as a double: an int ends at 2^31, a stream numbers past it. One that is no
             // number, or none (-1), is refused
             answer(_session.setAnchor(docParam(), param!double(1, -1), param!bool(2)));

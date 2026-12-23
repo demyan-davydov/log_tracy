@@ -84,6 +84,13 @@ struct ViewChangeTracker
         return true;
     }
 
+    /// An anchor brought a row into the view, or took one out of it, under the same version: its positions end at `end` now.
+    /// Returns the rows it has now, for the caller to tell the model; what is appended next is counted from them
+    size_t recount(size_t end)
+    {
+        return _count = rows(end);
+    }
+
     /// The head of the log went: the view begins at `first` now, read of it. Rows went from the top if it begins later than the
     /// model's row 0; one that begins earlier was built anew (its `next` starts again)
     bool headTrimmed(size_t first, out ModelChange change)
@@ -118,6 +125,18 @@ unittest
     assert(t.next(ViewVersion(false, 0), 0, 0, c) && c.kind == ModelChange.Kind.everything, "cancelled");
     assert(t.next(ViewVersion(true, 2), 5, 0, c) && c.kind == ModelChange.Kind.everything, "back, the version is not trusted");
     assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything, "it only grows under a version");
+}
+
+@("ViewChangeTracker: a row an anchor took out or brought in is no other list: rows appended after it are counted from what it left")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    assert(t.recount(9) == 9, "taken out");
+    assert(!t.next(ViewVersion(true, 1), 9, 0, c), "told already");
+    assert(t.next(ViewVersion(true, 1), 10, 0, c) && c == ModelChange(ModelChange.Kind.count, 9, 10), "as many came as left");
+    assert(t.recount(11) == 11 && !t.next(ViewVersion(true, 1), 11, 0, c), "brought in");
 }
 
 @("ViewChangeTracker: rows gone from the top under one version are told gone, the rows after grow from the count left")

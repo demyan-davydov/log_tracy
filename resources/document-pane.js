@@ -793,16 +793,6 @@ export class DocumentPane {
         if (index !== null) to.showMessage(index);
     }
 
-    // ---- the rows: rule colors and anchors ----
-
-    // Follows the rows an anchor changed (backend: { message, anchored, main,
-    // search }): each table reads the row of the message again, also a hidden
-    // one (it has the rows kept and draws when shown)
-    followAnchorRows(rows) {
-        for (const table of this.tables) table.logTable.anchorApplied(rows);
-        this.updateCounts(); // an anchored message is listed in the search results
-    }
-
     // ---- events of the elements of the panel ----
 
     bind() {

@@ -956,10 +956,10 @@ globalThis.onFileInfoChanged = function (docId) {
     pane?.updateCounts();
 };
 
-// Native: an anchor taken while a load, a filter or a search ran is in the views
-// now. json: the rows it changed, { message, anchored, main, search }
-globalThis.onAnchorApplied = function (docId, json) {
-    panes.get(docId)?.followAnchorRows(JSON.parse(json));
+// Native: an anchor brought a row into a view or took one out, at once or, set while a load, a filter or a search
+// ran, now (the tables were told by D). An anchored message is listed in the search results
+globalThis.onAnchorApplied = function (docId) {
+    panes.get(docId)?.updateCounts();
 };
 
 // Native: a document was opened anew in its tab, from its start: its file was truncated (a

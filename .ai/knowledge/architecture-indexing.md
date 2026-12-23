@@ -69,8 +69,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `LogIndex.updateAnchor` lists or unlists a message only where an index covers it (the
   `scanned` of its `MatchStage`): the pass lists the rest by its snapshot of the anchors. A
   row it adds or takes out of the filtered main view moves the positions the search covers
-  with it. It tells the rows it changed (`AnchorRows`): in the answer of `setAnchor` when no
-  pass ran, by `AnchorApplied` (the script's `onAnchorApplied`) when it was pending, so the
+  with it. It tells the rows it changed (`AnchorRows`): in the answer of `LogDocument.setAnchor` when no
+  pass ran, by `AnchorApplied` when it was pending (both reach the tables by `ViewListener.anchorChanged`), so the
   tables edit their rows by what changed, not by counting rows that grow meanwhile. With
   anchors and no search the search stage still follows the load (`LogIndex.partOf`), not a
   filter alone, which would scan slower in parts: the search view

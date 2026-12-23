@@ -229,10 +229,10 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   the version. The script grows a table on any view event of the same version, `ready` too:
   meant for sources that never end (story: `docs/stories/live-results.md`). One exception:
   an anchor adds or takes out the row of its message in place under the same version, while
-  the view grows too. The script learns it from the answer of `setAnchor` (`rows`) or from
-  `onAnchorApplied`, which the session queues before the view events of the same round
-  (`AppSession.takeScriptCalls`): the table reads that row again (`anchorApplied`) before it counts
-  the rows the view grew by. Another exception: the ring of a stream lets rows go from the top
+  the view grows too. The session tells the tables at once (`ViewListener.anchorChanged`: from
+  `setAnchor`, or at the dispatch of `AnchorApplied`), before the views shown after it: the table
+  reads that row again before it counts the rows the view grew by. The script only asks the numbers
+  of the records anew (`onAnchorApplied`, queued whenever a row came or went). Another exception: the ring of a stream lets rows go from the top
   of the views under the same version (their positions are absolute: the rows left keep theirs).
   The document tells it by `HeadTrimmed`, published before any event that follows the trim (the
   ends of the operations a pass ends with, the events of later passes) and delivered in the round

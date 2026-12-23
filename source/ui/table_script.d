@@ -424,7 +424,6 @@ interface TableControl
     /// rows of a menu open may move under it, a message gone copies nothing)
     void copy(CopyTarget target, size_t message, size_t column);
     wstring hitTest(double x, double y); /// what is at the point, JSON (`TableHit.toJson`)
-    void anchorApplied(size_t message, bool moved); /// an anchor was set or cleared on the message `message`; `moved`: its row came into the view or left it
     void updateRow(size_t item); /// only the place of the row `item` is painted again (for the checks; what an animation does)
     void updateCell(size_t item, size_t column); /// the same for a cell: the column of the model
     void contextPick(size_t row); /// the click for the menu was on this row: it keeps the rows picked, or is picked alone
@@ -487,9 +486,6 @@ bool dispatch(TableControl control, const(char)[] method, ScriptArgs args, out S
         return true;
     case "hitTest":
         result = ScriptResult.ofText(control.hitTest(args.number(0), args.number(1)));
-        return true;
-    case "anchorApplied":
-        control.anchorApplied(cast(size_t) args.number(0), args.number(1) != 0);
         return true;
     case "contextPick":
         control.contextPick(cast(size_t) args.number(0));
@@ -666,7 +662,6 @@ version (unittest)
         void hearOver(OverKinds kinds) { calls ~= "hearOver " ~ kinds.headers.to!string ~ " " ~ kinds.cells.to!string; }
         void updateRow(size_t item) { calls ~= "updateRow " ~ item.to!string; }
         void updateCell(size_t item, size_t column) { calls ~= "updateCell " ~ item.to!string ~ " " ~ column.to!string; }
-        void anchorApplied(size_t message, bool moved) { calls ~= "anchorApplied " ~ message.to!string ~ " " ~ moved.to!string; }
         wstring stats() { calls ~= "stats"; return "{}"w; }
     }
 }
@@ -691,12 +686,11 @@ unittest
     assert(dispatch(control, "contextPick", ScriptArgs([4]), result));
     assert(dispatch(control, "hearOver", ScriptArgs([1, 0]), result));
     assert(dispatch(control, "updateRow", ScriptArgs([4]), result) && dispatch(control, "updateCell", ScriptArgs([4, 2]), result));
-    assert(dispatch(control, "anchorApplied", ScriptArgs([9, 1]), result) && dispatch(control, "anchorApplied", ScriptArgs([8]), result));
     assert(dispatch(control, "copy", ScriptArgs([7, 1, 1]), result) && dispatch(control, "copy", ScriptArgs([2, -1, 1]), result), "no kind or row like that: known call, nothing copied");
     assert(dispatch(control, "copy", ScriptArgs([1, -1, 3]), result), "the rows of a cell of no message");
     assert(control.calls == ["jump 500 true", "scrollBy -80 false", "render", "copyText true", "stats", "select [1, 2, 3, 4]",
         "pan -7.5 0", "pan 1 4", "panEnd", "copyText false",
-        "copy text 0 0", "copy cell 7 3", "hitTest 5 6", "contextPick 4", "hearOver true false", "updateRow 4", "updateCell 4 2", "anchorApplied 9 true", "anchorApplied 8 false",
+        "copy text 0 0", "copy cell 7 3", "hitTest 5 6", "contextPick 4", "hearOver true false", "updateRow 4", "updateCell 4 2",
         "copy rows 0 0"]);
 }
 

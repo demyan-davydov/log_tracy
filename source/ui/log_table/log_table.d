@@ -1,11 +1,11 @@
 //! The table of a log: the rows of a view of a document (its model), the table that
 //! draws them in the look of the log table, and the scroll bar beside it, made and let go of together; the sort marks of its titles
-//! by the order the document shows, which it hears itself (`showOrder`). It has the measurer it is given
+//! by the order the document shows, which it hears itself (`showOrder`), as it does the anchors (`anchorChanged`). It has the measurer it is given
 //! and knows no Sciter: the behavior that shows it (ui/log_table_behavior) joins it to an element.
 module ui.log_table.log_table;
 
 import utils.date_order : DateOrder;
-import domain.document : Document;
+import domain.document : AnchorRows, Document;
 import domain.document_id : DocumentId;
 import ptable.columnar : ColumnarModel;
 import ptable.columnhost : ColumnHost;
@@ -28,6 +28,7 @@ import ui.log_table.log_columns : indexColumnId;
 import ui.log_table.order_marks : orderMarksOf;
 import ui.log_table.sort_mark : SortMark;
 import ui.view_listeners : OrderShown, ViewListener;
+version (unittest) import ui.view_listeners : ViewVersion;
 
 /// What a log table shows: a view of a document and the column host the tables of the document share
 struct TableSource
@@ -98,14 +99,14 @@ final class LogTable
     void delegate() beforeMetrics;
 
     private ColumnarModel!LogRow _model;
-    private DocumentRows _rows; // the rows of the view: told what the model cannot know
+    private DocumentRows _rows; // the rows of the view: which one shows a message
     private Table _table;
     private ScrolledTable _scrolled; // the table with its scroll bar beside it
     private LogLook _look;
     private size_t _lookHandle;
     private LogColumnLook _columnLook; // what the columns are made with: the model reads it at every row
     private SortMark[string] _sortMarks; // how the table is sorted, by the ids of the columns: kept here, the columns are made anew
-    private size_t _orderHandle; // the table hears the order its document shows (showOrder) while it is there
+    private size_t _viewsHandle; // the table hears the order its document shows (showOrder) and its anchors (anchorChanged) while it is there
     private TableSource _source;
     private PressHold!Document _press; // the document a press holds the merges of
 
@@ -134,7 +135,8 @@ final class LogTable
         showOrder(source.session.lastOrderShown(source.docId)); // a table made later starts as its document shows
         ViewListener ears;
         ears.orderChanged = (in OrderShown order) { showOrder(order); };
-        _orderHandle = source.session.subscribeViews(source.docId, ears);
+        ears.anchorChanged = (in AnchorRows rows) { anchorChanged(source.search ? rows.search : rows.main); };
+        _viewsHandle = source.session.subscribeViews(source.docId, ears);
         _lookHandle = look.subscribe((const LookChange change) {
             host.setMargins(sidesOf(look)); // nothing told when they are the same
             readSpacing(_columnLook, look);
@@ -208,11 +210,10 @@ final class LogTable
         _table.setHeaderNote(note);
     }
 
-    /// An anchor was set or cleared on the message `message`: its row is read again; `moved`: the row came into the view or left it
-    /// (the rows after it are other ones: nothing stays picked)
-    void anchorApplied(size_t message, bool moved)
+    // An anchor was set or cleared; the model has told the table its row by now (`DocumentRows` listens first). `moved`: the row came into
+    // the view or left it, the rows after it are other ones: nothing stays picked
+    private void anchorChanged(bool moved)
     {
-        _rows.messageChanged(message, moved);
         if (moved)
             _table.forgetPicks();
         _table.updateHover(); // the sign under the mouse depends on whether there is room: it may have changed with this anchor
@@ -311,7 +312,7 @@ final class LogTable
     void dispose()
     {
         _look.unsubscribe(_lookHandle);
-        _source.session.unsubscribeViews(_orderHandle);
+        _source.session.unsubscribeViews(_viewsHandle);
         _table.detachSilently(); // first: nothing after it may fit the widths of the host
         _table.cancelPress(); // a drag that was on goes with the table
         _press.end((Document held) => _source.session.tableLetsGo(_source.docId, held));
@@ -407,6 +408,84 @@ version (unittest)
         assert(log.session.doc(log.id).mainView.itemsCount == lines, "the log is loaded");
         return log;
     }
+}
+
+@("LogTable: an anchor cleared in the results of a growing log takes its row out: the lines written after keep the place and the selection")
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.stdio : File;
+    import ptable.painter : RecordingCanvas;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+
+    string lines;
+    foreach (i; 0 .. 300)
+        lines ~= i % 3 ? "a line dropped\n" : "a line kept\n";
+    auto opened = openTestLog("log_tracy_log_table_anchor_out.log", 300, lines);
+    scope (exit) opened.close();
+    auto doc() { return opened.session.doc(opened.id); }
+    void pump(bool delegate() done)
+    {
+        foreach (attempt; 0 .. 500)
+        {
+            opened.session.dispatchEvents();
+            opened.session.takeScriptCalls();
+            if (done())
+                return;
+            Thread.sleep(10.msecs);
+        }
+        assert(false, "the log did not come to the state awaited");
+    }
+
+    assert(opened.session.startChipSearch(opened.id, `[{"text": "kept", "isRegex": false, "matchCase": false}]`) == "");
+    pump(() => doc.searchView.itemsCount == 100);
+    auto log = new LogTable(TableSource(opened.session, opened.id, true, new ColumnHost), defaultLogLook(), new FakeMeasurer);
+    scope (exit) log.dispose();
+    log.table.resize(400, 300);
+    auto canvas = new RecordingCanvas;
+    size_t all, found; // the records and the results awaited
+    bool shown; // the results were told to the tables since both are there
+    ViewListener ears;
+    ears.viewShown = (bool search, ViewVersion v) {
+        shown = shown || search && doc.mainView.itemsCount == all && doc.searchView.itemsCount == found;
+    };
+    const handle = opened.session.subscribeViews(opened.id, ears); // after the table: it heard the view when this does
+    scope (exit) opened.session.unsubscribeViews(handle);
+    // Written to the log and shown: the results have `count` rows, as the table does
+    void grow(string line, size_t count)
+    {
+        all = doc.mainView.itemsCount + 1;
+        found = count;
+        shown = false;
+        File(opened.path, "ab").write(line); // the document holds the file: Windows refuses std.file.append
+        pump(() => shown);
+        log.table.paint(canvas);
+    }
+
+    grow("a line kept\n", 101);
+    opened.session.setAnchor(opened.id, 100, true);
+    assert(doc.searchView.itemsCount == 102, "listed by its anchor");
+    grow("a line dropped\n", 102); // the views told with its row in them
+    opened.session.setAnchor(opened.id, 100, false);
+    assert(doc.searchView.itemsCount == 101);
+    log.table.scrollTo(40);
+    log.table.select(45);
+    log.table.paint(canvas);
+    const first = log.table.position.first;
+    assert(first > 0);
+    grow("a line dropped\n", 101);
+    assert(log.table.position.first == first && log.table.selected == 45, "a line not found changes nothing");
+    grow("a line kept\n", 102);
+    assert(log.table.position.first == first && log.table.selected == 45, "a row more at the end");
+    log.table.setFollowingEnd(true);
+    log.table.paint(canvas);
+    opened.session.setAnchor(opened.id, 100, true);
+    grow("a line dropped\n", 103);
+    opened.session.setAnchor(opened.id, 100, false);
+    grow("a line dropped\n", 102);
+    assert(log.table.isFollowingEnd, "the end is followed on");
 }
 
 @("DocumentRows: the rows of the main view look another way when the search view is shown anew (what the search found marks them)")

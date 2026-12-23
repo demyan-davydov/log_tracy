@@ -54,7 +54,6 @@ struct DescriptionsState
 struct AnchorRows
 {
     size_t message; /// the message of the anchor (DocumentItem.realIndex)
-    bool anchored; /// set, or cleared
     bool main; /// the row changed in the main view
     bool search; /// the row changed in the search view
 

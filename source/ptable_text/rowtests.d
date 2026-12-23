@@ -327,3 +327,38 @@ unittest
     const hit = table.hitTest(at[0] + 3, at[1] - 5);
     assert(hit.kind == HitKind.cell && hit.row == 0 && hit.column == "n" && hit.onText, "the click finds the text where it is drawn");
 }
+
+@("Table: a double click on any point of a word takes the word, the right half of its last letter too; the word under the mouse likewise")
+unittest
+{
+    import ptable.columnhost : ColumnHost;
+    import ptable.painter : Painter, RecordingCanvas;
+    import ptable.table : Table;
+    import ptable.testing : portsOf;
+
+    static final class OneText : NumbersModel
+    {
+        this() { super(3); }
+        override TableColumn[] columns() { return withText([ColumnDef("text", "Text", 24, true)]); }
+        override bool item(size_t index, ref RowData row, const(bool)[] wanted)
+        {
+            const ok = super.item(index, row, wanted);
+            row.cells = [CellData("error 5, code"w)];
+            return ok;
+        }
+    }
+
+    auto table = new Table(new OneText, new ColumnHost, portsOf(new Painter));
+    table.resize(600, 121);
+    table.paint(new RecordingCanvas);
+    const left = TextCell.sidePad;
+    foreach (x; 0 .. 50) // ten a letter
+    {
+        assert(table.selectAt(left + x + 0.5, 21 + 5, true) && table.copyText() == "error"w);
+        const hit = table.hitTest(left + x + 0.5, 21 + 5);
+        assert(hit.onText && hit.text.word == "error"w);
+    }
+    assert(table.selectAt(left + 67, 21 + 5, true) && table.copyText() == "5"w, "not the comma after it");
+    assert(table.selectAt(left + 53, 21 + 5, true) && table.copyText() == " "w, "a space is a space");
+    assert(table.selectAt(left + 400, 21 + 5, true) && table.copyText() == "code"w, "right of the text: the last word");
+}

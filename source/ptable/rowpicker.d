@@ -62,12 +62,6 @@ final class RowPicker
         return _picks.current;
     }
 
-    /// Where a range picked by `extend` starts, -1 if nowhere
-    long anchorRow() const
-    {
-        return _picks.anchor;
-    }
-
     /// The rows picked
     ref const(RowRanges) rows() const
     {
@@ -119,6 +113,25 @@ final class RowPicker
         scope (exit)
             movedFrom(before);
         _picks.pick(index, mode);
+    }
+
+    /// The row that was current is `index` now, the rows being other ones (`RowPicks.restore`); nobody is told, nothing shown
+    void restore(size_t index, bool picked)
+    {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
+        _picks.restore(index, picked);
+    }
+
+    /// The rows from `first` on are other ones, none of them picked, the current row, if among them, at `currentNow`
+    /// (`RowPicks.tailReplaced`); nobody is told
+    void tailReplaced(size_t first, long currentNow)
+    {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
+        _picks.tailReplaced(first, currentNow);
     }
 
     /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last
