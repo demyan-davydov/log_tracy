@@ -166,7 +166,7 @@ function renderPlaceholder() {
     placeholder.content(<div class="placeholder-body">
         <div class="placeholder-logo" />
         <div class="placeholder-title">{openShortcut
-            ? trParts("Open a {file} ({shortcut}) or a {stream} (UART, TCP, UDP)",
+            ? trParts("Open a {file} {shortcut} or a {stream} (UART, TCP, UDP)",
                 { file, stream, shortcut: <kbd>{openShortcut}</kbd> })
             : trParts("Open a {file} or a {stream} (UART, TCP, UDP)", { file, stream })}
         </div>
