@@ -294,7 +294,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 
 - `settings.json` sits next to the executable and is rewritten on exit, whole and its
   owner's only (`writeWholeOwnerOnly`: it holds the token of the MCP server). Run a copy of
-  the binary from another folder to keep the developer's own settings.
+  the binary from another folder to keep the developer's own settings. A value of another type
+  costs only itself; a file that can't be read is renamed to `settings.json.broken` (`-2` and on
+  after it) before the defaults are written, never written over.
 - The distribution is another build type, `dist` (`dub.sdl`): a release with
   `version (Installed)`, whose settings live in the user's folder (`settingsDir` of
   `ui/app_settings`: `~/Library/Application Support/Log Tracy`, `%APPDATA%\Log Tracy`,
@@ -328,7 +330,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   run side by side.
 - A recent file (`ui/recent_files`) keeps its format choice, its filter sets, its search history
   and its anchors (message indexes: restored when the file is opened or retried, dropped when
-  it is opened anew otherwise).
+  it is opened anew otherwise). The list keeps `recentFilesMax` files and the open ones past them
+  (not shown): what is remembered of a log lives in its entry alone.
 - `main()` (`app.d`) puts the application together: it makes the `DocumentStore` and the
   `AppSession` over it with its factory of documents (`LogDocument`), so `ui/` doesn't create
   documents itself, gives the session to `MainWindow`, and closes the store after the window

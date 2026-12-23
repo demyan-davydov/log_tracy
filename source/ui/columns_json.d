@@ -12,6 +12,8 @@ import std.json : JSONValue;
 //! ids of its format and of the column
 string columnsJson(const(ColumnInfo)[] columns, string formatId)
 {
+    import std.algorithm.iteration : map;
+    import std.array : array;
     import std.conv : to;
 
     JSONValue[] result;
@@ -28,7 +30,11 @@ string columnsJson(const(ColumnInfo)[] columns, string formatId)
         if (column.kind == ColumnKind.Duration)
             c["unitsPerSecond"] = JSONValue(column.unitsPerSecond);
         if (column.kind == ColumnKind.Enum)
+        {
             c["labels"] = JSONValue(column.labels);
+            if (column.aliases.length) // a rule may name a label so: the rule editor finds it
+                c["aliases"] = JSONValue(column.aliases.map!(a => JSONValue(a[])).array);
+        }
         if (column.byLevel)
             c["byLevel"] = JSONValue(true);
         if (column.hint.length)
@@ -49,6 +55,16 @@ unittest
     ], "access-log");
     assert(json.canFind(`"byLevel":true`), json);
     assert(json.count(`"byLevel"`) == 1, "only for the flagged column");
+}
+
+@("columnsJson: an enum gives its labels and their other names")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    ColumnInfo type = {id: "type", title: "Type", kind: ColumnKind.Enum, labels: ["LOG", "CTRL"], aliases: [["CONTROL", "CTRL"]]};
+    const json = columnsJson([type], "dlt");
+    assert(json.canFind(`"labels":["LOG","CTRL"]`) && json.canFind(`"aliases":[["CONTROL","CTRL"]]`), json);
 }
 
 @("columnsJson: every column names its format, the look of a column is left to the style")

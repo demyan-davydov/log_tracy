@@ -441,8 +441,14 @@ interface Document
     //! that was cancelled or failed and left no results
     const(LogFilter!wchar) searchFilter();
 
+    //! The search asked last, one that waits for its turn or for the sort too; searchFilter if none waits
+    const(LogFilter!wchar) searchAsked();
+
+    //! The filter the main view is of, running or completed: one asked since that waits is not it. Null without one
+    const(LogFilter!wchar) viewFilter();
+
     //! The search that was cancelled or failed last, while the search view says so (its query is still in the bar); null once
-    //! another one starts, or the view is built anew
+    //! another one starts, or the views are asked anew without a search (filterAnew). A filter alone leaves it stopped
     const(LogFilter!wchar) stoppedSearch();
 
     //! How many records the views list now
@@ -613,8 +619,8 @@ struct TimeSummaryChanged
 //! other records and there are more of them, or fewer in a view whose filter or search was stopped (after their ContentGrown, no OrderChangeEnded): `tailMerged`
 struct OrderReplaced
 {
-    // Not overridable: of a tail merged it tells the first position replaced, which another would lose; two in a
-    // round are two versions, which a table takes for a new list (ui/log_table/view_events)
+    // Not overridable: of a tail merged it tells the first position replaced, which another would lose: the
+    // window joins several (UntoldView of ui/view_listeners)
     bool tailMerged; //!< records merged as the log grew: the rows there were and more, a table's scroll stays where it was
     size_t mainFrom; //!< of `tailMerged`: the first position of the main view replaced, those before stay
     size_t searchFrom; //!< of `tailMerged`: likewise of the search view

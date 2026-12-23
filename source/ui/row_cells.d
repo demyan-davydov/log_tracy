@@ -10,6 +10,7 @@ import ptable.memory : Buffer, mallocAllocator;
 
 import std.datetime : SysTime, TimeZone, UTC, unixTimeToStdTime;
 import utils.date_order : DateOrder;
+import utils.time_steps : floorDiv;
 import utils.utf : putUtf16, utf16Of, writeUtf16;
 import domain.attachments : RecordTransfer;
 import domain.time_search : TimeRange;
@@ -79,19 +80,22 @@ private void putDate(ref Buffer!wchar buffer, int year, int month, int day, bool
 void putTime(ref Buffer!wchar buffer, long ns, TimeKind kind, immutable TimeZone zone, DateOrder order = DateOrder.ymd,
     bool fraction = true) nothrow
 {
-    const us = asWritten(ns, kind) / 1000;
-    const seconds = us / 1_000_000;
-    const micros = us - seconds * 1_000_000;
-    if (kind == TimeKind.SinceBoot)
+    const us = floorDiv(asWritten(ns, kind), 1000);
+    if (kind == TimeKind.SinceBoot) // a number: the sign, then what is far from the boot
     {
-        putNumber(buffer, seconds);
+        const far = us < 0 ? -us : us;
+        if (us < 0 && (fraction || far >= 1_000_000)) // no "-0"
+            buffer.put('-');
+        putNumber(buffer, far / 1_000_000);
         if (fraction)
         {
             buffer.put('.');
-            putPadded(buffer, micros, 6);
+            putPadded(buffer, far % 1_000_000, 6);
         }
         return;
     }
+    const seconds = floorDiv(us, 1_000_000); // before the epoch too the fraction goes on from the second before
+    const micros = us - seconds * 1_000_000;
     if (!timeSet(ns, kind)) // the reads by time leave it out too
     {
         buffer.put('-');
@@ -174,10 +178,8 @@ TimeRangeTexts timeRangeTexts(in TimeRange range, immutable TimeZone zone, DateO
     // numbers; a moment is written to the second
     const fraction = range.kind == TimeKind.SinceBoot;
     const long unit = fraction ? 1000 : 1_000_000_000; // ns of what is written: microseconds or seconds
-    // The unit a time falls in, as putTime writes it: cut down, before the epoch too
-    long unitOf(long ns) => ns >= 0 ? ns / unit : -((-ns + unit - 1) / unit);
     string text(long ns) => formatTime(ns, range.kind, zone, order, fraction: fraction).to!string;
-    return TimeRangeTexts(text(range.min), text(range.max), (unitOf(range.max) - unitOf(range.min)) * unit / 1_000_000);
+    return TimeRangeTexts(text(range.min), text(range.max), (floorDiv(range.max, unit) - floorDiv(range.min, unit)) * unit / 1_000_000);
 }
 
 /// The name of a level, "" for None
@@ -536,6 +538,19 @@ unittest
     assert(formatTime(12_345_678_000, TimeKind.SinceBoot, UTC()) == "12.345678");
     assert(formatTime(5, TimeKind.None, UTC()) == "-");
     assert(formatTime(0, TimeKind.Absolute, UTC()) == "-");
+}
+
+@("formatTime: a time before the epoch, and before the boot, with a fraction")
+unittest
+{
+    assert(formatTime(-17_993_877_000_000L, TimeKind.Local, UTC()) == "1969/12/31 19:00:06.123000");
+    assert(formatTime(-17_994_000_000_000L, TimeKind.Local, UTC()) == "1969/12/31 19:00:06.000000", "a whole second");
+    assert(formatTime(-17_993_877_000_000L, TimeKind.Absolute, UTC(), DateOrder.ymd, false) == "1969/12/31 19:00:06");
+    assert(formatTime(-500_000_000, TimeKind.SinceBoot, UTC()) == "-0.500000");
+    assert(formatTime(-1_500_000_000, TimeKind.SinceBoot, UTC()) == "-1.500000");
+    assert(formatTime(-500_000_000, TimeKind.SinceBoot, UTC(), DateOrder.ymd, false) == "0");
+    const range = timeRangeTexts(TimeRange(-17_993_877_000_000L, -17_992_000_000_000L, TimeKind.Local), UTC(), DateOrder.ymd);
+    assert(range == TimeRangeTexts("1969/12/31 19:00:06", "1969/12/31 19:00:08", 2000));
 }
 
 @("timeRangeTexts: a moment to the second in the order asked, a time since the boot with its fraction; the milliseconds of what is written")

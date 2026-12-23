@@ -304,13 +304,15 @@ final class DocumentRows : RowSource!LogRow
         if (!_hearing)
         {
             _hearing = true;
-            _tracker.begin(view().firstPosition); // a table made after a trim begins where the view does
+            // A table made on a view that is there reads what it has, and begins where the view does (after a trim)
+            _tracker.begin(_session.viewVersion(_docId, _search), view().itemsCount(), view().firstPosition());
             ViewListener ears;
             ears.viewShown = &viewShown;
             ears.columnsChanged = &columnsChanged;
             ears.rulesChanged = &rulesChanged;
             ears.headTrimmed = &headTrimmed;
             ears.anchorChanged = &anchorChanged;
+            ears.replaced = () { _tracker.restart(); };
             ears.reread = () { _reread = true; };
             _sessionHandle = _session.subscribeViews(_docId, ears);
         }

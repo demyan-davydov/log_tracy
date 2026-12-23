@@ -267,6 +267,8 @@ final class AppSession
             for (Throwable t = e; t !is null; t = t.next)
                 writeln("Document event handler failed: ", t.msg);
         }
+        foreach (ui; _documentUis)
+            ui.eventsProcessed();
         // Opened anew apart from the dispatch: the documents are replaced
         auto reopened = _reopen;
         _reopen = null;
@@ -375,17 +377,15 @@ final class AppSession
 
         foreach (docId, ui; _documentUis)
         {
-            if (ui.mainViewChanged)
+            if (ui.mainViewUntold.changed)
             {
-                ui.mainViewChanged = false;
-                tellViewShown(docId, false, versionOf(ui.mainViewShown));
+                tellViewShown(docId, false, ui.mainViewUntold.take());
                 _scriptCalls ~= ScriptCall("onMainViewChanged", idOf(docId),
                     toJson(ui.mainViewShown, &textForUser).toString());
             }
-            if (ui.searchViewChanged)
+            if (ui.searchViewUntold.changed)
             {
-                ui.searchViewChanged = false;
-                tellViewShown(docId, true, versionOf(ui.searchViewShown));
+                tellViewShown(docId, true, ui.searchViewUntold.take());
                 _scriptCalls ~= ScriptCall("onSearchViewChanged", idOf(docId),
                     toJson(ui.searchViewShown, &textForUser).toString());
             }
@@ -427,6 +427,13 @@ final class AppSession
     void unsubscribeViews(size_t handle)
     {
         _viewListeners.unsubscribe(handle);
+    }
+
+    /// The version of the content a view of `docId` shows now, for a table made on it; of no content if it has no tab
+    ViewVersion viewVersion(DocumentId docId, bool search)
+    {
+        const ui = _documentUis.get(docId, null);
+        return ui is null ? ViewVersion.init : search ? versionOf(ui.searchViewShown) : versionOf(ui.mainViewShown);
     }
 
     private void tellViewShown(DocumentId docId, bool search, ViewVersion shown)
@@ -549,7 +556,7 @@ final class AppSession
     /// top of the files closed before (they were being worked with until now)
     void saveOnClose(const(char)[] appStateJson)
     {
-        _settings.recentFiles = withFilesUsed(_settings.recentFiles, openPaths(), nowMs());
+        _settings.recentFiles = withFilesUsed(_settings.recentFiles, openPaths(), nowMs(), openPaths());
         saveSettings(appStateJson);
         _closing = true;
     }
@@ -693,7 +700,7 @@ final class AppSession
             writeln("Error opening file ", path, ": ", e.msg);
             // Listed with the reason, to retry or see: a file of the list stays
             // where it is, a new one goes on top
-            _settings.recentFiles = withFailedFile(_settings.recentFiles, path);
+            _settings.recentFiles = withFailedFile(_settings.recentFiles, path, openPaths());
             settingsChanged();
             JSONValue failure = ["path": recentFilePath(path), "error": _catalog.translate(trTextOf(e)),
                 "kind": failureKindOf(e)];
@@ -741,7 +748,7 @@ final class AppSession
             JSONValue told = ["archive": e.archive];
             if (e.failure !is null)
             {
-                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive);
+                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive, openPaths());
                 settingsChanged();
                 told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(trTextOf(e.failure)),
                     "kind": failureKindOf(e.failure)];
@@ -985,6 +992,7 @@ final class AppSession
             // The files of the new log are numbered anew: a read of a text of the old one is no one's, and
             // would hold the old log till its end
             _textReads.giveUp(docId);
+            _viewListeners.replaced(docId);
             // Whatever fails below, the old one lets its source go (it may share it with the new one)
             bool oldGone;
             scope (exit)
@@ -1267,7 +1275,10 @@ final class AppSession
         if (auto ui = _documentUis.get(docId, null))
         {
             // The cancelled filter isn't applied: the boxes go back to what the view shows; one that waited for the sort
-            // never touched the view, one stopped left it incomplete, built anew
+            // never touched the view, one stopped left it incomplete, built anew, and stopped the search over it: the user
+            // cancelled the filter, so the search is asked again
+            auto doc = _documents.doc(docId);
+            auto search = cast() doc.searchAsked; // the document's own, given back to it
             final switch (ui.pressMainCancel())
             {
             case Document.CancelOutcome.none:
@@ -1277,6 +1288,8 @@ final class AppSession
                 break;
             case Document.CancelOutcome.stopped:
                 filterCommand(docId, (DocumentFilters filters) => filters.restoreShownAndFilter());
+                if (search !is null)
+                    doc.applySearchFilter(search);
                 break;
             }
         }
@@ -2436,7 +2449,7 @@ final class AppSession
         letTabGo(docId);
         if (path.length)
         {
-            _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs());
+            _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs(), openPaths());
             settingsChanged();
         }
     }
@@ -2487,7 +2500,7 @@ final class AppSession
     /// Puts the file opened (or tried) on top of the recent list
     private void rememberRecentFile(RecentFile file)
     {
-        _settings.recentFiles = withRecentFile(_settings.recentFiles, file);
+        _settings.recentFiles = withRecentFile(_settings.recentFiles, file, openPaths());
         settingsChanged();
     }
 
@@ -2652,6 +2665,12 @@ version (unittest)
         }
         // As LogDocument's: the search asked last (unless it waits), none once it is stopped
         const(LogFilter!wchar) searchFilter() { return current; }
+        const(LogFilter!wchar) searchAsked() { return searchWaits && searches.length ? searches[$ - 1] : current; }
+        size_t filtersWait; // how many of `viewFilters`, the last ones, wait: the view is of the one before
+        const(LogFilter!wchar) viewFilter()
+        {
+            return viewFilters.length > filtersWait ? viewFilters[$ - 1 - filtersWait] : null;
+        }
         LogFilter!wchar stopped; // what stoppedSearch() tells: the one requestCancel stopped
         const(LogFilter!wchar) stoppedSearch() { return stopped; }
         ViewCounts counts; // what viewCounts() tells
@@ -4034,9 +4053,9 @@ unittest
 
     const opened = f.session.openFile(testPath("/logs/a.log")).docId;
     auto filters = f.session.filters(opened);
-    assert(filters.enableSet(0, false).empty);
-    filters.restoreShownAndFilter(); // as a cancel of a later filter does
-    assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
+    assert(filters.addRule(0, `{"name": "later", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
+    filters.restoreShownAndFilter(); // as a cancel of that filter does
+    assert(filters.sets.length == 1 && filters.sets[0].enabled && filters.sets[0].rules.length == 0, "the view shows them: applied");
 }
 
 @("AppSession: the filters of the file waiting for the sort in a document joined, cancelled: their boxes off, as the view shows")
@@ -5053,6 +5072,103 @@ unittest
     assert(!lists.empty && lists.all!(c => !c.keepsFollowing));
 }
 
+@("DocumentRows: a log written anew over itself is another list, its view of the same version with more rows too")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).view.end = 3;
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    static void load(FakeDocument doc)
+    {
+        doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+        doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex));
+    }
+
+    load(f.docOf(path));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    heard = null;
+
+    auto old = f.docOf(path);
+    old.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    f.session.dispatchEvents();
+    assert(f.docOf(path) !is old);
+    f.docOf(path).view.end = 6;
+    load(f.docOf(path)); // as short as the old one: loaded at once
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.everything)], heard.to!string);
+}
+
+@("DocumentRows: a tab opened over a log held open: the lines written after are told as such")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/held.log");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).view.end = 3;
+    f.docOf(path).shownState.loaded = true;
+    f.store.hold(id); // an agent's
+    f.session.closeTab(cast(int) id.toInt());
+    assert(f.session.openFile(path).docId == id, "the document held");
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls(); // the script makes the tables now
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    f.docOf(path).view.end = 5;
+    f.docOf(path).bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.count, 3, 5)], heard.to!string);
+}
+
+@("DocumentRows: merges of a sorted log untold for a while (a dialog is open) keep the place: told as one, from the first row replaced")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/sorted.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.view.end = 100;
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    foreach (from; [90, 80, 95])
+    {
+        doc.view.end += 2;
+        doc.bus.publish(OrderReplaced(true, from, 0));
+        f.session.dispatchEvents(); // all the loop of a dialog does
+    }
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 80)], heard.to!string);
+}
+
 version (unittest)
 {
     import ptable.model : ModelChange;
@@ -5338,6 +5454,169 @@ unittest
     f.session.cancelMainView(id);
     assert(doc.viewFilters.length == asked + 2, "the view left incomplete is filtered anew");
     assert(f.session.filters(id).sets[0].enabled);
+}
+
+@("AppSession: a log open keeps what is remembered of it, whatever number of files is opened after it; the list shows the newest")
+unittest
+{
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/first.log");
+    const id = f.session.openFile(path).docId;
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    foreach (i; 0 .. recentFilesMax + 2)
+        f.session.openFile(testPath("/logs/") ~ i.to!string ~ ".log");
+    assert(f.session.startChipSearch(id, `[{"text": "late", "isRegex": false, "matchCase": false}]`) == "");
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    assert(parseJSON(f.session.recentFilesJson()).array.length == recentFilesMax);
+
+    const filters = f.session.filters(id).saved.length;
+    assert(filters == 2);
+
+    f.session.closeTab(cast(int) id.toInt());
+    assert(f.session.settings.recentFiles[0].path == path);
+    assert(savedFilters(f.session.settings.recentFiles, path).length == filters
+        && savedSearches(f.session.settings.recentFiles, path).length == 1, "kept once it is closed");
+    f.session.openFile(path);
+    foreach (i; 0 .. recentFilesMax + 2)
+        f.session.closeTab(cast(int) f.session.openFile(testPath("/logs/") ~ i.to!string ~ ".log").docId.toInt());
+    f.session.saveOnClose("{}");
+    assert(savedFilters(f.session.settings.recentFiles, path).length == filters, "written on exit");
+    assert(f.session.settings.recentFiles.length <= recentFilesMax + 1, "of those closed as many as are shown");
+}
+
+@("AppSession: a cancel of a filter that ran asks the search it stopped again, over the view as it was; of one that waited, asks none")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto search = doc.current;
+
+    void filterAsked()
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) {
+            filters.newSet();
+            return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+        });
+        doc.bus.publish(OperationStarted(Document.Operation.BuildFilterIndex));
+        f.session.dispatchEvents();
+    }
+
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.searches.length == 2 && doc.current is search, "the same search: its colors stay");
+    doc.bus.publish(OperationFinished(Document.Operation.BuildFilterIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(doc.searches.length == 2, "its results are still shown");
+
+    doc.searchWaits = true; // for the pass before it to stop
+    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto asked = doc.searches[$ - 1];
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.searches[$ - 1] is asked && doc.searches.length == 4, "the one the bar shows, though it hasn't begun");
+
+    doc.searchWaits = false;
+    assert(f.session.startChipSearch(id, "[]") == "");
+    filterAsked();
+    f.session.cancelMainView(id);
+    assert(doc.current is null, "none was there to go back to");
+}
+
+@("AppSession: a filter that ended as the next one began to wait for the sort is what a cancel of the next goes back to")
+unittest
+{
+    import domain.document : OperationWaits;
+    import std.format : format;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    alias Op = Document.Operation;
+    void addRule(string name, string kind = "include")
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) => filters.addRule(0, format(
+            `{"name": "%s", "kind": "%s", "conditions": [{"column": "payload", "check": "contains", "value": "%s"}]}`, name, kind, name)));
+    }
+
+    string[] names()
+    {
+        string[] result;
+        foreach (rule; f.session.filters(id).sets[0].rules)
+            result ~= rule.name;
+        return result;
+    }
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    doc.bus.publish(OperationStarted(Op.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Op.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    addRule("first");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    addRule("next"); // asked while the first runs
+    addRule("marker", "marker");
+    doc.filtersWait = 1;
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    doc.bus.publish(OperationWaits(Op.BuildFilterIndex)); // the sort goes first
+    f.session.dispatchEvents();
+    assert(names() == ["first", "next", "marker"]);
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(names() == ["first", "marker"], "the boxes of the view, and what filters nothing");
+}
+
+@("AppSession: a filter that ended after another was asked is not what a cancel of the other goes back to")
+unittest
+{
+    import std.format : format;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    alias Op = Document.Operation;
+    void addRule(string name)
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) => filters.addRule(0,
+            format(`{"name": "%s", "conditions": [{"column": "payload", "check": "contains", "value": "%s"}]}`, name, name)));
+    }
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    doc.bus.publish(OperationStarted(Op.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Op.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    addRule("shown");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    addRule("passing");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    // It ends, the next one asked before the window hears of it
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    addRule("last");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    f.session.cancelMainView(id);
+    const rules = f.session.filters(id).sets[0].rules;
+    assert(rules.length == 1 && rules[0].name == "shown", "the last view the user saw complete");
 }
 
 @("AppSession: a cancel of a search that waited for the sort gives the query of the search kept, its colors too; of one that ran, none")

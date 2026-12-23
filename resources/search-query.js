@@ -15,19 +15,23 @@ export function makeChip(text, { isRegex = false, matchCase = false, withPreviou
 }
 
 // A text in quotes escapes '"' and '\'; a regex between slashes escapes a bare '/'
-// and keeps its own escapes as they are.
+// and keeps its own escapes as they are. A lone '\' at the end of a regex (it is being typed: no
+// regex yet) goes after the closing slash, which it would escape: `/a/\`.
 function formatChip(chip) {
     let body;
+    let end = "";
     if (chip.isRegex) {
         body = "";
         for (let i = 0; i < chip.text.length; i++) {
             const c = chip.text[i];
             if (c === "\\" && i + 1 < chip.text.length)
                 body += c + chip.text[++i];
+            else if (c === "\\")
+                end = c;
             else
                 body += c === "/" ? "\\/" : c;
         }
-        body = `/${body}/`;
+        body = `/${body}/${end}`;
     } else {
         body = `"${chip.text.replace(/[\\"]/g, c => "\\" + c)}"`;
     }
@@ -64,6 +68,10 @@ function parseChip(text, pos) {
             return null;
     }
     i++;
+    if (isRegex && text[i] === "\\") {
+        body += "\\";
+        i++;
+    }
     const matchCase = text[i] !== "i";
     if (!matchCase) i++;
     return { chip: makeChip(body, { isRegex, matchCase }), end: i };

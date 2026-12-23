@@ -15,6 +15,20 @@ const columns = [
     { id: "payload", title: "Message", kind: "Payload" },
 ];
 
+test("a label of an enum in another case or by its other name presses its button; one unknown stays a kept condition", () => {
+    const type = { id: "type", title: "Type", kind: "Enum", labels: ["LOG", "APP", "CTRL"], aliases: [["CONTROL", "CTRL"]] };
+    const read = value => rowsFromRule({ conditions: [{ column: "type", check: "equals", value }] }, [type]);
+    for (const [told, label] of [["CTRL", "CTRL"], ["ctrl", "CTRL"], ["CONTROL", "CTRL"], ["Control", "CTRL"], ["app", "APP"]]) {
+        const { rows, kept } = read(told);
+        assert.deepEqual(rows.type, { on: true, value: label }, told);
+        assert.deepEqual(kept, []);
+        assert.deepEqual(conditionsFromRows(rows, [type], kept), [{ column: "type", check: "equals", value: label }]);
+    }
+    const unknown = read("OTHER");
+    assert.equal(unknown.rows.type.on, false);
+    assert.deepEqual(unknown.kept, [{ column: "type", check: "equals", value: "OTHER" }]);
+});
+
 test("a row for every column a condition can be put on: not times, not durations", () => {
     assert.deepEqual(editableColumns(columns).map(c => c.id), ["tag", "pid", "id", "type", "level", "payload"]);
 });

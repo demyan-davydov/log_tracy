@@ -252,7 +252,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   `reordering` (`ui/reordering`: `Reorder.sameRows`, or `tailMerged` of records merged into a sorted log as it grew, with the first
   position replaced; `ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
   `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
-  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows or more from the same
+  several shown before the tables are told (a modal dialog lets only the events through) are told as one (`UntoldView`,
+  `ViewVersion.steps`);
+  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for a version reordered from the one heard, of as many rows or more from the same
   first (more: records that waited for a batch come with the order of the file; `tailMerged` is told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
   `Table.replaceTail` keeps the window where it was, a scroll under way goes on, and all that is picked if none of it is at
   that row or below, else the current row alone; a table that captures the mouse, a press or a drag, holds the merges of
@@ -263,6 +265,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   for a pick of the user's: the other table would follow), and puts the row the user saw first
   (`firstSeenAnchor`: seen whole, else its top seen, else the first) where it stood; following the end goes on. The rest of the
   selection is let go (docs/backlog.md).
+- A table made on a view that is there starts from the version it shows (`AppSession.viewVersion`, `ViewChangeTracker.begin`) and hears
+  only what comes after. A document opened anew in its place has versions of its own: `ViewListener.replaced` makes its tables take
+  the next view for another list.
 - Text is selected across cells and rows by the table (`ptable`), not by Sciter: a plain drag selects text, a plain click selects the row,
   Shift/Cmd work on rows (rule 29). Positions are (row, cell, caret).
 - Drawing a row is hot: see `.ai/rules/ui.md`; the table keeps no content of a row from one frame to the next.

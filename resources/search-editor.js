@@ -139,6 +139,13 @@ export class SearchEditor {
 
     chipEdit(i) { return this.root.$(`.chip[data-chip="${i}"] > .chip-text`); }
 
+    // The caret goes to another place, its chips and focus seen to by the caller: what is typed there is
+    // an undo step of its own
+    placeCaret(next) {
+        this.history.breakMerge();
+        this.state = next;
+    }
+
     // Goes to a new state: renders it if the chips changed, moves the focus.
     // A change of the query is an undo step; changes of the same `kind` in a row
     // (typing in one chip) are one step.
@@ -842,7 +849,7 @@ export class SearchEditor {
                 return true;
             }
             if (synced.pos.gap !== undefined || synced.pos.chip !== i) this.entryText = synced.chips[i].text;
-            this.state = next;
+            this.placeCaret(next);
             this.textAnchor = null;
             this.endDrag();
             this.drag = { chip: i, left: false };
@@ -1020,12 +1027,12 @@ export class SearchEditor {
             const next = moveTo(this.syncedState(), { gap: pos.chip + 1 });
             this.entryText = null;
             if (next.chips !== this.state.chips) {
-                this.state = next;
+                this.placeCaret(next);
                 this.render();
                 this.onEdited?.();
                 return;
             }
-            this.state = next;
+            this.placeCaret(next);
         }
         this.markState();
     }

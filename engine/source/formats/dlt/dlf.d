@@ -65,13 +65,14 @@ DlfFilter[] readDlf(string path)
         throw new TrTextException(xmlProblem(e));
 }
 
-//! @brief Writes the filters to a .dlf file
+//! @brief Writes the filters to a .dlf file, whole or not at all
 //! @throws Exception if the file can't be written
 void writeDlf(string path, const(DlfFilter)[] filters)
 {
-    import std.file : write;
+    import utils.whole_file : writeWhole;
 
-    write(path, toDlfXml(filters));
+    const xml = toDlfXml(filters);
+    writeWhole(path, (scope write) { write(cast(const(ubyte)[]) xml); });
 }
 
 //! @brief Parses the filters of a .dlf

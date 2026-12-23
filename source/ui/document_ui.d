@@ -11,7 +11,7 @@ import log_core.log_message : LogMessage;
 import log_core.rule_filter : RuleId;
 import log_core.stream_address : byPort, isStreamAddress;
 import ui.stream_indicator : StreamMark;
-import ui.view_listeners : OrderShown;
+import ui.view_listeners : OrderShown, UntoldView, versionOf;
 import ui.filter_commands : DocumentFilters;
 import ui.search_chips : SearchColors;
 import domain.document : StreamStatusChanged, StreamWaitChanged;
@@ -31,10 +31,11 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     // machine asks it synchronously inside process, the outcome comes back so
     private Document.CancelOutcome _filterCancel, _searchCancel;
 
+    private bool _built; // the main view was built in this turn (builtNow) and nothing took it away since: eventsProcessed
     MainViewModel mainViewShown; // the latest view shown by the machine
-    bool mainViewChanged; // shown since it was last sent to JS
+    UntoldView mainViewUntold; // whether it was shown since it was last sent to JS, and what its tables are told of it
     SearchViewModel searchViewShown; // likewise for the search view
-    bool searchViewChanged;
+    UntoldView searchViewUntold;
     bool attachmentsChanged; // the files sent in the log changed since it was last told to JS
     bool fileInfoChanged; // what File Info shows of it (its format, descriptions, time range, order) changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
@@ -140,9 +141,20 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         const building = before.match!((in FilteringView v) => !v.waiting, (in LoadingFileView _) => true,
             (in StreamConnectingView v) => v.loading, (in StreamWaitingView v) => v.loading,
             (in StreamUnkeptView v) => v.loading, (in _) => false);
-        const complete = now.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
+        return building && isComplete(now);
+    }
+
+    //! Whether `shown` is the content complete, the wait of a stream that has it shown instead too
+    private static bool isComplete(in MainViewModel shown)
+    {
+        return shown.match!((in ReadyView _) => true, (in StreamConnectingView v) => !v.loading,
             (in StreamWaitingView v) => !v.loading, (in StreamUnkeptView v) => !v.loading, (in _) => false);
-        return building && complete;
+    }
+
+    //! Whether `shown` is the content as it is while a filter waits for the sort
+    private static bool isWaiting(in MainViewModel shown)
+    {
+        return shown.match!((in FilteringView v) => v.waiting, (in _) => false);
     }
 
     void show(in MainViewModel vm)
@@ -151,15 +163,25 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
         // come since
         const built = builtNow(mainViewShown, vm);
         mainViewShown = vm;
-        mainViewChanged = true;
-        if (built && _filters !is null)
+        mainViewUntold.shown(versionOf(vm));
+        _built = built || (_built && (isComplete(vm) || isWaiting(vm)));
+    }
+
+    /// The events of a turn of the loop were all processed: the boxes of the filters are what the view shows if it was built
+    /// meanwhile and is complete still, another filter waiting over it or not (the boxes of the one it is of). Not at once as it
+    /// is built: the start of a filter asked since may come next in the same turn
+    void eventsProcessed()
+    {
+        if (_built && _filters !is null && !_filters.markAsked(_documents.doc(_docId).viewFilter)
+            && isComplete(mainViewShown))
             _filters.markShown();
+        _built = false;
     }
 
     void show(in SearchViewModel vm)
     {
         searchViewShown = vm;
-        searchViewChanged = true;
+        searchViewUntold.shown(versionOf(vm));
     }
 
     // A search may run with a filter, over what it has found so far: the

@@ -11,6 +11,7 @@ import std.path;
 import std.conv;
 import std.array;
 import std.algorithm;
+import std.string : chompPrefix;
 
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import log_core.column_layout : ColumnState;
@@ -560,6 +561,8 @@ static JSONValue toJSON(in AppSettings settings)
     return j;
 }
 
+/// The settings of the file `path`, the defaults for what it doesn't tell. A file that can't be read is set aside
+/// (setAside); a value of another type costs only itself
 static AppSettings loadSettings(string path = defaultSettingsPath())
 {
     AppSettings settings;
@@ -570,66 +573,83 @@ static AppSettings loadSettings(string path = defaultSettingsPath())
 
     writeln("Loading settings from: ", path);
     if (!exists(path))
-    {
         return settings;
-    }
 
+    JSONValue j;
     try
     {
-        string content = readText(path);
-        JSONValue j = parseJSON(content);
-
-        if ("files" in j)
-        {
-            foreach (val; j["files"].array)
-            {
-                settings.files ~= FileState(val["path"].str); // a "scrollPosition" of an older version is let go
-            }
-        }
-        else if ("openFiles" in j)
-        {
-            // Migration from old format
-            foreach (val; j["openFiles"].array)
-            {
-                settings.files ~= FileState(val.str);
-            }
-        }
-
-        if ("activeFile" in j)
-        {
-            settings.activeFile = j["activeFile"].str;
-        }
-
-        if (auto recent = "recentFiles" in j)
-            settings.recentFiles = recentFilesFromJson(*recent);
-        else
-        {
-            // Written before the recent list existed: seed it with the files kept then
-            foreach_reverse (f; settings.files)
-                settings.recentFiles = withRecentFile(settings.recentFiles, f.path);
-            settings.recentFiles = withRecentFile(settings.recentFiles, settings.activeFile);
-        }
-
-        // After the files and the recent list: a bad preference loses only what follows
-        readPreferences(j, settings);
-        if (const layouts = "columnLayouts" in j)
-            settings.columnLayouts = columnLayoutsFromJson(*layouts);
-        if (const mcp = "mcp" in j)
-            settings.mcp = mcpFromJson(*mcp);
-
+        // The mark of UTF-8 some editors put before the text is no part of it
+        j = parseJSON(readText(path).chompPrefix("\uFEFF"));
+        if (j.type != JSONType.object)
+            throw new JSONException("not an object");
     }
     catch (Exception e)
     {
         writeln("Error loading settings: ", e.msg);
+        setAside(path);
+        return settings;
     }
 
+    // Each apart: a bad one costs only itself
+    ifTold(j, "files", (in JSONValue files) {
+        foreach (val; files.array)
+            settings.files ~= FileState(val["path"].str); // a "scrollPosition" of an older version is let go
+    });
+    if ("files" !in j) // the older format
+        ifTold(j, "openFiles", (in JSONValue files) {
+            foreach (val; files.array)
+                settings.files ~= FileState(val.str);
+        });
+    ifTold(j, "activeFile", (in JSONValue file) { settings.activeFile = file.str; });
+
+    if (auto recent = "recentFiles" in j)
+        settings.recentFiles = recentFilesFromJson(*recent);
+    else
+    {
+        // Written before the recent list existed: seed it with the files kept then
+        foreach_reverse (f; settings.files)
+            settings.recentFiles = withRecentFile(settings.recentFiles, f.path);
+        settings.recentFiles = withRecentFile(settings.recentFiles, settings.activeFile);
+    }
+
+    readPreferences(j, settings);
+    ifTold(j, "columnLayouts", (in JSONValue layouts) { settings.columnLayouts = columnLayoutsFromJson(layouts); });
+    ifTold(j, "mcp", (in JSONValue mcp) { settings.mcp = mcpFromJson(mcp); });
     return settings;
+}
+
+/// Gives the value `key` of `j` to `read`, if there is one; one of another type than `read` takes is told and left out
+private void ifTold(in JSONValue j, string key, scope void delegate(in JSONValue value) read)
+{
+    try
+    {
+        if (const value = key in j)
+            read(*value);
+    }
+    catch (Exception e)
+        writeln("Settings: \"", key, "\" is not read: ", e.msg);
+}
+
+/// A settings file that can't be read gets another name beside, "<path>.broken" ("-2" and on after it if there is one): the
+/// settings are written anew from the defaults, and it holds the filters, the anchors and the layouts of the user
+private void setAside(string path)
+{
+    string aside = path ~ ".broken";
+    for (size_t n = 2; exists(aside); ++n)
+        aside = path ~ ".broken-" ~ n.to!string;
+    try
+    {
+        rename(path, aside);
+        writeln("The settings file is kept as ", aside);
+    }
+    catch (Exception e)
+        writeln("Error keeping the settings file: ", e.msg);
 }
 
 /// The settings with the state the script reports on closing put in: the
 /// JSON of its getAppState() (window rect, theme, font size of the tables, the
-/// sizes of the panels). Keys it doesn't have keep their values;
-/// a malformed JSON changes nothing more after the first bad key.
+/// sizes of the panels). Keys it doesn't have, or has of another type, keep their values;
+/// a malformed JSON changes nothing.
 AppSettings mergeAppStateFromScript(const AppSettings base, const(char)[] appStateJson)
 {
     AppSettings settings = base;
@@ -649,34 +669,37 @@ AppSettings mergeAppStateFromScript(const AppSettings base, const(char)[] appSta
 /// window rect, the theme, the font size of the tables, whether their rows are
 /// single-line, whether their payload is monospace, the order of their dates, the language, the height of the search panel and whether it is collapsed,
 /// the width of the list of the files sent in a log. Keys `j`
-/// doesn't have leave their values in `settings` (a key it no longer knows, as
+/// doesn't have, or has of another type, leave their values in `settings` (a key it no longer knows, as
 /// the sidePanelWidth of the removed side panel, is ignored).
 private void readPreferences(in JSONValue j, ref AppSettings settings)
 {
-    if (const r = "windowRect" in j) // taken whole or not at all
-        settings.windowRect = WindowRect((*r)["left"].integer.to!int, (*r)["top"].integer.to!int,
-            (*r)["width"].integer.to!int, (*r)["height"].integer.to!int);
-    if (const theme = "theme" in j)
-        settings.theme = theme.str;
-    if (const fontSize = "tableFontSize" in j)
-        settings.tableFontSize = fontSize.integer.to!int;
-    if (const singleLine = "singleLineRows" in j)
-        if (singleLine.type == JSONType.true_ || singleLine.type == JSONType.false_)
-            settings.singleLineRows = singleLine.boolean;
-    if (const monospace = "monospacePayload" in j)
-        if (monospace.type == JSONType.true_ || monospace.type == JSONType.false_)
-            settings.monospacePayload = monospace.boolean;
-    if (const order = "dateOrder" in j) // a value it does not know: the system's
+    ifTold(j, "windowRect", (in JSONValue r) { // taken whole or not at all
+        settings.windowRect = WindowRect(wholeOf(r["left"]), wholeOf(r["top"]), wholeOf(r["width"]), wholeOf(r["height"]));
+    });
+    ifTold(j, "theme", (in JSONValue theme) { settings.theme = theme.str; });
+    ifTold(j, "tableFontSize", (in JSONValue size) { settings.tableFontSize = wholeOf(size); });
+    ifTold(j, "singleLineRows", (in JSONValue on) { settings.singleLineRows = on.boolean; });
+    ifTold(j, "monospacePayload", (in JSONValue on) { settings.monospacePayload = on.boolean; });
+    ifTold(j, "dateOrder", (in JSONValue order) { // a value it does not know: the system's
         settings.dateOrder = order.type == JSONType.string && dateOrderNames.canFind(order.str) ? order.str : "system";
-    if (const language = "language" in j)
+    });
+    ifTold(j, "language", (in JSONValue language) {
         settings.language = language.type == JSONType.string ? language.str : "";
-    if (const height = "searchPanelHeight" in j)
-        settings.searchPanelHeight = height.str;
-    if (const collapsed = "bottomPanelCollapsed" in j)
-        if (collapsed.type == JSONType.true_ || collapsed.type == JSONType.false_)
-            settings.bottomPanelCollapsed = collapsed.boolean;
-    if (const width = "attachmentListWidth" in j)
+    });
+    ifTold(j, "searchPanelHeight", (in JSONValue height) { settings.searchPanelHeight = height.str; });
+    ifTold(j, "bottomPanelCollapsed", (in JSONValue on) { settings.bottomPanelCollapsed = on.boolean; });
+    ifTold(j, "attachmentListWidth", (in JSONValue width) {
         settings.attachmentListWidth = width.type == JSONType.string ? width.str : "";
+    });
+}
+
+/// A number as a whole one, a fraction (of a scaled screen, or typed by hand) rounded
+/// @throws Exception if it is no number, or out of the range of int
+private int wholeOf(in JSONValue number)
+{
+    import std.math.rounding : round;
+
+    return number.type == JSONType.float_ ? number.floating.round.to!int : number.integer.to!int;
 }
 
 void saveSettings(in AppSettings settings, string path = defaultSettingsPath())
@@ -890,7 +913,7 @@ unittest
     assert(settings.recentFiles == [RecentFile(testPath("/d.dlt"))]);
 }
 
-@("loadSettings: a loaded recent list is cleaned: no duplicates, no empty paths, not too long")
+@("loadSettings: a loaded recent list is cleaned: no duplicates, no empty paths; all of it is kept till a file is opened")
 unittest
 {
     const path = buildPath(tempDir(), "log_tracy_settings_dirty_recent_test.json");
@@ -902,7 +925,7 @@ unittest
     std.file.write(path, JSONValue(["recentFiles": paths]).toString());
 
     auto list = loadSettings(path).recentFiles;
-    assert(list.length == recentFilesMax);
+    assert(list.length == recentFilesMax + 3, "more than are shown: they were open when it was written");
     assert(list[0 .. 2].pathsOf == [testPath("/a.dlt"), testPath("/0")]);
 }
 
@@ -1170,6 +1193,59 @@ unittest
     assert(merged.theme == "dark");
     assert(merged.tableFontSize == 110);
     assert(mergeAppStateFromScript(base, "not json") == base, "a malformed JSON changes nothing");
+}
+
+@("loadSettings: a file that can't be read is set aside, never written over")
+unittest
+{
+    import std.algorithm.searching : canFind, startsWith;
+    import std.process : thisProcessID;
+
+    const folder = buildPath(tempDir(), "log_tracy_settings_broken_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit) rmdirRecurse(folder);
+    const path = buildPath(folder, "settings.json");
+    foreach (i, broken; [`{"theme": "dark", "recentFi`, `"a text"`, "\xff\xfe{\0}\0"])
+    {
+        std.file.write(path, broken);
+        saveSettings(loadSettings(path), path);
+        const aside = path ~ ".broken" ~ (i == 0 ? "" : "-" ~ (i + 1).to!string);
+        assert(std.file.read(aside) == broken, "each kept beside, none in the place of another");
+        const now = loadSettings(path), fresh = loadSettings(buildPath(folder, "none.json"));
+        assert(now == fresh, "started from the defaults");
+    }
+    assert(!exists(path ~ ".broken-4"));
+}
+
+@("loadSettings: the mark an editor puts before the text is no mistake")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_bom_test.json");
+    scope (exit) if (exists(path)) remove(path);
+    std.file.write(path, "\uFEFF" ~ `{"theme": "dark"}`);
+    assert(loadSettings(path).theme == "dark");
+}
+
+@("loadSettings: a value of another type costs only itself")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_types_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    enum rest = `"columnLayouts": {"dlt": [{"id": "ecu", "visible": false}]}, "mcp": {"enabled": true, "token": "t"}, "bottomPanelCollapsed": true}`;
+    foreach (bad; [`"theme": null`, `"tableFontSize": "big"`, `"tableFontSize": 1e300`, `"searchPanelHeight": 5`,
+            `"windowRect": {"left": "x"}`, `"windowRect": 7`, `"files": 3`, `"activeFile": 3`])
+    {
+        std.file.write(path, "{" ~ bad ~ ", " ~ rest);
+        const settings = loadSettings(path);
+        assert(settings.columnLayouts.length == 1 && settings.mcp.token == "t" && settings.bottomPanelCollapsed, bad);
+        assert(settings.theme == "system" && settings.windowRect == WindowRect.init
+            && settings.tableFontSize == AppSettings.init.tableFontSize, bad);
+        assert(!exists(path ~ ".broken"), "it could be read");
+    }
+    std.file.write(path, `{"tableFontSize": 110.4, "windowRect": {"left": 1.6, "top": 2, "width": 300, "height": 400}}`);
+    assert(loadSettings(path).tableFontSize == 110);
+    assert(loadSettings(path).windowRect == WindowRect(2, 2, 300, 400));
 }
 
 @("loadSettings: a bad theme or font size doesn't lose the files and the recent list")

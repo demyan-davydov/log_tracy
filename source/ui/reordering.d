@@ -26,3 +26,13 @@ Reordering reorderingOf(bool tailMerged, size_t from) pure nothrow @nogc @safe
 {
     return tailMerged ? Reordering(Reorder.tailMerged, from) : Reordering(Reorder.sameRows);
 }
+
+/// How the content after two reorderings, `first` then `second`, is that before both: the tail from the first position either
+/// replaced, or any row in another place if one of them moved any
+Reordering joined(Reordering first, Reordering second) pure nothrow @nogc @safe
+in (first.how != Reorder.none && second.how != Reorder.none)
+{
+    if (first.how == Reorder.sameRows || second.how == Reorder.sameRows)
+        return Reordering(Reorder.sameRows);
+    return Reordering(Reorder.tailMerged, first.from < second.from ? first.from : second.from);
+}

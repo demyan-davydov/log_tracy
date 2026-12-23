@@ -124,10 +124,17 @@
   can be exported. No file is referred to, so a file loaded for two logs doesn't tie them
   together.
 
-- Cancel of a running filter puts the boxes of the panel back (`AppSession.cancelMainView`):
-  `DocumentFilters.markShown` remembers them when a load or a filter ends
-  (`DocumentUi.show`), `restoreShownAndFilter` sets them again and filters anew. Rules
-  are found by id, sets by index (`remove` drops its entry).
+- Cancel of a running filter gives back only what started it (`AppSession.cancelMainView`):
+  `DocumentFilters` keeps a copy of its sets as the view shows them (`ShownSets`), taken when a load or a
+  filter ended (`markAsked`, else `markShown`, called by `DocumentUi.eventsProcessed` once the events of the turn are all processed): the
+  sets of the time the filter of the view (`Document.viewFilter`) was asked, another may be asked since;
+  a command that filters nothing (a name, a marker, a set of markers, a rule switched off) changes the copy too
+  (`alsoShown`), so a cancel keeps it. `restoreShownAndFilter` takes the copy and filters anew, and the search asked
+  last (`Document.searchAsked`) is asked again. Rules are found by id, sets by the id of the set.
+- A cancelled or failed search stays told so when the view is filtered (`ui/search_view_fsm`: only a search ends it),
+  and the filter doesn't run it again (`LogDocument.stoppedSearch`). The clearing of the search is a search too, of
+  nothing: a filter repeats it until it completes (`LogDocument._clearingSearch`), or an empty bar would say "cancelled".
+- An export over a file writes that file (`utils/whole_file`): a link stays, its file keeps its mode, a read-only one is refused.
 
 ## Rule Editor and Colors
 

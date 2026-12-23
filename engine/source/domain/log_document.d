@@ -76,6 +76,9 @@ class LogDocument : Document
     private LogFilter!wchar _viewFilter;
     private LogFilter!wchar _searchFilter;
     private LogFilter!wchar _stoppedSearch; // stoppedSearch: goes when _searchStopped does
+    // The search was cleared, told started as any other, and has not completed: the next filter repeats it as one with a
+    // query, or the search view would stay told cancelled with nothing to run again
+    private bool _clearingSearch;
     private Anchors _anchors;
 
     private FormatChoice _formatChoice;
@@ -998,7 +1001,8 @@ class LogDocument : Document
             // is not repeated over it
             _pendingViewFilter = anew(_pendingViewFilter, PendingRequest(viewFilter, true));
             _pendingSearch = PendingRequest.init; // told waiting: its view is built anew (the filter's Started)
-            _searchFilter = null;
+            _searchFilter = _stoppedSearch = null;
+            _clearingSearch = false;
         }
         else if (searched)
         {
@@ -1017,6 +1021,16 @@ class LogDocument : Document
     override const(LogFilter!wchar) searchFilter()
     {
         return _searchFilter;
+    }
+
+    override const(LogFilter!wchar) searchAsked()
+    {
+        return _pendingSearch.requested ? _pendingSearch.filter : _searchFilter;
+    }
+
+    override const(LogFilter!wchar) viewFilter()
+    {
+        return _viewFilter;
     }
 
     override const(LogFilter!wchar) stoppedSearch()
@@ -1070,13 +1084,13 @@ class LogDocument : Document
             _pendingViewFilter = PendingRequest.init;
             // _searchFilter: the running or completed search. Its results go
             // with the view it ran over
-            if (!_pendingSearch.requested && _searchFilter !is null)
+            if (!_pendingSearch.requested && (_searchFilter !is null || _clearingSearch))
                 _pendingSearch = PendingRequest(_searchFilter, true);
             finish(Operation.BuildSearchIndex, OperationFinished.Result.Cancelled);
             finish(Operation.BuildFilterIndex, OperationFinished.Result.Cancelled); // replaced before its end
             _index.setViewFilter(filter, Anchors(_anchors)); // a snapshot for the worker
-            _viewStopped = _searchStopped = false; // the search restarts with the view
-            _stoppedSearch = null;
+            _viewStopped = false;
+            _searchStopped = _stoppedSearch !is null; // one stopped is not repeated: it stays so till another search
             _viewFilter = filter;
             _searchFilter = null;
             start(Operation.BuildFilterIndex);
@@ -1094,6 +1108,7 @@ class LogDocument : Document
             _searchFilter = filter;
             if (!quiet)
                 start(Operation.BuildSearchIndex);
+            _clearingSearch = filter is null && _searching;
         }
         startPassIfBehind();
         if (passRunning)
@@ -1201,6 +1216,8 @@ class LogDocument : Document
         if (!running(operation))
             return;
         running(operation) = false;
+        if (operation == Operation.BuildSearchIndex && result == OperationFinished.Result.Completed)
+            _clearingSearch = false;
         _loadCompleted |= operation == Operation.BuildOffsetIndex && result == OperationFinished.Result.Completed;
         _events.publish(OperationFinished(operation, result, error, MonoTime.currTime - _started[operation]));
     }
@@ -1514,6 +1531,7 @@ class LogDocument : Document
         if (cancelWaiting(operation))
             return CancelOutcome.dropped;
 
+        const cleared = _pendingSearch.requested && _pendingSearch.filter is null;
         _pendingSearch = PendingRequest.init; // a search goes with the view it would run over
         if (filter)
         {
@@ -1529,6 +1547,12 @@ class LogDocument : Document
             if (!_searching)
                 return CancelOutcome.none;
             _cancelSearch = true;
+        }
+        if (cleared && _searching)
+        {
+            // What is stopped is no more the search of the bar, cleared since: there is no query to run again
+            _searchFilter = null;
+            _clearingSearch = true;
         }
         if (!passRunning)
         {
@@ -4866,6 +4890,7 @@ unittest
     auto started = recordStarted(doc);
     runAndWait(doc, () => doc.applyViewFilter(null));
     assert(started.operations == [Document.Operation.BuildFilterIndex], "the user cancelled the search");
+    assert(doc.stoppedSearch !is null, "no results yet for the query in the bar");
 }
 
 @("LogDocument: cancelling the filter drops the search it would repeat")
@@ -4890,6 +4915,76 @@ unittest
         "the search runs with the filter");
     assert(views.main == Views.State.NotReady && views.search == Views.State.NotReady, "both are cancelled");
     assert(doc.searchFilter is null, "the search is not repeated by the next filter");
+}
+
+@("LogDocument: the search asked last is told while it waits for the pass before it to stop; the filter of the view is the one it has")
+unittest
+{
+    import std.file : remove;
+
+    string path;
+    auto doc = openLoaded("dlt_document_search_asked.dlt", 200_000, path);
+    scope (exit)
+        remove(path);
+
+    assert(doc.searchAsked is null && doc.viewFilter is null);
+    auto view = ecuFilter("ECU1");
+    auto first = new ConstFilter(true), second = new ConstFilter(false);
+    doc.applySearchFilter(first);
+    doc.applyViewFilter(view); // the pass of the search is told to stop
+    assert(doc.searchAsked is first && doc.viewFilter is null);
+    doc.applySearchFilter(second);
+    assert(doc.searchAsked is second && doc.searchFilter is first);
+    waitIdle(doc);
+    assert(doc.searchAsked is second && doc.searchFilter is second && doc.viewFilter is view);
+    doc.applyViewFilter(null);
+    doc.applySearchFilter(null);
+    assert(doc.searchAsked is null, "a search cleared is none");
+    waitIdle(doc);
+}
+
+@("LogDocument: a search cleared while a filter runs ends complete, whatever comes to the filter: another one, a cancel")
+unittest
+{
+    import std.file : remove;
+
+    string path;
+    auto doc = openLoaded("dlt_document_search_cleared.dlt", 200_000, path);
+    auto views = new Views(doc, Views.State.Ready); // loaded
+    scope (exit)
+        remove(path);
+
+    void check(string what)
+    {
+        assert(views.searchReady, what);
+        assert(doc.searchFilter is null && doc.stoppedSearch is null, what);
+    }
+
+    doc.applyViewFilter(ecuFilter("ECU1"));
+    doc.applySearchFilter(null);
+    dispatchUntil(doc, () => doc._searching); // both run
+    runAndWait(doc, () => doc.applyViewFilter(ecuFilter("ECU2")));
+    check("another filter");
+
+    doc.applyViewFilter(ecuFilter("ECU1"));
+    doc.applySearchFilter(null);
+    dispatchUntil(doc, () => doc._searching); // both run
+    doc.requestCancel(Document.Operation.BuildFilterIndex);
+    waitIdle(doc);
+    runAndWait(doc, () => doc.applyViewFilter(null));
+    check("the filter cancelled, the view filtered again");
+
+    runAndWait(doc, () => doc.applySearchFilter(new ConstFilter(true)));
+    doc.applyViewFilter(ecuFilter("ECU1")); // and the search again
+    doc.applySearchFilter(null); // waits for the pass to stop
+    doc.requestCancel(Document.Operation.BuildFilterIndex);
+    waitIdle(doc);
+    runAndWait(doc, () => doc.applyViewFilter(null));
+    check("cancelled before the clearing was taken");
+
+    auto started = recordStarted(doc);
+    runAndWait(doc, () => doc.applyViewFilter(null));
+    assert(started.operations == [Document.Operation.BuildFilterIndex], "complete, it is not repeated");
 }
 
 @("LogDocument: a search asked for after a cancelled filter runs over what the view has")

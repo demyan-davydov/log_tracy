@@ -220,6 +220,16 @@ private class NullDocument : Document
         return null;
     }
 
+    override const(LogFilter!wchar) searchAsked()
+    {
+        return null;
+    }
+
+    override const(LogFilter!wchar) viewFilter()
+    {
+        return null;
+    }
+
     override const(LogFilter!wchar) stoppedSearch()
     {
         return null;

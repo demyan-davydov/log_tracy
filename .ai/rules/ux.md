@@ -185,6 +185,10 @@ modules stay: without them an agent makes its own.
     (for the sort by time) leaves no status: the view as it was, the search before kept with
     its query in the bar, the filter panel put back to what the table shows (its boxes, rules
     and sets; the names and the files of the sets as they are now) (the user's, 2026-12-16).
+    A cancel of a filter gives back only what started it: the markers, the names and the sets that
+    filter nothing stay as they are now, and the search done before goes on being shown. A
+    cancelled search says so till another is asked, also when the view is filtered meanwhile (the
+    user's, 2026-12-23).
     The strips under a table stay seen over its status view: a sort under "Filter cancelled"
     keeps its Cancel. A sort by time, which shows nothing until it
     ends, shows its progress and Cancel in a strip under the table too when it takes long,
@@ -386,7 +390,8 @@ modules stay: without them an agent makes its own.
 ## Recent Files
 
 35. **Immediate and forgiving.** A file joins the recent list (newest first, max 10) as soon as
-    it opens, and the list is saved at once. A file that no longer exists stays listed, grayed,
+    it opens, and the list is saved at once. A file open past the ten isn't shown, but keeps what
+    is remembered of it (filters, anchors, searches, format) (the user's, 2026-12-23). A file that no longer exists stays listed, grayed,
     with a "File not found" note; a file that failed to open goes on top, marked "Failed to
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
     was shown; the reason disappears after a successful open or "+".
