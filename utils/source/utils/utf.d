@@ -149,21 +149,101 @@ size_t utf8Length(scope const(wchar)[] text) pure nothrow @nogc @safe
 //! @returns the bytes written and the units of `text` read
 Transcoded writeUtf8(Units)(scope Units text, scope char[] into)
 {
-    // A buffer of 3 bytes a unit takes any text (a pair: 4 bytes of 2 units): no room asked
-    return into.length >= text.length * 3 ? writeUtf8Of!false(text, into) : writeUtf8Of!true(text, into);
+    Transcoded done;
+    while (done.read < text.length)
+    {
+        if (text.length - done.read >= asciiBlock) // a short text pays for no call
+        {
+            const ascii = putAsciiBlocks(text, done.read, into[done.written .. $]);
+            done.written += ascii;
+            done.read += ascii;
+        }
+        // A stretch by characters: blocks are tried between the stretches only, or each word and number amid other
+        // letters would cost a try
+        const stop = done.read + stretch < text.length ? done.read + stretch : text.length;
+        // With 3 bytes a unit no character can lack room (a pair: 4 bytes of 2 units), and 1 more for a pair that
+        // the last unit before `stop` starts: writeUtf8Of need not check it
+        if (into.length - done.written >= (stop - done.read) * 3 + 1)
+            writeUtf8Of!false(text, stop, into, done);
+        else if (!writeUtf8Of!true(text, stop, into, done))
+            break;
+    }
+    return done;
 }
 
-private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope char[] into)
+// The units writeUtf8 takes at once where they are ASCII, nearly all of a log: a register of 128 bits written
+private enum size_t asciiBlock = 16;
+// The units it takes one by one before blocks are tried again
+private enum size_t stretch = 64;
+
+// The words below are read from memory with their first byte the lowest
+version (LittleEndian) {} else
+    static assert(false, "putAsciiBlocks: the words of a big-endian processor are not written");
+
+// The characters of 8 units, all ASCII, 4 in each word read from memory, as a word to write to memory
+private ulong narrowed(ByteOrder order)(ulong first, ulong second) pure nothrow @nogc @safe
 {
-    size_t i, n;
-    while (i < text.length)
+    static ulong half(ulong units)
+    {
+        static if (order == ByteOrder.big)
+            units >>= 8;
+        units = (units | units >> 8) & 0x0000_FFFF_0000_FFFF;
+        return (units | units >> 16) & 0xFFFF_FFFF;
+    }
+
+    return half(first) | half(second) << 32;
+}
+
+// Writes the units of `text` from `from` on at the start of `into`, a block of them at a time, while a block is all ASCII and
+// both have the room of one. A function of its own: inlined into the loop of writeUtf8 it slows the other characters down
+// @returns the units written, as many bytes: 0 if the first block is not ASCII, or `text` or `into` has no whole one
+private size_t putAsciiBlocks(Units)(scope Units text, size_t from, scope char[] into) pure nothrow @nogc @trusted
+{
+    pragma(inline, false);
+    static if (is(Units == Utf16Bytes!bytesOrder, ByteOrder bytesOrder))
+    {
+        alias order = bytesOrder;
+        scope units = text.bytes[2 * from .. $];
+    }
+    else
+    {
+        enum order = ByteOrder.little; // of the processor
+        scope units = cast(const(ubyte)[]) text[from .. $];
+    }
+    // The bits of 4 units that an ASCII character does not have
+    enum ulong notAscii = order == ByteOrder.big ? 0x80FF_80FF_80FF_80FF : 0xFF80_FF80_FF80_FF80;
+    size_t n;
+    for (; units.length >= 2 * asciiBlock && into.length - n >= asciiBlock; n += asciiBlock)
+    {
+        ulong[2 * asciiBlock / 8] words = void;
+        (cast(ubyte*) words.ptr)[0 .. 2 * asciiBlock] = units[0 .. 2 * asciiBlock];
+        if ((words[0] | words[1] | words[2] | words[3]) & notAscii)
+            break;
+        ulong[asciiBlock / 8] ascii = [narrowed!order(words[0], words[1]), narrowed!order(words[2], words[3])];
+        into[n .. n + asciiBlock] = (cast(const(char)*) ascii.ptr)[0 .. asciiBlock];
+        units = units[2 * asciiBlock .. $];
+    }
+    return n;
+}
+
+// Writes the units of `text` from done.read up to `stop` (past it if a pair begins before it) into `into` from done.written on
+// @param bounded - the room is checked before each character. False: `into` must have, from done.written on, 3 bytes for
+//   each unit up to `stop` and 1 more, or it is written past its end
+// @param done - moved past what was written
+// @returns false if `into` has no room for the next character (bounded only)
+private bool writeUtf8Of(bool bounded, Units)(scope ref Units text, size_t stop, scope char[] into, ref Transcoded done)
+{
+    size_t i = done.read, n = done.written;
+    scope (exit)
+        done = Transcoded(n, i);
+    while (i < stop)
     {
         uint c = text[i];
         if (c < 0x80)
         {
             static if (bounded)
                 if (n == into.length)
-                    break;
+                    return false;
             into[n++] = cast(char) c;
             ++i;
             continue;
@@ -173,7 +253,7 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
         {
             static if (bounded)
                 if (n + 2 > into.length)
-                    break;
+                    return false;
             putUtf8(c, 2, into[n .. $]);
             n += 2;
             ++i;
@@ -185,7 +265,7 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
             {
                 static if (bounded)
                     if (n + 4 > into.length)
-                        break;
+                        return false;
                 putUtf8(0x10000 + ((c - 0xD800) << 10) + (text[i + 1] - 0xDC00), 4, into[n .. $]);
                 n += 4;
                 i += 2;
@@ -195,12 +275,12 @@ private Transcoded writeUtf8Of(bool bounded, Units)(scope ref Units text, scope 
         }
         static if (bounded)
             if (n + 3 > into.length)
-                break;
+                return false;
         putUtf8(c, 3, into[n .. $]);
         n += 3;
         ++i;
     }
-    return Transcoded(n, i);
+    return true;
 }
 
 //! @returns `text` in UTF-8, in a string of its own of the exact length
@@ -595,6 +675,107 @@ unittest
     assert(buffer[0 .. 4] == "A�");
     const ubyte[] highThenOdd = [0x3D, 0xD8, 0x42]; // a high surrogate, then an odd byte
     assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(highThenOdd), buffer[]).written] == "��");
+}
+
+@("writeUtf8: ASCII by blocks, whatever the place of the first other character, the room left and the order of the bytes")
+unittest
+{
+    // `text` as the bytes of a file
+    static const(ubyte)[] bytesOf(bool big)(const(wchar)[] text)
+    {
+        ubyte[] bytes;
+        foreach (wchar c; text)
+            bytes ~= big ? [cast(ubyte)(c >> 8), cast(ubyte) c] : [cast(ubyte) c, cast(ubyte)(c >> 8)];
+        return bytes;
+    }
+
+    // Characters one of whose bytes, or both, look like ASCII, and half a pair
+    const wchar[] others = ['\u0080', '\u4100', '\u0141', '\u4141', cast(wchar) 0xD800];
+    foreach (other; others)
+        foreach (at; 0 .. 40)
+        {
+            wchar[40] text;
+            foreach (k, ref c; text)
+                c = cast(wchar)('0' + k);
+            text[at] = other;
+            char[128] whole;
+            const written = writeUtf8(text[], whole[]);
+            const length = utf8Length(other);
+            assert(written == Transcoded(39 + length, 40));
+            foreach (k; 0 .. at)
+                assert(whole[k] == '0' + k);
+            foreach (k; at + 1 .. 40)
+                assert(whole[k + length - 1] == '0' + k);
+            foreach (room; 0 .. 45)
+            {
+                char[45] into = '?';
+                const some = writeUtf8(text[], into[0 .. room]);
+                const fits = room <= at ? room : room < at + length ? at : room < 39 + length ? room : 39 + length;
+                assert(some.written == fits && into[0 .. fits] == whole[0 .. fits], "as many whole characters as fit");
+                assert(into[room .. $] == "?????????????????????????????????????????????"[room .. $], "nothing past the room");
+                char[45] ofBytes;
+                assert(writeUtf8(Utf16Bytes!(ByteOrder.little)(bytesOf!false(text[])), ofBytes[0 .. room]) == some
+                    && ofBytes[0 .. fits] == whole[0 .. fits]);
+                assert(writeUtf8(Utf16Bytes!(ByteOrder.big)(bytesOf!true(text[])), ofBytes[0 .. room]) == some
+                    && ofBytes[0 .. fits] == whole[0 .. fits]);
+            }
+        }
+
+    const odd = bytesOf!false("0123456789abcde"w) ~ cast(ubyte) 'f'; // 16 units, the last one half
+    char[64] buffer;
+    assert(buffer[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(odd), buffer[]).written] == "0123456789abcde\uFFFD");
+}
+
+@("writeUtf8: a long text of other characters, a pair at any place, into any room")
+unittest
+{
+    import std.utf : toUTF8;
+
+    // Past two of the stretches between the tries of a block; 3 bytes a unit, the most a unit takes
+    foreach (at; 0 .. 140)
+    {
+        wchar[142] text = '\u63A5';
+        text[at] = 0xD83D;
+        text[at + 1] = 0xDE00;
+        const whole = text[].toUTF8;
+        foreach (room; [whole.length, whole.length + 1, whole.length + 2, 3 * text.length, 3 * at + 3, 3 * at + 4])
+        {
+            auto into = new char[room]; // of its own: a write past it is caught
+            const written = writeUtf8(text[], into);
+            const fits = room >= whole.length ? whole.length : 3 * at + (room == 3 * at + 4 ? 4 : 0);
+            assert(written.written == fits && into[0 .. fits] == whole[0 .. fits]);
+        }
+    }
+}
+
+@("writeUtf8: a long ASCII after other characters, blocks taken again, in units and in bytes of either order")
+unittest
+{
+    import std.utf : toUTF8;
+
+    // The ASCII begins at any place of the first two stretches between the tries of a block, a pair just before it
+    foreach (at; 2 .. 140)
+    {
+        wchar[300] text;
+        foreach (k, ref c; text)
+            c = k < at ? '\u044F' : cast(wchar)('0' + k % 64);
+        text[at - 2] = 0xD83D;
+        text[at - 1] = 0xDE00;
+        const expected = text[].toUTF8;
+        ubyte[] little, big;
+        foreach (wchar c; text)
+        {
+            little ~= [cast(ubyte) c, cast(ubyte)(c >> 8)];
+            big ~= [cast(ubyte)(c >> 8), cast(ubyte) c];
+        }
+        foreach (room; [expected.length, 3 * text.length + 1])
+        {
+            auto into = new char[room];
+            assert(into[0 .. writeUtf8(text[], into).written] == expected);
+            assert(into[0 .. writeUtf8(Utf16Bytes!(ByteOrder.little)(little), into).written] == expected);
+            assert(into[0 .. writeUtf8(Utf16Bytes!(ByteOrder.big)(big), into).written] == expected);
+        }
+    }
 }
 
 @("decodeUtf16: a pair one character, a lone surrogate U+FFFD of one unit, the unit after it read on its own")
