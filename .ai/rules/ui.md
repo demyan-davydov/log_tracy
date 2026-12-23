@@ -38,12 +38,15 @@ mentioned, not applied.
 
 - Colors are theme variables in `resources/theme-light.css` and `theme-dark.css`; every new
   color goes to both themes.
-- New and edited CSS sizes are in `pt` first, then `dip`; `px` only where device pixels are
-  meant. Lines and borders are in `dip`, not `1px`. Existing `px` values are not rewritten
-  unasked. Paddings, gaps and radii taken from the scales of `docs/ui-guidelines.md` stay in
-  `dip`, as the scales are (user, 2026-12-17).
-- A column's look (width) is in `resources/table.css` by `col-<column id>` /
-  `col-<format id>-<column id>`, not in the format.
+- A CSS size is in the unit made for what it measures. `pt` is a physical size: fonts. `dip` is
+  the pixel grid: lines and borders (not `1px`), paddings, gaps and radii (the scales of
+  `docs/ui-guidelines.md`), as a rule the sizes of elements. Where these don't fit, another
+  unit that does (`em` for what follows the font, `%` for a part of the container). This is
+  advice on how to choose, not a requirement: a size in another unit is no finding of a review
+  by itself (user, 2026-12-23). `px` stays only where device pixels are meant; existing values
+  are not rewritten unasked.
+- The least width of a column is in `resources/table.css`, not in the format: a variable
+  `--column-min-width-<format id>-<column id>`, in `em` of the table's font.
 - Prefer CSS to JS for animation.
 
 ## Text Selection in Tables

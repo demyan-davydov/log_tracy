@@ -15,6 +15,8 @@ workflow only when the task is that process. In Claude Code most of them are ski
   `review-architecture.md`, `review-clarity.md`, `review-performance.md`, `review-ux.md`)
   (`/review`; agents `rules-reviewer`, `architecture-reviewer`, `clarity-reviewer`,
   `performance-reviewer`, `ux-reviewer`)
+- Checking whether the written requirements contradict each other (not a change; only on
+  request): `.ai/workflows/check-requirements.md` (agent `requirements-auditor`)
 - Adding a log format or a variant: `.ai/workflows/add-format.md` (`/add-format`)
 - Adding a call from the script to the backend, or a file to `resources/`:
   `.ai/workflows/add-backend-call.md` (`/add-backend-call`)

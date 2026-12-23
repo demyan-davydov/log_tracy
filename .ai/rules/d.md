@@ -18,10 +18,11 @@ Applies to all D code of the repository: the program (`source/`), the engine (`e
   `ui/filter_commands`), not into `MainWindow`: a new xcall is a method of the session, the
   window only reads its parameters and answers.
 - Use camelCase.
-- A class has one responsibility. About five fields is normal for a class, seven is the limit and needs a
-  strong reason; a struct that only carries data out (a context, a record) is not counted. More fields, a
-  constructor of more than four parameters or a file past ~600 lines of code mean several classes in one:
-  take out the state that goes together with
+- A class has one responsibility. A type that keeps state and behaviour together as one whole has ideally
+  no more than seven fields: more is a smell, a reason to stop and look (Many Fields, Many Parameters
+  below), not a ban (user, 2026-12-23). A struct that only carries data (a context, a record) has no such
+  bound. A constructor of more than four parameters or a file past ~600 lines of code is a reason to look
+  too. Where the look finds several classes in one, take out the state that goes together with
   its rules (the columns, a press of the mouse, the selection, the copy) into a unit of its own that is
   tested alone, and give the host's objects to a constructor as one struct (`TablePorts`). A new
   responsibility is not added to a big class: it gets a unit, and the big class only calls it.
@@ -34,8 +35,8 @@ cut by itself.
 - What counts is behaviour, not the keyword: a class or a struct with methods that keep state
   (in D many structs do the work of classes) is watched; a struct that is a plain slice of
   data (a record, a header, a line of a format, options, settings) is not.
-- When to look: a change adds a field to such a type that already has about 5 of its own
-  state, or creates one with 5 or more; a change adds a parameter to a function that already
+- When to look: a change adds a field to such a type that already has 7 of its own
+  state, or creates one with more than 7; a change adds a parameter to a function that already
   has about 5. Types that are already big are not reviewed again on every touch.
 - What to look at: how its methods use the fields. Fields every method needs are fine.
   Smells to look for:

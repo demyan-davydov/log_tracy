@@ -25,6 +25,10 @@ this repository?
    table of `docs/building.md`; a feature branch has its story in `docs/stories/`; things left
    for later in `docs/backlog.md`; a moved responsibility or a new extension point in
    `.ai/knowledge/`; a general UI requirement in `.ai/rules/ux.md`.
+7. **A changed requirement:** when the diff changes a rule, a workflow, an agent, a skill or
+   `docs/ui-guidelines.md`, search the others for the same subject. A contradiction the change
+   brings in is a finding, told by What Counts of `.ai/workflows/check-requirements.md`; the
+   whole set is not checked here.
 
 Performance, threads and UX are other lenses: leave them to those unless a rule file names it
 (a Red Flag of `.ai/rules/ui.md` is still reported here). Before raising "Restyling Existing UI
