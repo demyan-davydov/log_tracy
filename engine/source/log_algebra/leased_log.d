@@ -238,6 +238,12 @@ final class LeasedLog : LogSource
         return _lease.records.columns;
     }
 
+    override uint decoding() const
+    {
+        checkOpen("log");
+        return _lease.records.decoding;
+    }
+
     //! @throws CoreException (logClosed) once closed
     private void checkOpen(string where) const
     {

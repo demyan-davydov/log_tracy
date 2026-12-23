@@ -212,7 +212,7 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
     const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
     // The ranking: kept, or counted and kept
     immutable(RankedMessage)[] ranked;
-    const kept = ranks !is null && ranks.find(a.value, per, least, ranked);
+    const kept = ranks !is null && ranks.find(a.value, source.decoding, per, least, ranked);
     if (!kept)
         ranked = countedRanking(source, a.value, compiled, least, op);
     // The page within its budget as the ranking weighs it, its keys read from the first record of each message
@@ -247,7 +247,7 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
         readPage();
     }
     if (ranks !is null && (!kept || recount || dropped))
-        ranks.keep(a.value, per, least, ranked);
+        ranks.keep(a.value, source.decoding, per, least, ranked);
     chosen = chosen[0 .. foundPrefix(keys)];
     keys = keys[0 .. chosen.length];
     auto keyBytes = new immutable(ubyte)[][keys.length];
@@ -447,7 +447,7 @@ Caveated!Table materialize(LogSources logs, const Caveated!ComputedRecords a, im
 }
 
 //! @returns the rows of `table` by the field `field`, ascending or `descending`, stable; a cell
-//!   of no value last either way
+//!   of no value last either way; its total that of `table`: a page sorted is of the same whole list
 //! @throws CoreException (badArgument) for a field not there, or of sets
 Caveated!Table sortBy(const Caveated!Table table, string field, bool descending = false)
 {
@@ -482,12 +482,12 @@ Caveated!Table sortBy(const Caveated!Table table, string field, bool descending 
     auto builder = TableBuilder(t.fields);
     foreach (i; order)
         builder.addRow(t.row(i));
-    return Caveated!Table(builder.build(), table.caveats);
+    return Caveated!Table(builder.build(t.total), table.caveats);
 }
 
-//! @returns `count` rows of `table` from its position `offset`, fewer at its end. Named by its count: it was slice,
-//!   and the ends of a slice are `from` and `to` (of an array of JS, of the scripts' slice), so a call of one was read
-//!   as the other
+//! @returns `count` rows of `table` from its position `offset`, fewer at its end; its total is the count of its own rows,
+//!   of a page of a longer list too. Named by its count: it was slice, and the ends of a slice are `from` and `to` (of an
+//!   array of JS, of the scripts' slice), so a call of one was read as the other
 Caveated!Table sliceByCount(const Caveated!Table table, size_t offset, size_t count)
 {
     import log_algebra.table : TableBuilder;
@@ -700,7 +700,7 @@ unittest
     auto ranks = new MessageRankings(1 << 20);
     const first = topMessages(t.evaluation, set, 1, null, false, TopPage.init, ranks).value;
     immutable(RankedMessage)[] kept;
-    assert(ranks.find(set.value, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+    assert(ranks.find(set.value, decoding: 0, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
     assert(kept[0].keyBytes > 0 && kept[1].keyBytes > kept[0].keyBytes, "the bytes of their keys: \"line # seven\" longer");
     assert(column(first, "template") == ["line #"]);
     const second = topMessages(t.evaluation, set, 5, null, false, TopPage(1), ranks).value;
@@ -710,7 +710,7 @@ unittest
         && column(second, "records") == column(fresh, "records"), "the same page as one counted anew");
     // A ranking planted: the page follows it, not a count of the set
     auto planted = new MessageRankings(1 << 20);
-    planted.keep(set.value, null, false, [RankedMessage(7, 0), RankedMessage(3, 1)]);
+    planted.keep(set.value, decoding: 0, null, false, [RankedMessage(7, 0), RankedMessage(3, 1)]);
     const byPlanted = topMessages(t.evaluation, set, 1, null, false, TopPage.init, planted).value;
     assert(column(byPlanted, "template") == ["line # seven"] && column(byPlanted, "count") == ["7"]
         && byPlanted.total == 2, "its count as the ranking says, its records and places of the set");
@@ -719,10 +719,10 @@ unittest
     assert(column(least, "template") == ["line # seven"] && column(least, "count") == ["5"], "another order counted");
     // A first record of the page no longer there (the head of a stream gone): counted anew, its ranking kept anew
     auto gone = new MessageRankings(1 << 20);
-    gone.keep(set.value, null, false, [RankedMessage(7, 999), RankedMessage(3, 1)]);
+    gone.keep(set.value, decoding: 0, null, false, [RankedMessage(7, 999), RankedMessage(3, 1)]);
     const anew = topMessages(t.evaluation, set, 1, null, false, TopPage.init, gone).value;
     assert(column(anew, "template") == ["line #"] && column(anew, "count") == ["25"]);
-    assert(gone.find(set.value, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+    assert(gone.find(set.value, decoding: 0, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
 }
 
 @("topMessages: a page within a budget a pass may build as its caller weighs it: shorter, not stopped")
@@ -774,7 +774,7 @@ unittest
         auto ranks = new MessageRankings(1 << 30);
         topMessages(t.evaluation, all(t.evaluation, one), 1, null, false, TopPage.init, ranks);
         immutable(RankedMessage)[] ranked;
-        assert(ranks.find(all(t.evaluation, one).value, null, false, ranked) && ranked.length == 100);
+        assert(ranks.find(all(t.evaluation, one).value, decoding: 0, null, false, ranked) && ranked.length == 100);
         foreach (m; ranked)
             keys += m.keyBytes;
     }
@@ -1095,4 +1095,44 @@ unittest
     const page = materialize(t.evaluation, old, null, 0, 3);
     assert(page.value.rowCount == 1 && page.caveats.trimmed == log);
     assert(materialize(t.evaluation, old, null, 3, 2).caveats.empty, "each record of the page is there");
+}
+
+@("sortBy: a page of a longer list keeps the total of the list; a slice of it has its own rows")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(30)]);
+    const page = topMessages(t.evaluation, all(t.evaluation, one), 1);
+    assert(sortBy(page, "count").value.total == 2 && slice(page, 0, 1).value.total == 1);
+}
+
+@("topMessages: a ranking kept is not of the records decoded by another format since (descriptions taken): counted anew")
+unittest
+{
+    import formats.dlt.fibex : fibexOf, logFrame, parseFibex, textPdu;
+    import formats.dlt.format : DltFormat, withFibex;
+    import formats.dlt.testing_utils : BuildV1, bytesOf;
+    import log_algebra.message_ranks : MessageRankings;
+
+    const(ubyte)[] bytes;
+    foreach (i; 0 .. 8)
+    {
+        BuildV1 b;
+        b.extended = false;
+        b.payload = bytesOf(i < 5 ? 3u : 4u);
+        bytes ~= b.bytes();
+    }
+    auto store = storeOf(new TestSource(cast(string) bytes.idup), new DltFormat());
+    auto ranks = new MessageRankings(1 << 20);
+    const(Table) top()
+    {
+        auto t = TestEvaluation([one: store]); // a program each: the log leased anew
+        return topMessages(t.evaluation, all(t.evaluation, one), 10, null, false, TopPage.init, ranks).value;
+    }
+
+    assert(top().rowCount == 1, "one message by its form, undescribed");
+    store.replaceFormat(withFibex(store.format, parseFibex(fibexOf(textPdu("P_A", "Started") ~ textPdu("P_B", "Stopped"),
+        logFrame("ID_3", "APP1", "CON1", "P_A") ~ logFrame("ID_4", "APP1", "CON1", "P_B")))));
+    const described = top();
+    assert(described.total == 2 && column(described, "template") == ["Started", "Stopped"]
+        && column(described, "count") == ["5", "3"]);
 }

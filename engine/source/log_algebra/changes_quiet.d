@@ -50,8 +50,9 @@ QuietRows quietRows(ref const Gathered gathered, size_t top)
     import std.math : log;
 
     QuietRows q;
-    if (!gathered.byProgram || !gathered.timed)
+    if (!gathered.byProgram)
         return q;
+    // Of a set without times no program has one (Quiet.timed): none silent, none paused. A restart is told by pid
     size_t tested;
     foreach (ref p; gathered.programs)
         if (p.count >= 2 && p.quiet.timed)
@@ -124,7 +125,6 @@ unittest
     enum second = 1_000_000_000L;
     auto j = setOf(1000, ["few", "tool", "steady", "napper", "pair"], [[0, 999], [0, 999], [0, 999], [0, 999],
         [0, 999]]);
-    j.timed = true;
     j.firstNs = 0;
     j.lastNs = 1000 * second;
     void program(size_t p, long[] seconds)
@@ -158,7 +158,6 @@ unittest
 {
     enum second = 1_000_000_000L;
     auto j = setOf(1000, ["a", "b", "c"], [[0, 999], [0, 999], [0, 999]]);
-    j.timed = true;
     j.firstNs = 0;
     j.lastNs = 1000 * second;
     j.programs[0].count = 50;
@@ -183,7 +182,6 @@ unittest
 {
     enum second = 1_000_000_000L;
     auto j = setOf(1000, ["sparse", "reset", "steady"], [[0, 999], [0, 999], [0, 999]]);
-    j.timed = true;
     j.firstNs = 0;
     j.lastNs = 1010 * second;
     j.programs[0].count = 100; // 98 lines without a time, two with one a second apart: no gaps to tell a pause by

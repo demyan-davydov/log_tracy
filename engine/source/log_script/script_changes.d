@@ -515,3 +515,32 @@ unittest
     assert(numberOf(runOverNews(ch ~ `const r = ch.changed.find(r => r.template.includes("rpm low")); `
         ~ `return parseInt(r.nearby.before.at(-1)) <= r.at && parseInt(r.nearby.after[0]) > r.at ? 1 : 0;`, burstLog())) == 1);
 }
+
+@("changes: of a log without times (logcat brief), all but silent and paused, which are of times")
+unittest
+{
+    import log_script.script_run : numberOf;
+    import std.format : format;
+
+    string log;
+    foreach (i; 0 .. 400)
+    {
+        const pid = i < 300 ? 1234 : 5678;
+        log ~= i > 300 && i % 3 == 0 ? format!"W/Net( %s): request %s timed out\n"(pid, i) : format!"I/Net( %s): poll %s\n"(pid, i);
+    }
+    foreach (what; [`c.started[0].template.includes("timed out")`, `c.restarted[0].firstOfNew.number === 300`,
+            `c.silent.length + c.paused.length === 0`])
+        assert(numberOf(runOverNews(`const c = openLogById(1).records().changes(); return ` ~ what ~ ` ? 1 : 0;`, log)) == 1,
+            what);
+}
+
+@("changes: apart for each level, given as a column of per: the level named once")
+unittest
+{
+    import log_script.script_run : numberOf;
+
+    foreach (per; [`"level"`, `["level", "tag"]`, `["tag", "level"]`])
+        assert(numberOf(runOverNews(`const c = openLogById(1).records().changes({per: ` ~ per ~ `});
+            const news = c.started.concat(c.stopped);
+            return news.length > 0 && news.every(r => r.level === r.values.level) ? 1 : 0;`)) == 1, per);
+}

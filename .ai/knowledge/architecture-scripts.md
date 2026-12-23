@@ -54,7 +54,9 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   the offset to the common axis; checked; `aligned`: one log, or both UTC or checked; `zoned`, the
   clock of a zone given, `zoneMinutes` read back, `takesZone`: a log of UTC or a local time with a
   year);
-  `caveats` (`Caveats`: logs related by clocks not aligned, a flag of days or years counted apart, a flag of records left undecided,
+  `caveats` (`Caveats`: logs related by clocks not aligned (`unaligned`), logs of a time since boot alone a window given
+  was laid on (`givenSinceBoot`: each on its own, not related to another), a flag of days or years counted apart, a flag
+  of records left undecided,
   logs whose head was gone (`trimmed`: every record of such a log, or a set that lost records since);
   `Caveated!T`, a value with its caveats beside it: what every operation of `operations`,
   `time_operations` and `span_operations` takes and gives (`Caveated!ComputedRecords`,
@@ -67,7 +69,9 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   column of a log (`LeasedLog`); `LogClock.bootTimeOnly` and `valueTime`: the one decision whether a
   time a value gives is on the axis of dates or since boot (a log whose time is since boot, no boot
   of its device given): `histogram`, `durations`, the start of a span in `spans.at(k)` and in the
-  answer of MCP, `firstTimeUtc`, `timeExtentUtc` and `timeRange` of a program; `time_windows`
+  answer of MCP, the ends of windows in both (`TimeWindows.sinceBoot`: of the clocks that made them; a value for a
+  program is made by `script_kinds.timeValue`, for an answer by `script_answer_kinds.shownTime`, spans and windows
+  alike), `firstTimeUtc`, `timeExtentUtc` and `timeRange` of a program; `time_windows`
   (`TimeWindows`, a kind of `Value`: `TimeInterval`s of the common axis, joined where they
   overlap or touch; a program and the model see each as [from, end), `upTo` and `endOf` turn one
   into the other, `inOwnTime` lays them on a log's own time (an end of the axis stays an end of it), a window of `around` [t - before, t + after), one of a span ending a microsecond
@@ -188,8 +192,10 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   keeps no records), `topMessages` (templates, the most or the least, ties by first records; a page of that ranked
   list, `TopPage`: from a rank, the rows within a budget, one at least, `Table.total` the messages in all; one path:
   the ranking of the set, a count, a first record and the bytes of the key a message (`RankedMessage`), found in a
-  `log_algebra/message_ranks.MessageRankings` its caller gives (by the set, its reading, `log_ref.sameRecords`, and
-  the digest of its numbers, `RecordNumbers.digest`: none of them held; `per` and the order) or counted as `distinct` counts, no record kept, no cell made, and kept there; then the page cut by the
+  `log_algebra/message_ranks.MessageRankings` its caller gives (by the set, its reading, `log_ref.sameRecords`, the
+  format its log was decoded by, `LogSource.decoding`: another once descriptions are taken, and the digest of its
+  numbers, `RecordNumbers.digest`: none of them held; `per` and the order) or counted as `distinct` counts, no record
+  kept, no cell made, and kept there; then the page cut by the
   ranking to what is within the budget before a key is read, the keys of its messages read from their first records
   (`keysAt`), and a second pass, `placesOfKeys`, for the records of those messages and `filled` and `varying`: the
   values of their places put back, the places of many values, the last messages left out past the budget; the cells
@@ -219,11 +225,12 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   what aligns the clocks): times put on the common axis by the clocks of the
   evaluation, a record without a time in no result), `span_operations` (`blocks`, `gapRuns`,
   `unclosed` / `orphans` / `overLimit` / `atDepth`, `slice` / `sliceByCount`, `starts` / `ends`, `spanWindows` (the
-  windows of time of spans), `durations` (its start by `LogClock.valueTime`; the time of a span
+  windows of time of spans; spans of a log without a Time column are refused, by the relations too, `timedReading`), `durations` (its start by `LogClock.valueTime`; the time of a span
   on the axis for the relations and the windows in one place, `axisTime`; the caveats
   of its spans; with the key of their set, its cells as groupBy has them, read by `rowsOf` from
   the first record of each span, of a closing alone by the closing expression),
-  `overlapping` / `containing` / `during`: a log scanned once into a small table of marked
+  `overlapping` / `containing` / `during` (marked for each pair of their logs of clocks not aligned, none found too): a
+  log scanned once into a small table of marked
   records, `LogSource.mark` (`MarkedRecords`: the filters that matched, the numbers of the keys
   in a `KeyTable` of the caller, the time, of the shorter reading; `blocks` marks its openings and
   closings in one scan with two filters: bit 1 and bit 2 of a row) or `keyedTimesOf` (the time and the number of the opening key of
@@ -300,7 +307,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
   with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
-  every `all` of the tree narrowed to them, so a node built on twice reads them alone; made once a run,
+  every `all` of the tree narrowed to them, and the numbers of every set found before, so a node built on twice reads
+  them alone; made once a run,
   `KeptQueries`), or the query alone if it is cut by a slice; such a union stays in the tree, its other side
   shared in its place (`node_bind` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,

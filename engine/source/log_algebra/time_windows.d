@@ -84,6 +84,23 @@ struct TimeWindows
         return saturatedAdd(window.last, 1);
     }
 
+    //! @returns true if they are given (timeWindow), made of the times of no log
+    bool given() const pure nothrow @nogc
+    {
+        return _sources.length == 0;
+    }
+
+    //! @returns true if each log they are made of has a time since boot alone (LogClock.bootTimeOnly): such a clock has no
+    //!   offset, so their ends are times since boot, no dates. Of logs of both kinds, or given: false, the ends are read
+    //!   as dates
+    bool sinceBoot() const pure nothrow @nogc
+    {
+        foreach (ref made; _sources)
+            if (!made.clock.bootTimeOnly)
+                return false;
+        return !given;
+    }
+
     //! @returns the readings of the logs whose times made them, with their clocks
     immutable(LogReading)[] sources() const pure nothrow @nogc
     {

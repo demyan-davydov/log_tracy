@@ -333,6 +333,23 @@ unittest
     assert(numberOf(read) == 1);
 }
 
+@("keptNode: a set kept with its query of records found once and a live filter less another: the same records read")
+unittest
+{
+    foreach (found; [`all.groupBy("tag").at(0).records`, `all.where(col("tag").eq("Net")).snapshot()`,
+            `all.where(col("tag").eq("Net"))`])
+        foreach (set; [found ~ `.union(all.where(col("level").eq("error"))).difference(all.where(text(re("retry"))))`,
+                found ~ `.difference(all.where(text(re("retry")))).union(all.where(col("level").eq("error")))`])
+        {
+            const written = run(`const all = openLogById(1).records(); investigation.x = ` ~ set ~ `; return investigation.x;`,
+                ScriptLimits.init, 10.seconds, null, investigationOf(null));
+            assert(recordsOf(written) == [0, 2], set);
+            auto fields = ["x": cast() written.writes.writes[0].value];
+            assert(recordsOf(run(`return investigation.x;`, ScriptLimits.init, 10.seconds, null, investigationOf(fields)))
+                == [0, 2], "read back: " ~ set);
+        }
+}
+
 @("keptNode: the log of a set is asked of the evaluation of the run, once; a program may read two values")
 unittest
 {

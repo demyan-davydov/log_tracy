@@ -418,6 +418,14 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
             caveats.unaligned.map!(log => log.toInt)));
         result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
     }
+    if (caveats.givenSinceBoot.length)
+    {
+        const one = caveats.givenSinceBoot.length == 1;
+        addNote(result, format!("Log%s %-(%s, %) %s a time since boot alone: the window given was taken as milliseconds since "
+            ~ "boot, a date finds nothing there")(one ? "" : "s", caveats.givenSinceBoot.map!(log => log.toInt),
+            one ? "has" : "have"));
+        result.structured["givenSinceBoot"] = caveats.givenSinceBoot.map!(log => JSONValue(cast(long) log.toInt)).array;
+    }
     if (caveats.datesCounted)
     {
         addNote(result, "Logs were related by time while the times of one have no date or no year: it is counted from the first "
@@ -647,6 +655,18 @@ unittest
     const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
     assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
+
+    caveats = Caveats.init;
+    caveats.givenSinceBoot = [DocumentId(1), DocumentId(2)];
+    const given = valueAnswer(EngineValue(Datum(Scalar(Number(0))), caveats), logs, clocksOf(logs), shape, stopNever);
+    assert(notesOf(given).length == 1 && given.text.canFind("Logs 1, 2 have a time since boot alone")
+        && !given.text.canFind("related"), given.text);
+    assert(given.structured["givenSinceBoot"].array.length == 2 && "unaligned" !in given.structured.object);
+    caveats.givenSinceBoot = [DocumentId(1)];
+    caveats.unaligned = [DocumentId(2), DocumentId(3)];
+    const both = valueAnswer(EngineValue(Datum(Scalar(Number(0))), caveats), logs, clocksOf(logs), shape, stopNever);
+    assert(notesOf(both).length == 2 && both.text.canFind("Log 1 has a time since boot alone")
+        && both.text.canFind("Logs 2, 3 were related"), both.text);
 }
 
 @("valueAnswer: rows stopped (the ring of a stream, a cancel) are the error, not a cut answer")
@@ -1193,6 +1213,25 @@ unittest
         && data["spans"][0]["durationMs"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
     const orphan = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
     assert(orphan.text.canFind("\n#2 | no time | orphanClose | 0"), orphan.text);
+}
+
+@("valueAnswer: windows of a log whose time is since boot: from and to in milliseconds since boot")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_algebra.time_windows : TimeWindows;
+    import log_core.log_message : TimeKind;
+
+    auto f = ToolFixture.make("script_answer_windows_boot");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    const boot = LogReading(LogRef(DocumentId(1), 1), 10, LogClock(TimeKind.SinceBoot));
+    const answer = valueAnswer(EngineValue(Datum(TimeWindows.of([TimeWindows.upTo(500_000_000, 1_000_000_000)], [boot]))),
+        logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.startsWith("1 window of time [from, to), to excluded (ms since boot)")
+        && answer.text.canFind("\n500 ms … 1000 ms"), answer.text);
+    assert(answer.structured["windows"][0]["from"].floating == 500 && answer.structured["windows"][0]["to"].floating == 1000);
 }
 
 @("valueAnswer: spans of a log whose time is since boot: starts in milliseconds since boot")

@@ -21,7 +21,7 @@
 //! - silent: a program whose last record is earlier than chance gives one writing evenly over its life to the end
 //!   of the set; paused: one of 2 gaps or more whose longest is longer than chance gives one of its gaps over its own
 //!   life, then goes on; both with the bound over all the programs; restarted: one of more than one process (a column
-//!   pid) (changes_quiet).
+//!   pid) (changes_quiet). Silent and paused are of times: none in a log without a Time column, the rest as ever.
 //! Three passes over the log: the groups by program and process (LogSource.group), the time of each record
 //! (LogSource.timesOf), the groups by template, program and level; what they gather (changes_gathered) the rules
 //! read, pure. Memory: 4 bytes a record for each grouping and 16 for the times (each pass reports its own growth);
@@ -54,7 +54,8 @@ struct Changes
 }
 
 //! @returns what changes in `a`: its messages apart for each value of the columns `per` (none: the set one
-//!   program, none of silent, paused, restarted), `top` rows of each kind
+//!   program, none of silent, paused, restarted), `top` rows of each kind; of a log without a Time column none of silent
+//!   and paused
 //! @throws CoreException: badArgument for a log without a text column, a column of `per` not there or named
 //!   twice, `top` of 0; logClosed; cancelled
 Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immutable(string)[] per,
@@ -70,9 +71,10 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
     import log_algebra.grouping : compile, GroupMark, Grouping;
     import log_algebra.key : namedTwice;
     import log_algebra.log_source : GroupKeep, RecordGroup;
+    import log_core.column_lookup : firstTimeColumn;
     import std.algorithm.comparison : min;
     import std.algorithm.iteration : map;
-    import std.algorithm.searching : any, canFind, maxElement;
+    import std.algorithm.searching : any, canFind, countUntil, maxElement;
 
     enum op = "changes";
     if (top == 0)
@@ -121,10 +123,11 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
             proc.pid = byPid ? group.cells[per.length] : Cell.init;
             gathered.programs[p].processes ~= proc;
         }
-        const times = source.timesOf(a.value, op); // in the order of the numbers, as the positions
+        // in the order of the numbers, as the positions; none of a log without a Time column: silent and paused alone
+        // are of times
+        const times = firstTimeColumn(columns) < 0 ? null : source.timesOf(a.value, op);
         if (times.length)
         {
-            gathered.timed = true;
             gathered.firstNs = times[0].ns;
             gathered.lastNs = times.map!(t => t.ns).maxElement; // the end of the set: its most time, as a program's
         }
@@ -151,7 +154,10 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
 
     // The messages: by template, program and level; the key cells of those of 3 records or more alone are read
     // (`celled` of LogSource.group); each followed against its program
-    const compiled = compile(Grouping.byTemplate((per ~ (leveled ? ["level"] : [])).idup), columns, source.reading.clock, op);
+    const levelOfPer = per.countUntil("level"); // apart for each level by `per` already: not a column twice
+    const compiled = compile(Grouping.byTemplate(leveled && levelOfPer < 0 ? per ~ "level" : per), columns,
+        source.reading.clock, op);
+    const levelCell = 1 + (levelOfPer < 0 ? per.length : levelOfPer); // after the template
     const groups = source.group(a.value, compiled, GroupKeep.records, op, (const(RecordGroup)[] found) {
         uint[] kept;
         foreach (g, ref group; found)
@@ -168,7 +174,7 @@ Caveated!Changes changes(LogSources logs, const Caveated!ComputedRecords a, immu
         message[g] = gathered.messages.length;
         Message m;
         m.template_ = cellText(group.cells[0]);
-        m.level = leveled ? cellText(group.cells[$ - 1]) : null;
+        m.level = leveled ? cellText(group.cells[levelCell]) : null;
         gathered.messages ~= m;
     }
     // the program of the record at `pos`: none for one the grouping by program did not decode

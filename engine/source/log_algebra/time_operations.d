@@ -84,7 +84,8 @@ Caveated!TimeWindows around(LogSources logs, const Caveated!ComputedRecords a, E
 }
 
 //! @returns the records of `records` with a time within `windows`, by the clock of their log;
-//!   marked for windows of logs of clocks not aligned with it
+//!   marked for windows of logs of clocks not aligned with it, and for windows given laid on a log of a time
+//!   since boot alone (Caveats.layingGiven)
 //! @throws CoreException: badArgument for a log without a time column; logClosed, also for
 //!   windows made by a clock of a log the evaluation reads by another one (their times no
 //!   longer hold); cancelled. Windows of a log no longer open are taken as they are: they are
@@ -118,6 +119,8 @@ Caveated!ComputedRecords within(LogSources logs, const Caveated!ComputedRecords 
     auto caveats = caveatsBy(records, reading).join(windows.caveats);
     foreach (ref made; windows.value.sources)
         caveats = caveats.join(Caveats.relating(made, reading));
+    if (windows.value.given)
+        caveats = caveats.join(Caveats.layingGiven(reading));
     return Caveated!ComputedRecords(source.inTimes(records.value, own, "within"), caveats);
 }
 
@@ -470,6 +473,21 @@ unittest
         lasting(1)));
     assert(found.value.numbers.array == [0, 2]);
     assert(found.caveats.unaligned == [one, two]);
+}
+
+@("within: a window given laid on a log of a time since boot alone: marked, dates are no times of it")
+unittest
+{
+    import formats.dmesg : DmesgFormat;
+
+    auto dmesg = storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
+        new DmesgFormat(DmesgFormat.Variant.Monotonic));
+    auto t = TestEvaluation([one: dmesg, two: canStore([1, 2])]);
+    const found = within(t.evaluation, all(t.evaluation, one), window(at(2), at(3)));
+    assert(found.value.numbers.array == [1] && found.caveats.givenSinceBoot == [one] && found.caveats.unaligned.length == 0);
+    assert(within(t.evaluation, all(t.evaluation, one), around(t.evaluation, all(t.evaluation, one), lasting(1), lasting(1)))
+        .caveats.empty, "its own windows");
+    assert(within(t.evaluation, all(t.evaluation, two), window(at(2), at(3))).caveats.empty, "a log of dates");
 }
 
 @("within: windows made by a clock of a log set anew since are of a log closed")

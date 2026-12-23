@@ -75,8 +75,7 @@ package Value spansCountMethod(Context context, ref JsSpans self, scope Value[] 
 package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] args)
 {
     import log_algebra.clock : minus;
-    import log_algebra.value : Moment;
-    import log_script.script_kinds : JsMoment;
+    import log_script.script_kinds : timeValue;
     import std.conv : to;
 
     return guarded(context, "at", (ref ScriptRun run) {
@@ -102,12 +101,8 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
             // axis, a Time; of a log whose time is since boot alone, milliseconds since boot (as
             // firstBootMs)
             const clock = run.host.logs.of(span.log, "at").reading.clock;
-            const start = clock.valueTime(span.time.start);
-            if (clock.bootTimeOnly)
-                found["startTime"] = context.make(start / 1e6);
-            else
-                found["startTime"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(start),
-                    self.spans.caveats)));
+            found["startTime"] = timeValue(context, run, clock.valueTime(span.time.start), clock.bootTimeOnly,
+                self.spans.caveats);
             found["durationMs"] = context.make(minus(span.time.end, span.time.start) / 1e6);
         }
         else

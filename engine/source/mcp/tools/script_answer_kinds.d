@@ -379,23 +379,45 @@ private struct AnswerRows
     }
 }
 
-// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC
+// A time of a value as an answer gives it, in its text and its data
+private struct ShownTime
+{
+    string text;
+    imported!"std.json".JSONValue data;
+}
+
+// The time `ns`: UTC; `sinceBoot`: milliseconds since boot (of a log whose time is since boot alone, LogClock.bootTimeOnly),
+// as a program reads it (log_script/script_kinds.timeValue)
+private ShownTime shownTime(long ns, bool sinceBoot)
+{
+    import log_algebra.value : milliseconds;
+    import std.json : JSONValue;
+
+    if (sinceBoot)
+        return ShownTime(decimalText(ns, 1_000_000) ~ " ms", JSONValue(milliseconds(ns)));
+    const text = isoUtcText(ns);
+    return ShownTime(text, JSONValue(text));
+}
+
+// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC; of a log whose
+// time is since boot alone in milliseconds since boot, as a program reads them (windows.at)
 package ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeWindows windows, in AnswerShape shape)
 {
+    import log_algebra.time_windows : TimeWindows;
     import std.format : format;
     import std.json : JSONValue;
 
     const all = windows.intervals;
-    const head = format!"%,d window%s of time [from, to), to excluded (UTC)"(all.length, all.length == 1 ? "" : "s");
+    const sinceBoot = windows.sinceBoot;
+    const head = format!"%,d window%s of time [from, to), to excluded (%s)"(all.length, all.length == 1 ? "" : "s",
+        sinceBoot ? "ms since boot" : "UTC");
     auto rows = AnswerRows(shape);
     foreach (ref w; all)
     {
         if (rows.full)
             break;
-        import log_algebra.time_windows : TimeWindows;
-
-        const from = isoUtcText(w.first), to = isoUtcText(TimeWindows.endOf(w));
-        if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
+        auto from = shownTime(w.first, sinceBoot), to = shownTime(TimeWindows.endOf(w), sinceBoot);
+        if (!rows.add(from.text ~ " … " ~ to.text, JSONValue(["from": from.data, "to": to.data])))
             break;
     }
     JSONValue data = ["kind": JSONValue("windows"), "count": JSONValue(cast(long) all.length)];
@@ -446,20 +468,10 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
         if (span.time.known)
         {
             const duration = minus(span.time.end, span.time.start);
-            const at = clock.valueTime(span.time.start);
-            string start;
-            if (sinceBoot)
-            {
-                start = decimalText(at, 1_000_000) ~ " ms";
-                item["startTime"] = milliseconds(at);
-            }
-            else
-            {
-                start = isoUtcText(at);
-                item["startTime"] = start;
-            }
+            auto start = shownTime(clock.valueTime(span.time.start), sinceBoot);
+            item["startTime"] = start.data;
             item["durationMs"] = milliseconds(duration);
-            time = start ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
+            time = start.text ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
         }
         if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))
             break;

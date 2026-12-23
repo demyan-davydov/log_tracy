@@ -135,6 +135,7 @@ final class RecordStore
     private ByteSource _source;
     private RingSource _ring; // the source, if it keeps only some of its bytes: null for a file
     private FormatFacets _format;
+    private uint _decoding; // how many times replaceFormat took another format
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
@@ -205,6 +206,7 @@ final class RecordStore
             || format.columns[_times.column].timeKind == _format.format.columns[_times.column].timeKind,
             "a format of times of another kind");
         _format = facets;
+        ++_decoding;
     }
 
     //! The bytes of the source so far (ByteSource.data): they may grow, see ByteSource
@@ -794,6 +796,7 @@ struct Records
     private Rebindable!(const RecordStore) _store; // a copy may be assigned another one
     // The format of the store when they were given: the store may decode by another one later
     private FormatFacets _format;
+    private uint _decoding; // of the store then: decoding()
     private size_t _first; // the records before it are gone (RecordStore.trim), or going (of a lease: askRoom)
     private size_t _length;
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
@@ -813,6 +816,7 @@ struct Records
     {
         _store = store;
         _format = format;
+        _decoding = store._decoding;
         _first = first;
         _length = length;
         _joins = joins;
@@ -841,6 +845,13 @@ struct Records
     {
         const format = _format.format.get;
         return format is null ? null : format.columns;
+    }
+
+    //! How many times the format of the store had been replaced (RecordStore.replaceFormat) when they were given: what
+    //! was made of the texts of the same records holds by the same number alone
+    uint decoding() const pure nothrow @nogc
+    {
+        return _decoding;
     }
 
     //! The bytes can't be read any more: a record read may be zeros, see decode()

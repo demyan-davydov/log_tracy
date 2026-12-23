@@ -605,6 +605,15 @@ package Value windows(ref Context context, ref ScriptRun run, Caveated!TimeWindo
     return run.classes.windows.wrap(context, JsWindows(w));
 }
 
+// The time `ns` of a value for the program: a Time; `sinceBoot`: milliseconds since boot, a number (of a log whose time is
+// since boot alone, LogClock.bootTimeOnly: it is no date)
+package Value timeValue(ref Context context, ref ScriptRun run, long ns, bool sinceBoot, const Caveats caveats)
+{
+    if (sinceBoot)
+        return plain(context, run, ns / 1e6, caveats);
+    return run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(ns), caveats)));
+}
+
 // A length of time of an argument: milliseconds, a fraction kept
 package Elapsed durationOf(ref Value v, string op, string usage)
 {
