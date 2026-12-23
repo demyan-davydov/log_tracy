@@ -145,12 +145,13 @@ function renderPane(splitters) {
                             with the list of the formats) and the FIBEX (a button with its list, then what decodes the log), the
                             pieces wrapped whole on a narrow page, a note of the FIBEX under them; last the time range of the log
                             (timeRangeText, no line while it isn't known). The "·" of a piece has the same margin on both
-                            sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
+                            sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece:
+                            that of the FIBEX, a block that wraps by itself, stands in it (renderDescriptions).
                             The pieces stand on one line of the markup with no gap between them: a line break between inline
                             elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
                         <div class="file-info">
                             <div class="file-path" />
-                            <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
+                            <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fibex-cell" /></span></div>
                             <div class="fibex-note" />
                             <div class="file-range details empty" />
                         </div>
@@ -212,12 +213,14 @@ function renderPane(splitters) {
     </frameset>;
 }
 
-// Lays `element`, an inline-block, out for its content changed: Sciter keeps the size of the old one, and what comes after
-// it stays where it was (.ai/knowledge/sciter.md)
+// Lays `element`, an inline-block and the last child of its parent, out for its content changed: Sciter keeps the size of
+// the old one, and what comes after it stays where it was. Taken out and put back: hidden and shown it keeps its
+// old height while its width is the same, that of two long paths (.ai/knowledge/sciter.md)
 function layOutAgain(element) {
-    element.style.display = "none";
-    element.state.box("width"); // laid out without it
-    element.style.display = "";
+    const parent = element.parentElement;
+    element.remove();
+    parent.state.box("height"); // laid out without it
+    parent.append(element);
 }
 
 export class DocumentPane {
@@ -678,7 +681,8 @@ export class DocumentPane {
     }
 
     // The FIBEX of the Summary (fileSummary `fibex`, null for a log that takes none) in `cell`, on the line
-    // of the size: the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
+    // of the size: the "·" before it (here, not in the markup of the panel as that of the format: it goes to the
+    // next line only with the plate), the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
     // decodes the log (or "None", in italics) and whether it is a file or a folder; a note (a read going
     // on, why one failed) in `noteBox`, under that line. Rendered anew only when it changed: not by the
     // progress of a load, a path being selected stays selected. The button stays in place, as that of the
@@ -693,8 +697,8 @@ export class DocumentPane {
         let list = cell.$(".btn-fibex menu");
         if (!list) {
             cell.innerHTML = "";
-            // The button and the text on one line of the markup: a line break between them is a space
-            cell.append(<span class="descriptions-line"><button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button><span class="descriptions-value"></span></span>);
+            // The "·", the button and the text on one line of the markup: a line break between them is a space
+            cell.append(<span class="descriptions-line"><span class="fact-sep">·</span><button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button><span class="descriptions-value"></span></span>);
             list = cell.$(".btn-fibex menu");
             cell.$(".fibex-button-label").innerText = menuButtonText("FIBEX");
         }

@@ -1727,8 +1727,8 @@ input[type=text].filter-name-edit {
     color: var(--file-incomplete);
 }
 
-/* The "·" before the format and the FIBEX: the same margin on both sides (an inline-block: the margin of
-   an inline span is dropped) */
+/* The "·" before the format: the same margin on both sides (an inline-block: the margin of an inline span is
+   dropped). That before the FIBEX stands otherwise, with the same gaps: .descriptions-line > .fact-sep */
 .file-info .fact-sep {
     display: inline-block;
     margin: 0 4dip;
@@ -1745,14 +1745,28 @@ input[type=text].filter-name-edit {
 
 /* The FIBEX: its button (the look of every button, as that of the format) and what decodes the log on one
    grey ground, a plate that goes on to the right of the button. The text is a block beside the button: a long
-   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it */
+   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it.
+   At its left is the room of its "·", 11dip: the "·" itself (3dip) and the margins of .fact-sep (4dip on each
+   side); the widest plate leaves it too, or its right edge is cut */
 .file-info .descriptions-line {
+    position: relative;
     display: inline-block;
+    margin-left: 11dip;
     flow: horizontal;
-    max-width: 100%;
+    max-width: calc(100% - 11dip);
     vertical-align: middle;
     border-radius: 4dip;
     background: var(--bg-plate);
+}
+
+/* The "·" of the FIBEX, in the room at the left of the plate: a piece of the line of its own, it would stay alone
+   at the end of the line when a long path takes the plate to the next one */
+.file-info .descriptions-line > .fact-sep {
+    display: block;
+    position: absolute;
+    left: -7dip; /* the "·" and the margin after it */
+    top: 50%;
+    margin: -8dip 0 0 0; /* half of its height: vertical-align doesn't centre it */
 }
 
 .file-info .descriptions-value {

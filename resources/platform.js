@@ -63,8 +63,13 @@ export const dialogParameters = () => Window.this.parameters;
 // In a dialog: closes it with `result` (null: cancelled)
 export const closeDialog = result => Window.this.close(result);
 
-// In a dialog: its title
-export const setDialogTitle = title => { Window.this.caption = title; };
+// In a dialog: its title. Set in <title> too: Sciter takes that one once the document is loaded, after the script
+// that fills the dialog in, over the caption set before (.ai/knowledge/sciter.md)
+export function setDialogTitle(title) {
+    const element = document.$("title");
+    if (element) element.innerText = title;
+    Window.this.caption = title;
+}
 
 // ── The window ───────────────────────────────────────────────────────────────
 
@@ -145,6 +150,21 @@ export function markTokens(element, syntax, markOf) {
     while ((type = tokens.nextToken())) {
         const mark = markOf(type, tokens.tokenValue);
         if (mark) tokens.tokenRange.applyMark(mark);
+    }
+}
+
+// Takes the marks `mark` (markRanges) off the whole text of `element` (one text node). Nothing if the element has
+// no text node or it fails, as with markRanges
+export function clearMark(element, mark) {
+    const node = element.firstChild;
+    if (!node) return;
+    try {
+        const range = new Range();
+        range.setStart(node, 0);
+        range.setEnd(node, node.length);
+        range.clearMark(mark);
+    } catch (e) {
+        console.log("clearMark:", e);
     }
 }
 
