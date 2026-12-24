@@ -9,6 +9,9 @@ import std.array : array;
 import std.json : JSONType, JSONValue, parseJSON;
 import ui.search_chips : queriesFromJson, queriesToJson;
 
+//! The most queries pinned for the logs of one kind. No query goes to make room: each was pinned on purpose
+enum pinnedSearchesMax = 30;
+
 //! The queries pinned, by layoutKey, those of a key in the order they were pinned
 alias PinnedSearches = SearchChip[][][string];
 
@@ -28,11 +31,13 @@ const(SearchChip[])[] pinnedFor(const PinnedSearches pinned, string key)
     return queries is null ? null : *queries;
 }
 
-//! @returns `pinned` with `query` after the others of `key`; an empty query and one already there change nothing
+//! @returns `pinned` with `query` after the others of `key`; an empty query, one already there and one over
+//!   pinnedSearchesMax change nothing
 PinnedSearches withPinned(const PinnedSearches pinned, string key, const(SearchChip)[] query)
 {
     auto result = copyOf(pinned);
-    if (query.length && !pinned.pinnedFor(key).canFind(query))
+    const there = pinned.pinnedFor(key);
+    if (query.length && there.length < pinnedSearchesMax && !there.canFind(query))
         result[key] ~= query.dup;
     return result;
 }
@@ -90,6 +95,21 @@ unittest
     assert(two.pinnedFor("logcat").length == 0);
     assert(one.pinnedFor("dlt") == [error] && none.length == 0, "what was given isn't changed");
     assert(withPinned(one, "dlt", null).pinnedFor("dlt") == [error], "an empty query is none");
+}
+
+@("withPinned: one over pinnedSearchesMax isn't pinned; more of them in the settings stay")
+unittest
+{
+    import std.conv : to;
+
+    PinnedSearches pinned;
+    foreach (i; 0 .. pinnedSearchesMax)
+        pinned = withPinned(pinned, "dlt", [SearchChip(i.to!string)]);
+    assert(pinned.pinnedFor("dlt").length == pinnedSearchesMax);
+    assert(withPinned(pinned, "dlt", error) == pinned, "full");
+    assert(withPinned(pinned, "logcat", error).pinnedFor("logcat") == [error], "of its kind only");
+    pinned["dlt"] ~= error.dup;
+    assert(pinnedSearchesFromJson(pinnedSearchesToJson(pinned)) == pinned);
 }
 
 @("withoutPinned: the query goes from its key only; the last one takes the key with it")

@@ -1342,6 +1342,7 @@ final class AppSession
     {
         import log_core.search_filter : SearchFilter;
         import std.stdio : writeln;
+        import ui.pinned_searches : pinnedFor;
         import ui.search_chips : queryFromJson;
 
         writeln("startChipSearch request: ", chipsJson);
@@ -1365,7 +1366,8 @@ final class AppSession
                     const searches = savedSearches(rememberedIn(path), path);
                     if (searches.length == 0 || searches[0] != chips)
                     {
-                        rememberedIn(path) = withSearch(rememberedIn(path), path, chips);
+                        rememberedIn(path) = withSearch(rememberedIn(path), path, chips,
+                            _settings.pinnedSearches.pinnedFor(kindOf(doc)));
                         settingsChanged();
                     }
                 }
@@ -1747,14 +1749,15 @@ final class AppSession
         _saves.cancel();
     }
 
-    /// The queries of the document to search by again: {"pinned": [[chips]], "searched": [[chips]], "canPin"}. The pinned
+    /// The queries of the document to search by again: {"pinned": [[chips]], "searched": [[chips]], "canPin", "pinnedMax"}. The pinned
     /// ones are of the logs of its kind (ui.pinned_searches), in the order pinned; those searched are of its file (its history), the latest
-    /// first, without those pinned. canPin: a query can be pinned and unpinned, its kind is known for good (KnownFormat.forGood)
+    /// first, without those pinned. canPin: a query can be pinned and unpinned, its kind is known for good (KnownFormat.forGood).
+    /// pinnedMax: with so many pinned no other one can be
     string searchHistoryJson(DocumentId docId)
     {
         import std.algorithm : canFind, filter;
         import std.array : array;
-        import ui.pinned_searches : pinnedFor;
+        import ui.pinned_searches : pinnedFor, pinnedSearchesMax;
         import ui.search_chips : queriesToJson;
 
         const(SearchChip[])[] pinned, searched;
@@ -1765,17 +1768,17 @@ final class AppSession
         if (auto path = sourcePathOf(docId))
             searched = savedSearches(rememberedIn(path), path).filter!(q => !pinned.canFind(q)).array;
         return JSONValue(["pinned": queriesToJson(pinned), "searched": queriesToJson(searched),
-            "canPin": JSONValue(open && document.knownFormat.forGood)]).toString();
+            "canPin": JSONValue(open && document.knownFormat.forGood), "pinnedMax": JSONValue(pinnedSearchesMax)]).toString();
     }
 
     /// Pins a query (its chips as JSON) for the logs of the kind of the document, or unpins it: then it is in the history of
     /// the file, on top if it was not searched there (the oldest one of a full history goes then). Neither while the kind is not known for good:
     /// a query pinned would be lost from the log once more lines tell another, one unpinned couldn't be pinned back.
-    /// Returns: whether the query is pinned, or unpinned, as asked
+    /// Nor is one pinned over pinnedSearchesMax. Returns: whether the query is pinned, or unpinned, as asked
     bool setSearchPinned(DocumentId docId, string chipsJson, bool pinned)
     {
         import std.algorithm : canFind;
-        import ui.pinned_searches : pinnedFor, withoutPinned, withPinned;
+        import ui.pinned_searches : pinnedFor, pinnedSearchesMax, withoutPinned, withPinned;
         import ui.search_chips : queryOrNone;
 
         const query = queryOrNone(chipsJson);
@@ -1783,9 +1786,10 @@ final class AppSession
             return false;
         auto document = _documents.doc(docId);
         const key = kindOf(document);
-        if (pinned == _settings.pinnedSearches.pinnedFor(key).canFind(query))
+        const there = _settings.pinnedSearches.pinnedFor(key);
+        if (pinned == there.canFind(query))
             return true;
-        if (!document.knownFormat.forGood)
+        if (!document.knownFormat.forGood || (pinned && there.length >= pinnedSearchesMax))
             return false;
         if (pinned)
             _settings.pinnedSearches = withPinned(_settings.pinnedSearches, key, query);
@@ -1794,7 +1798,7 @@ final class AppSession
             _settings.pinnedSearches = withoutPinned(_settings.pinnedSearches, key, query);
             if (auto path = sourcePathOf(docId))
                 if (!savedSearches(rememberedIn(path), path).canFind(query))
-                    rememberedIn(path) = withSearch(rememberedIn(path), path, query);
+                    rememberedIn(path) = withSearch(rememberedIn(path), path, query, _settings.pinnedSearches.pinnedFor(key));
         }
         settingsChanged();
         return true;
@@ -1809,19 +1813,20 @@ final class AppSession
     }
 
     /// Removes a query (its chips as JSON) from the search history of the file
-    /// of the document. Returns: whether it was there
+    /// of the document. Returns: whether it is not there now: one gone before (a full
+    /// history lets the oldest go) is as removed
     bool removeSearch(DocumentId docId, string chipsJson)
     {
+        import std.algorithm : canFind;
         import ui.search_chips : queryOrNone;
 
         auto path = sourcePathOf(docId);
         const query = queryOrNone(chipsJson);
         if (!path || query is null)
             return false;
-        const before = savedSearches(rememberedIn(path), path).length;
+        if (!savedSearches(rememberedIn(path), path).canFind(query))
+            return true;
         rememberedIn(path) = withoutSearch(rememberedIn(path), path, query);
-        if (savedSearches(rememberedIn(path), path).length == before)
-            return false;
         settingsChanged();
         return true;
     }
@@ -5535,8 +5540,8 @@ unittest
     f.session.startChipSearch(id, warn);
     f.session.saveSettings(`{}`);
 
-    assert(!f.session.removeSearch(id, `[{"text": "warn", "kind": "regex", "matchCase": false}]`),
-        "another case is another query");
+    assert(f.session.removeSearch(id, `[{"text": "warn", "kind": "regex", "matchCase": false}]`),
+        "another case is another query, not there");
     assert(!f.session.removeSearch(id, `{"text": "warn"}`), "not chips");
     assert(!f.session.removeSearch(DocumentId.init, warn), "no document");
     assert(parseJSON(f.session.searchHistoryJson(id))["searched"].array.length == 2);
@@ -5545,7 +5550,8 @@ unittest
     assert(f.session.removeSearch(id, warn));
     assert(parseJSON(f.session.searchHistoryJson(id))["searched"] == parseJSON("[" ~ error ~ "]"));
     assert(f.session.settingsDue, "the change is saved");
-    assert(!f.session.removeSearch(id, warn), "it is gone");
+    f.session.saveSettings(`{}`);
+    assert(f.session.removeSearch(id, warn) && !f.session.settingsDue, "it is gone already");
 }
 
 @("AppSession: a cancel of a filter that waited for the sort puts the boxes back and filters nothing; of one that ran, filters anew")
@@ -6659,8 +6665,10 @@ version (unittest)
     /// The lists of searchHistoryJson are those, `canPin` as told
     private bool listsAre(string json, string pinned, string searched, bool canPin = true)
     {
+        import ui.pinned_searches : pinnedSearchesMax;
+
         return parseJSON(json) == JSONValue(["pinned": parseJSON(pinned), "searched": parseJSON(searched),
-            "canPin": JSONValue(canPin)]);
+            "canPin": JSONValue(canPin), "pinnedMax": JSONValue(pinnedSearchesMax)]);
     }
 }
 
@@ -6703,6 +6711,39 @@ unittest
     assert(f.session.setSearchPinned(b, errorQuery, false));
     assert(listsAre(f.session.searchHistoryJson(b), "[]", "[" ~ errorQuery ~ "," ~ warnQuery ~ "]"));
     assert(listsAre(f.session.searchHistoryJson(a), "[]", "[" ~ warnQuery ~ "," ~ errorQuery ~ "]"));
+}
+
+@("AppSession.setSearchPinned: none over pinnedSearchesMax; those pinned take no place in the history of the file")
+unittest
+{
+    import std.format : format;
+    import ui.pinned_searches : pinnedSearchesMax;
+    import ui.recent_files : searchHistoryMax;
+
+    auto f = Fixture.make();
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
+    string query(string name, size_t i)
+    {
+        return format!`[{"text": "%s %s", "kind": "text", "matchCase": false}]`(name, i);
+    }
+
+    foreach (i; 0 .. pinnedSearchesMax)
+    {
+        f.session.startChipSearch(id, query("pinned", i));
+        assert(f.session.setSearchPinned(id, query("pinned", i), true));
+    }
+    foreach (i; 0 .. searchHistoryMax + 1)
+        f.session.startChipSearch(id, query("other", i));
+    size_t shown(string part)
+    {
+        return parseJSON(f.session.searchHistoryJson(id))[part].array.length;
+    }
+
+    assert(shown("pinned") == pinnedSearchesMax && shown("searched") == searchHistoryMax);
+    assert(!f.session.setSearchPinned(id, query("other", 5), true) && shown("pinned") == pinnedSearchesMax, "full");
+    assert(f.session.setSearchPinned(id, query("pinned", 0), true), "pinned already");
+    assert(f.session.setSearchPinned(id, query("pinned", 0), false));
+    assert(f.session.setSearchPinned(id, query("other", 5), true), "room again");
 }
 
 @("AppSession.setSearchPinned: another format has its own; a guessed one shows its pinned queries, none pinned or unpinned")

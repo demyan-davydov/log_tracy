@@ -59,7 +59,7 @@ unittest
 }
 
 //! @returns how ColumnInfo.lineStart writes the column `id` that is no text one (the time, the level): the one place of
-//!   it for who writes the start of a line and for the key of a layout (layoutKey). Kept by the settings: not to be changed
+//!   it for who writes the start of a line and for the key of the kind of a log (layoutKey). Kept by the settings: not to be changed
 string lineStartOf(string id) pure nothrow @safe
 {
     return "{" ~ id ~ "}";

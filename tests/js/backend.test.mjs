@@ -48,9 +48,9 @@ test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.likeValues("a 1"), `[{"from":2,"to":3}]`),
         { call: ["getLikeValues", "a 1"], value: [{ from: 2, to: 3 }] });
     assert.deepEqual(callOf(() => backend.likeText(3, 7), "a 1"), { call: ["getLikeText", 3, 7], value: "a 1" });
-    const lists = { pinned: [[]], searched: [], canPin: true };
+    const lists = { pinned: [[]], searched: [], canPin: true, pinnedMax: 30 };
     assert.deepEqual(callOf(() => backend.searchHistory(3), JSON.stringify(lists)).value, lists);
-    assert.deepEqual(callOf(() => backend.searchHistory(3)).value, { pinned: [], searched: [], canPin: false });
+    assert.deepEqual(callOf(() => backend.searchHistory(3)).value, { pinned: [], searched: [], canPin: false, pinnedMax: 0 });
     assert.deepEqual(callOf(() => backend.setSearchPinned(3, [{ text: "a" }], true), true),
         { call: ["setSearchPinned", 3, `[{"text":"a"}]`, true], value: true });
     assert.deepEqual(callOf(() => backend.documentInfo(3), `{"records": 5}`),

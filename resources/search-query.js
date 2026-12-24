@@ -120,7 +120,7 @@ export function parseQuery(text) {
 
 // The most characters of plain text a paste puts into a chip: pasting a whole
 // log is a mistake, the cut text with an ellipsis shows it
-export const pasteLimit = 64;
+export const pasteLimit = 200;
 
 // Plain text pasted into the search editor (not a query): one line, at most
 // pasteLimit characters and an ellipsis after them if it was longer. Into a

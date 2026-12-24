@@ -23,11 +23,13 @@ export class SearchBar {
             likeValues: text => backend.likeValues(text),
             onEdited: () => this.updatePending(),
             onCommit: () => this.run(),
-            history: () => backend.searchHistory(this.docId),
-            historyButton: root.$(".btn-chip-history"),
+            pastQueries: {
+                button: root.$(".btn-chip-history"),
+                queries: () => backend.searchHistory(this.docId),
+                setPinned: (query, pinned) => backend.setSearchPinned(this.docId, query, pinned),
+                remove: query => backend.removeSearch(this.docId, query),
+            },
             frame: root.$(".search-field"),
-            setQueryPinned: (query, pinned) => backend.setSearchPinned(this.docId, query, pinned),
-            removeHistory: query => backend.removeSearch(this.docId, query),
         });
         this.updatePending();
         root.on("click", ".btn-chip-search", () => {

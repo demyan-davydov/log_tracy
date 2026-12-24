@@ -165,7 +165,7 @@ class LogDocument : Document
     private BatchWait _batchWait; // when the records a sorted view does not show yet (LogIndex.Unshown) are to be merged
     private size_t _pressesHeld; // by the holders of the views (holdMerges): no batch is merged meanwhile
     private string _path; // the "path" the document was opened by
-    // How the format was told: byNothing, _firstBytes tells it; chosenByNothing, _firstBytes confirms it; byFewLines and
+    // How the format was told: byNothing, _firstBytes tells it; chosenByNothing, _firstBytes confirms it, or leaves it so; byFewLines and
     // chosenByFewLines, _recheck tells it (of the latter its columns only), over only if no format reads the log any more
     private FormatTold _told;
     private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more

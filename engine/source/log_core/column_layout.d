@@ -1,7 +1,8 @@
 //! The layout of the columns of a log table chosen by the user for a format (layoutKey):
 //! the order of the movable columns and which of them are shown. The Index
 //! column (not a column of the format) stays first, Payload stays last and
-//! is always shown: neither is in a layout.
+//! is always shown: neither is in a layout. And the key itself, which tells the kind of a log
+//! for all the settings keep by it (the search queries pinned, too).
 module log_core.column_layout;
 
 import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo, lineStartOf;

@@ -626,9 +626,11 @@ was removed with the move to 6.0.5.7.
     the border stick out; `calc(100% - …)` against a max-content parent doesn't
     work (circular). `min(…)` isn't supported, whatever the parent: `max-width: min(100%, 45em)` is no cap at all
     (6.0.5.7 and 6.0.5.9, scapp, 2026-12-25). A box as wide as its text, up to
-    a cap, that also narrows with the room: `width: 1000*; max-width: max-content`, and by a class `max-width: 45em` for a text
-    longer than the cap (`.like-chip`, `like-chip-width.js`; told by `state.contentWidths()[1]` and
-    `state.pixelsIn("45em")`, both CSS pixels). The weight takes the room before a `width: *` sibling. A class toggled by
+    a cap, that also narrows with the room: `width: 1000*; max-width: max-content`, and by a class a `max-width` in em for
+    a text longer than the cap (`chip-width.js`; told by `state.contentWidths()[1]` and `state.pixelsIn` of the cap, a CSS
+    variable the script reads, both CSS pixels). The weight takes the room before a `width: *` sibling. In a
+    `flow: horizontal-wrap` such boxes share a row down to their `min-width`, and only then go to another one: with
+    none they shrink to nothing (6.0.5.9, scapp, 2026-12-25). A class toggled by
     the room on `sizechange` was toggled every frame when it resized what was measured;
   - a child's `min-width` is left out of the parent's max-content: two buttons with
     `min-width: 16dip` around 11dip glyphs cut every name by 10dip. Give them a `width`.

@@ -56,11 +56,11 @@ struct RecentFile
     FormatChoice format; /// the format it was opened with last time; unset if never opened
     long lastUsed; /// when it was worked with last: ms since the Unix epoch (UTC); 0 if unknown
     SavedFilter[] filters; /// loaded for it, in the order loaded
-    SearchChip[][] searches; /// the queries searched in it, the latest first (searchHistoryMax at most)
+    SearchChip[][] searches; /// the queries searched in it, the latest first (withSearch keeps so many)
     size_t[] anchors; /// the messages anchored in it (DocumentItem.realIndex), sorted
 }
 
-/// The most queries the search history of a file keeps
+/// The most queries the search history of a file keeps, those pinned for its kind not counted (withSearch)
 enum searchHistoryMax = 30;
 
 /// A mutable copy of a recent file entry
@@ -132,9 +132,11 @@ SearchChip[][] savedSearches(const RecentFile[] list, string path)
 
 /// Returns the recent list with `query` on top of the search history of `path`,
 /// in place: a query searched before moves up instead of being added again, the
-/// history keeps searchHistoryMax queries. An empty query and a file not in
-/// the list change nothing.
-RecentFile[] withSearch(const RecentFile[] list, string path, const(SearchChip)[] query)
+/// history keeps searchHistoryMax queries. Those of `pinned` stay over them: they
+/// are shown among the pinned ones, and are in their place here once unpinned. An
+/// empty query and a file not in the list change nothing.
+RecentFile[] withSearch(const RecentFile[] list, string path, const(SearchChip)[] query,
+    const(SearchChip[])[] pinned = null)
 {
     path = recentFilePath(path);
     RecentFile[] result = copyOf(list);
@@ -145,7 +147,8 @@ RecentFile[] withSearch(const RecentFile[] list, string path, const(SearchChip)[
         if (filenameCmp(file.path, path) != 0)
             continue;
         auto searches = [query.dup] ~ file.searches.filter!(q => q != query).array;
-        file.searches = searches[0 .. min(searches.length, searchHistoryMax)];
+        size_t counted;
+        file.searches = searches.filter!(q => pinned.canFind(q) || ++counted <= searchHistoryMax).array;
     }
     return result;
 }
@@ -932,6 +935,12 @@ unittest
         full = withSearch(full, testPath("/a.log"), [SearchChip(i.to!string)]);
     assert(full[0].searches.length == searchHistoryMax);
     assert(full[0].searches[0] == [SearchChip((searchHistoryMax + 4).to!string)], "the latest are kept");
+
+    const(SearchChip[])[] pinned = [[SearchChip("5")], [SearchChip("7")]];
+    foreach (i; 0 .. searchHistoryMax)
+        full = withSearch(full, testPath("/a.log"), [SearchChip("new " ~ i.to!string)], pinned);
+    assert(full[0].searches.length == searchHistoryMax + pinned.length, "the pinned ones take no place of the others");
+    assert(full[0].searches[$ - 2 .. $] == [[SearchChip("7")], [SearchChip("5")]], "and stay");
 
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].searches == [a, c, b]);
     assert(withFilesUsed(list, [testPath("/a.log")], 300, null)[0].searches == [a, c, b]);

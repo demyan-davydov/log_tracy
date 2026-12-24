@@ -8,9 +8,9 @@ import log_core.log_format : ChoiceOrigin, FormatChoice;
 enum FormatTold : ubyte
 {
     chosen, //!< by hand, remembered, or a finding's: only its variant is told by the first bytes
-    //! chosen for a log with no byte, and its first bytes haven't confirmed it with its columns: they are waited for, tell
-    //! other columns (the log is to be opened anew), or have none the format can show, and then it stays so. The log is
-    //! shown in it meanwhile, custom text with no columns
+    //! chosen for a log with no byte, and nothing has confirmed it with its columns: the log is shown in it, custom text
+    //! with no columns. While the first bytes are waited for they may confirm it, or tell other columns (the log is to be
+    //! opened anew). If they have none the format can show, it stays so
     chosenByNothing,
     chosenByFewLines, //!< chosen, but its columns told by too few lines (custom text picked for a short log)
     byNothing, //!< detected before the bytes came (a log empty when opened): the first ones tell it
@@ -39,7 +39,8 @@ struct KnownFormat
         return told == FormatTold.byNothing || told == FormatTold.byFewLines;
     }
 
-    //! Whether the format was chosen and only its columns are a guess: it is to be remembered, its template of lines not
+    //! Whether the format was chosen and only its columns are a guess: it is to be remembered, its template of lines not.
+    //! Not of chosenByNothing: no line has told any columns, there is no template to leave out
     bool columnsGuess() const pure nothrow @nogc @safe
     {
         return told == FormatTold.chosenByFewLines;

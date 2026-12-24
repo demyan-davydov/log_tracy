@@ -22,7 +22,7 @@ import {
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
 import { EditHistory, typingIn } from "edit-history.js";
 import { matchColorCount, matchColorClass } from "match-colors.js";
-import { markLongText } from "like-chip-width.js";
+import { markChipWidth } from "chip-width.js";
 import { SearchHistoryList } from "search-history-list.js";
 
 const isMac = platform.isMac;
@@ -37,14 +37,11 @@ export class SearchEditor {
     // @param likeValues(text) -> [{from, to}] of the values in the text of a like chip (they may be others in a message found)
     // @param onEdited() - the chips changed
     // @param onCommit() - Enter: run the search
-    // @param history() -> {pinned, searched, canPin}: the queries pinned for the logs of the kind of the document, the
-    //   others searched in it, the latest first, and whether a query can be pinned and unpinned
-    // @param setQueryPinned(query, pinned) -> whether the query is pinned, or unpinned, as asked
-    // @param historyButton - the button that shows them; it owns the history popup
-    // @param removeHistory(query) -> whether one of the queries searched, not a pinned one, was removed
+    // @param pastQueries - {button, queries, setPinned, remove}: the list of the queries to search by again, as
+    //   SearchHistoryList takes them
     // @param frame - the element drawn as the field around the editor, the editor itself by default: it
     //   gets .focused with the editor (Sciter restyles no :has() or :focus-within on a change inside)
-    constructor(root, { checkRegex, likeValues, onEdited, onCommit, history, historyButton, setQueryPinned, removeHistory, frame }) {
+    constructor(root, { checkRegex, likeValues, onEdited, onCommit, pastQueries, frame }) {
         this.root = root;
         this.checkRegexBy = checkRegex;
         this.likeValuesBy = likeValues;
@@ -61,11 +58,9 @@ export class SearchEditor {
         // a press: {anchor} selects from a gap, {chip, left} from inside a chip, {toggle} is on a switch of a chip
         this.drag = null;
         this.bind();
-        this.historyList = new SearchHistoryList(historyButton, {
+        this.historyList = new SearchHistoryList({
+            ...pastQueries,
             frame: this.frame,
-            queries: history,
-            setPinned: setQueryPinned,
-            remove: removeHistory,
             // an undo step; it isn't searched until Enter
             onTake: query => this.go({ chips: query.map(chip => makeChip(chip.text, chip)), pos: { gap: query.length } }),
             focusEditor: () => this.placeFocus(),
@@ -234,7 +229,6 @@ export class SearchEditor {
             const edited = pos.gap === undefined && pos.chip === i;
             el.classList.toggle("regex", chip.kind === "regex");
             el.classList.toggle("like", chip.kind === "like");
-            el.classList.toggle("like-chip", chip.kind === "like");
             el.classList.toggle("matchcase", chip.matchCase);
             el.classList.toggle("active", edited);
             const error = edited ? "" : this.regexError(chip);
@@ -243,6 +237,7 @@ export class SearchEditor {
             if (error) el.setAttribute("title", error);
             else el.removeAttribute("title");
             this.markText(el.$(".chip-text"), chip);
+            markChipWidth(el);
         });
         const range = selection(this.state);
         // text stays selected only in the chip edited: leaving it (for a gap, another
@@ -250,7 +245,7 @@ export class SearchEditor {
         this.root.$$(".chip-text").forEach((edit, i) => {
             if (pos.gap === undefined && pos.chip === i) return;
             if (edit.edit.selectionStart !== edit.edit.selectionEnd) edit.edit.selectRange();
-            if (edit.scrollLeft) edit.scrollLeft = 0; // the start of a text cut (a like chip) is what tells it
+            if (edit.scrollLeft) edit.scrollLeft = 0; // the start of a text cut is what tells it
         });
         this.root.$$(".chip").forEach((el, i) =>
             el.classList.toggle("selected", !!range && i >= range.from && i < range.to));
@@ -279,14 +274,13 @@ export class SearchEditor {
     }
 
     // Marks what in the text of a chip is not plain text: the spaces at its edges, which count, or, of a like chip (whose
-    // spaces don't), the values that may be others in a message found. And tells how wide a like chip may be
+    // spaces don't), the values that may be others in a message found
     markText(edit, chip) {
         const isLike = chip.kind === "like";
         platform.clearMark(edit, "edge-space");
         platform.clearMark(edit, "value");
         const ranges = isLike ? this.likeValuesBy(chip.text) : edgeSpaces(chip.text);
         platform.markRanges(edit, ranges.map(range => ({ mark: isLike ? "value" : "edge-space", ...range })));
-        if (isLike) markLongText(edit.parentElement);
     }
 
     // The caret in a gap blinks by a timer of the element (Element.timer), which shows
@@ -411,6 +405,7 @@ export class SearchEditor {
         if (!sameQuery(this.state.chips, chips)) this.history.recordText(closeEmpty(this.state), i, was, edit.value);
         this.state = { chips, pos: { chip: i, offset: edit.edit.selectionStart } };
         this.markText(edit, chips[i]);
+        markChipWidth(edit.parentElement);
         this.markHint(true, false); // the caret is in the chip
         this.onEdited?.();
     }
