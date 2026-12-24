@@ -10,7 +10,7 @@ const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt
 test("the Summary: the full path, the size with the number of records, the format to open it anew in; no labels", () => {
     assert.deepEqual(fileSummary(info, "ready"), {
         path: "/logs/a.dlt",
-        size: "245.3 MB · 1 234 567 records",
+        size: "245.3 MB, 1 234 567 records,",
         dropped: null,
         format: { name: "DLT", current: "dlt", detected: "text", unfit: [] },
         fibex: null,
@@ -38,8 +38,8 @@ test("a log whose head is all there tells nothing gone, its size as before", () 
 
 test("a stream whose head went tells how many earlier records went, after the size it keeps", () => {
     const summary = fileSummary(trimmed, "ready");
-    assert.equal(summary.size, "245.3 MB · 1 234 567 records");
-    assert.equal(summary.dropped, "· 5 000 000 earlier records removed");
+    assert.equal(summary.size, "245.3 MB, 1 234 567 records,");
+    assert.equal(summary.dropped, "5 000 000 earlier records removed,");
     assert.equal(droppedText(trimmed), "5 000 000 earlier records removed", "the text alone, for any place");
 });
 
@@ -55,11 +55,11 @@ test("a log opened anew over a capture whose head went tells it went, not how mu
 
 test("what went stays apart from the count while it loads or after a failed load", () => {
     const loading = fileSummary(trimmed, "loadingFile");
-    assert.equal(loading.size, "245.3 MB · 1 234 567 records, loading...");
-    assert.equal(loading.dropped, "· 5 000 000 earlier records removed");
+    assert.equal(loading.size, "245.3 MB, 1 234 567 records, loading...,");
+    assert.equal(loading.dropped, "5 000 000 earlier records removed,");
     const failed = fileSummary(trimmed, "loadFailed");
-    assert.equal(failed.size, "245.3 MB · 1 234 567 records, not loaded completely");
-    assert.equal(failed.dropped, "· 5 000 000 earlier records removed");
+    assert.equal(failed.size, "245.3 MB, 1 234 567 records, not loaded completely,");
+    assert.equal(failed.dropped, "5 000 000 earlier records removed,");
 });
 
 test("in another language what went takes the plural form of its count, digits grouped", () => {
@@ -85,17 +85,25 @@ test("a log with no format (its file lost) offers no Open as", () => {
     assert.equal(fileSummary({ ...info, format: "", formatId: "" }, "ready").format, null);
 });
 
+test("a comma ends the size only when a piece follows it on the line: the format or the FIBEX", () => {
+    const bare = { ...info, format: "", formatId: "" };
+    assert.equal(fileSummary(bare, "ready").size, "245.3 MB, 1\u00a0234\u00a0567 records");
+    const gone = fileSummary({ ...bare, firstRecord: 2 }, "ready");
+    assert.equal(gone.size, "245.3 MB, 1\u00a0234\u00a0567 records,", "what is gone follows");
+    assert.equal(gone.dropped, "2 earlier records removed");
+});
+
 test("one record is a record", () => {
-    assert.equal(fileSummary({ ...info, records: 1 }, "ready").size, "245.3 MB · 1 record");
+    assert.equal(fileSummary({ ...info, records: 1 }, "ready").size, "245.3 MB, 1 record,");
 });
 
 test("while the file loads the number of records is the count so far", () => {
-    assert.equal(fileSummary(info, "loadingFile").size, "245.3 MB · 1 234 567 records, loading...");
+    assert.equal(fileSummary(info, "loadingFile").size, "245.3 MB, 1 234 567 records, loading...,");
 });
 
 test("after a failed load the number of records is only of the part loaded", () => {
     assert.equal(fileSummary(info, "loadFailed").size,
-        "245.3 MB · 1\u00a0234\u00a0567 records, not loaded completely");
+        "245.3 MB, 1\u00a0234\u00a0567 records, not loaded completely,");
 });
 
 test("a document that isn't open has no Summary", () => {

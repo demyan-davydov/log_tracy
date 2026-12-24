@@ -81,8 +81,7 @@ export function timeRangeText(range) {
 // What of the log of `info` (backend.documentInfo) is gone, null if nothing: the ring of a stream
 // let its head go. "N earlier records removed" by its first record left; a log opened anew over such
 // a capture counts its records from 0, so it tells only that some went, however many went since.
-// Said after the size and the records kept, a text of its own (the Size row puts the separator of its
-// line before it)
+// Said after the size and the records kept, a text of its own, with no separator of the line
 export function droppedText(info) {
     if (info?.openedTrimmed) return tr("earlier records removed");
     if (!(info?.firstRecord > 0)) return null;
@@ -99,7 +98,8 @@ export function damageText(info) {
 // The Summary of the page for `info` of backend.documentInfo ({name, path, stream,
 // format, bytes, records, firstRecord, openedTrimmed, damaged, descriptions}, null if the document isn't open),
 // lines with no labels, the values tell what they are: the path (a stream's address) on the first; on the
-// second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
+// second, its pieces separated by commas (each ends with its own, so none starts a wrapped line), `size`
+// (and the records kept), `dropped` (droppedText, its own element), `format`
 // ({name, current, detected, unfit} to open the log anew in another; null for a log with no format, its file
 // lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; `damage` (damageText) under
 // them; the time
@@ -115,10 +115,12 @@ export function fileSummary(info, status) {
         : status === "loadFailed" ? tr("{records}, not loaded completely", { records: all })
         : all;
     const dropped = droppedText(info);
+    // The comma that ends the size part, if a piece follows it on the line
+    const next = info.format || info.descriptions ? "," : "";
     return {
         path: info.path,
-        size: `${sizeText(info.bytes)} · ${records}`, // of what is kept
-        dropped: dropped && `· ${dropped}`, // an element of its own after the size
+        size: `${sizeText(info.bytes)}, ${records}${dropped ? "," : next}`, // of what is kept
+        dropped: dropped && `${dropped}${next}`, // an element of its own after the size
         format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId, unfit: info.unfit ?? [] } : null,
         fibex: info.descriptions ? descriptionsPart(info.descriptions) : null,
         damage: damageText(info),

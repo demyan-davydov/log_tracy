@@ -493,13 +493,13 @@ modules stay: without them an agent makes its own.
     them: not squeezed into two, user, 2026-12-15), the values tell what they
     are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
     as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
-    whole in the tooltip. The second line is the time range of the log: the earliest time, the latest
-    and the duration between them; no line while it is not known or the log has no time. Its last piece, one that never breaks, tells whether the times of the log go in order (" · times in order", " · times out of order"; no count: it would depend on the size of the blocks of the summary), only once the time summary tells it, also for a log of one time. The third
-    line has the pieces below, separated by " · ", each going to the
+    whole in the tooltip. The last line is the time range of the log: the earliest time, the latest
+    and the duration between them; no line while it is not known or the log has no time. Its last piece, one that never breaks, tells whether the times of the log go in order (" · times in order", " · times out of order"; no count: it would depend on the size of the blocks of the summary), only once the time summary tells it, also for a log of one time. The second
+    line has the pieces below, separated by commas (user, 2026-12-24), each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
     The pieces: the size (physical size with the record count next to it, of what is kept;
-    for a stream whose earliest records its ring let go, "· N earlier records removed" after it,
-    muted, wrapped as one piece; "· earlier records removed" with no count for a log opened anew
+    for a stream whose earliest records its ring let go, "N earlier records removed" after it,
+    muted, wrapped as one piece; "earlier records removed" with no count for a log opened anew
     over such a capture, which counts its records from 0), the format (a button
     with the list of the formats, rule 51; none for a log with no format, its file lost), and for a DLT
     log or a packet capture the FIBEX last: a menu button "FIBEX" (Load file..., Load folder...: the
@@ -508,7 +508,8 @@ modules stay: without them an agent makes its own.
     it can't be), notes under the line: reading, or why it can't be read (the one before stays; in the
     color of an error), and what files of the folder taken were left out and why (one bad file doesn't fail a folder; the
     FIBEX works, so in the color of what is incomplete, and it stays beside a note of another read). No name
-    (the tab shows it). Every value that carries information is selectable. The list of the files and
+    (the tab shows it). The whole Summary is one selectable text: one selection goes across its lines and
+    pieces, none has a selection of its own (user, 2026-12-24). The list of the files and
     the file selected look as the sections and a section of Settings, but both on the ground of the
     window, as every page of the panel: the list has a line on its right edge. A file of the list: its
     full name as the log gave it (cut in its middle: the end tells files apart), under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,

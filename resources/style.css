@@ -1716,8 +1716,11 @@ input[type=text].filter-name-edit {
 
 /* The Summary of the File Info page (fileSummary), in the right part while it is selected: three lines with no
    labels, as high as they are; the padding is the part's, as for a file. A piece wider than the part is cut, never
-   scrolled (the part scrolls what a file holds) */
+   scrolled (the part scrolls what a file holds). One selectable text, from the path to the time range: one
+   selection across its lines and pieces, never one of each (user, 2026-12-24) */
 .file-info {
+    behavior: selectable;
+    cursor: text;
     width: *; /* the part's width, not the widest piece's: the path is cut, the pieces wrap (as .attachment-head) */
     margin: 0;
     padding: 0;
@@ -1762,17 +1765,6 @@ input[type=text].filter-name-edit {
     display: none;
 }
 
-/* The values are selected and copied */
-.file-path,
-.file-range,
-.file-damage,
-.file-info .size-part,
-.file-info .descriptions-path,
-.file-info .descriptions-note {
-    behavior: selectable;
-    cursor: text;
-}
-
 /* The FIBEX: what decodes the log (muted: remembered, not decoded by), whether it
    is a file or a folder, notes under the line (a read going on, why one failed, the files of a folder left out) */
 .file-info .descriptions-path.muted,
@@ -1803,17 +1795,11 @@ input[type=text].filter-name-edit {
     color: var(--file-incomplete);
 }
 
-/* The "·" before the format: the same margin on both sides (an inline-block: the margin of an inline span is
-   dropped). That before the FIBEX stands otherwise, with the same gaps: .descriptions-line > .fact-sep */
-.file-info .fact-sep {
-    display: inline-block;
-    margin: 0 4dip;
-}
-
 /* The two buttons of the Summary of File Info with a list, the format and the FIBEX (document-pane.js
    renderFormat, renderDescriptions): the look of every button, only the paddings of their own, and lined up
    by `middle` with the text of the line: Sciter puts an inline-block below the baseline */
 .info-menu-button {
+    cursor: default; /* not the text cursor of the Summary around it */
     vertical-align: middle;
     padding: 1dip 3dip 0dip 3dip;
     margin: 0dip;
@@ -1821,28 +1807,14 @@ input[type=text].filter-name-edit {
 
 /* The FIBEX: its button (the look of every button, as that of the format) and what decodes the log on one
    grey ground, a plate that goes on to the right of the button. The text is a block beside the button: a long
-   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it.
-   At its left is the room of its "·", 11dip: the "·" itself (3dip) and the margins of .fact-sep (4dip on each
-   side); the widest plate leaves it too, or its right edge is cut */
+   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it. */
 .file-info .descriptions-line {
-    position: relative;
     display: inline-block;
-    margin-left: 11dip;
     flow: horizontal;
-    max-width: calc(100% - 11dip);
+    max-width: 100%;
     vertical-align: middle;
     border-radius: 4dip;
     background: var(--bg-plate);
-}
-
-/* The "·" of the FIBEX, in the room at the left of the plate: a piece of the line of its own, it would stay alone
-   at the end of the line when a long path takes the plate to the next one */
-.file-info .descriptions-line > .fact-sep {
-    display: block;
-    position: absolute;
-    left: -7dip; /* the "·" and the margin after it */
-    top: 50%;
-    margin: -8dip 0 0 0; /* half of its height: vertical-align doesn't centre it */
 }
 
 .file-info .descriptions-value {
