@@ -184,6 +184,9 @@ a quick check of a module that doesn't depend on Sciter. It runs druntime's test
 unit-threaded's: no filter, and a module is left at its first failing `unittest`, the ones after
 it did not run.
 
+A run of the tests that failed, with `--brief` or without it, keeps its whole output in
+`build/test-failed-<time>-<pid>.log`: the builds and the later runs don't write over it.
+
 ### Brief output
 
 `--brief` (with `build`, `test`, `test --filter`, `test --module`, `dist`, and `run.mjs`)

@@ -17,6 +17,7 @@ import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from
 import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchSideFiles, benchUsage, compareAnswers, compareRuns,
     defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
+import { runKeepingLog } from "./utils/failed-log.mjs";
 import { dSourceRoots } from "./utils/source-roots.mjs";
 
 export const commands = ["build", "test", "dist", "gen-log", "bench", "pack-libs"];
@@ -100,6 +101,8 @@ Options:
                   another architecture than this machine's
   --brief         only what failed, the whole output in ${briefLogPath}
   -h, --help      this help
+
+A run that failed keeps its whole output in build/test-failed-<time>-<pid>.log, with --brief or without it.
 `;
 const arches = ["x64", "arm64"];
 const dubArchOf = { x64: "x86_64", arm64: "aarch64" };
@@ -1003,6 +1006,22 @@ function benchAgainst(toolArgs, callerDir) {
     }
 }
 
+// Set for the run of the tests whose output is being kept (runTestsKeepingLog), so that it runs them
+const keptMark = "LOG_TRACY_TEST_LOG";
+
+// The tests of `argv` run again as a process of their own, whose output is kept if they fail (failed-log.mjs)
+function runTestsKeepingLog(argv) {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    return runKeepingLog(process.execPath, [fileURLToPath(import.meta.url), ...argv], {
+        dir: join(root, "build"),
+        whole: argv.includes("--brief") ? join(root, briefLogPath) : null,
+        env: { ...process.env, [keptMark]: "1" },
+    }).then(({ status, kept }) => {
+        if (kept !== null) console.error(`The output of the failed run is kept: ${relative(root, kept)}`);
+        process.exitCode = status;
+    });
+}
+
 /// Runs a command line of build.mjs (`argv` without node and the script) the way the command
 /// line does: a BuildError or BenchError is told without a stack and exits with 1. test.mjs
 /// runs its tests through it.
@@ -1014,7 +1033,9 @@ export function runCommandLine(argv) {
         process.exit(1);
     };
     try {
-        main(argv)?.catch(fail); // pack-libs is asynchronous
+        const tests = argv[0] === "test" && !argv.includes("--help") && !argv.includes("-h");
+        if (tests && process.env[keptMark] === undefined) runTestsKeepingLog(argv).catch(fail);
+        else main(argv)?.catch(fail); // pack-libs is asynchronous
     } catch (e) {
         fail(e);
     }
