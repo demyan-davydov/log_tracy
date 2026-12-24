@@ -69,6 +69,9 @@ interface ByteSource
         //! Why it ended before its bytes were all there (a file of an archive that can't be
         //! unpacked): its load fails with it. Empty if it didn't
         TrText failure;
+        //! It ended with all its bytes, but they aren't those written once (the checksum of a file of an archive
+        //! differs): it is read as any other, some of its records may be wrong. No failure
+        bool damaged;
 
         //! A stream ended because its spool can't be written: what it has is `tail`
         static State spoolLost(size_t tail) pure nothrow @nogc @safe

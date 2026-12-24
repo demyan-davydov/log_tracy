@@ -215,7 +215,7 @@ export const startChipSearch = (docId, chips) => message(xcall("startChipSearch"
 export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
-// {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, descriptions} of the document for
+// {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, damaged, descriptions} of the document for
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
 // openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else

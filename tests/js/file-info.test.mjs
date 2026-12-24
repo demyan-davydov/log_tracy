@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { droppedText, durationText, fileSummary, groupDigits, sizeText, timeRangeText } from "../../resources/file-info.js";
+import { damageText, droppedText, durationText, fileSummary, groupDigits, sizeText, timeRangeText } from "../../resources/file-info.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
 const info = { name: "a.dlt", path: "/logs/a.dlt", format: "DLT", formatId: "dlt", detectedId: "text", bytes: 257_215_283, records: 1234567 };
@@ -14,7 +14,15 @@ test("the Summary: the full path, the size with the number of records, the forma
         dropped: null,
         format: { name: "DLT", current: "dlt", detected: "text", unfit: [] },
         fibex: null,
+        damage: null,
     });
+});
+
+test("a log of a damaged archive read whole says its records may be wrong; a sound one nothing", () => {
+    assert.equal(damageText({ ...info, damaged: true }), "The archive is damaged: some records may be wrong");
+    assert.equal(fileSummary({ ...info, damaged: true }, "ready").damage, damageText({ ...info, damaged: true }));
+    assert.equal(damageText(info), null);
+    assert.equal(damageText(null), null, "a document that isn't open");
 });
 
 // The ring of a stream let its head go (documentInfo: firstRecord, the records gone; openedTrimmed,

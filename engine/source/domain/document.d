@@ -218,6 +218,9 @@ struct DocumentState
     bool expectsMore; /// bytes of the log are on their way (ByteSource.Flow.expectsMore)
     ByteSource.Link link = ByteSource.Link.online; /// the connection to the source
     bool spoolFailed; /// the bytes of a stream can't be kept (ByteSource.State.spoolFailed)
+    //! The bytes of the log aren't those written once (ByteSource.State.damaged): it is read whole, some of its
+    //! records may be wrong. Told once it ended
+    bool damaged;
     //! Every record of the bytes taken is found: a record cut by their end waits for its rest,
     //! and so do the records held for the parts of a message that is still open (a source that
     //! ended lets them out). Nothing is left to split, not "all of it can be read"

@@ -1409,7 +1409,7 @@ final class AppSession
     }
 
     /// What the File Info page shows of the document: {name, path, format, formatId, detectedId, unfit,
-    /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
+    /// bytes, records, firstRecord, openedTrimmed, damaged, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
     /// takes none, else {taken, folder, leftOut, choice, read, reading, problem} (Document.descriptions;
@@ -1453,6 +1453,7 @@ final class AppSession
             "bytes": JSONValue(live.totalBytes - live.head),
             // A log opened anew over a capture whose head went counts its records from 0
             "openedTrimmed": JSONValue(live.openedTrimmed),
+            "damaged": JSONValue(live.damaged), // read whole, its bytes not those archived
             "descriptions": descriptions
         ]).toString();
     }
@@ -4480,7 +4481,9 @@ unittest
     const info = parseJSON(f.session.documentInfoJson(id));
     assert(info["records"].integer == 234 && info["bytes"].integer == 1_000);
     assert(info["firstRecord"].integer == 1000, "Go to Message starts there");
-    assert(!info["openedTrimmed"].boolean);
+    assert(!info["openedTrimmed"].boolean && !info["damaged"].boolean);
+    doc.shownState.damaged = true;
+    assert(parseJSON(f.session.documentInfoJson(id))["damaged"].boolean);
     doc.shownState.openedTrimmed = true;
     assert(parseJSON(f.session.documentInfoJson(id))["openedTrimmed"].boolean);
 }

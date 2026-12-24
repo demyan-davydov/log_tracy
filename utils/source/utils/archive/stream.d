@@ -14,12 +14,23 @@ class ArchiveException : TrTextException
     }
 }
 
+//! Every byte of a member was given, but they aren't those archived: their sum isn't the one the archive tells.
+//! Thrown by the read after the last byte, which has none to give: what was read by then is all of the member
+class ArchiveSumDiffers : ArchiveException
+{
+    this(string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(trText("the archive is damaged"), file, line);
+    }
+}
+
 //! Bytes read one after another
 interface ByteStream
 {
     //! Reads the next bytes into `buffer`
     //! @return how many: fewer than asked only at the end, 0 once it is over
-    //! @throws ArchiveException if they can't be read (damaged, cut)
+    //! @throws ArchiveException if they can't be read (damaged, cut); ArchiveSumDiffers in the place of the 0 of the
+    //!   end, once they are all read, if they aren't those archived (a member of a zip)
     size_t read(ubyte[] buffer);
 
     //! Goes past the next `count` bytes: over a slice a jump, else they are read

@@ -1669,6 +1669,12 @@ input[type=text].filter-name-edit {
     padding: 2pt 0;
 }
 
+/* A log read whole that isn't as it was archived (damageText) */
+.file-damage {
+    padding: 2pt 0;
+    color: var(--file-incomplete);
+}
+
 /* The size, the format and the FIBEX on one line of inline pieces; on a narrow page a piece goes to
    the next line whole (the size, the format with Reopen as), the path of the FIBEX may wrap */
 .file-facts {
@@ -1690,6 +1696,7 @@ input[type=text].filter-name-edit {
 /* The values are selected and copied */
 .file-path,
 .file-range,
+.file-damage,
 .file-info .size-part,
 .file-info .descriptions-path,
 .file-info .descriptions-note {

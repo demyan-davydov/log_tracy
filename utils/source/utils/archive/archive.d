@@ -4,7 +4,8 @@
 //! (VolumeSet). Knows nothing of logs. Sciter-free.
 module utils.archive.archive;
 
-import utils.archive.stream : ArchiveEndsTooEarly, ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
+import utils.archive.stream : ArchiveEndsTooEarly, ArchiveException, ArchiveSumDiffers, ByteStream, InflateStream,
+    SliceStream, Wrapping;
 import utils.archive.tar : isTar, TarEntry, TarReader;
 import utils.archive.volume_set : VolumeSet;
 import utils.archive.zip : isZip, ZipEntry, zipEntries, zipMemberStream;
@@ -160,7 +161,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
                     auto stream = zipMemberStream(archive, entry);
                     scope (exit)
                         stream.close();
-                    got = readFully(stream, head);
+                    got = readHead(stream, head);
                 }
                 catch (ArchiveException e)
                     member.problem = e.text; // the others can be read still
@@ -180,7 +181,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
             while (reader.next(entry))
                 if (entry.kind == TarEntry.Kind.file)
                 {
-                    const got = readFully(reader.member, head);
+                    const got = readHead(reader.member, head);
                     const path = normalizedMemberPath(entry.name);
                     if (!isMacMetadata(path, head[0 .. got]))
                         visit(ArchiveMember(path, entry.size), head[0 .. got]);
@@ -190,7 +191,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
             auto stream = new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
             scope (exit)
                 stream.close();
-            const got = readFully(stream, head);
+            const got = readHead(stream, head);
             visit(ArchiveMember(gzFileName(name), 0), head[0 .. got]);
             break;
         }
@@ -308,7 +309,7 @@ ubyte[] cheapMemberHead(string archive, string inner, size_t size)
     scope (exit)
         stream.close();
     auto head = new ubyte[size];
-    const got = readFully(stream, head);
+    const got = readHead(stream, head);
     if (volumes.lost)
         throw new ArchiveException(archiveGone()); // zeros, not its bytes
     return head[0 .. got];
@@ -411,12 +412,19 @@ private ArchiveException notAnArchive()
     return new ArchiveException(trText("not an archive"));
 }
 
-// Reads as many as fit, fewer only at the end
-private size_t readFully(ByteStream stream, ubyte[] buffer)
+// Reads the first bytes of a member: as many as fit, fewer only at the end. They aren't judged by its sum, whether
+// it is short enough to be read whole here or not: that is told when it is unpacked to be opened
+private size_t readHead(ByteStream stream, ubyte[] buffer)
 {
     size_t got;
-    for (size_t n; got < buffer.length && (n = stream.read(buffer[got .. $])) != 0;)
-        got += n;
+    try
+    {
+        for (size_t n; got < buffer.length && (n = stream.read(buffer[got .. $])) != 0;)
+            got += n;
+    }
+    catch (ArchiveSumDiffers)
+    {
+    }
     return got;
 }
 

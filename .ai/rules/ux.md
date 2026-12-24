@@ -173,7 +173,9 @@ modules stay: without them an agent makes its own.
     views share one layout (`.status-view`: title, detail line, buttons), centered by
     flexible margins so a low panel never pushes content out of view. They have no progress:
     an operation running shows its progress under the table (21a). Errors from the core are
-    shown; after a cancel or failure the detail says what to do next.
+    shown; after a cancel or failure the detail says what to do next. A log that was read whole but may be wrong (a
+    damaged archive) is no failure: its rows are shown, a strip under the table says so till closed, File Info goes on
+    saying it (the user's, 2026-12-24).
 21a. **Tables show rows before an operation ends.** A file being loaded shows the records
     found so far (those its filters let through), with no progress and no Cancel by the table:
     its tab shows the progress, closing the tab stops the load. A filter or a search shows

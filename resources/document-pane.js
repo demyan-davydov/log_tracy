@@ -16,7 +16,7 @@ import { anchorRefusalText } from "pane-commands.js";
 import { SelectionFollower } from "row-selection.js";
 import { tr } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
-import { fileSummary, timeRangeText } from "file-info.js";
+import { damageText, fileSummary, timeRangeText } from "file-info.js";
 import { mainNote, searchNote } from "view-counts.js";
 import { menuButtonText, openAsListItems } from "open-as-menu.js";
 import { jumpRemembered, rememberJump } from "go-to-message.js";
@@ -61,6 +61,12 @@ function renderPane(splitters) {
                     </div>
                 </div>
                 <div class="log-table-slot main-view" />
+                {/* What is wrong with a log read whole (file-info.js damageText), till closed (showDamage): the first
+                    of the strips, no progress */}
+                <div class="view-progress damage-strip" nobar="" style="display:none;">
+                    <span class="view-progress-text"></span>
+                    <button class="btn-close-damage" data-tr="Close" />
+                </div>
                 {/* The progress of what fills the table while it shows rows
                     (status-view.js showProgress), under it: no row is covered */}
                 <div class="view-progress main-progress" style="display:none;">
@@ -153,6 +159,7 @@ function renderPane(splitters) {
                             <div class="file-path" />
                             <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fibex-cell" /></span></div>
                             <div class="fibex-note" />
+                            <div class="file-damage empty" />
                             <div class="file-range details empty" />
                         </div>
                         <div class="attachment-head">
@@ -244,6 +251,7 @@ export class DocumentPane {
         this.jumps = []; // the history of Go to Message, the newest first: kept till the log is opened anew
         this.lastFocus = null; // focused in the panel last (focusin): it gets the keys again when shown
         this.textsStale = false; // the language changed while hidden: rendered again on show
+        this.damageClosed = false; // the strip of a damaged log was closed (showDamage)
         this.bottomPage = "search"; // the page of the bottom panel shown (data-page)
         this.collapsed = splitters.collapsed === true; // the bottom panel shows only its tabs
         this.expandedHeight = splitters.searchPanelHeight ?? null; // what it expands to; null: as it was made
@@ -295,6 +303,15 @@ export class DocumentPane {
         }
         stackStrip(element, strip !== null, strip ? { waiting: strip.waiting, bar: strip.share !== null } : undefined);
         if (focused) this.defaultFocus().state.focus = true;
+    }
+
+    // The strip that the log is damaged, though all its records are shown (damageText): till the user closes it, then
+    // the File Info page alone tells it. Not while the log loads: it is known at the end of the load
+    showDamage() {
+        const text = this.damageClosed ? null : damageText(backend.documentInfo(this.docId));
+        const strip = this.root.$(".damage-strip");
+        if (text) strip.$(".view-progress-text").innerText = text;
+        strip.style.display = text ? "" : "none";
     }
 
     get tables() {
@@ -358,6 +375,7 @@ export class DocumentPane {
         this.filterPanel.languageChanged();
         this.renderCollapsed(); // the title of its button
         for (const table of this.tables) table.renderTexts();
+        this.showDamage();
         this.shownDescriptions = null; // its buttons in the new language too
         this.updateFileInfo();
         this.updateCounts();
@@ -628,6 +646,9 @@ export class DocumentPane {
         const rangeLine = box.$(".file-range");
         if (rangeLine.innerText !== range) rangeLine.innerText = range;
         toggleEmpty(rangeLine, !range);
+        const damage = box.$(".file-damage");
+        if (damage.innerText !== (facts?.damage ?? "")) damage.innerText = facts?.damage ?? "";
+        toggleEmpty(damage, !facts?.damage);
         this.renderSize(box.$(".size-part"), facts);
         toggleEmpty(box.$(".format-part"), !facts?.format);
         if (facts?.format) this.renderFormat(box.$(".format-cell"), facts.format);
@@ -749,6 +770,7 @@ export class DocumentPane {
     // Shows the main view as its machine shows it, see ViewTable.update()
     updateMainView() {
         this.main.update();
+        this.showDamage();
     }
 
     // Shows the search view likewise. The rows of the main view show what the search found: D draws them again when the search view
@@ -804,6 +826,12 @@ export class DocumentPane {
         const on = (event, selector, handler) => root.on(event, selector, handler);
 
         on("click", ".order-progress > .btn-cancel", () => backend.cancelOrderChange(this.docId));
+
+        on("click", ".btn-close-damage", () => {
+            this.damageClosed = true;
+            this.showDamage();
+            this.defaultFocus().state.focus = true; // not left on a hidden button
+        });
 
         on("click", ".bottom-tab", (evt, tab) => this.clickBottomTab(tab.getAttribute("data-page")));
         on("click", ".btn-bottom-panel", () => this.toggleBottomPanel());
@@ -868,6 +896,7 @@ export class DocumentPane {
     // search yet unless `sameLog` (the same bytes read another way): the query runs again. The history
     // of Go to Message goes: its numbers are of the records before
     reopened(sameLog = false) {
+        this.damageClosed = false;
         this.jumps = [];
         for (const table of this.tables) table.reset();
         if (sameLog) this.searchBar.rerun();

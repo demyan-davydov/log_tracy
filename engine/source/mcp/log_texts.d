@@ -235,6 +235,8 @@ string summaryText(in LogInfo info)
         if (left >= 0)
             text ~= ", about " ~ secondsText(left) ~ " left";
     }
+    if (info.state.damaged)
+        text ~= "\nDamaged: its bytes differ from those archived (the checksum of the archive), some records may be wrong";
     if (info.state.firstRecord > 0)
         text ~= "\n" ~ goneText(info.state.firstRecord);
     if (info.columns.length)
@@ -256,7 +258,7 @@ JSONValue logSchema()
         "format": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}}},
         "status": {"type": "string", "enum": ["loading", "loaded", "lost", "failed"]},
         "progress": {"type": "number"}, "records": {"type": "integer"},
-        "live": {"type": "boolean"}, "goneBefore": {"type": "integer"},
+        "live": {"type": "boolean"}, "damaged": {"type": "boolean"}, "goneBefore": {"type": "integer"},
         "elapsedSeconds": {"type": "number"}, "remainingSeconds": {"type": "number"},
         "error": {"type": "string"},
         "columns": {"type": "array", "items": {"type": "string"}},
@@ -289,6 +291,8 @@ JSONValue logData(const ref LogInfo info)
     data["records"] = cast(long) info.state.records;
     if (goesOn(info))
         data["live"] = true;
+    if (info.state.damaged)
+        data["damaged"] = true;
     if (info.state.firstRecord > 0)
         data["goneBefore"] = cast(long) info.state.firstRecord;
     data["elapsedSeconds"] = info.elapsed.total!"msecs" / 1000.0;
@@ -407,7 +411,10 @@ unittest
     info.state = DocumentState(loadedBytes: 2048, totalBytes: 2048, records: 263_384, loaded: true);
     assert(summaryText(info).canFind("\nLoaded: 263,384 records"));
     assert(summaryText(info).canFind("2.0 KB"));
-    assert(!summaryText(info).canFind("Attachments"));
+    assert(!summaryText(info).canFind("Attachments") && !summaryText(info).canFind("Damaged"));
+    info.state.damaged = true;
+    assert(summaryText(info).canFind("\nLoaded: 263,384 records") && summaryText(info).canFind("\nDamaged: "));
+    info.state.damaged = false;
 
     info.state.loaded = false; // every byte split, an open message still held back
     info.state.loadedBytes = info.state.totalBytes;
@@ -468,6 +475,9 @@ unittest
     info.state.loaded = true;
     named(logLine(info));
     assert(!logLine(info).canFind("so far"), "loaded: " ~ logLine(info));
+    assert("damaged" !in logData(info).object);
+    info.state.damaged = true;
+    assert(logData(info)["damaged"].boolean && logData(info)["status"].str == "loaded", "read whole all the same");
 }
 
 @("realText: the shortest text of a fraction that reads back as it")

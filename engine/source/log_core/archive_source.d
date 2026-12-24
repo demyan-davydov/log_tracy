@@ -8,6 +8,7 @@ import log_core.byte_source : ByteSource, PolledSource;
 import utils.anon_file : AnonFile, AnonFileException;
 import utils.archive.archive : ArchiveKind, archiveGone, archiveKindOf, ArchiveStopped, memberStream;
 import utils.archive.mapped_volumes : MappedVolumes;
+import utils.archive.stream : ArchiveSumDiffers, ByteStream;
 import utils.mapped_file : MappedFile;
 import utils.tr_text : TrText, TrTextException, trText;
 
@@ -26,7 +27,8 @@ private enum Mapping : int
 //! whole: on Windows a mapping is a view of the file only as far as the file was long when mapped,
 //! what it gains later is read into memory of the process (MappedFile.grow). data() is what is
 //! written of it; zeros after. It is filling (State.filling) till the thread is done: then it ended,
-//! with a failure if the file couldn't be unpacked to its end. Its holder polls it (PolledSource)
+//! with a failure if the file couldn't be unpacked to its end, damaged (State.damaged) if it was but its bytes aren't
+//! those archived. Its holder polls it (PolledSource)
 //! and closes it.
 final class ArchiveSource : ByteSource, PolledSource
 {
@@ -81,7 +83,10 @@ final class ArchiveSource : ByteSource, PolledSource
         const expected = _unpacking.expected;
         state.expected = expected > written ? expected : written;
         if (ended)
+        {
             state.failure = stuck ? _failure : _unpacking.failure;
+            state.damaged = _unpacking.damaged;
+        }
         return state;
     }
 
@@ -229,6 +234,9 @@ private final class Unpacking
     //! Why the thread stopped before the end; empty if it didn't. Once done()
     TrText failure() const nothrow @nogc => _told.failure;
 
+    //! The thread unpacked the file to its end, and its bytes aren't those archived (ArchiveSumDiffers). Once done()
+    bool damaged() const nothrow @nogc => _told.damaged;
+
     //! Stops the thread (where it unpacks, or looks for the file in the archive), waits for it and
     //! closes the files. Idempotent
     void stop() nothrow
@@ -256,6 +264,7 @@ private final class Unpacking
         shared ulong expected = notTold; // the size of the file; set once the file has it
         shared bool done;
         TrText failure; // written before `done`
+        bool damaged; // ditto
     }
 
     private MappedVolumes _archive; // read by the thread while it runs, closed by it at its end
@@ -279,7 +288,7 @@ private final class Unpacking
             size_t written;
             while (!atomicLoad(_stop))
             {
-                const n = stream.read(buffer);
+                const n = readOrEnd(stream, buffer);
                 // A read of a page of the archive whose disk is gone gives zeros: none of them is written
                 if (_archive.lost)
                     break;
@@ -292,12 +301,25 @@ private final class Unpacking
         });
         // Whatever it ended with, zeros read from the archive told it: why it ended is the disk
         if (_archive.lost)
+        {
             _told.failure = archiveGone();
+            _told.damaged = false;
+        }
         // Nothing reads the archive any more: its volumes are let go now, not when the source is
         // closed (each takes a range of the guard against a disk gone, which all logs share).
         // stop() closes it after the thread is joined: never at once
         _archive.close();
         atomicStore!(MemoryOrder.rel)(_told.done, true);
+    }
+
+    //! The next bytes of the file, 0 at its end; one whose bytes aren't those archived ends as any other, told damaged
+    private size_t readOrEnd(ByteStream stream, ubyte[] buffer)
+    {
+        try
+            return stream.read(buffer);
+        catch (ArchiveSumDiffers)
+            _told.damaged = true;
+        return 0;
     }
 
     //! @brief Sets the file to `size` (as the archive tells it, 0: not told) before it is written, in
@@ -398,7 +420,7 @@ unittest
     assert(first.filling || first.ended, "filling till it ended");
     pollToEnd(source);
     const last = source.state;
-    assert(!last.filling && last.ended && last.failure.empty);
+    assert(!last.filling && last.ended && last.failure.empty && !last.damaged);
     assert(last.tail == content.length && last.expected == content.length);
     assert(source.data == content);
 }
@@ -563,6 +585,30 @@ unittest
         bad.close();
     pollToEnd(bad);
     assert(!bad.state.failure.empty, "the failure told");
+}
+
+@("ArchiveSource: a file whose bytes aren't those archived ends with all of them, damaged, no failure")
+unittest
+{
+    import std.algorithm : countUntil;
+
+    const folder = testFolder("archive_source_sum");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto content = textOf(200_000).dup;
+    auto zip = zipOf(["a.log"], [content], false); // stored
+    const at = cast(size_t) zip.countUntil(content[0 .. 100]) + 150_000;
+    zip[at] ^= 1;
+    content[150_000] ^= 1;
+    const path = buildPath(folder, "a.zip");
+    write(path, zip);
+    auto source = new ArchiveSource(path, "a.log", folder);
+    scope (exit)
+        source.close();
+    pollToEnd(source);
+    const last = source.state;
+    assert(last.damaged && last.failure.empty, last.failure.text);
+    assert(source.data == content, "every byte there");
 }
 
 @("ArchiveSource: not an archive, or no file at all: it can't be made")

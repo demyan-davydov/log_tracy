@@ -3302,6 +3302,33 @@ unittest
     anew.destroy();
 }
 
+@("LogDocument: a file of an archive whose bytes aren't those archived is loaded whole, told damaged")
+unittest
+{
+    import std.algorithm.searching : count, countUntil;
+    import std.file : rmdirRecurse, write;
+    import std.path : buildPath;
+    import utils.anon_file : testFolder;
+    import utils.archive.archive_path : archiveMemberPath;
+    import utils.archive.samples : textOf, zipOf;
+
+    const folder = testFolder("log_document_damaged");
+    scope (exit)
+        rmdirRecurse(folder);
+    const text = textOf(200_000);
+    auto bytes = zipOf(["a.log"], [text], false); // stored
+    const at = cast(size_t) bytes.countUntil(text[0 .. 100]) + text.length - 1;
+    bytes[at] = 'x'; // the last byte, of no end of line
+    const zip = buildPath(folder, "a.zip");
+    write(zip, bytes);
+    auto doc = new LogDocument(archiveMemberPath(zip, "a.log"));
+    scope (exit)
+        doc.destroy();
+    dispatchUntil(doc, () => doc.state.loaded || doc.state.doneFor);
+    assert(doc.state.loaded && doc.state.error.empty && doc.state.damaged);
+    assert(doc.messageCount == (cast(const(char)[]) text)[0 .. $ - 1].count('\n') + 1, "all its records");
+}
+
 @("LogDocument.reopenedOver: a stream read beside the document still held, both take what comes after")
 unittest
 {
