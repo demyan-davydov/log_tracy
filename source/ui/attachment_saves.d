@@ -92,7 +92,7 @@ final class AttachmentSaves
             _docId = to;
     }
 
-    //! The application ends: the save running is cancelled and waited for (no ".part" is left)
+    //! The application ends: the save running is cancelled and waited for (no file half written is left)
     void stop()
     {
         if (_save is null)

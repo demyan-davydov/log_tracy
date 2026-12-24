@@ -1,10 +1,12 @@
 //! An archive of any kind this build reads (zip, tar, tar.gz, gz), the same way: its kind by its
-//! bytes, its files one after another with their first bytes, the bytes of one of them by its path.
+//! bytes, its files one after another with their first bytes, the bytes of one of them by its path,
+//! those of a gz and a tar.gz checked by the sums of gzip (CheckedGz; a zip checks its own).
 //! Over the bytes of the whole archive (a mapped file), or of its volumes one after another
 //! (VolumeSet). Knows nothing of logs. Sciter-free.
 module utils.archive.archive;
 
-import utils.archive.stream : ArchiveEndsTooEarly, ArchiveException, ByteStream, InflateStream, SliceStream, Wrapping;
+import utils.archive.stream : ArchiveEndsTooEarly, ArchiveException, ArchiveSumDiffers, ByteStream, InflateStream,
+    SliceStream, Wrapping;
 import utils.archive.tar : isTar, TarEntry, TarReader;
 import utils.archive.volume_set : VolumeSet;
 import utils.archive.zip : isZip, ZipEntry, zipEntries, zipMemberStream;
@@ -129,7 +131,7 @@ private ArchiveKind fileKindAt(string path)
 //! @param name - of the archive file: the name of the file of a gz is its own without ".gz"
 //! @param progress - told how many bytes of the archive were read, now and then: false stops
 //! @return false if `progress` stopped it
-//! @throws ArchiveException if it is damaged or cut
+//! @throws ArchiveException if it is damaged or cut; a sum that differs is no such damage, and isn't told here
 bool eachMember(const(ubyte)[] archive, ArchiveKind kind, string name, size_t headSize,
     scope void delegate(in ArchiveMember, const(ubyte)[] head) visit, scope bool delegate(ulong) progress = null)
 {
@@ -160,7 +162,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
                     auto stream = zipMemberStream(archive, entry);
                     scope (exit)
                         stream.close();
-                    got = readFully(stream, head);
+                    got = readHead(stream, head);
                 }
                 catch (ArchiveException e)
                     member.problem = e.text; // the others can be read still
@@ -180,7 +182,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
             while (reader.next(entry))
                 if (entry.kind == TarEntry.Kind.file)
                 {
-                    const got = readFully(reader.member, head);
+                    const got = readHead(reader.member, head);
                     const path = normalizedMemberPath(entry.name);
                     if (!isMacMetadata(path, head[0 .. got]))
                         visit(ArchiveMember(path, entry.size), head[0 .. got]);
@@ -190,7 +192,7 @@ bool eachMember(in VolumeSet archive, ArchiveKind kind, string name, size_t head
             auto stream = new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
             scope (exit)
                 stream.close();
-            const got = readFully(stream, head);
+            const got = readHead(stream, head);
             visit(ArchiveMember(gzFileName(name), 0), head[0 .. got]);
             break;
         }
@@ -216,7 +218,10 @@ private ArchiveException lastVolumeMissing()
 }
 
 //! @return the bytes of the file at `path` of the archive as they are unpacked (a gz: its file,
-//! whatever `path`)
+//! whatever `path`). The read after the last of them throws ArchiveSumDiffers if they aren't those archived: of a zip
+//! and of a gz. The sum of a tar.gz is of the whole archive, which isn't unpacked past the file, so a file of it isn't
+//! checked, but for the sums met by its end, of an archive of several gzip members: one that differs is told so too,
+//! though the damage may be in a file before
 //! @throws ArchiveException if there is no such file, or its bytes can't be read
 ByteStream memberStream(const(ubyte)[] archive, ArchiveKind kind, string path)
 {
@@ -267,7 +272,8 @@ private ByteStream memberStreamOf(in VolumeSet archive, ArchiveKind kind, string
         break;
     case ArchiveKind.tar:
     case ArchiveKind.tarGz:
-        auto source = new Watched(sourceOf(archive, kind), stopped is null ? null : (ulong) => !stopped());
+        auto bytes = sourceOf(archive, kind);
+        auto source = new Watched(bytes, stopped is null ? null : (ulong) => !stopped());
         auto reader = new TarReader(source);
         TarEntry entry;
         while (reader.next(entry))
@@ -275,13 +281,17 @@ private ByteStream memberStreamOf(in VolumeSet archive, ArchiveKind kind, string
             {
                 // A tar holds no file longer than itself, nor a tar.gz more than deflate makes of it
                 size = plausibleSize(entry.size, kind == ArchiveKind.tar ? archive.length : inflated(archive.length));
-                return new Owning(reader.member, source);
+                auto member = new Owning(reader.member, source);
+                if (auto gz = cast(InflateStream) bytes)
+                    return new CheckedGz(member, gz);
+                return member;
             }
         source.close();
         break;
     case ArchiveKind.gz:
         size = plausibleSize(gzSize(archive), inflated(archive.length));
-        return new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
+        auto gz = new InflateStream(archive.slices(0, archive.length), Wrapping.gzip);
+        return new CheckedGz(gz, gz);
     }
     throw new ArchiveException(trText("there is no {path} in the archive", "path", path));
 }
@@ -308,7 +318,7 @@ ubyte[] cheapMemberHead(string archive, string inner, size_t size)
     scope (exit)
         stream.close();
     auto head = new ubyte[size];
-    const got = readFully(stream, head);
+    const got = readHead(stream, head);
     if (volumes.lost)
         throw new ArchiveException(archiveGone()); // zeros, not its bytes
     return head[0 .. got];
@@ -411,12 +421,19 @@ private ArchiveException notAnArchive()
     return new ArchiveException(trText("not an archive"));
 }
 
-// Reads as many as fit, fewer only at the end
-private size_t readFully(ByteStream stream, ubyte[] buffer)
+// Reads the first bytes of a member: as many as fit, fewer only at the end. They aren't judged by its sum, whether
+// it is short enough to be read whole here or not: that is told when it is unpacked to be opened
+private size_t readHead(ByteStream stream, ubyte[] buffer)
 {
     size_t got;
-    for (size_t n; got < buffer.length && (n = stream.read(buffer[got .. $])) != 0;)
-        got += n;
+    try
+    {
+        for (size_t n; got < buffer.length && (n = stream.read(buffer[got .. $])) != 0;)
+            got += n;
+    }
+    catch (ArchiveSumDiffers)
+    {
+    }
     return got;
 }
 
@@ -441,6 +458,44 @@ private final class Owning : ByteStream
     override void close()
     {
         _source.close();
+    }
+}
+
+// The bytes of a file inflated from a gz, all of it or a part (a file of a tar.gz): the read that finds their end throws
+// ArchiveSumDiffers if a sum met by then differs
+private final class CheckedGz : ByteStream
+{
+    private ByteStream _bytes;
+    private InflateStream _gz;
+    private bool _closed;
+
+    //! @param bytes - of the file, closed with this
+    //! @param gz - they are inflated by: `bytes` itself, or what is under it
+    this(ByteStream bytes, InflateStream gz)
+    {
+        _bytes = bytes;
+        _gz = gz;
+    }
+
+    override size_t read(ubyte[] buffer)
+    {
+        if (_closed || !buffer.length)
+            return 0;
+        const n = _bytes.read(buffer);
+        if (n == 0 && _gz.sumDiffers)
+            throw new ArchiveSumDiffers;
+        return n;
+    }
+
+    override void skip(ulong count)
+    {
+        _bytes.skip(count);
+    }
+
+    override void close()
+    {
+        _closed = true;
+        _bytes.close();
     }
 }
 
@@ -539,7 +594,7 @@ private final class Watched : ByteStream
 
 version (unittest)
 {
-    import utils.archive.samples : gzipped, tarEnd, tarMember, textOf, zipOf;
+    import utils.archive.samples : gzipped, tarEnd, tarMember, textOf, withWrongSum, zipOf;
     import utils.archive.stream : readAll;
 
     private ubyte[][string] headsOfVolumes(const(ubyte[])[] volumes, ArchiveKind kind, string name, size_t headSize)
@@ -794,6 +849,74 @@ unittest
         assertThrown!ArchiveException(memberStream(archive, kind, "dir/none.log"));
     }
     assert(readAll(memberStream(gzipped(textOf(20)), ArchiveKind.gz, "")) == textOf(20));
+}
+
+@("memberStream: the file of a gz whose sum differs is given whole, the read after it tells; closed, or nothing asked, not")
+unittest
+{
+    import std.exception : collectException;
+    import utils.archive.samples : cutEvery;
+
+    const text = textOf(70_000);
+    const gz = withWrongSum(gzipped(text));
+    foreach (volumes; [[gz], cutEvery(gz, 333)])
+    {
+        ulong size;
+        auto stream = memberStream(VolumeSet(volumes), ArchiveKind.gz, "", size);
+        auto bytes = new ubyte[text.length];
+        assert(stream.read(bytes) == text.length && bytes == text);
+        assert(stream.read(null) == 0);
+        ubyte[1] more;
+        foreach (again; 0 .. 2)
+            assert(collectException!ArchiveSumDiffers(stream.read(more[])) !is null);
+        auto past = collectException!ArchiveException(stream.skip(1));
+        assert(past !is null && cast(ArchiveSumDiffers) past is null, "too few bytes, not another sum");
+        stream.close();
+        assert(stream.read(more[]) == 0);
+    }
+}
+
+@("eachMember, memberStream: the sum of a tar.gz, past its files, isn't told: they are listed and read; a file cut in it ends too early")
+unittest
+{
+    import std.exception : collectException;
+
+    const text = textOf(3000);
+    const tar = tarMember("a.log", text);
+    foreach (end; [tarEnd(), null]) // without its end blocks the reader of the tar comes to the end of the gz
+    {
+        const gz = withWrongSum(gzipped(tar ~ end));
+        assert(headsOf(gz, "x.tar.gz", 100) == ["a.log": text[0 .. 100].dup]);
+        assert(readAll(memberStream(gz, ArchiveKind.tarGz, "a.log")) == text);
+    }
+    const cut = withWrongSum(gzipped(tar[0 .. 2000]));
+    assert(collectException!ArchiveEndsTooEarly(readAll(memberStream(cut, ArchiveKind.tarGz, "a.log"))) !is null);
+}
+
+@("memberStream: a sum that differs met on the way through a tar.gz of several gzip members is told at the end of the file")
+unittest
+{
+    import std.conv : to;
+    import std.exception : collectException;
+
+    const text = textOf(70_000);
+    const tar = tarMember("first.log", textOf(3000)) ~ tarMember("a.log", text) ~ tarEnd();
+    // The first member ends in the file before, in the file; the second one's sum lies past the file: not read
+    foreach (cut; [2000, 30_000])
+    {
+        const a = gzipped(tar[0 .. cut]), b = gzipped(tar[cut .. $]);
+        foreach (i, gz; [withWrongSum(a) ~ b, a ~ withWrongSum(b), a ~ b])
+        {
+            auto stream = memberStream(gz, ArchiveKind.tarGz, "a.log");
+            auto bytes = new ubyte[text.length];
+            assert(stream.read(bytes) == text.length && bytes == text, "every byte is given");
+            ubyte[1] more;
+            const told = collectException!ArchiveSumDiffers(stream.read(more[])) !is null;
+            assert(told == (i == 0), cut.to!string ~ ", " ~ i.to!string);
+            stream.close();
+            assert(stream.read(more[]) == 0);
+        }
+    }
 }
 
 @("memberStream: the size of the file, of a gz by its trailer")

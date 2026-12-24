@@ -777,6 +777,7 @@ struct LogIndex
         state.expectsMore = source.expectsMore;
         state.link = source.link;
         state.spoolFailed = source.spoolFailed;
+        state.damaged = source.damaged;
         state.indexed = allRecordsIndexed(source);
         state.attachments = _store.transferring is null ? 0
             : _store.transfers.length - _store.transfers.first;

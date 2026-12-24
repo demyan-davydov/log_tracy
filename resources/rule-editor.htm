@@ -117,6 +117,7 @@
         import { $, $$ } from "@sciter";
         import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, colorControls, colorFields, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
         import { RangeSlider } from "slider.js";
+        import { pressedKey } from "pressed-key.js";
         import * as platform from "platform.js";
         import { applyTheme } from "theme.js";
         import { setCatalog, tr, trc } from "i18n/i18n.js";
@@ -363,7 +364,7 @@
             switchOn(evt, option.parentElement);
         });
         document.on("keydown", ".enum-option", (evt, option) => {
-            if (evt.code !== "Space" && evt.code !== "Enter") return false;
+            if (!["Space", "Enter"].includes(pressedKey(evt))) return false;
             setControlValue(option.parentElement, option.getAttribute("value"));
             switchOn(evt, option.parentElement);
             return true;
@@ -387,7 +388,7 @@
         }
         document.on("click", ".palette .swatch", (evt, swatch) => chooseSwatch(swatch));
         document.on("keydown", ".palette .swatch", (evt, swatch) => {
-            if (evt.code !== "Space" && evt.code !== "Enter") return false;
+            if (!["Space", "Enter"].includes(pressedKey(evt))) return false;
             chooseSwatch(swatch);
             return true;
         });

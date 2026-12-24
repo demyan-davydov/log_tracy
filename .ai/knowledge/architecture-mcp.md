@@ -39,12 +39,17 @@ log of an archive (`architecture-indexing.md`, Archives).
   too, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
   (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
-  `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
+  `mcp/attachment_files` (a folder of the process and the owner of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
   reading of its parent and a format, until more packets of the file come: then it is written and opened anew; named by `attachedText`, not its file, in every text and the status; the
   zones an answer says are kept name it by `LogInfo.fileKey` instead, by the path of its log: a zone is of the file, not of a log open);
-  its file goes once the store closed it;
+  its copy goes with it, unless the store has another document of the file then (a tab shows it) or a finding names it
+  (`Findings.namesFile`), by either spelling of its path (`AttachmentFiles.spellings`: the temp folder of macOS is behind a link);
+  asked once, by the closer on the store's thread, outside the lock of the logs. So a finding leads to it after its investigation is closed and over a
+  restart of the server. Nothing else removes one copy: `remove_finding` removes no file (a finding keeps only a path, which
+  may be the user's own log), nor does the close of a tab. What is left the owner of the findings removes at its end
+  (`AttachmentFiles.removeAll`: `WindowMcpHost.stop`, a server running or not; `mcp/headless`);
   `mcp/findings`
   (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
@@ -79,7 +84,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   record, spans, a table of sets) is `logClosed`, `mcp/tools/script_answer_kinds`; one read again that grew meanwhile is said up to where it was read
   first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
-  a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
+  a log still loading, or whose load ended before its end, is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
   zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by `LogInfo.fileKey`: the path, of a file sent in a log its number and the key of that log;
   nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
@@ -176,7 +181,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   past `maxEnded`, is told the journal (`CallObserver.taskDropped`). An HTTP session is not idle
   while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of the server
   (`mcp/logs.InvestigationLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
-  stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
+  stream going on (`DocumentState.streamGoesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
@@ -261,8 +266,9 @@ log of an archive (`architecture-indexing.md`, Archives).
   naming it (but `set_investigation_result`) is told the same words, `create_investigation` of the name makes it with a note to check the user wants
   it (`closedByUser`); there is no channel from the server into the model's conversation, so the server stops and
   tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
-  never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then
-  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
+  never held while a call waits for the window. Locks: `add_finding` adds to `Findings` under the lock of
+  `InvestigationLogs` (`look`: its log can't be let go in between, so the closer finds the finding), never the other way: the
+  lock of `Findings` is a leaf, and what `Findings.onChanged` runs takes a leaf at most; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne`, and
   `onWork` (`InvestigationResults.markWentOn`, its lock a leaf), outside its own lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the

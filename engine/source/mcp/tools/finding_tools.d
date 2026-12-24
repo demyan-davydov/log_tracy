@@ -1,7 +1,7 @@
 //! The tools of the findings of a server over their store (mcp/findings; docs/stories/mcp.md, «Находки»;
 //! docs/stories/mcp-stateless.md, stage 5): add_finding, list_findings and remove_finding. The investigation a finding
 //! names is checked as it is added. A finding is of a log of an investigation or of a tab of the user, and takes no
-//! hold of the log (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering). The
+//! hold of the log, but is added before the log can be let go (InvestigationLogs.look); closed or read anew, the list says so (InvestigationLogs.numbering). The
 //! records are read as models write them too: a pair [from, to] as [from, to), a JSON array of pairs, a text quoted
 //! once more (intervalText). remove_finding says which results of investigations name the finding removed. The
 //! errors of the store (its limits, a missing id) are passed on as they are.
@@ -10,7 +10,7 @@ module mcp.tools.finding_tools;
 import mcp.findings : Finding, FindingLog, Findings;
 import mcp.investigation_results : InvestigationResults;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
-import mcp.logs : InvestigationLogs;
+import mcp.logs : InvestigationLogs, LogInfo;
 import mcp.tools.record_range : rangesData, recordsText;
 import mcp.tool_texts : toolText;
 import mcp.caller : ClientInfo, clientText;
@@ -98,15 +98,16 @@ Tool[] findingTools(InvestigationLogs logs, Investigations investigations, Findi
     return [add, list, remove];
 }
 
-// The answer of add_finding. The log is read before the finding is added, never under the
-// lock of the findings (docs/stories/mcp.md, «Потоки: правила»)
+// The answer of add_finding. The finding is added under the lock of the logs, that of the findings (a leaf) under it, never
+// the other way (docs/stories/mcp.md, «Потоки: правила»): the log let go between the look at it and the finding would
+// take the copy of a file sent in a log with it, the finding leading nowhere
 private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investigations investigations,
     const JSONValue arguments, ClientInfo client)
 {
     import std.datetime.systime : Clock;
 
     import mcp.tools.arguments : Arguments;
-    import mcp.log_texts : goneText, loadStatus, markGone, markRenumbered;
+    import mcp.log_texts : endedText, goneText, loadStatus, markGone, markRenumbered;
     import std.algorithm.comparison : among;
     import std.format : format;
     import std.json : JSONType;
@@ -133,28 +134,32 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     if (records.empty)
         throw new ToolError(`argument "records" names no records: give numbers or intervals [from, to), to excluded, like [1200, 1211), 1300`);
 
-    const info = logs.look(log); // of an investigation or a tab of the user: a finding takes no log
-    const available = info.state.records;
-    const left = info.state.firstRecord; // of a stream whose head went; 0 otherwise
-    const last = records.intervals[$ - 1].last;
-    if (last >= available)
-    {
-        if (!info.state.loaded)
-            throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
-                available, loadStatus(info), last));
-        throw new ToolError(available > left ? format!"log %s has %,d records: %s"(log, available - left, recordsText(left,
-            available)) : format!"log %s has no records"(log));
-    }
-    const goneAsked = records.intervals[0].first < left;
-    if (goneAsked)
-    {
-        if (last < left)
-            throw new ToolError(goneText(left));
-        records = records.from(left);
-    }
-    const intervals = cast(immutable(Interval)[]) records.intervals;
-    const finding = findings.add(FindingLog(log, info.generation, info.path, info.choice, info.stamp), intervals,
-        comment, investigation, client, Clock.currTime);
+    Finding finding;
+    size_t left; // the first record of a stream whose head went; 0 otherwise
+    bool goneAsked;
+    // Of an investigation or a tab of the user: a finding takes no log
+    const info = logs.look(log, underLock: (in LogInfo now) {
+        const available = now.state.records;
+        left = now.state.firstRecord;
+        const last = records.intervals[$ - 1].last;
+        if (last >= available)
+        {
+            if (now.state.loadGoesOn)
+                throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
+                    available, loadStatus(now), last));
+            throw new ToolError((available > left ? format!"log %s has %,d records: %s"(log, available - left,
+                recordsText(left, available)) : format!"log %s has no records"(log)) ~ endedText(now));
+        }
+        goneAsked = records.intervals[0].first < left;
+        if (goneAsked)
+        {
+            if (last < left)
+                throw new ToolError(goneText(left));
+            records = records.from(left);
+        }
+        finding = findings.add(FindingLog(log, now.generation, now.path, now.choice, now.stamp),
+            cast(immutable(Interval)[]) records.intervals, comment, investigation, client, Clock.currTime);
+    });
     auto text = format!"Finding %s: log %s, %s"(finding.id, log, findingRecordsText(finding));
     if (investigation.length)
         text ~= format!" (investigation %s)"(quoted(investigation));
@@ -273,6 +278,7 @@ version (unittest)
 {
     import mcp.caller : Caller;
     import mcp.tool : CallContext;
+    import mcp.store_thread : StoreThread, StoreUnavailable;
     import mcp.tool_testing : ToolFixture, errorOf;
     import std.json : parseJSON;
 
@@ -284,13 +290,13 @@ version (unittest)
         InvestigationResults results;
         Tool[] tools;
 
-        static Fixture make(string name)
+        static Fixture make(string name, StoreThread thread = null)
         {
             Fixture x;
-            x.f = ToolFixture.make(name);
+            x.f = ToolFixture.make(name, thread);
             import mcp.investigation_fields : InvestigationFields;
 
-            x.findings = new Findings;
+            x.findings = x.f.findings;
             x.investigations = new Investigations(new InvestigationFields, null);
             x.results = new InvestigationResults;
             x.tools = findingTools(x.f.logs, x.investigations, x.findings, x.results);
@@ -375,6 +381,22 @@ unittest
     const log = x.f.openLoading(10);
     const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
     assert(e.canFind("#100000") && e.canFind(loadStatus(x.f.logs.info(log.to!uint))), e);
+}
+
+@("add_finding: past the records of a log lost while loading, the error says no more will load and which there are")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto x = Fixture.make("add_finding_lost");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openGrowing(10);
+    x.f.loseSource(log.to!uint);
+    const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
+    assert(e.canFind("10 records") && e.canFind("file"), e);
+    assert(!e.canFind("yet") && !e.canFind("loading") && !e.canFind("%"), "nothing to wait for: " ~ e);
 }
 
 @("list_findings: all or of a log, a closed log said, the rest after the budget")
@@ -703,4 +725,158 @@ unittest
     assert(intervalText("[1, 2, 3]") == "[1, 2, 3]");
     assert(intervalText("[1, 2], [3], 4") == "[1, 2), [3], 4");
     assert(intervalText("[1, 2, [5, 9]") == "[1, 2, [5, 9)", "a bracket inside opens the next item");
+}
+
+@("add_finding: the copy of a file sent in a log stays while a finding names it, past the log let go and the server's end; without one it goes")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import std.file : exists;
+    import utils.file_stamp : fileStamp;
+
+    auto x = Fixture.make("finding_copy");
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage() ~ buildDltMessage()));
+    const noted = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    const other = x.f.logs.openAttachedLog(parent, 0, "dlt", x.f.owner); // another format: a copy of its own
+    assert(noted.path != other.path && exists(noted.path) && exists(other.path));
+    x.f.waitLoaded(noted.id.toInt);
+    x.call("add_finding", `{"logId": ` ~ noted.id.toInt.to!string ~ `, "records": "0", "comment": "here"}`);
+
+    x.f.logs.release(x.f.owner, "q");
+    assert(exists(noted.path), "the finding leads to it");
+    assert(fileStamp(noted.path) == x.findings.list[0].log.stamp, "as it was read");
+    assert(!exists(other.path), "nothing leads to it");
+    x.f.logs.closeAll();
+    assert(exists(noted.path), "the server restarted: the findings outlive it");
+}
+
+@("add_finding: a finding added while the log let go waits for the store's thread keeps the copy")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.findings : FindingLog;
+    import mcp.tool_testing : nestedLog;
+    import std.datetime.systime : SysTime;
+    import std.file : exists;
+
+    // Runs every work at once, till it is busy: a work to run later waits for pump then
+    static final class BusyThread : StoreThread
+    {
+        bool busy;
+        private void delegate() nothrow[] _later;
+
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            if (busy)
+                throw new StoreUnavailable;
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            _later ~= work;
+        }
+
+        void pump()
+        {
+            foreach (work; _later)
+                work();
+            _later = null;
+        }
+    }
+
+    auto thread = new BusyThread;
+    auto x = Fixture.make("finding_copy_later", thread);
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const log = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    thread.busy = true;
+    x.f.logs.release(x.f.owner, "q");
+    x.findings.add(FindingLog(log.id.toInt, log.generation, log.path, log.choice, log.stamp), [Interval(0, 0)], "here",
+        null, ClientInfo.init, SysTime.init);
+    thread.pump();
+    assert(!x.f.store.isOpen(log.id), "let go");
+    assert(exists(log.path), "asked as the file would go, not as the log was let go");
+}
+
+@("add_finding: its log isn't let go between the look at it and the finding added")
+unittest
+{
+    import core.atomic : atomicLoad, atomicStore;
+    import core.thread : Thread;
+    import core.time : msecs;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import std.file : exists;
+
+    auto x = Fixture.make("finding_race");
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const copy = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    x.f.waitLoaded(copy.id.toInt);
+    // Another thread closes the investigation as the finding is added: the lock of the logs is recursive, this thread
+    // would pass it
+    shared bool releasing, released;
+    bool releasedMeanwhile;
+    Thread closing;
+    scope (exit) // before the logs close: it works over them, whatever failed here
+        if (closing !is null)
+            closing.join();
+    x.findings.onChanged = (const(Finding)[]) nothrow {
+        try
+        {
+            closing = new Thread({
+                atomicStore(releasing, true);
+                x.f.logs.release(x.f.owner, "q");
+                atomicStore(released, true);
+            });
+            closing.start();
+            foreach (_; 0 .. 5000) // the time given to the release counts from its start: a busy machine starts it late
+                if (!atomicLoad(releasing))
+                    Thread.sleep(1.msecs);
+            foreach (_; 0 .. 50)
+                if (!atomicLoad(released))
+                    Thread.sleep(1.msecs);
+            releasedMeanwhile = atomicLoad(released);
+        }
+        catch (Exception)
+        {
+        }
+    };
+    x.call("add_finding", `{"logId": ` ~ copy.id.toInt.to!string ~ `, "records": "0", "comment": "here"}`);
+    x.findings.onChanged = null;
+    assert(closing !is null, "the finding was added");
+    closing.join();
+    assert(!releasedMeanwhile && atomicLoad(released));
+    assert(exists(copy.path));
+}
+
+@("remove_finding: removes no file: the log of the user stays, the copy of a file sent in a log too, till the owner's end")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import std.file : exists;
+
+    auto x = Fixture.make("finding_removed");
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const outer = x.f.logs.info(parent).path;
+    const copy = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    x.f.waitLoaded(copy.id.toInt);
+    foreach (id; [parent, copy.id.toInt])
+        x.call("add_finding", `{"logId": ` ~ id.to!string ~ `, "records": "0", "comment": "here"}`);
+    x.f.logs.release(x.f.owner, "q");
+    foreach (id; ["1", "2"])
+        x.call("remove_finding", `{"id": ` ~ id ~ `}`);
+    assert(exists(outer) && exists(copy.path));
 }

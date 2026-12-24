@@ -90,12 +90,19 @@ export function droppedText(info) {
         { count: groupDigits(info.firstRecord) });
 }
 
+// What is wrong with the log of `info` (backend.documentInfo) though it was read whole, null if nothing: its bytes aren't
+// those once put in the archive (their checksum differs). For the strip under the table and the Summary
+export function damageText(info) {
+    return info?.damaged ? tr("The archive is damaged: some records may be wrong") : null;
+}
+
 // The Summary of the page for `info` of backend.documentInfo ({name, path, stream,
-// format, bytes, records, firstRecord, openedTrimmed, descriptions}, null if the document isn't open),
+// format, bytes, records, firstRecord, openedTrimmed, damaged, descriptions}, null if the document isn't open),
 // lines with no labels, the values tell what they are: the path (a stream's address) on the first; on the
 // second `size` (and the records kept), `dropped` (droppedText, its own element), `format`
 // ({name, current, detected, unfit} to open the log anew in another; null for a log with no format, its file
-// lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; the time
+// lost) and `fibex` ({value, descriptions}, descriptionsPart) for a log that takes a FIBEX; `damage` (damageText) under
+// them; the time
 // range of the log comes apart (timeRangeText of backend.timeRange) on the last. null if the
 // document isn't open. The name is not repeated: the tab of the document shows it, the path ends with
 // it. `status`: of the main view (source/ui/main_view_fsm.d); while the file loads the records are
@@ -114,6 +121,7 @@ export function fileSummary(info, status) {
         dropped: dropped && `· ${dropped}`, // an element of its own after the size
         format: info.format ? { name: info.format, current: info.formatId, detected: info.detectedId, unfit: info.unfit ?? [] } : null,
         fibex: info.descriptions ? descriptionsPart(info.descriptions) : null,
+        damage: damageText(info),
     };
 }
 

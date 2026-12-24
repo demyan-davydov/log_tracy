@@ -18,6 +18,7 @@ import mcp.logs : OpenDocument;
 import mcp.store_thread : StoreThread;
 import mcp.agent_scans : AgentPool, AgentThreads;
 import ui.app_settings : McpAgents, McpAgentThreads, McpEnabled, McpSettings;
+import mcp.attachment_files : AttachmentFiles, newAttachmentFiles;
 import mcp.findings : Finding, Findings;
 import mcp.investigation_results : InvestigationResult, InvestigationResults;
 import mcp.investigations : Investigations;
@@ -67,6 +68,7 @@ final class WindowMcpHost : McpControl
     private bool _stopped;
     private Findings _findings; // of every server it starts: they outlive a restart
     private InvestigationResults _results; // of the investigations of every server it starts, as the findings
+    private AttachmentFiles _attachments; // the copies of the files sent in logs, which the findings name: as they are
     private WindowAppState _state; // shared with the AI clients (from the start; share turns it off)
     private shared ulong _resultsRevision; // another with each change of _results; 0: none since the start
     private shared bool _changed; // the state, the investigations, the journal, the logs held, since takeChanged
@@ -92,6 +94,7 @@ final class WindowMcpHost : McpControl
         _findings.onChanged = (const(Finding)[] findings) nothrow { markChanged(); };
         _results = new InvestigationResults;
         _results.onChanged = &resultsChanged;
+        _attachments = newAttachmentFiles();
     }
 
     void apply(in McpSettings settings)
@@ -115,10 +118,15 @@ final class WindowMcpHost : McpControl
         _failure = TrText.init;
         if (on)
             _server = WindowMcp.start(_store, _post, _open, _version, settings, _endpointPath, _log, _failure,
-                &markChanged, _state, _findings, _results);
+                &markChanged, _state, _findings, _results, _attachments);
         else
             writeTurnedOff();
         markChanged();
+    }
+
+    bool removedAtExit(string path)
+    {
+        return _attachments.isCopy(path);
     }
 
     McpHeldLog[] heldLogs()
@@ -278,8 +286,9 @@ final class WindowMcpHost : McpControl
         return connectCommands(_program, port, token, windows);
     }
 
-    //! @brief Stops the server, removes the endpoint file; nothing is started after. Once is
-    //! enough; at the exit, before the documents close
+    //! @brief Stops the server, removes the endpoint file and the copies of the files sent in logs, a server running or not;
+    //! nothing is started after. Once is enough; at the exit, before the documents close: a copy a tab still shows
+    //! Windows keeps, for the sweep of the next start
     void stop()
     {
         import mcp.endpoint_file : removeEndpoint;
@@ -292,6 +301,7 @@ final class WindowMcpHost : McpControl
             _server.stop(); // removes the file too
         removeEndpoint(_endpointPath, thisProcessID); // of a server turned off
         _server = null;
+        _attachments.removeAll();
     }
 
     // The endpoint file of a window whose server the user turned off: `--mcp` says so
@@ -351,10 +361,12 @@ final class WindowMcp
     //! @param changed - told that the logs held or the journal changed, from any thread
     //! @param findings - of its sessions, kept by the caller over a restart; null: of its own
     //! @param results - of its investigations, kept as the findings
+    //! @param attachments - of the files sent in logs its sessions open, kept as the findings, which name them: given
+    //!   with them; null: of its own, left to a later sweep
     static WindowMcp start(DocumentStore store, Poster post, OpenDocument open, string version_,
         McpSettings settings, string endpointPath, void delegate(string line) nothrow log, ref TrText failure,
         void delegate() nothrow changed = null, AppState state = null, Findings findings = null,
-        InvestigationResults results = null)
+        InvestigationResults results = null, AttachmentFiles attachments = null)
     {
         import core.time : seconds;
         import mcp.endpoint_file : Endpoint, writeEndpoint;
@@ -376,6 +388,8 @@ final class WindowMcp
                 logServer.findings = findings;
             if (results !is null)
                 logServer.results = results;
+            if (attachments !is null)
+                logServer.attachments = attachments;
             work = new SharedWork(logServer, changed);
             server = new McpServer(logServer, work, serverSettings, log);
         }
@@ -1180,6 +1194,51 @@ unittest
     assert(t.host.journal().length == 0, "the journal starts again");
     assert(t.host.journalRevision != revision && t.host.journalRevision != 0, "a revision of the new journal");
     assert(t.host.heldLogs().length == 0, "its logs went with it");
+}
+
+@("WindowMcpHost: a finding of a file sent in a log leads to its copy past its investigation and a restart; the exit removes it, the server off")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, scriptStringInJson;
+    import domain.document : Document;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import std.algorithm.searching : canFind;
+    import std.file : exists, write;
+    import std.path : buildPath;
+    import utils.file_stamp : fileStamp;
+
+    auto t = HostFixture.make("copies", (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o));
+    scope (exit)
+        t.end();
+    const log = buildPath(t.folder, "outer.dlt");
+    write(log, nestedLog(buildDltMessage() ~ buildDltMessage()));
+    t.host.apply(serving());
+    const port = t.state().port;
+    const id = startSession(port);
+    post(port, id, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`);
+    post(port, id, `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation",`
+        ~ ` "arguments": {"name": "q", "goal": "the file"}}}`);
+    waitFor(() => post(port, id, `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script",`
+        ~ ` "arguments": {"investigation": "q", "script": "return openLog(` ~ scriptStringInJson(log)
+        ~ `).openAttachment(0).id();"}}}`).canFind(`"isError":false`) || t.host.heldLogs().length == 2);
+    const copyId = t.host.heldLogs()[1].id.to!string;
+    waitFor(() => !post(port, id, `{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
+        ~ ` "arguments": {"logId": ` ~ copyId ~ `, "records": "0", "comment": "here"}}}`).canFind("isError"));
+    const found = t.host.findings()[0];
+    assert(found.path != log && exists(found.path), found.to!string);
+
+    assert(t.host.closeInvestigation("q"));
+    waitFor(() => t.host.heldLogs().length == 0);
+    assert(exists(found.path) && fileStamp(found.path) == found.stamp, "the investigation closed");
+    t.host.apply(serving("another"));
+    assert(exists(found.path), "the server restarted");
+    t.host.apply(McpSettings(McpEnabled.no, 0, "token"));
+    assert(exists(found.path) && t.host.findings().length == 1, "the server off: the finding is still shown");
+    assert(t.host.removedAtExit(found.path) && !t.host.removedAtExit(log));
+    t.host.stop();
+    assert(!exists(found.path), "gone with the findings");
 }
 
 @("WindowMcpHost: the investigations with their runs, the closed ones, the clients and the owners of the logs; the user closes one")

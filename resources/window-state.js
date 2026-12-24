@@ -7,9 +7,9 @@
 // State: {
 //   docs - [{ id, name, path, active, mainView, searchView }] in the order of the tabs
 //   newTab - { open, active }
-//   failure - { path (as in the recent files), error, kind ("system", "unrecognized",
+//   failure - { path (spelled as in the recent files), name, error, kind ("system", "unrecognized",
 //             "unreadable"), format (the name of the one picked, if any) } of the file that
-//             failed to open last, shown under it in the placeholder; null if none
+//             failed to open last, shown in the placeholder; null if none
 //   placeholderVersion - grows when what the placeholder shows changed (it is
 //             rendered again then, not on every change of the documents: that
 //             would rebuild the recent files under the mouse)
@@ -59,8 +59,8 @@ export function documentOpened(state) {
     });
 }
 
-// A file failed to open: its reason is shown in the recent files, the
-// placeholder brought up if a document is shown
+// A file failed to open: its reason is shown in the placeholder (under the file in the
+// recent files, or apart: unlistedFailure of new-tab.js), brought up if a document is shown
 export function openFailed(state, failure) {
     return next(state, {
         newTab: fileFailed(state.newTab, state.docs.length), failure,

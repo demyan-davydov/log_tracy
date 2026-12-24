@@ -110,7 +110,8 @@ private struct MacNamedKey
 
 private immutable MacNamedKey[NamedKey.max + 1] namedKeys = [
     NamedKey.none: MacNamedKey("", unknownKeyCode),
-    NamedKey.enter: MacNamedKey("\r", 36), NamedKey.tab: MacNamedKey("\t", 48),
+    NamedKey.enter: MacNamedKey("\r", 36), NamedKey.numpadEnter: MacNamedKey("\x03", 76),
+    NamedKey.tab: MacNamedKey("\t", 48),
     NamedKey.space: MacNamedKey(" ", 49), NamedKey.backspace: MacNamedKey("\x7f", 51),
     NamedKey.delete_: MacNamedKey("", 117), NamedKey.escape: MacNamedKey("\x1b", 53),
     NamedKey.up: MacNamedKey("", 126), NamedKey.down: MacNamedKey("", 125),
@@ -151,6 +152,7 @@ unittest
 unittest
 {
     assert(macKeyEvent(KeyPress(NamedKey.enter)) == MacKeyEvent("\r", "\r", 36, 0));
+    assert(macKeyEvent(KeyPress(NamedKey.numpadEnter)) == MacKeyEvent("\x03", "\x03", 76, 0));
     assert(macKeyEvent(KeyPress(NamedKey.escape)) == MacKeyEvent("\x1b", "\x1b", 53, 0));
     assert(macKeyEvent(KeyPress(NamedKey.backspace)) == MacKeyEvent("\x7f", "\x7f", 51, 0));
     assert(macKeyEvent(KeyPress(NamedKey.down)) == MacKeyEvent("", "", 125, 0));

@@ -35,6 +35,15 @@ ubyte[] gzipped(const(ubyte)[] bytes)
     return all;
 }
 
+//! The gz `gz` whose last gzip member tells another CRC-32 than its bytes have: what a change of them looks like if they
+//! inflate still
+ubyte[] withWrongSum(const(ubyte)[] gz)
+{
+    auto all = gz.dup;
+    all[$ - 8] ^= 1; // the sum, then 4 bytes of the length
+    return all;
+}
+
 //! A zip of the files `names` (a name ending in '/' is a folder) with `contents`, deflated or stored
 ubyte[] zipOf(const string[] names, const(ubyte[][]) contents, bool deflate = true)
 {

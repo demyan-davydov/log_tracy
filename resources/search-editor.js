@@ -9,6 +9,7 @@
 import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { menuOpensByMouse } from "menu-gate.js";
+import { pressedKey } from "pressed-key.js";
 import { primaryShortcutText } from "menu-shortcuts.js";
 import { translateTree } from "i18n/dom.js";
 import {
@@ -379,7 +380,7 @@ export class SearchEditor {
             }
         }
         let key = null;
-        switch (evt.code) {
+        switch (pressedKey(evt)) {
             case "ArrowLeft": key = line ? (inGap ? "home" : "wordLeft") : mod ? "wordLeft" : "left"; break;
             case "ArrowRight": key = line ? (inGap ? "end" : "wordRight") : mod ? "wordRight" : "right"; break;
             case "ArrowDown":
@@ -643,7 +644,7 @@ export class SearchEditor {
     // @returns true if handled, null for a key the editor handles as usual
     onHistoryKey(evt) {
         const popup = this.historyPopup;
-        switch (evt.code) {
+        switch (pressedKey(evt)) {
             case "ArrowDown":
             case "ArrowUp":
                 this.markHistory(historyIndex(popup.current, popup.queries.length,

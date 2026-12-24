@@ -9,6 +9,7 @@ version (unittest)
     import core.time : Duration, msecs, seconds;
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
+    import mcp.findings : Findings;
     import mcp.logs : InvestigationLogs;
     import mcp.tool : ToolResult;
     import domain.document : DocumentState;
@@ -85,6 +86,7 @@ version (unittest)
         DocumentStore store;
         InvestigationLogs logs;
         AgentScans scans;
+        Findings findings; // of the logs: those whose copies stay (InvestigationLogs)
         string folder;
         string attachments; // where the files sent in logs opened as logs are written: in `folder`
         GrowingSources growing; // the logs over a source in memory: opened over these, not the file
@@ -114,6 +116,7 @@ version (unittest)
             auto files = new AttachmentFiles(buildPath(f.folder, "attachments"), thisProcessID, 0);
             f.attachments = files.folder;
             f.store = new DocumentStore;
+            f.findings = new Findings;
             auto growing = new GrowingSources;
             f.growing = growing;
             f.logs = new InvestigationLogs(f.store, thread !is null ? thread : new DirectStoreThread, (string path, FormatChoice choice, ChoiceOrigin origin) {
@@ -125,7 +128,7 @@ version (unittest)
                     return cast(Document) new LogDocument(*ring, growing.streamFormat !is null
                         ? growing.streamFormat : new PlainTextFormat(), 1); // a trim cuts by a byte
                 return cast(Document) new LogDocument(path, choice, origin);
-            }, null, null, files);
+            }, null, null, files, &f.findings.namesFile);
             f.scans = new AgentScans(2);
             return f;
         }
@@ -465,6 +468,16 @@ version (unittest)
                 Thread.sleep(1.msecs);
             }
             assert(logs.info(id.to!uint).state.loaded);
+        }
+
+        //! @brief The source of the log `id` is lost from now on, as a file whose disk is gone: nothing more of it loads
+        void loseSource(uint id)
+        {
+            import domain.document_id : DocumentId;
+
+            store.doc(DocumentId(id)).giveUp();
+            store.dispatchEvents();
+            assert(logs.info(id).state.sourceLost);
         }
 
         //! @brief Waits for the log `id` to have `records` records, its load not over

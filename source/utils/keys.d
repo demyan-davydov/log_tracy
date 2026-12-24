@@ -17,6 +17,7 @@ enum NamedKey
 {
     none, /// the press is of a character key
     enter,
+    numpadEnter, /// Enter of the numeric keypad: a key of its own to Sciter
     tab,
     space,
     backspace,
@@ -53,7 +54,7 @@ struct KeyPress
 }
 
 /// The names of the keys parseKeyPress knows besides a character, for the error and the help
-enum string keyNames = "Enter, Tab, Space, Backspace, Delete, Escape, Up, Down, Left, Right, "
+enum string keyNames = "Enter, NumpadEnter, Tab, Space, Backspace, Delete, Escape, Up, Down, Left, Right, "
     ~ "Home, End, PageUp, PageDown, F1..F12; Shift, Ctrl, Alt (Option), Cmd";
 
 /// The press of a combination: modifiers and a key joined by "+" ("Cmd+Shift+A", "Ctrl+Tab"),
@@ -184,6 +185,7 @@ unittest
     assert(parseKeyPress("A", press, error) && press == KeyPress(NamedKey.none, 'A', 0));
     assert(parseKeyPress("ы", press, error) && press == KeyPress(NamedKey.none, 'ы', 0));
     assert(parseKeyPress("Enter", press, error) && press == KeyPress(NamedKey.enter, dchar.init, 0));
+    assert(parseKeyPress("NumpadEnter", press, error) && press.named == NamedKey.numpadEnter);
     assert(parseKeyPress("return", press, error) && press.named == NamedKey.enter);
     assert(parseKeyPress("ESC", press, error) && press.named == NamedKey.escape);
     assert(parseKeyPress("ArrowDown", press, error) && press.named == NamedKey.down);

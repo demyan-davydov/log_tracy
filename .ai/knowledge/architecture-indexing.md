@@ -424,7 +424,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     A pass publishes `AttachmentsChanged` when the catalog or its loaded state changed; the session
     writes a file of the bytes in the background (`AppSession.startSaveAttachment`,
     `ui/attachment_saves`: one save at a time, what the script is told; `ui/attachment_save`: an
-    `AttachmentJob`, beside the file, then in its place), cancelled and joined only when
+    `AttachmentJob`, by `utils/whole_file`: beside the file, then in its place; a link stays and its file is written, a
+    read-only one is refused, `WriteRefused` tells why by the path asked for), cancelled and joined only when
     the application ends; it reads the text of a file in the background too (`AppSession.startAttachmentText`,
     `ui/attachment_text_reads`: one read a document, a new one, the tab closing or the log opened anew
     gives the one before up; `ui/attachment_text_read`: an `AttachmentJob` reads and decodes it into
@@ -628,6 +629,19 @@ the one place. The tests make their archives with `utils/archive/samples`.
   A source that fills is shared as a stream is (`SharedSource`, `LogDocument.reopenedOver`): its
   first bytes telling another format, or Open as, open it anew over the bytes unpacked; Retry
   unpacks it again.
+- A file of a zip (`utils/archive/zip`) and of a gz (`utils/archive/archive`, `CheckedGz`) is checked by its CRC-32 at its
+  end: the read after its last byte throws `ArchiveSumDiffers`. That is no failure: the source ends with all its bytes and `State.damaged`, the log loads whole,
+  and `DocumentState.damaged` tells it to the window (a strip under the main table till closed, `DocumentPane.showDamage`;
+  a line of File Info, `damageText`) and to MCP. The first bytes read for the list of an archive aren't judged
+  (`readHead`). Bytes that can't be unpacked fail the load: the status view covers
+  the table. Its size told wrong is no damage: some archivers of a zip tell one over 4 GB modulo that; of a gz zlib compares
+  the length after the sum agreed, so the bytes are those archived.
+  Of a gz zlib checks the sum of each gzip member, and tells one that differs from other damage by its message only
+  (`InflateStream.endOf`); `InflateStream` goes on to the next member and keeps it (`sumDiffers`), its end is as any other: the
+  reader of a tar under it is told of no sum. The sum of a tar.gz is of the whole archive, which isn't unpacked past the file
+  opened: the file is damaged only by a sum met by its end, of an archive of several gzip members (`CheckedGz`), though the
+  damage may be in a file before. A sum that differs with
+  bytes after it that are no member fails the load: the deflate may have ended too early, a part of the file not given.
 - A name of a member that is no UTF-8 is read as one of the code page 866 (`utils/archive/member_name`):
   a guess for the letters, but no two such names become one, so the path shown finds the file again.
 - On Windows a file that grows after it was mapped is read into private memory, at most 16 MB a

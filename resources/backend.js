@@ -128,8 +128,8 @@ export const removeRecentFile = path => xcall("removeRecentFile", path) === true
 // Shows the file in the file manager of the system: why it can't, "" if shown
 export const showInFolder = path => message(xcall("showInFolder", path));
 // Opens a file in a new tab, as it was last time or detected: { docId } of its document, or
-// { failure: { path (as in the recent files), error, kind ("system", "unrecognized",
-// "unreadable"), format (the name of the one picked, when there was one) } } if it can't be opened,
+// { failure: { path (spelled as in the recent files; a copy of a file sent in a log isn't among
+// them), name (as they name it), error, kind ("system", "unrecognized", "unreadable"), format (the name of the one picked, when there was one) } } if it can't be opened,
 // or { listing: true, archive } for an archive: listed in the background by the path `archive` (a
 // file URL given: its path), archiveListing tells how far, onArchiveListed(0, { archive, and files:
 // the paths of its logs to open, or cancelled: true, or failure: as above }) its end
@@ -215,7 +215,7 @@ export const startChipSearch = (docId, chips) => message(xcall("startChipSearch"
 export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
-// {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, descriptions} of the document for
+// {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, damaged, descriptions} of the document for
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
 // openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else

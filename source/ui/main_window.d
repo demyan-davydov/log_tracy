@@ -276,7 +276,7 @@ class MainWindow : SciterWindow
         case "openFile":
         case "openFileAs":
             // openFile(path) -> the id of the new document, or why the file can't be opened:
-            // {"path" (as in the recent list), "error", "kind", "format"}. openFileAs(path,
+            // {"path", "name", "error", "kind", "format"} (OpenResult.failureJson). openFileAs(path,
             // formatId): in the format the user picked, detected again if it is ""
             const path = param!string(0);
             if (path.empty)

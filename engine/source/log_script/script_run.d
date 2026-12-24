@@ -1011,6 +1011,67 @@ unittest
     assert(recordsOf(g.run(`return investigation.last;`)) == [112, 119]);
 }
 
+@("runScript: a field of the investigation: a set kept with its query is found anew once the log is decoded another way (descriptions given); a list stays")
+unittest
+{
+    import domain.index.test_store : storeOf, TestSource;
+    import formats.dlt.fibex : fibexOf, logFrame, parseFibex, textPdu;
+    import formats.dlt.format : DltFormat, withFibex;
+    import formats.dlt.testing_utils : BuildV1, bytesOf;
+    import std.typecons : Nullable;
+
+    BuildV1 r;
+    r.extended = false;
+    r.payload = bytesOf(3u);
+    const described = r.bytes();
+    r.payload = bytesOf(4u);
+    auto store = storeOf(new TestSource(cast(string)(described ~ r.bytes() ~ described)), new DltFormat());
+    auto t = TestEvaluation([DocumentId(1): store]);
+    ScriptResult[string] kept;
+    const fibex = parseFibex(fibexOf(textPdu("P_T", "Started"), logFrame("ID_3", "APP1", "CON1", "P_T")));
+    ScriptOutcome read(string code)
+    {
+        t.evaluation.release(); // a program reads the logs as they are when it starts
+        auto host = testHost(t.evaluation, new ScriptStop(10.seconds), 0, investigationOf(kept.dup));
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) { // the descriptions given meanwhile
+            store.replaceFormat(withFibex(store.format, fibex));
+            return true;
+        };
+        auto outcome = runScript(code, host);
+        assert(outcome.ok, code ~ ": " ~ outcome.error.message);
+        return outcome;
+    }
+
+    enum numbered = `openLogById(1).records().where(text(re("^\\[3\\]")))`;
+    enum started = `openLogById(1).records().where(text(re("Started")))`;
+    kept["numbered"] = read(`return ` ~ numbered ~ `;`).result;
+    kept["list"] = read(`return ` ~ numbered ~ `.snapshot();`).result;
+    kept["started"] = read(`return ` ~ started ~ `;`).result;
+    // Those that can gain no record: cut before one, and found of it by one more condition
+    kept["bounded"] = read(`return openLogById(1).records(0, 2).where(text(re("Started")));`).result;
+    kept["narrower"] = read(`return investigation.bounded.where(text(re("St")));`).result;
+    assert(!kept["bounded"].follows && !kept["narrower"].follows && kept["started"].follows);
+    assert(recordsOf(read(`return investigation.bounded;`)) == []);
+    assert(recordsOf(read(`return investigation.numbered;`)) == [0, 2] && recordsOf(read(`return investigation.started;`)) == []);
+
+    // Read by the texts of before, kept after they changed: not taken for one of the texts of now
+    enum waited = `const s = investigation.%s; s.count(); openLogById(1).waitRecords(3); return s;`;
+    kept["overWait"] = read(format!waited("started")).result.compacted;
+    kept["overWaitFound"] = read(`return investigation.overWait.where(text(re("St")));`).result;
+    assert(recordsOf(read(`return investigation.overWait;`)) == [0, 2]);
+    assert(recordsOf(read(`return investigation.overWaitFound;`)) == [0, 2]);
+
+    assert(recordsOf(read(`return investigation.started;`)) == [0, 2], "found by the texts of now");
+    assert(recordsOf(read(`return investigation.bounded;`)) == [0] && recordsOf(read(`return investigation.narrower;`)) == [0]);
+    assert(recordsOf(read(`return investigation.numbered;`)) == [], "none has the text of before");
+    assert(recordsOf(read(`return investigation.list;`)) == [0, 2], "a list is the records it had");
+
+    // Kept again as one program read it: of the decoding of now
+    kept["again"] = read(`return investigation.started;`).result.compacted;
+    store.replaceFormat(new DltFormat());
+    assert(recordsOf(read(`return investigation.again;`)) == [], "the descriptions let go");
+}
+
 @("runScript: a field of the investigation: a set read twice by one program is one set: its new records are read once")
 unittest
 {
@@ -1039,7 +1100,7 @@ unittest
         return node.kind == NodeKind.numbers || node.sources.any!(s => frozen(s));
     }
 
-    assert(narrower.result.query !is null && !frozen(narrower.result.query));
+    assert(narrower.result.query.node !is null && !frozen(narrower.result.query.node));
     g.write(1200);
     const expected = g.run(`return openLogById(1).records().where(text(re("seven"))).where(text(re("line 1"))).count();`);
     assert(numberOf(g.run(`return investigation.t.count();`)) == numberOf(expected));

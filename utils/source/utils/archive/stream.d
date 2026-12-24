@@ -1,5 +1,6 @@
 //! ByteStream: bytes read one after another, from a slice or inflated (zlib: the deflate of a zip,
-//! gzip) as they are read. What the readers of archives read the bytes of a member with.
+//! gzip) as they are read. What the readers of archives read the bytes of a file of an archive with; "gzip member" is a
+//! part of a gz with a header and a sum of its own.
 //! Knows nothing of logs. Sciter-free.
 module utils.archive.stream;
 
@@ -14,12 +15,23 @@ class ArchiveException : TrTextException
     }
 }
 
+//! Every byte of a file of an archive was given, but they aren't those archived: their sum isn't the one the archive tells.
+//! Thrown by the read after the last byte, which has none to give: what was read by then is all of the file
+class ArchiveSumDiffers : ArchiveException
+{
+    this(string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(trText("the archive is damaged"), file, line);
+    }
+}
+
 //! Bytes read one after another
 interface ByteStream
 {
     //! Reads the next bytes into `buffer`
     //! @return how many: fewer than asked only at the end, 0 once it is over
-    //! @throws ArchiveException if they can't be read (damaged, cut)
+    //! @throws ArchiveException if they can't be read (damaged, cut); ArchiveSumDiffers in the place of the 0 of the
+    //!   end, once they are all read, if they aren't those archived (a file of a zip, of a gz: memberStream)
     size_t read(ubyte[] buffer);
 
     //! Goes past the next `count` bytes: over a slice a jump, else they are read
@@ -132,8 +144,8 @@ final class SliceStream : ByteStream
 //! How compressed bytes are wrapped
 enum Wrapping
 {
-    raw, //! deflate alone (a member of a zip)
-    gzip, //! one gzip member or more, one after another (a .gz: `cat a.gz b.gz` is one too)
+    raw, //! deflate alone (a file of a zip), with no sum: who reads it checks it
+    gzip, //! one gzip member or more, one after another (a .gz: `cat a.gz b.gz` is one too), each with its sum
 }
 
 //! The bytes of `compressed` inflated as they are read
@@ -148,6 +160,7 @@ final class InflateStream : ByteStream
     private Wrapping _wrapping;
     private bool _open; // _z is initialized
     private bool _over; // no byte more
+    private bool _sumDiffers; // of a gzip member gone past
 
     //! @param pieces - all of them, one after another (the volumes of an archive), which stay
     //! readable while the stream is read
@@ -168,7 +181,7 @@ final class InflateStream : ByteStream
 
     ~this()
     {
-        end();
+        endZlib();
     }
 
     //! How many of the compressed bytes were inflated
@@ -177,9 +190,16 @@ final class InflateStream : ByteStream
         return _taken;
     }
 
+    //! Whether a gzip member read to its end has another CRC-32 than it tells: every byte it inflated to was given still.
+    //! The end is told by read() as any other. A length told wrong is no damage; raw deflate has no sum
+    bool sumDiffers() const pure nothrow @nogc @safe
+    {
+        return _sumDiffers;
+    }
+
     override size_t read(ubyte[] buffer)
     {
-        import etc.c.zlib : inflate, inflateReset, Z_BUF_ERROR, Z_NO_FLUSH, Z_OK, Z_STREAM_END;
+        import etc.c.zlib : inflate, Z_BUF_ERROR, Z_NO_FLUSH, Z_OK;
 
         size_t produced;
         while (!_over && produced < buffer.length)
@@ -196,15 +216,9 @@ final class InflateStream : ByteStream
             _input = _input[givenIn - _z.avail_in .. $];
             _taken += givenIn - _z.avail_in;
             produced += givenOut - _z.avail_out;
-            if (status == Z_STREAM_END)
-            {
-                // A gzip member may be followed by another one (its magic and deflate): its bytes go
-                // on. Anything else after it is not the file's, as gzip takes it
-                if (_wrapping == Wrapping.gzip && memberNext())
-                    inflateReset(&_z);
-                else
-                    _over = true;
-            }
+            const end = endOf(status, _z.msg);
+            if (end != InflateEnd.none)
+                goPast(end);
             else if (status == Z_BUF_ERROR || (status == Z_OK && givenIn - _z.avail_in == 0
                     && givenOut == _z.avail_out))
             {
@@ -212,9 +226,78 @@ final class InflateStream : ByteStream
                     throw endsTooEarly();
             }
             else if (status != Z_OK)
-                throw new ArchiveException(trText("the archive is damaged"));
+                throw damaged();
         }
         return produced;
+    }
+
+    // What a call of inflate came to the end of
+    private enum InflateEnd
+    {
+        none, // of nothing: there is more, or the bytes can't be inflated (the status tells)
+        whole, // of the deflate, or of a gzip member: its trailer is read, a length told wrong in it too
+        sumDiffers, // of a gzip member whose bytes have another CRC-32: the length after it is not read
+    }
+
+    // zlib has one code for every damage (Z_DATA_ERROR): its message tells which. A length told wrong comes after a
+    // sum that agrees: the bytes are those archived
+    private static InflateEnd endOf(int status, const(char)* message) pure nothrow @nogc
+    {
+        import core.stdc.string : strcmp;
+        import etc.c.zlib : Z_DATA_ERROR, Z_STREAM_END;
+
+        if (status == Z_STREAM_END)
+            return InflateEnd.whole;
+        if (status != Z_DATA_ERROR || message is null)
+            return InflateEnd.none;
+        return strcmp(message, "incorrect data check") == 0 ? InflateEnd.sumDiffers
+            : strcmp(message, "incorrect length check") == 0 ? InflateEnd.whole : InflateEnd.none;
+    }
+
+    // Goes on after `end`: to the next gzip member, or the stream is over
+    private void goPast(InflateEnd end)
+    {
+        import etc.c.zlib : inflateReset;
+
+        if (end == InflateEnd.sumDiffers)
+        {
+            _sumDiffers = true;
+            passInput(4); // the length
+        }
+        // A gzip member may be followed by another one (its magic and deflate): its bytes go
+        // on. Anything else after it is not the file's, as gzip takes it
+        if (_wrapping == Wrapping.gzip && memberNext())
+            inflateReset(&_z);
+        else if (end == InflateEnd.sumDiffers && inputLeft())
+            throw damaged(); // the damage may have ended the deflate too early: what is left may be bytes of the file
+        else
+            _over = true;
+    }
+
+    // Goes past `count` compressed bytes, across the pieces
+    private void passInput(size_t count)
+    {
+        while (count)
+        {
+            if (!_input.length && !next())
+                throw endsTooEarly();
+            const n = count < _input.length ? count : _input.length;
+            _input = _input[n .. $];
+            _taken += n;
+            count -= n;
+        }
+    }
+
+    private bool inputLeft() const pure nothrow @nogc @safe
+    {
+        import std.algorithm.searching : any;
+
+        return _input.length || _pieces.any!(piece => piece.length != 0);
+    }
+
+    private static ArchiveException damaged()
+    {
+        return new ArchiveException(trText("the archive is damaged"));
     }
 
     // The next piece given, false if there is none
@@ -256,7 +339,7 @@ final class InflateStream : ByteStream
 
     override void close()
     {
-        end();
+        endZlib();
         _over = true;
     }
 
@@ -271,7 +354,7 @@ final class InflateStream : ByteStream
         _open = true;
     }
 
-    private void end() nothrow @nogc
+    private void endZlib() nothrow @nogc
     {
         import etc.c.zlib : inflateEnd;
 
@@ -301,7 +384,7 @@ ubyte[] readAll(ByteStream stream, size_t limit = size_t.max)
 version (unittest)
     import std.conv : to;
 version (unittest)
-    import utils.archive.samples : cutAt, deflated, gzipped, textOf;
+    import utils.archive.samples : cutAt, deflated, gzipped, textOf, withWrongSum;
 
 @("SliceStream: pieces read one after another, empty ones passed, skipped across")
 unittest
@@ -438,6 +521,71 @@ unittest
     bad[20 .. 40] = 0xFF;
     auto damaged = collectException!ArchiveException(readAll(new InflateStream(bad, Wrapping.gzip)));
     assert(damaged !is null && cast(ArchiveEndsTooEarly) damaged is null, damaged is null ? "none" : damaged.msg);
+}
+
+@("InflateStream: a gzip member whose sum differs is read whole, the ones after it too, and told; cut anywhere")
+unittest
+{
+    const a = textOf(1000), b = textOf(3000);
+    foreach (gz; [withWrongSum(gzipped(a)) ~ gzipped(b), gzipped(a) ~ withWrongSum(gzipped(b))])
+    {
+        const seam = gz.length - gzipped(b).length;
+        size_t[] each;
+        foreach (at; 1 .. gz.length)
+            each ~= at;
+        size_t[][] cutsOf = [[], each, [gz.length - 6], [gz.length - 2]];
+        foreach (at; seam - 9 .. seam + 4)
+            cutsOf ~= [at]; // in the sum, in the length, in the magic of the next one
+        foreach (cuts; cutsOf)
+        {
+            auto s = new InflateStream(cutAt(gz, cuts), Wrapping.gzip);
+            assert(!s.sumDiffers);
+            assert(readAll(s) == a ~ b, cuts.length.to!string ~ " cuts");
+            assert(s.sumDiffers && s.taken == gz.length, cuts.length.to!string ~ " cuts");
+        }
+    }
+    auto right = new InflateStream(gzipped(a) ~ gzipped(b), Wrapping.gzip);
+    assert(readAll(right) == a ~ b && !right.sumDiffers);
+}
+
+@("InflateStream: the bytes read together with a sum that differs are given: a buffer of their size and a larger one")
+unittest
+{
+    const text = textOf(1000);
+    foreach (room; [text.length, text.length + 500])
+    {
+        auto s = new InflateStream(withWrongSum(gzipped(text)), Wrapping.gzip);
+        auto buffer = new ubyte[room];
+        assert(s.read(buffer) == text.length && buffer[0 .. text.length] == text);
+        assert(s.read(buffer) == 0 && s.sumDiffers);
+    }
+}
+
+@("InflateStream: a gzip member that tells its length wrong is no damage")
+unittest
+{
+    const a = textOf(1000), b = textOf(500);
+    auto gz = gzipped(a);
+    gz[$ - 1] ^= 1;
+    auto s = new InflateStream(gz ~ gzipped(b), Wrapping.gzip);
+    assert(readAll(s) == a ~ b && !s.sumDiffers);
+}
+
+@("InflateStream: a sum that differs with the length cut ends too early; with bytes after it that are no member, damaged")
+unittest
+{
+    import std.exception : collectException;
+
+    const gz = withWrongSum(gzipped(textOf(1000)));
+    foreach (cut; 1 .. 5)
+        assert(collectException!ArchiveEndsTooEarly(readAll(new InflateStream(gz[0 .. $ - cut], Wrapping.gzip))) !is null);
+    // The deflate may have ended before its end: what is left of it was not given
+    foreach (cuts; [[], [gz.length]])
+    {
+        const ubyte[] rest = [1, 2, 3];
+        auto thrown = collectException!ArchiveException(readAll(new InflateStream(cutAt(gz ~ rest, cuts), Wrapping.gzip)));
+        assert(thrown !is null && cast(ArchiveEndsTooEarly) thrown is null && cast(ArchiveSumDiffers) thrown is null);
+    }
 }
 
 @("readAll: at most the limit")

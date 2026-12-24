@@ -1,12 +1,13 @@
 //! The members of a zip by its central directory (zip64 too), and the bytes of one of them:
 //! stored or deflated, read as a ByteStream. Over the bytes of the archive (a mapped file), of its
 //! volumes too (VolumeSet): one zip cut anywhere, or a zip of volumes (`PK\x07\x08` first, offsets
-//! in their volume). Nothing of the bytes of a member is copied. Knows nothing of logs.
+//! in their volume). Nothing of the bytes of a member is copied; its CRC-32 is checked at its end. Knows nothing of logs.
 //! Sciter-free.
 module utils.archive.zip;
 
 import utils.archive.member_name : memberName;
-import utils.archive.stream : ArchiveException, ByteStream, endsTooEarly, InflateStream, SliceStream, Wrapping;
+import utils.archive.stream : ArchiveException, ArchiveSumDiffers, ByteStream, endsTooEarly, InflateStream,
+    skipByReading, SliceStream, Wrapping;
 import utils.archive.volume_set : VolumeSet;
 import utils.tr_text : trText;
 
@@ -17,7 +18,8 @@ struct ZipEntry
     ushort method; //! of compression: 0 stored, 8 deflated
     bool encrypted;
     ulong compressedSize;
-    ulong size; //! unpacked
+    ulong size; //! unpacked, as told: some archivers tell it wrong (one over 4 GB modulo that)
+    uint crc; //! CRC-32 of its bytes unpacked
     ulong localOffset; //! of its local header
 
     //! A folder, not a file
@@ -92,6 +94,7 @@ ZipEntry[] zipEntries(in VolumeSet archive)
         const flags = u16(archive, at + 8);
         e.encrypted = (flags & 1) != 0;
         e.method = cast(ushort) u16(archive, at + 10);
+        e.crc = u32(archive, at + 16);
         e.compressedSize = u32(archive, at + 20);
         e.size = u32(archive, at + 24);
         const nameLength = u16(archive, at + 28), extraLength = u16(archive, at + 30),
@@ -110,7 +113,8 @@ ZipEntry[] zipEntries(in VolumeSet archive)
     return entries;
 }
 
-//! @return the bytes of `entry` unpacked as they are read
+//! @return the bytes of `entry` unpacked as they are read; the read after the last of them throws ArchiveSumDiffers
+//!   if they aren't those archived (their CRC-32). A size told wrong is no damage
 //! @throws ArchiveException if it is encrypted, compressed in a way this build can't read, or
 //! its local header is damaged
 ByteStream zipMemberStream(const(ubyte)[] archive, in ZipEntry entry)
@@ -133,9 +137,58 @@ ByteStream zipMemberStream(in VolumeSet archive, in ZipEntry entry)
     if (start > archive.length || entry.compressedSize > archive.length - start)
         throw damaged();
     const pieces = archive.slices(start, entry.compressedSize);
+    ByteStream bytes;
     if (entry.method == 0)
-        return new SliceStream(pieces);
-    return new InflateStream(pieces, Wrapping.raw);
+        bytes = new SliceStream(pieces);
+    else
+        bytes = new InflateStream(pieces, Wrapping.raw);
+    return new CheckedStream(bytes, entry.crc);
+}
+
+//! The bytes of another stream, checked by their CRC-32 once they are all read: the read that finds the end throws
+//! ArchiveSumDiffers if it isn't the one told
+private final class CheckedStream : ByteStream
+{
+    private ByteStream _bytes;
+    private immutable uint _told;
+    private uint _crc; // of the bytes read
+    private bool _closed;
+
+    this(ByteStream bytes, uint told)
+    {
+        _bytes = bytes;
+        _told = told;
+    }
+
+    override size_t read(ubyte[] buffer)
+    {
+        import etc.c.zlib : crc32;
+
+        if (_closed || !buffer.length)
+            return 0;
+        const n = _bytes.read(buffer);
+        if (n == 0 && _crc != _told)
+            throw new ArchiveSumDiffers;
+        for (size_t at; at < n;)
+        {
+            const part = n - at < uint.max ? n - at : uint.max; // zlib counts in uint
+            _crc = cast(uint) crc32(_crc, buffer.ptr + at, cast(uint) part);
+            at += part;
+        }
+        return n;
+    }
+
+    // By reading them: they are part of the sum
+    override void skip(ulong count)
+    {
+        skipByReading(this, count);
+    }
+
+    override void close()
+    {
+        _closed = true;
+        _bytes.close();
+    }
 }
 
 //! Where volume `disk` starts in the whole
@@ -261,18 +314,21 @@ version (unittest)
     {
         import std.bitmanip : nativeToLittleEndian;
 
+        import std.digest.crc : crc32Of;
+
         ubyte[] le(T)(T v) => nativeToLittleEndian(v).dup;
+        const crc = crc32Of(content);
         ubyte[] all;
         // Local header: sizes 0xFFFFFFFF, a zip64 extra with both
         const ubyte[] extraLocal = le!ushort(1) ~ le!ushort(16) ~ le!ulong(content.length) ~ le!ulong(content.length);
-        all ~= le!uint(0x04034b50) ~ le!ushort(45) ~ le!ushort(0) ~ le!ushort(0) ~ le!uint(0) ~ le!uint(0)
+        all ~= le!uint(0x04034b50) ~ le!ushort(45) ~ le!ushort(0) ~ le!ushort(0) ~ le!uint(0) ~ crc[]
             ~ le!uint(uint.max) ~ le!uint(uint.max) ~ le!ushort(cast(ushort) name.length)
             ~ le!ushort(cast(ushort) extraLocal.length) ~ cast(const(ubyte)[]) name ~ extraLocal ~ content;
         const cdOffset = all.length;
         const ubyte[] extra = le!ushort(1) ~ le!ushort(24) ~ le!ulong(content.length) ~ le!ulong(content.length)
             ~ le!ulong(0);
         all ~= le!uint(0x02014b50) ~ le!ushort(45) ~ le!ushort(45) ~ le!ushort(0) ~ le!ushort(0) ~ le!uint(0)
-            ~ le!uint(0) ~ le!uint(uint.max) ~ le!uint(uint.max) ~ le!ushort(cast(ushort) name.length)
+            ~ crc[] ~ le!uint(uint.max) ~ le!uint(uint.max) ~ le!ushort(cast(ushort) name.length)
             ~ le!ushort(cast(ushort) extra.length) ~ le!ushort(0) ~ le!ushort(0) ~ le!ushort(0) ~ le!uint(0)
             ~ le!uint(uint.max) ~ cast(const(ubyte)[]) name ~ extra;
         const cdSize = all.length - cdOffset;
@@ -435,6 +491,39 @@ unittest
         assert(readAll(zipMemberStream(zip, named(entries, "a.log"))) == textOf(70_000));
         assert(readAll(zipMemberStream(zip, named(entries, "b.log"))) == textOf(30));
     }
+}
+
+@("zipMemberStream: a member whose bytes aren't those archived (their CRC-32) gives them, then tells the sum differs")
+unittest
+{
+    import std.exception : collectException;
+    import utils.archive.stream : ArchiveSumDiffers;
+
+    const text = textOf(70_000);
+    // Stored: a byte of it changed; deflated: the sum told, what a change of its bytes looks like if they inflate still
+    auto stored = zipOf(["a.log"], [text], false), packed = zipOf(["a.log"], [text]);
+    stored[cast(size_t) stored.countUntil(text[0 .. 100]) + 50_000] ^= 1;
+    packed[cast(size_t) packed.countUntil(cast(const(ubyte)[]) "PK\x01\x02") + 16] ^= 1;
+    foreach (zip; [stored, packed])
+    {
+        auto stream = zipMemberStream(zip, zipEntries(zip)[0]);
+        auto bytes = new ubyte[text.length];
+        assert(stream.read(bytes) == text.length, "every byte is given");
+        ubyte[1] more;
+        assert(collectException!ArchiveSumDiffers(stream.read(more[])) !is null, "not one that can't be unpacked");
+    }
+}
+
+@("zipMemberStream: closed before its end, or its first bytes alone read, it isn't judged")
+unittest
+{
+    auto zip = zipOf(["a.log"], [textOf(70_000)]);
+    zip[cast(size_t) zip.countUntil(cast(const(ubyte)[]) "PK\x01\x02") + 16] ^= 1;
+    auto stream = zipMemberStream(zip, zipEntries(zip)[0]);
+    assert(readAll(stream, 1000) == textOf(1000));
+    stream.close();
+    ubyte[10] none;
+    assert(stream.read(none[]) == 0);
 }
 
 @("zipMemberStream: encrypted or of another method, an ArchiveException")

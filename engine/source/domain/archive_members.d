@@ -87,6 +87,23 @@ unittest
     assert(members.sort.release == ["a.log", "dir/trace.dlt"]);
 }
 
+@("openableMembers: a small log whose bytes aren't those archived is offered as the sound ones")
+unittest
+{
+    import std.algorithm : countUntil, sort;
+
+    const folder = testFolder("archive_members_sum");
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "a.zip");
+    auto zip = zipOf(["a.log", "b.log"], [cast(const(ubyte)[]) "one\ntwo\n", cast(const(ubyte)[]) "three\n"], false);
+    zip[cast(size_t) zip.countUntil(cast(const(ubyte)[]) "two")] = 'T'; // stored: its CRC-32 is of another byte
+    write(path, zip);
+    bool stopped;
+    auto members = openableMembers(path, null, stopped);
+    assert(members.sort.release == ["a.log", "b.log"]);
+}
+
 @("openableMembers: the logs of a zip of volumes, whichever is named; a volume missing, an error naming it")
 unittest
 {

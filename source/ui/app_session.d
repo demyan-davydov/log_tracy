@@ -84,7 +84,7 @@ private struct BetterFormat
 struct OpenResult
 {
     DocumentId docId; // invalid on failure
-    string failureJson; // {"path" (as in the recent list), "error", "kind": "system" | "unrecognized" | "unreadable",
+    string failureJson; // {"path" (as its entry spells it: failedToOpen), "name" (sourceDisplayName), "error", "kind": "system" | "unrecognized" | "unreadable",
                         // "format": the name of the one picked by the user, when there was one}
     bool listing; // an archive: listed in the background, its files told later (onArchiveListed)
     string archive; // the path it is listed by (its first volume, whichever was opened), when listing
@@ -227,6 +227,9 @@ final class AppSession
     private bool _offerPseudo; // the pseudo locale among the languages (PSEUDO_LOCALE=1)
     private string[] _startFiles; // to open once the window is up (OPEN_AT_START)
     private McpControl _mcp; // the MCP server of the window; null: none (tests)
+    // What is remembered of the copies of files sent in logs (rememberedIn), as the recent files keep it of a file: till the
+    // exit, neither shown in the recent list nor saved, for the copies go then
+    private RecentFile[] _copies;
     private bool _mcpDebugBuild; // of the default of McpEnabled.byBuild
     private PickedRecords[] delegate(int docId, size_t max) _rowsSelected; // of the tables of a tab; null: none
 
@@ -490,7 +493,7 @@ final class AppSession
     {
         if (_settingsChanged)
             saveSettings("{}");
-        _saves.stop(); // no ".part" is left behind
+        _saves.stop(); // no file half written is left behind
         _textReads.stop();
         _archives.stop();
         closeAll();
@@ -556,7 +559,12 @@ final class AppSession
     /// top of the files closed before (they were being worked with until now)
     void saveOnClose(const(char)[] appStateJson)
     {
-        _settings.recentFiles = withFilesUsed(_settings.recentFiles, openPaths(), nowMs(), openPaths());
+        import std.algorithm : filter;
+        import std.array : array;
+
+        // Without the copies: a path not in the list is added
+        const used = openPaths().filter!(p => !removedAtExit(p)).array;
+        _settings.recentFiles = withFilesUsed(_settings.recentFiles, used, nowMs(), openPaths());
         saveSettings(appStateJson);
         _closing = true;
     }
@@ -630,7 +638,7 @@ final class AppSession
     {
         import utils.archive.volumes : mainPathOf;
 
-        return savedFormat(_settings.recentFiles, mainPathOf(path));
+        return savedFormat(rememberedIn(path), mainPathOf(path));
     }
 
     // Shows the tab of `docId`, the script told
@@ -698,16 +706,23 @@ final class AppSession
             import std.json : JSONValue;
 
             writeln("Error opening file ", path, ": ", e.msg);
-            // Listed with the reason, to retry or see: a file of the list stays
-            // where it is, a new one goes on top
-            _settings.recentFiles = withFailedFile(_settings.recentFiles, path, openPaths());
-            settingsChanged();
-            JSONValue failure = ["path": recentFilePath(path), "error": _catalog.translate(trTextOf(e)),
-                "kind": failureKindOf(e)];
+            JSONValue failure = failedToOpen(path, e);
             if (request.kind == FormatRequest.Kind.picked)
                 failure["format"] = formatInfo(request.id).name; // the one that did not read it
             return OpenResult(DocumentId.init, failure.toString());
         }
+    }
+
+    /// The file at `path` failed to open by `reason`: kept in the list it is remembered in, to be tried again (where it was,
+    /// or on top if new to it). Returns: what the script is told of it (OpenResult.failureJson)
+    private JSONValue failedToOpen(string path, in Exception reason)
+    {
+        import log_core.stream_address : sourceDisplayName;
+
+        rememberedIn(path) = withFailedFile(rememberedIn(path), path, openPaths(), mostRemembered(path));
+        settingsChanged();
+        return JSONValue(["path": listedPath(rememberedIn(path), path), "name": sourceDisplayName(path),
+            "error": _catalog.translate(trTextOf(reason)), "kind": failureKindOf(reason)]);
     }
 
     /// How far the listing of the archive at `archive` has got: {"done": 0..1}, or {"ended": true} once
@@ -738,7 +753,7 @@ final class AppSession
 
     /// What the script is told of the listings of archives: the end of each (onArchiveListed, {archive,
     /// and files: their paths to open, or cancelled: true, or failure: as that of a file that can't be
-    /// opened, the archive then in the recent list to be tried again as such a file is}). How far one
+    /// opened: failedToOpen}). How far one
     /// got is asked (archiveListingJson)
     private void takeArchiveNews()
     {
@@ -747,12 +762,7 @@ final class AppSession
         _archives.take((in ListingEnd e) {
             JSONValue told = ["archive": e.archive];
             if (e.failure !is null)
-            {
-                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive, openPaths());
-                settingsChanged();
-                told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(trTextOf(e.failure)),
-                    "kind": failureKindOf(e.failure)];
-            }
+                told["failure"] = failedToOpen(e.archive, e.failure);
             else if (e.cancelled)
                 told["cancelled"] = true;
             else
@@ -780,25 +790,25 @@ final class AppSession
         return hasKeptAnchors(path) ? known.choice : known.sure;
     }
 
-    /// Whether the file has anchors kept in the settings; never a stream (saveAnchors)
+    /// Whether anchors are remembered of the file (rememberedIn); never a stream (saveAnchors)
     private bool hasKeptAnchors(string path)
     {
-        return savedAnchors(_settings.recentFiles, path).length != 0;
+        return savedAnchors(rememberedIn(path), path).length != 0;
     }
 
-    /// Brings the format of the file in the recent list to what the document `docId` tells by now (choiceToKeep): the
+    /// Brings the format remembered of the file (rememberedIn) to what the document `docId` tells by now (choiceToKeep): the
     /// one it had is replaced, or forgotten for a guess. After the anchors kept with the file: they decide of a guess.
     /// Only by a tab: what an agent reads the file in is not what the user opens it in.
-    /// Returns: whether the list changed
+    /// Returns: whether it changed
     private bool rememberFormat(DocumentId docId)
     {
         const path = sourcePathOf(docId);
         if (!path.length || !_tabs.has(docId))
             return false;
         const choice = choiceToKeep(path, _documents.doc(docId));
-        if (savedFormat(_settings.recentFiles, path) == choice)
+        if (savedFormat(rememberedIn(path), path) == choice)
             return false;
-        _settings.recentFiles = withFormat(_settings.recentFiles, path, choice);
+        rememberedIn(path) = withFormat(rememberedIn(path), path, choice);
         return true;
     }
 
@@ -1011,7 +1021,7 @@ final class AppSession
             // The one rule of the anchors on a reopen: a record number after it may name another
             // message (a file truncated, read by another format), so only Retry keeps them
             const keepAnchors = anchors == AnchorsOnReopen.kept && !otherRecords;
-            bool toSave = false; // the recent list changed
+            bool toSave = false; // what is remembered of the file changed
             if (keepAnchors)
                 restoreAnchors(docId, path); // before the filters: their pass lists them
             else
@@ -1197,8 +1207,8 @@ final class AppSession
     /// views take it later>}`; nothing
     /// changes when refused: at the anchor limit, or when the document can't
     /// change (its file is lost). The script writes the text (plural forms of
-    /// the limit: trn). The anchors are kept in the settings of the file, as its
-    /// filters are.
+    /// the limit: trn). The anchors are remembered of the file, as its
+    /// filters are (rememberedIn).
     string setAnchor(DocumentId docId, double messageIndex, bool value)
     {
         import domain.anchors : Anchors;
@@ -1228,7 +1238,7 @@ final class AppSession
         return json.toString;
     }
 
-    /// The anchors of the document kept in the settings of its file, if they changed, and its format with them: a guess
+    /// The anchors of the document remembered of its file (rememberedIn), if they changed, and its format with them: a guess
     /// is remembered from the first of them to the last (choiceToKeep)
     private void saveAnchors(DocumentId docId)
     {
@@ -1237,21 +1247,21 @@ final class AppSession
         // other messages (a document opened anew over the same capture drops them too)
         if (path.length == 0 || isStreamAddress(path))
             return;
-        auto anchors = withAnchors(_settings.recentFiles, path, _documents.doc(docId).exportAnchors);
-        if (anchors == _settings.recentFiles)
+        auto anchors = withAnchors(rememberedIn(path), path, _documents.doc(docId).exportAnchors);
+        if (anchors == rememberedIn(path))
             return;
-        _settings.recentFiles = anchors;
+        rememberedIn(path) = anchors;
         rememberFormat(docId);
         settingsChanged();
     }
 
-    /// The anchors kept in the settings of the file at `path` are dropped; rememberFormat follows, for a guess was
+    /// The anchors remembered of the file at `path` are dropped; rememberFormat follows, for a guess was
     /// remembered for them. Returns: whether it had any
     private bool forgetAnchors(string path)
     {
         if (!hasKeptAnchors(path))
             return false;
-        _settings.recentFiles = withAnchors(_settings.recentFiles, path, null);
+        rememberedIn(path) = withAnchors(rememberedIn(path), path, null);
         return true;
     }
 
@@ -1263,7 +1273,7 @@ final class AppSession
         if (isStreamAddress(path))
             return; // see saveAnchors
         try
-            _documents.doc(docId).importAnchors(savedAnchors(_settings.recentFiles, path));
+            _documents.doc(docId).importAnchors(savedAnchors(rememberedIn(path), path));
         catch (Exception e)
             writeln("Anchors of ", path, " not restored: ", e.msg);
     }
@@ -1352,10 +1362,10 @@ final class AppSession
             if (filter !is null)
                 if (auto path = sourcePathOf(docId))
                 {
-                    const searches = savedSearches(_settings.recentFiles, path);
+                    const searches = savedSearches(rememberedIn(path), path);
                     if (searches.length == 0 || searches[0] != chips)
                     {
-                        _settings.recentFiles = withSearch(_settings.recentFiles, path, chips);
+                        rememberedIn(path) = withSearch(rememberedIn(path), path, chips);
                         settingsChanged();
                     }
                 }
@@ -1409,7 +1419,7 @@ final class AppSession
     }
 
     /// What the File Info page shows of the document: {name, path, format, formatId, detectedId, unfit,
-    /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
+    /// bytes, records, firstRecord, openedTrimmed, damaged, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
     /// takes none, else {taken, folder, leftOut, choice, read, reading, problem} (Document.descriptions;
@@ -1453,6 +1463,7 @@ final class AppSession
             "bytes": JSONValue(live.totalBytes - live.head),
             // A log opened anew over a capture whose head went counts its records from 0
             "openedTrimmed": JSONValue(live.openedTrimmed),
+            "damaged": JSONValue(live.damaged), // read whole, its bytes not those archived
             "descriptions": descriptions
         ]).toString();
     }
@@ -1712,7 +1723,7 @@ final class AppSession
 
         JSONValue[] queries;
         if (auto path = sourcePathOf(docId))
-            foreach (query; savedSearches(_settings.recentFiles, path))
+            foreach (query; savedSearches(rememberedIn(path), path))
                 queries ~= chipsToJson(query);
         return JSONValue(queries).toString();
     }
@@ -1732,9 +1743,9 @@ final class AppSession
             query = chipsFromJson(chipsJson);
         catch (Exception e)
             return false;
-        const before = savedSearches(_settings.recentFiles, path).length;
-        _settings.recentFiles = withoutSearch(_settings.recentFiles, path, query);
-        if (savedSearches(_settings.recentFiles, path).length == before)
+        const before = savedSearches(rememberedIn(path), path).length;
+        rememberedIn(path) = withoutSearch(rememberedIn(path), path, query);
+        if (savedSearches(rememberedIn(path), path).length == before)
             return false;
         settingsChanged();
         return true;
@@ -1749,8 +1760,8 @@ final class AppSession
         return ui is null ? null : ui.filters;
     }
 
-    /// Runs a command on the filter sets of the document; the sets are kept
-    /// in the settings of its file when it changed them (they are copies, see
+    /// Runs a command on the filter sets of the document; the sets are remembered
+    /// of its file (rememberedIn) when it changed them (they are copies, see
     /// DocumentFilters), also with a note (what a loaded .dlf lost).
     /// Returns: its message for the user (an error, a note) in the language of the interface, ""
     /// if none
@@ -1764,7 +1775,7 @@ final class AppSession
         if (filters.saved() != before)
         {
             if (auto path = sourcePathOf(docId))
-                _settings.recentFiles = withFilters(_settings.recentFiles, path, filters.saved());
+                rememberedIn(path) = withFilters(rememberedIn(path), path, filters.saved());
             settingsChanged();
             _viewListeners.rulesChanged(docId); // a row may match another rule now, of another color, though the view is not filtered again
         }
@@ -2264,7 +2275,7 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.attachmentsChanged = true;
         });
-        // The choice to open the file with again: written to the recent list, in place
+        // The choice to open the file with again: remembered of the file (rememberedIn), in place
         events.subscribe((const DocumentEvent!FormatReplaced e) {
             // The same choice taken again (a FIBEX read at the open, read anew): nothing to write
             if (rememberFormat(e.docId))
@@ -2348,13 +2359,13 @@ final class AppSession
     }
 
     /// A tab for the document just opened from the file `path`, held by the tab by `hold`, with its
-    /// UI side, the anchors and the filters the file had last time (before the recent list moves it)
+    /// UI side, the anchors and the filters the file had last time (before rememberOpened moves its entry)
     private void addTab(DocumentHold hold, string path)
     {
         const docId = hold.docId;
         putTab(hold, new DocumentUi(_documents, docId));
         restoreAnchors(docId, path); // before the filters: their pass lists them
-        _documentUis[docId].filters.restore(savedFilters(_settings.recentFiles, path));
+        _documentUis[docId].filters.restore(savedFilters(rememberedIn(path), path));
     }
 
     /// A tab for the document `docId` another holder holds without one (heldToJoin), opened from
@@ -2366,8 +2377,8 @@ final class AppSession
     {
         putTab(_documents.hold(docId), DocumentUi.joined(_documents, docId));
         // The anchors of a stream are its document's (saveAnchors)
-        filterJoined(docId, savedFilters(_settings.recentFiles, path),
-            isStreamAddress(path) ? null : savedAnchors(_settings.recentFiles, path));
+        filterJoined(docId, savedFilters(rememberedIn(path), path),
+            isStreamAddress(path) ? null : savedAnchors(rememberedIn(path), path));
     }
 
     /// The views of the document `docId` a tab has just joined, as of a log just opened, in one
@@ -2441,7 +2452,7 @@ final class AppSession
     }
 
     /// Closes the tab of the document, which lets it go: closed unless another holds
-    /// it. Its file is marked used now in the recent list.
+    /// it. Its file is marked used now where it is remembered (rememberedIn).
     private void closeDocument(DocumentId docId)
     {
         const path = sourcePathOf(docId);
@@ -2449,7 +2460,7 @@ final class AppSession
         letTabGo(docId);
         if (path.length)
         {
-            _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs(), openPaths());
+            rememberedIn(path) = withFilesUsed(rememberedIn(path), [path], nowMs(), openPaths(), mostRemembered(path));
             settingsChanged();
         }
     }
@@ -2486,21 +2497,42 @@ final class AppSession
         }
     }
 
-    /// The file at `path`, just opened or shown by the tab `docId`, on top of the recent list, with its format
+    /// The list that keeps what is remembered of the file `path` (its format, filters, searches, anchors), by ref: assigned
+    /// to change it, settingsChanged after (of a copy too, whose list isn't written: a write of nothing new). The recent files of the settings, or `_copies` for a copy of a file sent in a
+    /// log. What is of the list shown and saved itself, not of one path, takes `_settings.recentFiles`
+    private ref RecentFile[] rememberedIn(string path)
+    {
+        return removedAtExit(path) ? _copies : _settings.recentFiles;
+    }
+
+    /// The most entries rememberedIn(path) keeps, the files open aside: those the recent list shows; of the copies, which no
+    /// list shows, all
+    private size_t mostRemembered(string path)
+    {
+        return removedAtExit(path) ? size_t.max : recentFilesMax;
+    }
+
+    // Whether the file is a copy of a file sent in a log (McpControl.removedAtExit)
+    private bool removedAtExit(string path)
+    {
+        return _mcp !is null && _mcp.removedAtExit(path);
+    }
+
+    /// The file at `path`, just opened or shown by the tab `docId`, on top of the list it is remembered in, with its format
     private void rememberOpened(string path, DocumentId docId)
     {
-        const saved = savedFormat(_settings.recentFiles, path);
+        const saved = savedFormat(rememberedIn(path), path);
         const choice = choiceToKeep(path, _documents.doc(docId));
-        rememberRecentFile(RecentFile(path, choice, nowMs()));
+        rememberOnTop(RecentFile(path, choice, nowMs()));
         // With no format the list keeps the one it has (withRecentFile): not for a guess
         if (saved.isSet && !choice.isSet && rememberFormat(docId))
             settingsChanged();
     }
 
-    /// Puts the file opened (or tried) on top of the recent list
-    private void rememberRecentFile(RecentFile file)
+    /// Puts the file opened (or tried) on top of the list it is remembered in (rememberedIn)
+    private void rememberOnTop(RecentFile file)
     {
-        _settings.recentFiles = withRecentFile(_settings.recentFiles, file, openPaths());
+        rememberedIn(file.path) = withRecentFile(rememberedIn(file.path), file, openPaths(), mostRemembered(file.path));
         settingsChanged();
     }
 
@@ -3160,9 +3192,23 @@ unittest
     assert(!result.docId.isValid);
     const failure = parseJSON(result.failureJson);
     assert(failure["path"].str == testPath("/logs/missing.log"));
-    assert(failure["error"].str == "no such file");
+    assert(failure["error"].str == "no such file" && failure["name"].str == "missing.log");
     assert(f.session.settings.recentFiles.pathsOf == [testPath("/logs/missing.log")]);
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onDocumentOpened"));
+}
+
+@("AppSession: a file that can't be opened is told by the path its entry of the recent list has, a stream by its name there")
+unittest
+{
+    import std.path : filenameCmp;
+
+    AppSettings settings;
+    settings.recentFiles = [RecentFile(testPath("/logs/a.log"))];
+    auto f = Fixture.make(settings);
+    f.records.refuseOpen = true;
+    static if (filenameCmp("a", "A") == 0) // where the case of a path doesn't matter
+        assert(parseJSON(f.session.openFile(testPath("/logs/A.log")).failureJson)["path"].str == testPath("/logs/a.log"));
+    assert(parseJSON(f.session.openFile("tcp://h:3490").failureJson)["name"].str == "TCP h:3490");
 }
 
 @("AppSession: a failure of opening tells its kind: of the system, or of the format")
@@ -4480,7 +4526,9 @@ unittest
     const info = parseJSON(f.session.documentInfoJson(id));
     assert(info["records"].integer == 234 && info["bytes"].integer == 1_000);
     assert(info["firstRecord"].integer == 1000, "Go to Message starts there");
-    assert(!info["openedTrimmed"].boolean);
+    assert(!info["openedTrimmed"].boolean && !info["damaged"].boolean);
+    doc.shownState.damaged = true;
+    assert(parseJSON(f.session.documentInfoJson(id))["damaged"].boolean);
     doc.shownState.openedTrimmed = true;
     assert(parseJSON(f.session.documentInfoJson(id))["openedTrimmed"].boolean);
 }
@@ -5223,8 +5271,9 @@ version (unittest)
 @("AppSession: an attachment is saved in the background where the script says; its end is told")
 unittest
 {
-    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, read, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : walkLength;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments");
     mkdirRecurse(dir);
@@ -5240,14 +5289,16 @@ unittest
     const told = parseJSON(calls[$ - 1].json);
     assert(told["id"].integer == 3 && told["path"].str == path);
     assert(told["error"].str == "" && !told["cancelled"].boolean);
-    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5] && !exists(path ~ ".part"));
+    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5]);
+    assert(dirEntries(dir, SpanMode.shallow).walkLength == 1, "nothing else is left");
 }
 
 @("AppSession: a file that can't be opened is refused at once; a failure is told at the end; one save at a time")
 unittest
 {
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : empty;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_failed");
     mkdirRecurse(dir);
@@ -5260,7 +5311,7 @@ unittest
     doc.refuse = true;
     const refused = f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin"));
     assert(refused.canFind("no such file in the log"), "why: " ~ refused);
-    assert(!exists(buildPath(dir, "a.bin")) && !exists(buildPath(dir, "a.bin.part")), "no file for a file refused");
+    assert(dirEntries(dir, SpanMode.shallow).empty, "no file for a file refused");
 
     doc.refuse = false;
     doc.failMidway = true;
@@ -5270,7 +5321,7 @@ unittest
     const calls = saveCalls(f.session);
     const told = parseJSON(calls[$ - 1].json);
     assert(told["id"].integer == 0 && told["error"].str.canFind("the log is no longer available"), told.toString);
-    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "the second one isn't saved");
+    assert(dirEntries(dir, SpanMode.shallow).empty, "the second one isn't saved, nothing is left of the first");
     const closed = f.session.startSaveAttachment(DocumentId.init, 0, buildPath(dir, "c.bin"));
     assert(closed.canFind("not open"), closed);
 }
@@ -5303,8 +5354,9 @@ unittest
 {
     import core.atomic : atomicStore;
     import std.algorithm : canFind;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : empty;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_cancel");
     mkdirRecurse(dir);
@@ -5326,15 +5378,16 @@ unittest
     f.session.cancelAttachmentSave(); // the gate stays shut: the cancel alone ends it
     const told = parseJSON(saveCalls(f.session)[$ - 1].json);
     assert(told["cancelled"].boolean && told["error"].str == "");
-    assert(!exists(path) && !exists(path ~ ".part"));
+    assert(dirEntries(dir, SpanMode.shallow).empty, "nothing is left");
 }
 
 @("AppSession: a save goes on after its document is opened anew or its tab closes; the end of the application stops it")
 unittest
 {
     import core.atomic : atomicStore;
-    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, read, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : walkLength;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_reopen");
     mkdirRecurse(dir);
@@ -5362,7 +5415,7 @@ unittest
     assert(g.session.startSaveAttachment(other, 0, buildPath(dir, "b.bin")) == "");
     otherDoc.opened.waitAtGate();
     g.session.finish(); // the gate stays shut: the cancel of the end ends it
-    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "cancelled, nothing left");
+    assert(dirEntries(dir, SpanMode.shallow).walkLength == 1, "cancelled, nothing left but the one saved");
 }
 
 @("AppSession: each session has its own formats detected, not one of every session")
@@ -6228,6 +6281,13 @@ version (unittest)
             return commands;
         }
 
+        string[] copies; // the files it removes at the exit
+
+        bool removedAtExit(string path)
+        {
+            return copies.canFind(path);
+        }
+
         bool changed; // marked as the server marks it
 
         McpFinding[] findingsOf; // of the server
@@ -6480,6 +6540,91 @@ unittest
     assert(jumps() == ["tab", "fileChanged"], jumps().to!string);
     f.session.switchTab(cast(int) opened["docId"].integer);
     assert(parseJSON(f.session.goToMcpFinding(5))["docId"].integer == first);
+}
+
+@("AppSession: a copy of a file sent in a log is no recent file, never saved; its searches, filters and anchors are kept")
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import utils.file_stamp : fileStamp;
+    import utils.interval_set : Interval;
+
+    const folder = buildPath(tempDir, "session_copies_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const log = buildPath(folder, "a.log"), copy = buildPath(folder, "0-inner.log");
+    write(log, "one\ntwo\n");
+    write(copy, "one\ntwo\n");
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    mcp.copies = [copy];
+    mcp.findingsOf = [McpFinding(1, copy, FormatChoice("plain-text", 0), fileStamp(copy), [Interval(1, 1)], 1, "here")];
+    f.session.setMcpControl(mcp, true);
+    f.session.openFile(log);
+
+    DocumentId opened()
+    {
+        return f.session.findDocument(cast(int) parseJSON(f.session.goToMcpFinding(1))["docId"].integer);
+    }
+
+    void onlyTheLog(string when)
+    {
+        assert(f.session.settings.recentFiles.pathsOf == [log], when ~ ": " ~ f.session.settings.recentFiles.pathsOf.to!string);
+        assert(parseJSON(f.session.recentFilesJson()).array.length == 1, when);
+    }
+
+    const first = opened();
+    onlyTheLog("open");
+    enum chips = `[{"text": "two", "isRegex": false, "matchCase": false}]`;
+    assert(f.session.startChipSearch(first, chips) == "");
+    const history = f.session.searchHistoryJson(first);
+    assert(parseJSON(history).array.length == 1, "the history of the tab open: " ~ history);
+    f.session.filterCommand(first, (DocumentFilters filters) => filters.newSet());
+    f.session.setAnchor(first, 1, true);
+    onlyTheLog("searched, filtered, anchored");
+    f.session.closeTab(cast(int) first.toInt());
+    onlyTheLog("closed");
+    const again = opened();
+    assert(f.session.searchHistoryJson(again) == history, "remembered as it is opened again");
+    assert(f.session.filters(again).saved().length == 1 && f.docOf(copy).anchored == [1], "with its filters and anchors");
+
+    f.session.saveOnClose("{}");
+    onlyTheLog("the window closed with its tab open");
+}
+
+@("AppSession: what is remembered of a copy of a file sent in a log is kept past recentFilesMax, and as it fails to open")
+unittest
+{
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    string[] copies;
+    foreach (i; 0 .. recentFilesMax + 2)
+        copies ~= testPath("/copies/" ~ i.to!string ~ "-a.log");
+    auto f = Fixture.make();
+    auto mcp = new FakeMcp;
+    mcp.copies = copies;
+    f.session.setMcpControl(mcp, true);
+
+    void openAndClose(string path)
+    {
+        const id = f.session.openFile(path).docId;
+        assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": false}]`) == "");
+        f.session.closeTab(cast(int) id.toInt());
+    }
+
+    foreach (path; copies)
+        openAndClose(path);
+    f.records.refuseOpen = true;
+    assert(parseJSON(f.session.openFile(copies[0]).failureJson)["path"].str == copies[0]);
+    f.records.refuseOpen = false;
+    const id = f.session.openFile(copies[0]).docId;
+    assert(parseJSON(f.session.searchHistoryJson(id)).array.length == 1, "the first of them, closed long ago");
+    assert(f.session.settings.recentFiles.length == 0, f.session.settings.recentFiles.pathsOf.to!string);
 }
 
 @("AppSession: a finding leads to the tab of its file whatever variant of its text format the tab reads, not of DLT")

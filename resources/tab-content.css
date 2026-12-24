@@ -151,3 +151,8 @@
     overflow-x: hidden;
     text-overflow: ellipsis;
 }
+
+/* What is wrong with the log, not a progress (document-pane.js showDamage) */
+.damage-strip>.view-progress-text {
+    color: var(--file-incomplete);
+}

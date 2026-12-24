@@ -39,8 +39,8 @@ export function documentOpened(state) {
     return state.active ? noNewTab : state;
 }
 
-// A file failed to open: the reason is shown in the recent files, so the
-// placeholder is brought up if a document is shown
+// A file failed to open: the reason is shown in the placeholder (under the file
+// in the recent files, or apart: unlistedFailure), so it is brought up if a document is shown
 export function fileFailed(state, docCount) {
     return showsPlaceholder(state, docCount) ? state : newTabShown;
 }
@@ -81,4 +81,11 @@ export function failureNote(failure) {
             : tr("Failed to open in that format: {reason}", { reason });
     }
     return tr("Failed to open: {reason}", { reason });
+}
+
+// The failed open to show apart from the recent files (`files`): { path, name, note }, null if there is none or its file is
+// among them, shown under it. A copy of a file sent in a log is never among them
+export function unlistedFailure(failure, files) {
+    if (!failure || files.some(file => file.path === failure.path)) return null;
+    return { path: failure.path, name: failure.name, note: failureNote(failure) };
 }

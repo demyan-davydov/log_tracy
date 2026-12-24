@@ -105,6 +105,26 @@ header {
     foreground-image: url(icons/hat.png);
 }
 
+/* The file that failed to open and why, when it is not among the recent files */
+.placeholder-failure {
+    flow: vertical;
+    margin-top: 20dip;
+    text-align: center;
+}
+
+.placeholder-failure-name {
+    width: *;
+    overflow-x: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.placeholder-failure-note {
+    width: *;
+    margin-top: 2dip;
+    overflow-wrap: break-word; /* a path in the reason */
+}
+
 /* The one line that says what to do, on one line in the body's width */
 .placeholder-title {
     margin-top: 16dip;
@@ -1669,6 +1689,12 @@ input[type=text].filter-name-edit {
     padding: 2pt 0;
 }
 
+/* A log read whole that isn't as it was archived (damageText) */
+.file-damage {
+    padding: 2pt 0;
+    color: var(--file-incomplete);
+}
+
 /* The size, the format and the FIBEX on one line of inline pieces; on a narrow page a piece goes to
    the next line whole (the size, the format with Reopen as), the path of the FIBEX may wrap */
 .file-facts {
@@ -1690,6 +1716,7 @@ input[type=text].filter-name-edit {
 /* The values are selected and copied */
 .file-path,
 .file-range,
+.file-damage,
 .file-info .size-part,
 .file-info .descriptions-path,
 .file-info .descriptions-note {

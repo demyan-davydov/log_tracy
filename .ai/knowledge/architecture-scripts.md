@@ -305,11 +305,14 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `ScriptOutcome.writes`): a field assigned before it was read, one read that changed, one deleted or undefined; a
   value no field keeps refuses them all, the program still answering. A value kept is read as it was
   (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
-  (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one kept
-  with its query is that set united with its query over the records written since (`RecordNode.tailOf`:
+  (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one that goes on
+  with its log (`KeptQuery.grows`) is that set united with its query over the records written since (`RecordNode.tailOf`:
   every `all` of the tree narrowed to them, and the numbers of every set found before, so a node built on twice reads
   them alone; made once a run,
-  `KeptQueries`), or the query alone if it is cut by a slice; such a union stays in the tree, its other side
+  `KeptQueries`), or the query alone if it is cut by a slice; a set chosen by a condition (`node_reading.readsRecords`), one that can
+  gain no record too, is found anew by its query once the log is decoded another way (descriptions given or let go:
+  `KeptQuery.decoding` against `LogSource.decoding`; a set read before a wait keeps the decoding it was read by,
+  `KeptQueries.decodingOf`); such a union stays in the tree, its other side
   shared in its place (`node_bind` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a

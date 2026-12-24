@@ -3,7 +3,8 @@
 //! server keeps them (LogServer.findings: the window over a restart of its server). Findings keeps them, thread-safe
 //! (its lock a leaf: nothing is called under it); the tools over it are mcp/tools/finding_tools. A finding may name
 //! the investigation it is of. It outlives the log it names: it keeps what finds that reading again (FindingLog) for
-//! the user to go to it after the log is let go. Its id is the number the user sees in the app and names to the model
+//! the user to go to it after the log is let go; it holds no log, but the copy of a file sent in a log stays while a
+//! finding names it (namesFile, asked by mcp/logs as the copy would go). Its id is the number the user sees in the app and names to the model
 //! ("5."); kept in memory only, the ids start again with Log Tracy. Its limits and a missing id are ToolError texts for
 //! the model (naming remove_finding): the tools pass them on as they are.
 module mcp.findings;
@@ -20,7 +21,7 @@ struct FindingLog
 {
     uint id; // of the log: the id of its document, as the model knows it (InvestigationLogs)
     uint generation; // of its document when the finding was added
-    string path;
+    string path; // of a file sent in a log: of its copy (mcp/attachment_files), nothing here tells it from a file of the user
     FormatChoice choice; // the format it was read in
     FileStamp stamp; // of the file when the server opened it, or found it read anew (LogInfo.stamp)
 }
@@ -50,7 +51,8 @@ final class Findings
     private Finding[] _findings;
     private uint _lastId;
 
-    //! Told the findings after each add or remove, outside the lock; null: none
+    //! Told the findings after each add or remove, outside the lock here but maybe under one of the caller (add_finding:
+    //! that of the logs): it takes a leaf lock only and never waits for the store's thread; null: none
     void delegate(const(Finding)[] findings) nothrow onChanged;
 
     this()
@@ -109,6 +111,17 @@ final class Findings
         scope (exit)
             _lock.unlock();
         return _findings.dup;
+    }
+
+    //! @returns whether a finding is of a log read from the file `path`: spelled as FindingLog.path is
+    bool namesFile(string path)
+    {
+        import std.algorithm.searching : canFind;
+
+        _lock.lock();
+        scope (exit)
+            _lock.unlock();
+        return _findings.canFind!(f => f.log.path == path);
     }
 
     //! @returns the ids of the findings, ascending
@@ -246,4 +259,18 @@ unittest
     findings.remove(7);
     const missing = errorOf({ findings.get(7); });
     assert(missing.canFind("finding 7") && missing.canFind("29") && missing.canFind("1 to 30"), missing);
+}
+
+@("Findings.namesFile: while a finding of its log is there")
+unittest
+{
+    auto findings = new Findings;
+    immutable(Interval)[] one = [Interval(5, 5)];
+    foreach (id; [3, 4]) // two logs of one file
+        findings.add(FindingLog(id, 1, "/tmp/0-a.dlt"), one, "here", null, ClientInfo.init, SysTime.init);
+    assert(findings.namesFile("/tmp/0-a.dlt") && !findings.namesFile("/tmp/1-a.dlt"));
+    findings.remove(1);
+    assert(findings.namesFile("/tmp/0-a.dlt"), "the other names it");
+    findings.remove(2);
+    assert(!findings.namesFile("/tmp/0-a.dlt"));
 }

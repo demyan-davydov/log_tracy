@@ -1,7 +1,7 @@
 import { $ } from "@sciter";
 import { dateOrderSetting } from "date-order.js";
 import { logTableLookChanged, logTableShownDocument } from "log-table-view.js";
-import { plusShown, failureNote } from "new-tab.js";
+import { plusShown, failureNote, unlistedFailure } from "new-tab.js";
 import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
@@ -172,6 +172,11 @@ function renderPlaceholder() {
         </div>
     </div>);
     const recentFiles = getRecentFiles();
+    const unlisted = unlistedFailure(win.failure, recentFiles);
+    if (unlisted) placeholder.$(".placeholder-body").append(<div class="placeholder-failure" title={unlisted.path}>
+        <div class="placeholder-failure-name">{unlisted.name}</div>
+        <div class="placeholder-failure-note error-note">{unlisted.note}</div>
+    </div>);
     if (!recentFiles.length) return;
     const formats = backend.formats(); // for the menus of the files: one call for all of them
 
@@ -278,8 +283,8 @@ function recentFileCommand(command, path, item) {
 }
 
 // Opens a file in a new tab. On failure the backend keeps it in the recent
-// files (where it was, or on top if it is new there), and the placeholder
-// (brought up if needed) shows why under it.
+// files (where it was, or on top if it is new there; a copy of a file sent in a log
+// isn't listed), and the placeholder (brought up if needed) shows why: under it, or apart.
 // As it was last time, or detected
 function openFile(path) {
     opened(path, backend.openFile(path), null);
@@ -377,7 +382,7 @@ globalThis.onArchiveListed = function (_, json) {
 function showOpenFailure(path, { failure }) {
     if (!failure) return; // opened
     console.error("Can't open", path, ":", failure.error);
-    win = openFailed(win, failure); // shown under the file in the recent files
+    win = openFailed(win, failure); // shown in the placeholder
     refreshTabsSoon();
 }
 

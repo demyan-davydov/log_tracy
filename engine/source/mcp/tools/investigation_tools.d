@@ -73,7 +73,8 @@ Tool[] investigationTools(InvestigationLogs logs, Investigations investigations,
                 "open": {"type": "boolean", "description": "given if false: closed, or no longer remembered by the server; its result is left"},
                 "result": ` ~ resultSchema ~ `,
                 "logs": {"type": "array", "items": {"type": "object", "properties": {"logId": {"type": "integer"},
-                    "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"}}}},
+                    "path": {"type": "string"}, "format": {"type": "string"}, "records": {"type": "integer"}, "loading": {"type": "boolean"},
+                    "status": {"type": "string", "enum": ["lost", "failed"], "description": "given if no more of it will load"}}}},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
                     "name": {"type": "string"}, "kind": {"type": "string"}, "logId": {"type": "integer"},
                     "count": {"type": "integer"}, "value": {"type": "number"},
@@ -888,6 +889,7 @@ unittest
 unittest
 {
     import log_algebra.record_node : RecordNode;
+    import log_script.script_result : KeptQuery;
     import std.algorithm.searching : find;
     import std.string : splitLines;
 
@@ -897,7 +899,7 @@ unittest
     const log = x.f.openText(20).to!uint;
     const info = x.f.logs.info(log);
     auto query = setOf(log, info.generation, [1, 2]);
-    query.query = RecordNode.all(LogRef(DocumentId(log), info.generation));
+    query.query = KeptQuery(RecordNode.all(LogRef(DocumentId(log), info.generation)), 0, true);
     x.put("t", "errors", query);
     x.put("t", "old", setOf(log, info.generation, [1, 2]));
     const listed = x.call("list_investigations", `{}`);

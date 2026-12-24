@@ -3,7 +3,7 @@
 //! (QueueStoreThread.pump(wait)) and dispatches the events of the documents; it ends in the
 //! order of docs/stories/mcp.md («Потоки: правила»): the work of the sessions (mcp/shared_work: the calls waiting for
 //! the store's thread refused, the sessions ended, the logs let go), the agent scans, the store's thread, the
-//! documents. Over two transports: serveHeadless, one session over lines
+//! documents, the copies of the files sent in logs. Over two transports: serveHeadless, one session over lines
 //! of JSON (mcp/line_connection), its input read on a thread of its own, until the input ends
 //! or the output can't be written; serveHttp, the sessions of Streamable HTTP on a port
 //! of this machine (mcp/server), until it is told to stop. The MCP adapters of main() run them; they touch no descriptor of the process.
@@ -42,6 +42,7 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
     import core.atomic : atomicLoad, atomicStore;
     import core.time : msecs, seconds;
     import domain.document_store : DocumentStore;
+    import mcp.attachment_files : AttachmentFiles;
     import mcp.log_server : newLogServer;
     import mcp.store_thread : QueueStoreThread;
 
@@ -60,7 +61,12 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
         } // the loop sees `ended` at the end of its period anyway
     }
 
-    // In this order whatever throws: the documents closed last, their threads joined
+    AttachmentFiles copies;
+    // In this order whatever throws: the documents closed, their threads joined, then the copies of the files sent in logs
+    // removed (Windows removes no file still open)
+    scope (exit)
+        if (copies !is null)
+            copies.removeAll();
     scope (exit)
         store.closeAll();
     scope (exit)
@@ -68,6 +74,7 @@ private void runStore(OpenDocument open, string version_, void delegate(string) 
     scope (exit)
         scans.finish();
     auto server = newLogServer(store, queue, open, scans, version_);
+    copies = server.attachments;
     auto work = new SharedWork(server);
     auto endSessions = begin(server, work, &end);
     scope (exit)
@@ -313,6 +320,69 @@ unittest
         assert(logged.canFind!(l => l.canFind("answer #2")), "the answers too");
     }
     assert(busy.length >= 2 && busy[0] == "busy" && busy[$ - 1] == "idle", "told when the program ran and when it ended");
+}
+
+@("serveHeadless: the copy of a file sent in a log that a finding names goes at the end")
+unittest
+{
+    import core.thread : Thread;
+    import domain.document : Document;
+    import domain.log_document : LogDocument;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.attachment_files : attachmentsRoot;
+    import mcp.tool_testing : nestedLog, scriptStringInJson;
+    import std.algorithm.iteration : filter;
+    import std.algorithm.searching : canFind, endsWith;
+    import std.conv : to;
+    import std.file : dirEntries, exists, remove, SpanMode, tempDir, write;
+    import std.path : buildPath;
+    import std.process : pipe, thisProcessID;
+    import std.range.primitives : walkLength;
+
+    const path = buildPath(tempDir, "mcp_headless_copies_" ~ thisProcessID.to!string ~ ".dlt");
+    enum name = "headless-copy.dlt";
+    write(path, nestedLog(buildDltMessage(), name));
+    scope (exit)
+        remove(path);
+    // The copies of `name` this process has now
+    size_t copies()
+    {
+        const folder = buildPath(attachmentsRoot, thisProcessID.to!string);
+        return exists(folder) ? dirEntries(folder, SpanMode.depth).filter!(e => e.name.endsWith(name)).walkLength : 0;
+    }
+
+    auto input = pipe(), output = pipe();
+    auto server = new Thread({
+        serveHeadless(input.readEnd, output.writeEnd, (string p, FormatChoice c, ChoiceOrigin o) => cast(Document) new LogDocument(p, c, o),
+            "9.9.9");
+    });
+    server.start();
+    scope (failure)
+        input.writeEnd.close();
+
+    string ask(string message)
+    {
+        input.writeEnd.writeln(message);
+        input.writeEnd.flush();
+        return output.readEnd.readln();
+    }
+
+    ask(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
+    ask(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_investigation", "arguments": {"name": "q",`
+        ~ ` "goal": "the file"}}}`);
+    const opened = ask(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {`
+        ~ `"investigation": "q", "script": "const log = openLog(` ~ scriptStringInJson(path) ~ `); log.waitLoaded(); `
+        ~ `const file = log.openAttachment(0); file.waitLoaded(); return file.id();"}}}`);
+    assert(copies() == 1, opened);
+    const added = ask(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding", "arguments": {`
+        ~ `"logId": 2, "records": "0", "comment": "here"}}}`);
+    assert(added.canFind("Finding 1"), added);
+    ask(`{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "close_investigation", "arguments": {"name": "q"}}}`);
+    assert(copies() == 1, "the finding names it");
+    input.writeEnd.close();
+    server.join();
+    assert(copies() == 0, "gone with the findings");
 }
 
 @("serveHeadless: a log that can't be written stops nothing: the answers come, the input ends it")

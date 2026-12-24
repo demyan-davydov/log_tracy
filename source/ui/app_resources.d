@@ -91,6 +91,7 @@ private enum string[] builtIn = [
     "platform.js",
     "pointer-handlers.js",
     "press-focus.js",
+    "pressed-key.js",
     "recent-file-menu.js",
     "recent-time.js",
     "rect-popup.js",
