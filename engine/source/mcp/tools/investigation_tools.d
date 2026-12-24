@@ -888,6 +888,7 @@ unittest
 unittest
 {
     import log_algebra.record_node : RecordNode;
+    import log_script.script_result : KeptQuery;
     import std.algorithm.searching : find;
     import std.string : splitLines;
 
@@ -897,7 +898,7 @@ unittest
     const log = x.f.openText(20).to!uint;
     const info = x.f.logs.info(log);
     auto query = setOf(log, info.generation, [1, 2]);
-    query.query = RecordNode.all(LogRef(DocumentId(log), info.generation));
+    query.query = KeptQuery(RecordNode.all(LogRef(DocumentId(log), info.generation)), 0, true);
     x.put("t", "errors", query);
     x.put("t", "old", setOf(log, info.generation, [1, 2]));
     const listed = x.call("list_investigations", `{}`);

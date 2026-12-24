@@ -1,7 +1,8 @@
 //! What a tree of record sets (log_algebra/record_node) is when it is run on a reading of its log: the reading it is
 //! run by (readingOf: as far as it can have records, from the first record none of its sets lost), the caveats of its
 //! records (caveatsOf: what each operation would have put in its result had it been run at once over computed sets),
-//! and whether records written later may be of it (mayGain). A node of many places is asked about once.
+//! whether records written later may be of it (mayGain), and whether what is in them chooses it (readsRecords).
+//! A node of many places is asked about once.
 module log_algebra.node_reading;
 
 import log_algebra.caveats : Caveats;
@@ -46,6 +47,29 @@ bool mayGain(const RecordNode node, ulong snapshot)
     }
 
     return gains(node);
+}
+
+//! @returns true if a condition chooses the records of the set `node`: by their texts, which are others once the log is
+//!   decoded another way (LogSource.decoding). False for numbers found already and for what is cut of them or of the
+//!   whole log
+bool readsRecords(const RecordNode node)
+{
+    bool[const(RecordNode)] seen; // a node of many places asked about once
+
+    bool reads(const RecordNode n)
+    {
+        if (n in seen)
+            return false;
+        seen[n] = true;
+        if (n.kind == NodeKind.where)
+            return true;
+        foreach (source; n.sources)
+            if (reads(source))
+                return true;
+        return false;
+    }
+
+    return reads(node);
 }
 
 //! @returns the reading the tree of `node` is run by when its log is read as `current`, of no clock. A set of numbers
@@ -203,6 +227,16 @@ version (unittest)
 
         return Predicate.condition("payload", Check.Contains, ModelValue(text));
     }
+}
+
+@("readsRecords: a set chosen by a condition, wherever it is in the tree; not every record, numbers, nor their cuts")
+unittest
+{
+    const all_ = RecordNode.all(log1), a = RecordNode.where(all_, word("a"));
+    const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2])));
+    assert(readsRecords(a) && readsRecords(RecordNode.range(a, 0, 5)) && readsRecords(RecordNode.where(kept, word("a"))));
+    assert(readsRecords(RecordNode.subtract(all_, a)), "of what is taken away too");
+    assert(!readsRecords(all_) && !readsRecords(kept) && !readsRecords(RecordNode.unite(kept, RecordNode.range(all_, 0, 5))));
 }
 
 @("mayGain: what is written later may be of every record, not of numbers found, nor before a record")

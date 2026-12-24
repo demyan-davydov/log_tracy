@@ -2,8 +2,9 @@
 //! objects of JS, its leaves values of the engine (log_algebra/value), texts, booleans and logs (by the ids of their
 //! documents: a field of an investigation keeps a log so). One
 //! value returned alone is a structure of one leaf. It is what an answer shows, a field of an investigation keeps and
-//! gives back read again: as it was, but a set kept with its query (follows), which a field read gives
-//! with the records its query finds since. A field keeps each array and object of plain values (isPlain) as one
+//! gives back read again: as it was, but a set kept with its query (KeptQuery), which a field read gives
+//! with the records its query finds since, or found anew once its log is decoded another way.
+//! A field keeps each array and object of plain values (isPlain) as one
 //! node of JSON (packed: a value of the engine weighs hundreds of bytes, a number in JSON a few).
 module log_script.script_result;
 
@@ -14,6 +15,25 @@ import log_algebra.record_node : RecordNode;
 import log_algebra.value : EngineValue = Value;
 import std.typecons : Rebindable;
 import utils.utf : isUtf8;
+
+//! What a set was found by, kept beside its records: what a field read finds them anew by. Kept by a session and read by
+//! its programs at once: its nodes are immutable, and the uses each program counts are its own (NodeUses)
+struct KeptQuery
+{
+    //! The set as it was described; null for a list of records (a snapshot(), a set of an operation computed at once),
+    //! which stays the records it had
+    Rebindable!(const RecordNode) node;
+    uint decoding; //!< the one of its log the records were found by (LogSource.decoding): by another the texts differ
+    //! Records written later may be of it (log_algebra/node_reading.mayGain); false: it is kept for the decoding alone
+    bool grows;
+
+    this(const RecordNode node, uint decoding, bool grows) nothrow
+    {
+        this.node = node;
+        this.decoding = decoding;
+        this.grows = grows;
+    }
+}
 
 //! A node of what a program returns
 struct ScriptResult
@@ -39,12 +59,7 @@ struct ScriptResult
     //! value: the value; of the others: no value, its caveats those of the plain numbers, texts and
     //! counts the program asked for
     EngineValue value;
-    //! value of a set that may gain records (log_algebra/node_reading.mayGain: one returned as it was described, a
-    //! slice too): the query it was found by, to go on with as its log grows (a field read; one with a slice is found anew);
-    //! null for a list of records (a snapshot(), a set of an operation computed at once) and other values. Kept by a
-    //! session and read by its programs at once: its nodes are immutable, and the uses each program counts are its
-    //! own (NodeUses)
-    Rebindable!(const RecordNode) query;
+    KeptQuery query; //!< value of a set returned as it was described; of others none (its node null)
     string text; //!< text
     bool flag;
     string[] names; //!< object, packedObject: of its fields, in order
@@ -137,14 +152,14 @@ struct ScriptResult
                 item.eachValue(each);
     }
 
-    //! @returns whether it is a set kept with its query: a field read gives it with the records written since
+    //! @returns whether it is a set that goes on with its log: a field read gives it with the records written since
     bool follows() const pure nothrow @nogc
     {
-        return kind == Kind.value && query !is null;
+        return kind == Kind.value && query.node !is null && query.grows;
     }
 
-    //! @brief Calls `each` for every value of the engine in it that a field read gives as it was kept: not a set kept
-    //!   with its query (it goes on with its log)
+    //! @brief Calls `each` for every value of the engine in it that a field read gives as it was kept: not a set that
+    //!   goes on with its log (follows)
     void eachFixed(scope void delegate(ref const EngineValue) each) const
     {
         if (kind == Kind.value && !follows)
@@ -170,7 +185,7 @@ struct ScriptResult
         import log_algebra.value : bytesOf;
 
         if (kind == Kind.value)
-            return bytesOf(value) + (query is null ? 0 : bytesOfTree(query));
+            return bytesOf(value) + (query.node is null ? 0 : bytesOfTree(query.node));
         size_t total = ScriptResult.sizeof + text.length + json.length;
         foreach (name; names)
             total += string.sizeof + name.length;

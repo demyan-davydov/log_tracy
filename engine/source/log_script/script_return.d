@@ -10,11 +10,11 @@ import log_algebra.core_error : coreErrorOf;
 import log_algebra.value : Datum, EngineValue = Value, Number, Real, Scalar;
 import log_algebra.table : NoValue;
 import log_algebra.record_node : RecordNode;
-import log_algebra.node_reading : mayGain;
+import log_algebra.node_reading : mayGain, readsRecords;
 import log_script.script_api : force, hold, ScriptRun;
 import log_script.script_kinds : JsMoment, JsRecord, JsSpans, JsTable, JsWindows;
 import log_script.script_error : ScriptError, ScriptErrorKind;
-import log_script.script_result : ScriptResult;
+import log_script.script_result : KeptQuery, ScriptResult;
 import quickjs_ng;
 
 //! What a program returned can't be read: why
@@ -149,11 +149,15 @@ private struct Walk
                 const node = set.get.node;
                 const found = force(*run, node, "return");
                 auto result = leaf(Datum(found.value), found.caveats);
-                // A set that may gain records goes on with its log when kept (a field): its query goes with it. A set
+                // Kept (a field), a set that may gain records goes on with its log, and one chosen by what is in the
+                // records is found anew once they are decoded another way: its query goes with it. A set
                 // of this run read of a query kept (a field) is rebuilt as that query, so the query of one found of it
                 // holds no numbers of this run
-                if (mayGain(node, found.value.reading.snapshot))
-                    result.query = RecordNode.rebuiltWith(node, (const RecordNode n) => run.queries.queryOf(n));
+                const query = RecordNode.rebuiltWith(node, (const RecordNode n) => run.queries.queryOf(n));
+                const grows = mayGain(node, found.value.reading.snapshot);
+                if (grows || readsRecords(query))
+                    result.query = KeptQuery(query, run.queries.decodingOf(node,
+                        run.host.logs.of(found.value.reading.log.log, path).decoding), grows);
                 return result;
             }
             catch (Exception e)
