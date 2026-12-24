@@ -442,6 +442,10 @@ The index of a document, its thread and task pool, streams, reload, archives:
   model, columns and look `ui/log_table/`, Sciter `ui/log_table_behavior` and `ui/sciter_table/`,
   the script's calls `ui/table_script` (`architecture-table.md`, `docs/stories/painted-table.md`)
 - Settings model and recent files: `ui/app_settings`, `ui/recent_files`
+- The queries pinned for the logs of a kind: `ui/pinned_searches` (`AppSettings.pinnedSearches`, by `layoutKey` as the
+  column layouts; `AppSession.setSearchPinned`, `searchHistoryJson`), apart from the history of a file, which lives in its
+  `RecentFile`. A key no format gives now is kept.
+  Pinned and unpinned only while the format and its columns are told for good (`KnownFormat.forGood`)
 - Filter panel commands: `ui/filter_commands`; search chips: `ui/search_chips`
 - The menu: `ui/app_menu` (model), `ui/main_menu_loader` (native macOS)
 - Indexes and background work: `domain/log_index`, `domain/index/`, `utils/background_slot`,

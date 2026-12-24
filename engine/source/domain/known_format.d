@@ -22,6 +22,10 @@ struct KnownFormat
     //! More lines told a better format (BetterFormatFound) and the log is still shown in this one: who asks to detect
     //! the format, or for this one by its id, is to read the log anew, not to take this document
     bool outdone;
+    //! The log was empty when opened, and its first bytes haven't confirmed the format chosen with its columns: they are
+    //! waited for, tell other columns (the log is to be opened anew), or have none the format can show. It is shown
+    //! meanwhile, custom text with no columns. With no format chosen `told` says it is a guess
+    bool unconfirmed;
 
     //! Whether the format was detected, not chosen
     bool detected() const pure nothrow @nogc @safe
@@ -39,6 +43,13 @@ struct KnownFormat
     bool columnsGuess() const pure nothrow @nogc @safe
     {
         return told == FormatTold.chosenByFewLines;
+    }
+
+    //! Whether the format and its columns are told for good: what is kept by them (a query pinned for the logs of the
+    //! kind) is found again as the log is opened next
+    bool forGood() const pure nothrow @nogc @safe
+    {
+        return !guess && !columnsGuess && !outdone && !unconfirmed;
     }
 
     //! The choice without what is a guess: the format is to be detected then, its descriptions as they are; of one
@@ -91,6 +102,19 @@ unittest
     FormatChoice noColumns = custom(FormatTold.chosen).choice;
     noColumns.lineTemplate = null;
     assert(custom(FormatTold.chosenByFewLines).sure == noColumns);
+}
+
+@("KnownFormat.forGood: not a guess, not one with a better told, not one its first bytes have not confirmed")
+unittest
+{
+    foreach (told; [FormatTold.chosen, FormatTold.settled])
+    {
+        assert(custom(told).forGood);
+        assert(!KnownFormat(custom(told).choice, told, outdone: true).forGood, "a better one was told");
+        assert(!KnownFormat(custom(told).choice, told, unconfirmed: true).forGood);
+    }
+    foreach (told; [FormatTold.byNothing, FormatTold.byFewLines, FormatTold.chosenByFewLines])
+        assert(!custom(told).forGood);
 }
 
 @("KnownFormat: a log read anew by a better format or the same one: detected stays detected, a chosen one tells its columns itself")

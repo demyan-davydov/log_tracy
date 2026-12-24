@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { makeChip } from "../../resources/search-query.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
-    sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, insertChips,
+    sameQuery, assignColors, historyIndex, historyStart, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, insertChips,
     contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
     backspaceInChip, edgeSpaces, functionTyped, takeFunction,
 } from "../../resources/search-editing.js";
@@ -216,12 +216,20 @@ test("sameQuery: the colors are no part of the query", () => {
 // ---- the search history ----
 
 test("historyIndex: the arrows go through the queries and stop at the ends", () => {
-    assert.equal(historyIndex(-1, 3, "down"), 0, "the first arrow down takes the latest query");
+    assert.equal(historyIndex(-1, 3, "down"), 0, "with none marked the first one");
     assert.equal(historyIndex(0, 3, "down"), 1);
     assert.equal(historyIndex(2, 3, "down"), 2);
     assert.equal(historyIndex(2, 3, "up"), 1);
     assert.equal(historyIndex(0, 3, "up"), 0);
     assert.equal(historyIndex(-1, 0, "down"), -1, "an empty history");
+});
+
+test("historyStart: the latest query searched in the file, the first pinned one where nothing was searched", () => {
+    assert.equal(historyStart(2, 5), 2, "after the pinned ones");
+    assert.equal(historyStart(0, 5), 0);
+    assert.equal(historyStart(2, 2), 0);
+    assert.equal(historyStart(0, 0), -1, "an empty list");
+    assert.equal(historyIndex(historyStart(2, 5), 5, "up"), 1, "the arrow up goes to the pinned ones");
 });
 
 // ---- the context menu ----

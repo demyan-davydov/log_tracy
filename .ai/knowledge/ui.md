@@ -399,7 +399,8 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Search: `search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`,
   `match-colors.js`, `match-colors.css`, `search-editor.css`; the history of a file's queries
   (`backend.searchHistory`, `backend.removeSearch`; `withSearch`/`withoutSearch` of
-  `ui/recent_files`) is the popup of `SearchEditor.openHistory`
+  `ui/recent_files`) and the ones pinned for the logs of its kind (`backend.setSearchPinned`,
+  `ui/pinned_searches`) are the popup of `SearchEditor.openHistory`
 - Filters and the rule editor: `rule-editor.htm`, `rule-form.js`
 - Marks the monospace fonts lack (the anchor, the sign of a refusal) are drawn in `symbolFamily` (`LogFont.mark`,
   `markHeader`, `sign`): `resources/fonts/DejaVuSansMono-Symbols.ttf`, a subset of DejaVu Sans Mono 2.37. To add a

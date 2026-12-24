@@ -370,13 +370,23 @@ export function insertChips(state, chips) {
     };
 }
 
-// ---- the search history ----
+// ---- the search history: one list, the queries pinned, then those searched in the file, the latest first ----
 
-// The query an arrow key ("up", "down") goes to in the history list: the first
-// arrow down takes the latest one, the arrows stop at the ends.
+// The query an arrow key ("up", "down") goes to in the history list, through both
+// parts of it: with none marked the first one, the arrows stop at the ends.
 // @param current - the index of the query marked now, -1 for none
 // @returns the index to mark, -1 if the history is empty
 export function historyIndex(current, count, key) {
     if (count === 0) return -1;
     return key === "down" ? Math.min(current + 1, count - 1) : Math.max(current - 1, 0);
+}
+
+// The query marked as the history opens: the latest one searched in the file, the
+// first pinned one if nothing was.
+// @param pinnedCount - how many queries of the list, its first ones, are pinned
+// @param count - of all of them
+// @returns the index to mark, -1 if the list is empty
+export function historyStart(pinnedCount, count) {
+    if (count === 0) return -1;
+    return pinnedCount < count ? pinnedCount : 0;
 }

@@ -301,7 +301,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   How the format was told is one value with the choice (`domain/known_format.KnownFormat`, `Document.knownFormat`), which
   answers what follows for the next open: what is sure of it (`sure`: remembered, and what Retry and a truncated file are
   read by, so a guess is detected again, and kept only if no format is detected: `AppSession.reopen`), what to read by once
-  lines told better (`choiceAnew`), the origin of that choice (`originAnew`).
+  lines told better (`choiceAnew`), the origin of that choice (`originAnew`), whether the format and its columns stay as they are at the next open
+  (`forGood`: what is kept by the kind of the logs, a query pinned, waits for it). A format chosen for a log with no byte is not
+  for good till its first bytes confirm it (`unconfirmed`); custom text whose lines have no columns never is.
   The descriptions (a FIBEX) are the user's, no part of a guess: they stay when the format is detected again or the same one
   is picked, not in another one picked; `FormatRequest.pick(id, had)` carries them, so a document decoded without them isn't joined
   (one whose format takes none, `FormatInfo.takesDescriptions`, is).

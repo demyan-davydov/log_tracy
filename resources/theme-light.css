@@ -66,7 +66,7 @@
     --option-current: #e3ecfb;
     /* the switches of a search chip (.*, Aa): off, on */
     --chip-toggle-off-opacity: 0.45;
-    --chip-toggle-on: #212121; /* the plate of a switch of a chip that is on */
+    --chip-toggle-on: #212121; /* the plate of a switch of a chip that is on, of a pressed button of the search history */
     --chip-toggle-on-text: #ffffff;
 
     /* Buttons */

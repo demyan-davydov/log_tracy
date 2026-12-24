@@ -2,7 +2,7 @@
 //! a JSON array of {"text", "kind", "matchCase", "color", "withPrevious"} (resources/pane-commands.js, `runSearch`).
 //! "kind" is a name of ChipKind; the queries kept before it was there say "isRegex", a boolean, instead.
 //! "withPrevious" is there only when true: the chip is joined with the one before it (AND).
-//! The same form, without the colors, keeps the queries of a file in the settings (its search history).
+//! The same form, without the colors, keeps queries in the settings: the search history of a file, the pinned ones.
 //! Apart from the window so it can be tested.
 module ui.search_chips;
 
@@ -32,6 +32,19 @@ SearchChip[] chipsFromJson(const JSONValue json)
         chips ~= SearchChip(item["text"].str, kindOf(item), !flag(item, "matchCase"), joined);
     }
     return chips;
+}
+
+//! @brief Reads a query of the script or of the settings (chipsFromJson of either)
+//! @returns null if it can't be read or has no chips
+SearchChip[] queryOrNone(Json)(Json json)
+{
+    try
+    {
+        auto chips = chipsFromJson(json);
+        return chips.length ? chips : null;
+    }
+    catch (Exception)
+        return null;
 }
 
 //! A query the script starts: its chips and the match color of each, by its place (`LogPalette.match`, the script's
@@ -143,6 +156,28 @@ JSONValue likeValuesToJson(string text)
     return JSONValue(places);
 }
 
+//! @brief Queries as the settings and the script have them: [[chips]]
+JSONValue queriesToJson(const(SearchChip[])[] queries)
+{
+    JSONValue[] items;
+    foreach (query; queries)
+        items ~= chipsToJson(query);
+    return JSONValue(items);
+}
+
+//! @brief Reads what queriesToJson wrote: a query that can't be read, or an empty one, is skipped
+//! @returns null if `json` is no array
+SearchChip[][] queriesFromJson(const JSONValue json)
+{
+    if (json.type != JSONType.array)
+        return null;
+    SearchChip[][] queries;
+    foreach (const ref item; json.array)
+        if (auto query = queryOrNone(item))
+            queries ~= query;
+    return queries;
+}
+
 private bool flag(const ref JSONValue chip, string name)
 {
     return chip[name].boolean; // throws if missing or not a boolean
@@ -155,6 +190,14 @@ unittest
         {"text": "time(out|d)", "kind": "regex", "matchCase": true}, {"text": " ", "kind": "text", "matchCase": true}]`);
     assert(chips == [SearchChip("a|b", ChipKind.text, true), SearchChip("time(out|d)", ChipKind.regex, false), SearchChip(" ")]);
     assert(chipsFromJson(`[]`).length == 0);
+}
+
+@("queryOrNone: the chips; none of what is no JSON or no query")
+unittest
+{
+    assert(queryOrNone(`[{"text": "a", "isRegex": false, "matchCase": true}]`) == [SearchChip("a")]);
+    foreach (bad; [`[`, ``, `[]`, `{"text": "a"}`, `[{"text": 1}]`])
+        assert(queryOrNone(bad) is null, bad);
 }
 
 @("chipsFromJson: anything but an array of chips is refused")

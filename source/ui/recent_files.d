@@ -11,7 +11,7 @@ import log_core.log_format : FormatChoice, FormatInfo;
 import log_core.rule_filter : FilterRule;
 import log_core.search_filter : ChipKind, SearchChip;
 import log_core.text_encoding : encodingByName, encodingName, TextEncoding;
-import ui.search_chips : chipsFromJson, chipsToJson;
+import ui.search_chips : queriesFromJson, queriesToJson;
 
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceExists, sourceKey, StreamAddress,
     tryParseStreamAddress;
@@ -411,7 +411,7 @@ JSONValue recentFilesToJson(const RecentFile[] list)
                 "rules": rulesToJson(filter.rules),
             ])).array);
         if (f.searches.length)
-            fv.object["searches"] = JSONValue(f.searches.map!(q => chipsToJson(q)).array);
+            fv.object["searches"] = queriesToJson(f.searches);
         if (f.anchors.length)
             fv.object["anchors"] = JSONValue(f.anchors.map!(a => JSONValue(a)).array);
         recentArray ~= fv;
@@ -516,26 +516,11 @@ private SavedFilter[] filtersOf(const JSONValue entry)
 }
 
 /// The search history saved in a recent file entry: {"searches": [[chips as
-/// the script sends them]]}; a query that can't be read, or an empty one, is skipped
+/// the script sends them]]}
 private SearchChip[][] searchesOf(const JSONValue entry)
 {
     const searches = "searches" in entry;
-    if (searches is null || searches.type != JSONType.array)
-        return null;
-    SearchChip[][] result;
-    foreach (ref query; searches.array)
-    {
-        try
-        {
-            auto chips = chipsFromJson(query);
-            if (chips.length)
-                result ~= chips;
-        }
-        catch (Exception)
-        {
-        } // skipped
-    }
-    return result;
+    return searches is null ? null : queriesFromJson(*searches);
 }
 
 /// The anchors saved in a recent file entry: {"anchors": [message indexes]}, sorted; what

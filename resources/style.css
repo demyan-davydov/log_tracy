@@ -778,6 +778,7 @@ frameset > splitter:active {
 .icon-close,
 .icon-edit,
 .icon-export,
+.icon-pin,
 .icon-plus,
 .icon-menu,
 .icon-chevron-down,
@@ -792,6 +793,7 @@ frameset > splitter:active {
 .icon-close { foreground-image: url(icons/close.svg); }
 .icon-edit { foreground-image: url(icons/edit.svg); }
 .icon-export { foreground-image: url(icons/export.svg); }
+.icon-pin { foreground-image: url(icons/pin.svg); fill: none; } /* filled where something is pinned */
 .icon-plus { foreground-image: url(icons/plus.svg); }
 .icon-menu { foreground-image: url(icons/menu.svg); }
 .icon-chevron-down { foreground-image: url(icons/chevron-down.svg); }

@@ -45,10 +45,14 @@ test("the names of the variables of the least widths come parsed, none when the 
 test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), `[{"path": "/a.log"}]`).value, [{ path: "/a.log" }]);
     assert.deepEqual(callOf(() => backend.filters(3), `{"sets": []}`).value, { sets: [] });
-    assert.deepEqual(callOf(() => backend.searchHistory(3), `[[]]`).value, [[]]);
     assert.deepEqual(callOf(() => backend.likeValues("a 1"), `[{"from":2,"to":3}]`),
         { call: ["getLikeValues", "a 1"], value: [{ from: 2, to: 3 }] });
     assert.deepEqual(callOf(() => backend.likeText(3, 7), "a 1"), { call: ["getLikeText", 3, 7], value: "a 1" });
+    const lists = { pinned: [[]], searched: [], canPin: true };
+    assert.deepEqual(callOf(() => backend.searchHistory(3), JSON.stringify(lists)).value, lists);
+    assert.deepEqual(callOf(() => backend.searchHistory(3)).value, { pinned: [], searched: [], canPin: false });
+    assert.deepEqual(callOf(() => backend.setSearchPinned(3, [{ text: "a" }], true), JSON.stringify(lists)),
+        { call: ["setSearchPinned", 3, `[{"text":"a"}]`, true], value: lists });
     assert.deepEqual(callOf(() => backend.documentInfo(3), `{"records": 5}`),
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
     assert.deepEqual(callOf(() => backend.timeRange(3), `{"ms": 5}`),

@@ -453,8 +453,12 @@ class MainWindow : SciterWindow
             _session.cancelAttachmentSave();
             return true;
         case "getSearchHistory":
-            // getSearchHistory(docId) -> [[chips]] of the document, the latest first
+            // getSearchHistory(docId) -> {pinned, searched, canPin}: the queries pinned for the logs of its kind, those of its file
             answer(_session.searchHistoryJson(docParam()));
+            return true;
+        case "setSearchPinned":
+            // setSearchPinned(docId, chipsJson, pinned) -> the lists of getSearchHistory after it
+            answer(_session.setSearchPinned(docParam(), param!string(1), param!bool(2)));
             return true;
         case "removeSearch":
             // removeSearch(docId, chipsJson) -> whether the query was in the history of the file

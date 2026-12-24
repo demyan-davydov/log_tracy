@@ -26,6 +26,7 @@ export class SearchBar {
             history: () => backend.searchHistory(this.docId),
             historyButton: root.$(".btn-chip-history"),
             frame: root.$(".search-field"),
+            setQueryPinned: (query, pinned) => backend.setSearchPinned(this.docId, query, pinned),
             removeHistory: query => backend.removeSearch(this.docId, query),
         });
         this.updatePending();

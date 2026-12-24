@@ -367,6 +367,16 @@ modules stay: without them an agent makes its own.
     moves); a click on it removes that query from the history of the file, without confirmation,
     undo or tooltip, and doesn't take it. The item folds up and goes, the list stays open, the
     next query is marked. No key removes a query.
+79. **A query is pinned by hand for the logs of a kind.** The history list has two parts: the queries pinned, then,
+    under a line, those searched in the file; the pinned ones stay in view while the history scrolls (user, 2026-12-24).
+    Nothing gets into the pinned ones by itself: most queries are of one file. The kind is what a layout of columns is
+    of (rule 40). An item of the history under the mouse shows a "×" and, at the right edge, a pin; a click on the pin moves the query to
+    the end of the pinned ones, whose order no search changes, and the list stays open. A pinned query is shown once,
+    its pin, a filled one, seen without the mouse too, with no "×": a click on the pin unpins it, and it is in the
+    history of the file, on top if it was not searched there, so a click by mistake doesn't lose the query (the oldest one of a full history goes). As the list opens the latest query of the history is
+    marked (the first pinned one if there is none), and the arrow up goes to the pinned ones. While the format or its
+    columns are not told for good (too few lines) there are no pins: a query pinned would be lost from the log once they
+    are told, one unpinned couldn't be pinned back; the pinned ones are shown still.
 
 63. **`&` joins search chips (AND).** Typed between two chips it joins them and the caret stays
     on the sign, typed again it takes them apart; at an end of the query it starts a joined

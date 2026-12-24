@@ -168,6 +168,7 @@ class LogDocument : Document
     // How the format was told: byNothing, _firstBytes tells it; byFewLines and chosenByFewLines, _recheck does (of the
     // latter its columns only), over only if no format reads the log any more
     private FormatTold _told;
+    private bool _unconfirmed; // KnownFormat.unconfirmed: from an open with no byte till _firstBytes confirms the format
     private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more
     private FormatRecheck _recheck; // of a format told byFewLines, chosenByFewLines
     private uint _offerRounds; // the rounds of dispatchEvents no pass starts in: BetterFormatFound is being answered
@@ -257,6 +258,7 @@ class LogDocument : Document
         if (!detected && origin != ChoiceOrigin.detected) // what detected it before: detected
         {
             _told = FormatTold.chosen;
+            _unconfirmed = detectLater;
             if (!detectLater && !templateGiven && choice.lineTemplate.length && linesToTell(choice, live) != LinesToTell.enough)
                 recheckFormat(FormatTold.chosenByFewLines);
         }
@@ -290,7 +292,7 @@ class LogDocument : Document
 
     override KnownFormat knownFormat() const pure nothrow @nogc
     {
-        return KnownFormat(_formatChoice, _told, _outdone);
+        return KnownFormat(_formatChoice, _told, _outdone, _unconfirmed);
     }
 
     override DetectedFormat detectedStreamFormat()
@@ -683,6 +685,10 @@ class LogDocument : Document
         // Whether they were enough, or only confirmed what a log before had (a file emptied), the recheck tells
         if (step != FirstBytes.Step.wait && _told == FormatTold.byNothing)
             recheckFormat(FormatTold.byFewLines);
+        // A format chosen stays, whatever the bytes are, but one whose columns the lines tell: it found none in them, so the
+        // log is opened by another one next
+        if (step == FirstBytes.Step.gaveUp && !formats.registry.formatInfo(_formatChoice.id).columnsByLog)
+            _unconfirmed = false;
         if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
@@ -697,6 +703,7 @@ class LogDocument : Document
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
+            _unconfirmed = false;
             if (_told == FormatTold.chosen)
                 _events.publish(FormatReplaced(false)); // a variant told is the one it has
             return;
@@ -3702,12 +3709,81 @@ unittest
     pollAfter(doc, 1.hours);
     waitIdle(doc);
     assert(doc.messageCount == 1 && !news.better.length, "shown meanwhile");
+    assert(!doc.knownFormat.forGood, "its columns are to come");
     appendTo(path, columnsLine.replicate(minLines - 1));
     pollAfter(doc, pastPoll);
     doc.dispatchEvents();
     assert(news.better.length == 1 && news.better[0].id == "custom-text" && news.better[0].lineTemplate.length);
     assert(!doc.knownFormat.detected && !doc.knownFormat.guess, "chosen, as it was");
     assert(doc.knownFormat.outdone, "shown with no columns");
+    assert(!doc.knownFormat.forGood);
+}
+
+@("LogDocument: custom text chosen for an empty file is not told for good by lines with no columns, nor with columns to be opened anew by")
+unittest
+{
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_unconfirmed.log");
+    scope (exit)
+        remove(path);
+    // Opened next, the notes are plain text, and the columns are those of the lines: another kind of logs either way
+    foreach (line; ["a note\n", columnsLine])
+    {
+        write(path, "");
+        auto doc = openWithTestClock(path, FormatChoice("custom-text"));
+        scope (exit)
+            doc.destroy();
+        waitIdle(doc);
+        size_t wanted;
+        doc.events.subscribe((const ReopenWanted e) { ++wanted; });
+        const lines = line.replicate(LogDocument.detectBytes / line.length + 1); // enough to tell at once
+        appendTo(path, lines);
+        pollAfter(doc, pastPoll);
+        doc.dispatchEvents();
+        assert(wanted == (line == columnsLine), line);
+        assert(!doc.knownFormat.guess && !doc.knownFormat.outdone && !doc.knownFormat.forGood, line);
+    }
+}
+
+@("LogDocument: custom text detected before the file was emptied is a guess, not a format chosen to be confirmed")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_custom_emptied.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("custom-text"), ChoiceOrigin.detected);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(doc.knownFormat.guess && !doc.knownFormat.unconfirmed);
+}
+
+@("LogDocument: a format chosen for an empty file is told for good once its first bytes confirm it")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir(), "log_document_chosen_confirmed.log");
+    write(path, "");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("dlt"));
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    assert(!doc.knownFormat.forGood);
+    appendTo(path, cast(string) testDlt(20));
+    pollAfter(doc, pastPoll);
+    pollAfter(doc, LogDocument.detectWait);
+    assert(doc.knownFormat.forGood);
 }
 
 @("LogDocument: custom text chosen for a short log is chosen for good, its columns only by enough lines")
@@ -3761,6 +3837,7 @@ unittest
     scope (exit)
         known.destroy();
     assert(!known.knownFormat.columnsGuess && !known.knownFormat.detected);
+    assert(known.knownFormat.forGood);
 }
 
 @("LogDocument: a slow stream is offered its columns once it has the lines, over the same capture")
