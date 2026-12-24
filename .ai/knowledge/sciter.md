@@ -183,6 +183,11 @@ was removed with the move to 6.0.5.7.
   `+[NSEvent pressedMouseButtons]` made to say "pressed", CGEventPostToPid to the own
   process. Sciter's tooltip of `title` doesn't show after such a hover (it seems to look at
   the real cursor). `sendMouseMove`, `sendKeyPress` (`sciter/window`).
+- macOS: after the first iteration of the event loop the first responder of the window is the window itself, so the keys
+  of the user reach nothing until a press in it, though `:focus` is right in the document. Set before the loop it is
+  taken away again (`setInitialFirstResponder:` too): `SciterWindow.keepKeysInDocument` gives it to Sciter's view
+  between events (6.0.5.9, 2026-12-24). `app.mjs key` hands a key to the view and doesn't show such a fault: ask the
+  window for its `firstResponder` (lldb).
 
 ## DOM and Script
 

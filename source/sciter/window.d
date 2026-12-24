@@ -429,6 +429,26 @@ class SciterWindow : SciterEventHandler
         exec(SCITER_WINDOW_CMD.SCITER_WINDOW_ACTIVATE, bringToFront ? 1 : 0, 0);
     }
 
+    /// Between events: sees that the keys of the user reach the document. macOS hands them to the first responder of
+    /// the window, and Sciter leaves it the window itself in the first iteration of the event loop (6.0.5.9), which
+    /// passes them to no one till a press in it. Nothing to do on the other systems, nor once a view has them
+    protected final void keepKeysInDocument()
+    {
+        version (OSX)
+        {
+            import utils.objc : msg;
+
+            auto window = nsWindowOf(_hwnd);
+            if (!window || msg(window, "firstResponder") !is window)
+                return;
+            auto view = MacWindow(window);
+            if (!view.ok)
+                return;
+            if (auto sciterView = msg(view.content, "hitTest:", NSPoint(view.width / 2, view.height / 2)))
+                msg!bool(window, "makeFirstResponder:", sciterView);
+        }
+    }
+
     /**
      * Retrieves the window's placement (coordinates and size).
      * NOTE: The native SciterWindowExec(SCITER_WINDOW_GET_PLACEMENT) call is known to fail
