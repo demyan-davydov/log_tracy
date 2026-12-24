@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
-    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId
+    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId,
+    startViewChosen, mcpFollowed
 } from "../../resources/window-state.js";
 
 const docs = (active, ...ids) => ids.map(id => ({ id, name: `${id}.log`, active: id === active }));
@@ -84,6 +85,65 @@ test("a file removed from the recent files is rendered away, its failure with it
     assert.deepEqual(recentFileRemoved(failed, "/b").failure, failed.failure, "the failure of another file stays");
 });
 
+test("the start screen begins on the files, and so does every New Tab asked by +", () => {
+    assert.equal(initialWindow.startView, "files");
+    const onMcp = startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp");
+    assert.equal(onMcp.startView, "mcp");
+    assert.equal(newTabRequested(onMcp).startView, "files", "+ again on the New Tab shown");
+});
+
+test("the New Tab keeps its view while a document is looked at, which is shown as it was left", () => {
+    let state = startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp");
+    state = documentPressed(state);
+    assert.equal(state.mcpFollows, false, "the panel of the document stays on its page");
+    assert.equal(newTabPressed(state).startView, "mcp");
+    assert.equal(newTabClosed(state).mcpFollows, false);
+});
+
+test("a file opened over the MCP Server view takes the page below it, once", () => {
+    const start = startViewChosen(initialWindow, "mcp");
+    const newTab = startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp");
+    // The backend may tell of the document before or after the documents are asked
+    const opened = {
+        "the start screen, told first": workspaceChanged(documentOpened(start), docs(1, 1)),
+        "the start screen, asked first": documentOpened(workspaceChanged(start, docs(1, 1))),
+        "the New Tab, told first": workspaceChanged(documentOpened(newTab), docs(2, 1, 2)),
+        "the New Tab, asked first": documentOpened(workspaceChanged(newTab, docs(2, 1, 2))),
+    };
+    for (const [from, state] of Object.entries(opened)) {
+        assert.notEqual(shown(state).docId, undefined, from);
+        assert.equal(state.mcpFollows, true, from);
+        const followed = mcpFollowed(state);
+        assert.equal(followed.mcpFollows, false, from);
+        assert.equal(documentOpened(workspaceChanged(followed, docs(3, 1, 2, 3))).mcpFollows, false, `${from}: the next file`);
+    }
+});
+
+test("a file opened from the files, or over a document, leaves the bottom panel alone", () => {
+    assert.equal(documentOpened(workspaceChanged(initialWindow, docs(1, 1))).mcpFollows, false);
+    // The New Tab left on the MCP Server view, hidden
+    const hidden = documentPressed(startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp"));
+    assert.equal(documentOpened(workspaceChanged(hidden, docs(2, 1, 2))).mcpFollows, false);
+});
+
+test("the last document closed: the MCP Server page shown below it goes on, else the files", () => {
+    const one = workspaceChanged(initialWindow, docs(1, 1));
+    const closed = (state, mcpBelow) => workspaceChanged(documentClosed(state, mcpBelow), []);
+    assert.equal(closed(one, true).startView, "mcp");
+    assert.equal(closed(one, false).startView, "files");
+    const hidden = documentPressed(startViewChosen(newTabRequested(one), "mcp"));
+    assert.equal(closed(hidden, false).startView, "files", "not the view of the hidden New Tab");
+    const newTab = startViewChosen(newTabRequested(one), "mcp");
+    assert.equal(closed(newTab, false).startView, "mcp", "closed under the New Tab shown: what is on screen stays");
+    const left = workspaceChanged(documentClosed(workspaceChanged(initialWindow, docs(1, 1, 2)), true), docs(2, 2));
+    assert.equal(left.mcpFollows, false, "a document is left: its panel takes the page over by itself");
+});
+
+test("a file that failed to open is told on the files", () => {
+    const failed = openFailed(startViewChosen(initialWindow, "mcp"), { path: "/a", error: "e" });
+    assert.equal(failed.startView, "files");
+});
+
 test("the states are not changed in place", () => {
     const before = workspaceChanged(initialWindow, docs(1, 1));
     const frozen = JSON.stringify(before);
@@ -91,4 +151,38 @@ test("the states are not changed in place", () => {
     documentPressed(before);
     openFailed(before, { path: "/a", error: "e" });
     assert.equal(JSON.stringify(before), frozen);
+});
+
+test("a file opened after another failed over the MCP Server view takes the page below it all the same", () => {
+    const start = startViewChosen(initialWindow, "mcp");
+    const newTab = startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp");
+    const failure = { path: "/b", error: "e" };
+    // Several files of an archive opened at once: a failure is known at once, the backend tells of an opened one later
+    const opened = {
+        "the start screen, told first": workspaceChanged(documentOpened(openFailed(start, failure)), docs(1, 1)),
+        "the start screen, asked first": documentOpened(workspaceChanged(openFailed(start, failure), docs(1, 1))),
+        "two failed": documentOpened(workspaceChanged(openFailed(openFailed(start, failure), failure), docs(1, 1))),
+        "the New Tab": documentOpened(workspaceChanged(openFailed(newTab, failure), docs(2, 1, 2))),
+    };
+    for (const [from, state] of Object.entries(opened)) {
+        assert.notEqual(shown(state).docId, undefined, from);
+        assert.equal(state.mcpFollows, true, from);
+        const next = newTabRequested(mcpFollowed(state));
+        assert.equal(documentOpened(next).mcpFollows, false, `${from}: once`);
+    }
+});
+
+test("a file that failed over the MCP Server view: the files chosen by the user since leave the page behind", () => {
+    const failed = openFailed(startViewChosen(initialWindow, "mcp"), { path: "/b", error: "e" });
+    const open = state => documentOpened(workspaceChanged(state, docs(1, 1)));
+    assert.equal(open(startViewChosen(startViewChosen(failed, "mcp"), "files")).mcpFollows, false);
+    assert.equal(open(startViewChosen(failed, "files")).mcpFollows, false, "the files, shown already, chosen");
+    const newTab = openFailed(startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp"), { path: "/b", error: "e" });
+    assert.equal(documentOpened(newTabRequested(newTab)).mcpFollows, false, "+");
+    // The New Tab left on the MCP Server view, hidden: the page was not on screen when the file failed
+    const hidden = documentPressed(startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp"));
+    assert.equal(documentOpened(openFailed(hidden, { path: "/b", error: "e" })).mcpFollows, false, "failed over a document");
+    // Every document closed since: another start screen
+    const closed = workspaceChanged(documentClosed(workspaceChanged(documentPressed(newTab), docs(1, 1)), false), []);
+    assert.equal(open(closed).mcpFollows, false, "the documents closed since");
 });

@@ -6,7 +6,7 @@ behaviour: `.ai/knowledge/sciter.md`.
 ## How the Script Is Split
 
 - What the window shows is the state machine `resources/window-state.js` (the documents, the
-  New Tab, the failed file); `script.js` only renders it, keeps the documents and the panels,
+  New Tab, the view of the start screen, the failed file); `script.js` only renders it, keeps the documents and the panels,
   the placeholder and the settings.
 - The services of Sciter (dialogs, clipboard, window frame, OS) are reached through
   `resources/platform.js` only, as the backend is through `resources/backend.js`; the other
@@ -62,9 +62,12 @@ behaviour: `.ai/knowledge/sciter.md`.
   the lost file (Retry reopens the whole document, Close its tab).
   The MCP Server page has no content of its own: `McpPage` (`mcp-page.js`, what it shows
   decided by `mcp-page-model.js`) is one for the window, and `script.js` puts its element into
-  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#mcp-park` while none is shown;
-  before a panel it has been in is destroyed (`McpPage.wasIn`), made anew in `#mcp-park` and put back into the panel
-  shown, rendered once shown (`McpPage.renew`: Sciter drops the handlers of an element when any element it was in is
+  the page of the panel shown (`DocumentPane.mcpSlot()`), into `#placeholder-mcp` of the start screen while none is shown (`mcpSlot`): the
+  start screen and the New Tab have two views, the files and this page, chosen by the buttons `#start-views` under them
+  (`startView` of `window-state.js`); a file opened over the page gets it in its bottom panel (`mcpFollows`), the last
+  document closed over it leaves it on the start screen (docs/stories/mcp-start-screen.md);
+  before a panel it has been in is destroyed (`McpPage.wasIn`), made anew in `#placeholder-mcp` (never removed) and put back into the panel
+  shown, rendered once shown, its scroll put back then too (`McpPage.renew`, `scrollBack`: Sciter drops the handlers of an element when any element it was in is
   removed, `.ai/knowledge/sciter.md`); the item selected stays. `onMcpChanged` (the backend: the
   server, its investigations, their results or its journal changed) makes it ask `backend.mcpState()` again (with the logs held,
   each with the names of the investigations that hold it, and `investigations`: open and closing ones with their
@@ -96,7 +99,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   journal of the server (`backend.mcpJournal`, of every client; a call that became a task of MCP says so, till when
   its result waits for the client, or that it was fetched or let go: `callText`) are asked again on a change only
   while the page is shown, the journal only once its revision changed,
-  its size not 0: hidden, in `#mcp-park`, a page not selected or a collapsed panel, only `mcpState` is asked, and what
+  its size not 0: hidden, the start screen on its files, a page not selected or a collapsed panel, only `mcpState` is asked, and what
   it missed is asked and rendered once, by `sizechange` of its element: `HiddenUpdates`); the page is patched
   (`Element.patch`, the calls keyed by their ids and starts: the ids begin anew with a server restarted), not made
   anew, and keeps the scroll on the call read

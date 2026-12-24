@@ -63,8 +63,9 @@ second once the log is loaded.
 
 ## What You See in the Window
 
-The **MCP Server** page of the bottom panel shows the state of the server and the clients of the
-last hour, and lists:
+The **MCP Server** page shows what the AI clients do. With a log open it is a page of the bottom panel;
+without one, the button **MCP Server** at the bottom of the start screen opens it in the whole window. It
+shows the state of the server and the clients of the last hour, and lists:
 
 - **Findings**: records of a log with the model's comment. Click a range and the records are
   selected in the log. You can name a finding to the model by its number.

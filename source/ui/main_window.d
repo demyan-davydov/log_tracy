@@ -575,6 +575,7 @@ class MainWindow : SciterWindow
                     callScript(call.name, call.docId, call.json.toUTF16());
             }
         }
+        keepKeysInDocument();
         if (_session.settingsDue)
             _session.saveSettings(appStateOfScript());
     }

@@ -537,9 +537,9 @@ export class DocumentPane {
         this.expandedHeight = step.expandedHeight;
         // The pages are shown before the panel gets its height back and hidden after it lost it (rowsFirst): a
         // tall panel without its pages puts the strip of the tabs at its top
-        if (step.rowsFirst) this.root.frameset.state = step.rows;
+        if (step.rowsFirst) this.setRows(step.rows);
         this.renderCollapsed();
-        if (!step.rowsFirst) this.root.frameset.state = step.rows;
+        if (!step.rowsFirst) this.setRows(step.rows);
         this.hostSearchTable();
         if (!collapsed) { // not rendered while their page was hidden
             this.updateFileInfo();
@@ -547,6 +547,13 @@ export class DocumentPane {
         }
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
+    }
+
+    // Gives the frameset its rows. The attribute too: a frameset made just now takes them from it once laid out, over
+    // the state set before that (a pane made collapsed, its panel expanded at once for the MCP Server page)
+    setRows(rows) {
+        this.root.setAttribute("rows", rows.join(","));
+        this.root.frameset.state = rows;
     }
 
     // The search table out of the column host while its page isn't shown (another page selected, the panel
@@ -604,6 +611,12 @@ export class DocumentPane {
     // Lights the mark of the tab of the MCP Server page while the server runs
     markMcpTab(running) {
         this.root.$(".bottom-tab[data-page=mcp]").classList.toggle("marked", running);
+    }
+
+    // True while the MCP Server page is the one open in the bottom panel, by the state of the panel. Not
+    // McpPage.shown(), which asks whether the element of the page is laid out now, on the start screen too
+    showsMcp() {
+        return this.visible && !this.collapsed && this.bottomPage === "mcp";
     }
 
     // The place of the MCP Server page: its content is the window's (mcp-page.js),

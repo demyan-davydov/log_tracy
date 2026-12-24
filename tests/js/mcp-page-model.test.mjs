@@ -39,9 +39,10 @@ const call = (id, investigation = "", more = {}) => ({ id, tool: "run_script", c
     investigationStep: "none", arguments: "", code: "", started: at(10, id), took: 5, state: "done", error: "", task: "none",
     ...more });
 
-test("what the page shows: the summary alone while off with nothing kept, a calm empty view while it runs with no work, else the work", () => {
+test("what the page shows: what the server is for while off with nothing kept, the summary alone while it failed to run, a calm empty view while it runs with no work, else the work", () => {
     const none = { investigations: [], closed: [], findings: [], results: [], journal: [] };
-    assert.equal(pageKind({ enabled: false }, none), "summary");
+    assert.equal(pageKind(null, none), "summary", "not known yet");
+    assert.equal(pageKind({ enabled: false }, none), "off");
     assert.equal(pageKind({ enabled: true, running: false }, none), "summary");
     assert.equal(pageKind({ enabled: true, running: true }, none), "empty");
     assert.equal(pageKind({ enabled: true, running: true }, { ...none, investigations: [boot] }), "work");

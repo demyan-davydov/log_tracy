@@ -183,6 +183,11 @@ was removed with the move to 6.0.5.7.
   `+[NSEvent pressedMouseButtons]` made to say "pressed", CGEventPostToPid to the own
   process. Sciter's tooltip of `title` doesn't show after such a hover (it seems to look at
   the real cursor). `sendMouseMove`, `sendKeyPress` (`sciter/window`).
+- macOS: after the first iteration of the event loop the first responder of the window is the window itself, so the keys
+  of the user reach nothing until a press in it, though `:focus` is right in the document. Set before the loop it is
+  taken away again (`setInitialFirstResponder:` too): `SciterWindow.keepKeysInDocument` gives it to Sciter's view
+  between events (6.0.5.9, 2026-12-24). `app.mjs key` hands a key to the view and doesn't show such a fault: ask the
+  window for its `firstResponder` (lldb).
 
 ## DOM and Script
 
@@ -574,6 +579,9 @@ was removed with the move to 6.0.5.7.
   (`"120dip,1*"`); assigning an array of strings or another frameset's `state` works, also when
   hidden; plain numbers are ignored. After a drag it may fix the other side (`"512px,1*"`):
   don't read a panel's size from it.
+- A `frameset` made just now takes its sizes from the attribute (`rows`, `cols`) once it is laid out, over a `state`
+  set before that (6.0.5.9: a panel expanded in the turn its pane was made fell back to its minimum height): set
+  the attribute too (`DocumentPane.setRows`).
 - `min-width` on a `th` without `box-sizing: border-box` excludes the border: setting it from
   the measured width grows the column 1dip each round. In the fixed-layout log table the
   `width` attribute of a `th` has no effect at usual sizes; a CSS `width` is enforced.

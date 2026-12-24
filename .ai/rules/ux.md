@@ -41,7 +41,7 @@ modules stay: without them an agent makes its own.
 5. **Hide what can't be used.** Panels that only work with a document (filters, document view,
    search, results) are not shown without one; a single placeholder replaces all of them.
    Anything that must work before a document is opened needs a place visible without one,
-   such as the menu.
+   such as the menu, or a view of the placeholder (the MCP Server page, rule 24a).
 6. **Show controls only where relevant.** The close button is shown only on the active tab,
    not on inactive ones, not even on hover.
 7. **Editors imitate what they edit.** A setting about something visible is edited on a
@@ -232,6 +232,14 @@ modules stay: without them an agent makes its own.
     wide as the window; the gap over them doesn't scroll away. The files start from the first one
     when the screen is entered and on "+", keep their place after "Remove from Recent", and a file
     that has just failed to open is brought into view (the user's, 2026-12-24).
+24a. **MCP works without a file.** The start screen and the New Tab have two views, "Files" (rule 24)
+    and "MCP Server", the page of the bottom panel in the whole window. They are chosen by two buttons
+    at the bottom, one always checked, as radio buttons: pills with fully round ends, centered, near each
+    other, not tabs (the user's, 2026-12-24). The page stays with the user: a file or a finding
+    opened over it leaves it in the bottom panel of the document, expanded; the last document closed
+    with the page below it leaves it on the start screen. Else the start screen begins on Files, "+"
+    always does, and a file that failed to open is told there; the next file opened, if the user has chosen no
+    view since, still takes the page below it. A document gone back to by its tab is as it was left.
 25. **One menu, drawn as GNOME's main menu.** The menu is described once in D (`ui/app_menu`);
     macOS gets it native; Windows and Linux get one flat list behind a round button at the
     right of the tabs, drawn by the script from its JSON model, no menu bar, no mnemonics, no
@@ -425,6 +433,11 @@ modules stay: without them an agent makes its own.
     the same on every system. An open file has no Remove and no Open as (its tab has it); a file not
     found has Show in Folder and Open as disabled. No "Clear all recent". Remove has no confirmation
     and no undo for now.
+38a. **The recent files work from the keyboard.** Each file takes the focus itself (a Tab stop), and the one with the
+    focus is the one selected, in the pale accent of the other lists; under the mouse it is lit as any other file (the
+    user's, 2026-12-24). The first file has the focus when the start screen is entered, a file that has just failed to
+    open once it did. Up and Down move the focus, Enter opens the file as a click does (one scrolled out of sight is
+    shown first, the next Enter opens it); Down enters the list when a press beside the files took the focus.
 
 ## Settings
 
@@ -459,7 +472,7 @@ modules stay: without them an agent makes its own.
     no color of its own per page (a colored page each was tried and dropped as
     gaudy). Inactive tabs stay on the grey of the strip.
     Tabs of the current document (data source) are on the left, in this order: "Search",
-    "Filters", "File Info"; tabs of the whole application are on the right: "MCP Server".
+    "Filters", "File Info"; tabs of the whole application are on the right: "MCP Server" (without a document: rule 24a).
     A round button left of the tabs (before "Search") collapses the panel to its strip of tabs and
     expands it to the height it had; its icon shows the state (the band of a panel filled or empty),
     its tooltip names the action with its key. View → Hide/Show Bottom Panel (Cmd+J / Ctrl+J) does the
@@ -624,7 +637,7 @@ modules stay: without them an agent makes its own.
     not a hint.
 64. **A page shows its settings, Settings edits them.** Settings of a feature that are set once
     and rarely changed (the MCP server's port, agent pool) are edited only in their
-    section of the Settings dialog. The feature's page in the bottom panel shows a short
+    section of the Settings dialog. The feature's page (in the bottom panel, on the start screen) shows a short
     summary of them ("running · low priority …") followed in its line by a link
     "Configure..." (rule 53, not a button: user, 2026-12-14) opening Settings at that section,
     and why the feature isn't working (server off, port busy) with the same link; what is live (investigations, findings, calls, a permission asked for
@@ -637,7 +650,8 @@ modules stay: without them an agent makes its own.
     (`.segmented`, style.css: the clients of MCP, the order of the date, the kind of a rule, the
     values of an enum column of the rule editor) is a row of buttons joined into one group, the
     checked one in the primary color (user, 2026-12-17: the mockup's segment raised on a grey
-    ground read worse than the primary color).
+    ground read worse than the primary color). The two views of the start screen (rule 24a) are
+    pills apart, not joined (`.segmented.apart`).
     A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
     2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item

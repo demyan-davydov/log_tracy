@@ -32,20 +32,28 @@
     <!-- Instead of all the panels below while no document is open; filled by
          renderPlaceholder() -->
     <div id="empty-placeholder" tabindex="-1" style="display:none;">
-        <!-- The head stays in place; only the recent files under it scroll, across the whole window.
-             A rendering replaces what is in the two, not the two. The tabindex of the whole takes the
-             focus of a press outside the files -->
-        <div id="placeholder-head"></div>
-        <div id="placeholder-scroll" tabindex="-1"></div>
+        <!-- One of the two views is shown, by the buttons under them (startView of window-state.js) -->
+        <div id="placeholder-files">
+            <!-- The head stays in place; only the recent files under it scroll, across the whole window.
+                 A rendering replaces what is in the two, not the two. The tabindex of the whole takes the
+                 focus of a press outside the files -->
+            <div id="placeholder-head"></div>
+            <div id="placeholder-scroll" tabindex="-1"></div>
+        </div>
+        <!-- The place of the MCP Server page while no document is shown; it is made anew here too, before a
+             panel it was in goes (McpPage.renew): never removed -->
+        <div id="placeholder-mcp" style="display:none;"></div>
+        <div id="start-views" class="segmented apart">
+            <button name="start-view" value="files" data-tr="Files"></button>
+            <!-- Marked while the MCP server runs, as its tab of the bottom panel -->
+            <button name="start-view" value="mcp" data-tr="MCP Server"></button>
+        </div>
     </div>
 
     <!-- The panels of the open documents, one per tab, only the active one
          shown: DocumentPane in document-pane.js -->
     <div id="document-panes" style="display:none;"></div>
 
-    <!-- Where the content of the MCP Server page waits while no panel is shown
-         (mcp-page.js) -->
-    <div id="mcp-park" style="display:none;"></div>
 </body>
 
 </html>

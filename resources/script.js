@@ -6,10 +6,12 @@ import { wheelAtLimit } from "geometry.js";
 import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
-    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId
+    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId,
+    startViewChosen, mcpFollowed
 } from "window-state.js";
 import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
+import { pressedKey } from "pressed-key.js";
 import { openAsListItems } from "open-as-menu.js";
 import { OrderWatch, orderEndMessage, orderEndNoticeMs, orderMenuItems } from "time-sort.js";
 import { DocumentPane } from "document-pane.js";
@@ -52,8 +54,8 @@ let dateOrder = "system";
 // The state of the window (window-state.js): the documents, the New Tab, the
 // file that failed to open. Changed by its events only, rendered by refreshTabs()
 let win = initialWindow;
-// The placeholder rendered last: { mode, version, rewinds, failure } (see shown(),
-// placeholderVersion, recentsRewinds), null while a document is shown
+// The placeholder rendered last: { mode, view, version, rewinds, failure } (see shown(),
+// startView, placeholderVersion, recentsRewinds), null while a document is shown
 let renderedPlaceholder = null;
 
 document.on("ready", function () {
@@ -95,6 +97,7 @@ function initApp() {
     platform.setMediaVar("ui-platform", windowMenu.platform);
     setupEvents();
     mcpPage.update();
+    markMcp();
     refreshTabs();
     for (const path of backend.startFiles()) openFile(path);
 }
@@ -195,7 +198,7 @@ function renderPlaceholder() {
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
             : <div class="recent-file-badge empty"></div>;
-        const item = <div class="recent-file" path={path} title={path}>
+        const item = <div class="recent-file" path={path} title={path} tabindex="0">
             {badge}
             <div class="recent-file-text">
                 <div class="recent-file-head">
@@ -227,10 +230,13 @@ function renderPlaceholder() {
 // Where the recent files stand after a rendering, `rendered` being the one before (null: the screen
 // is entered): from the first one on entering and on "+", else where they were; a file that has just
 // failed to open is brought into view, it may be anywhere in the list
+// @returns the row of that file, null if none has just failed
 function placeRecentFiles(rendered) {
     const filesPane = $("#placeholder-scroll");
     if (rendered?.rewinds !== win.recentsRewinds) filesPane.scrollTo(0, 0);
-    if (win.failure && rendered?.failure !== win.failure) filesPane.$(".recent-file.failed")?.scrollIntoView();
+    const failed = win.failure && rendered?.failure !== win.failure ? filesPane.$(".recent-file.failed") : null;
+    failed?.scrollIntoView();
+    return failed;
 }
 
 // Why `path` failed to open now ("system", "unrecognized", "unreadable"), undefined if it didn't
@@ -591,6 +597,21 @@ function setupEvents() {
     platform.onMediaChange(followSystemTheme);
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
+    document.on("click", "#start-views > button", (evt, button) => {
+        const view = button.getAttribute("value");
+        if (view === win.startView) return;
+        win = startViewChosen(win, view);
+        refreshTabs();
+    });
+    // The view shown already chosen again: nothing to render, but "files" shown for a failure are the user's choice
+    // now (mcpBehindFailure). By the press: a radio button checked already may send no click
+    const chooseAgain = evt => {
+        const view = evt.target?.closest?.("#start-views > button")?.getAttribute("value");
+        if (view && view === win.startView) win = startViewChosen(win, view);
+        return false;
+    };
+    $("#start-views").on("^mousedown", chooseAgain);
+    $("#start-views").on("^keydown", evt => evt.code === "Space" ? chooseAgain(evt) : false);
     // The wheel past the limit of the recent files is eaten, else the file under the mouse blinks
     // (wheelAtLimit); on the element itself, by the time it bubbles the scroll animation is on
     const filesPane = $("#placeholder-scroll");
@@ -602,6 +623,30 @@ function setupEvents() {
 
     document.on("click", ".recent-file", (evt, item) => {
         if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
+    });
+    // The file with the focus: Enter opens it (one scrolled out of sight is shown first, the next Enter opens it), Up
+    // and Down give the focus to the one beside. Its menu open has the keys
+    document.on("keydown", ".recent-file", (evt, item) => {
+        if (item.$(".recent-file-menu:owns-popup")) return false;
+        const key = pressedKey(evt);
+        if (key === "Enter") {
+            const view = filesPane.getBoundingClientRect(), row = item.getBoundingClientRect();
+            const middle = (row.top + row.bottom) / 2;
+            if (middle > view.top && middle < view.bottom) openFile(item.getAttribute("path"));
+            else item.scrollIntoView();
+        }
+        else if (key === "ArrowDown") focusRecentFile(item.nextElementSibling);
+        else if (key === "ArrowUp") focusRecentFile(item.previousElementSibling);
+        else return false;
+        return true;
+    });
+    // Down with the focus on none of them (a press beside them took it) enters the list
+    document.on("keydown", evt => {
+        const focused = document.$(":focus");
+        if (shownPane || win.startView !== "files" || pressedKey(evt) !== "ArrowDown"
+            || focused && !focused.matches("#empty-placeholder, #placeholder-scroll")) return false;
+        focusStartView();
+        return true;
     });
     document.on("click", ".recent-file-menu li[command]", (evt, li) => {
         if (li.hasAttribute("disabled")) return;
@@ -682,7 +727,8 @@ const mcpPage = new McpPage({
 // A jump to records of a finding of the MCP server not done yet: { docId,
 // record, last (the records record..last selected), finding (its id),
 // place (its notices are by McpPage.noticeElement(finding, place)) }. It waits for its panel to
-// be shown and for the record to be loaded (and filtered); another tab shown
+// be shown and for the record to be loaded (and filtered); `bringing`: and for the finding to be
+// scrolled into view, its notice is by it (showDocument). Another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
@@ -703,7 +749,7 @@ function goToFinding(id, range, place) {
 // Does the pending jump if its record can be gone to now, drops it if it
 // never can
 function tryPendingJump() {
-    if (!pendingJump) return;
+    if (!pendingJump || pendingJump.bringing) return;
     const { docId, record, last, finding, place } = pendingJump;
     const pane = panes.get(docId);
     if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
@@ -808,7 +854,7 @@ function refreshTabs() {
         const pane = panes.get(docId);
         // Not destroyed with it: made anew, the old element would keep no handlers once a panel it has been in goes,
         // though it is elsewhere now (McpPage.renew); put back into the panel shown by showDocument()
-        if (mcpPage.wasIn(pane.mcpSlot())) mcpPage.renew($("#mcp-park"));
+        if (mcpPage.wasIn(pane.mcpSlot())) mcpPage.renew($("#placeholder-mcp"));
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
             shownPane = null;
@@ -830,6 +876,29 @@ function refreshTabs() {
     for (const doc of docs) showTabStatus(doc.id, panes.get(doc.id));
 
     showDocument();
+}
+
+// Gives the keys to the view of the start screen shown, the recent files or the MCP Server page, so they never stay
+// in a table hidden. Nothing if a document is on
+// screen: it may have come since this was asked (pressFocus waits for the end of a press)
+// `failed`: the row of the file that has just failed to open, it gets them; none: the first one seen
+function focusStartView(failed = null) {
+    if (shownPane) return;
+    if (win.startView !== "files") mcpPage.takeKeys();
+    else {
+        // The first file seen whole: Sciter scrolls to what gets the focus, the list stays where it is
+        const filesPane = $("#placeholder-scroll");
+        const top = filesPane.getBoundingClientRect().top;
+        const seen = filesPane.$$(".recent-file").find(row => row.getBoundingClientRect().top >= top);
+        (failed ?? seen ?? filesPane).state.focus = true;
+    }
+}
+
+// Gives the focus to the recent file `row` and shows it; nothing past the ends of the list (none, or its header)
+function focusRecentFile(row) {
+    if (!row?.classList.contains("recent-file")) return;
+    row.state.focus = true;
+    row.scrollIntoView();
 }
 
 // refreshTabs() once the event being handled is done, one for any number of
@@ -855,8 +924,9 @@ function switchTab(docId) {
 
 function closeTab(docId) {
     const id = parseInt(docId);
+    const mcpBelow = shownPane?.showsMcp() ?? false;
     backend.closeTab(id);
-    win = documentClosed(win);
+    win = documentClosed(win, mcpBelow);
     refreshTabs();
 }
 
@@ -867,6 +937,27 @@ let shownPane = null;
 // panels look the same (see DocumentPane.show)
 let splitters = { rows: defaultRows, rowsState: null };
 
+// Where the MCP Server page is: in the panel shown `pane`, or on the start screen (null)
+function mcpSlot(pane) {
+    return pane ? pane.mcpSlot() : $("#placeholder-mcp");
+}
+
+// The view of the start screen chosen (startView), its button checked
+function showStartView() {
+    const mcp = win.startView === "mcp";
+    $("#placeholder-files").style.display = mcp ? "none" : "";
+    $("#placeholder-mcp").style.display = mcp ? "" : "none";
+    for (const button of $("#start-views").$$("button"))
+        button.state.checked = button.getAttribute("value") === win.startView;
+}
+
+// Marks what leads to the MCP Server page while the server runs
+function markMcp() {
+    const running = mcpPage.running();
+    for (const pane of panes.values()) pane.markMcpTab(running);
+    $("#start-views > button[value=mcp]").classList.toggle("marked", running);
+}
+
 // Shows the panel of the active document, or the placeholder instead of all
 // the panels while no document is shown
 function showDocument() {
@@ -874,6 +965,7 @@ function showDocument() {
     const pane = view.placeholder ? null : panes.get(view.docId) ?? null;
     const empty = $("#empty-placeholder");
     empty.style.display = pane ? "none" : "";
+    if (!pane) showStartView();
     // Hidden before its container is: hide() measures the panels it shows
     if (pane !== shownPane && shownPane) splitters = shownPane.hide();
     $("#document-panes").style.display = pane ? "" : "none";
@@ -881,16 +973,31 @@ function showDocument() {
         shownPane = pane;
         logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
         if (pendingJump && pane?.docId !== pendingJump.docId) pendingJump = null; // the user went elsewhere
-        mcpPage.placeIn(pane ? pane.mcpSlot() : $("#mcp-park")); // before show(): it may open the page
-        if (pane) mcpPage.update(); // where the findings lead depends on the tabs
+        mcpPage.placeIn(mcpSlot(pane)); // before show(): it may open the page
+        mcpPage.update(); // where the findings lead depends on the tabs
         if (pane) pane.show(splitters.rowsState ? splitters : null);
-    } else if (pane) {
-        mcpPage.placeIn(pane.mcpSlot()); // back from the park, if made anew there (refreshTabs); else nothing
-        pane.refresh();
+    } else {
+        mcpPage.placeIn(mcpSlot(pane)); // the first time, or back from the start screen, if made anew there (refreshTabs); else nothing
+        if (pane) pane.refresh();
     }
+    mcpPage.shownChanged(); // the view of the start screen may be another one now
     if (pane) {
         renderedPlaceholder = null;
-        tryPendingJump();
+        const follows = win.mcpFollows;
+        if (follows) {
+            win = mcpFollowed(win);
+            pane.showBottomPage("mcp");
+        }
+        // The file was opened by a finding of the start screen: the page is lower here, the finding is brought into its
+        // view first, then the jump, whose notice is by the finding (its record may be loaded before that)
+        const jump = pendingJump;
+        if (follows && jump) {
+            jump.bringing = true;
+            mcpPage.bringIntoView(jump.finding, jump.place, () => {
+                jump.bringing = false;
+                tryPendingJump(); // another jump by now, or none: that one's turn
+            });
+        } else tryPendingJump();
         return;
     }
     // Rendered on entering it, or when what it shows changed (placeholderVersion):
@@ -899,12 +1006,17 @@ function showDocument() {
     const mode = view.placeholder ?? "start"; // "start" too for a document without its panel yet
     if (renderedPlaceholder?.mode !== mode || renderedPlaceholder.version !== win.placeholderVersion) {
         renderPlaceholder();
-        placeRecentFiles(renderedPlaceholder);
-        // Keys don't go to a hidden panel but to the recent files, to scroll them; when the press
-        // on a tab that shows them ends
-        pressFocus.request(() => { if (!shownPane) $("#placeholder-scroll").state.focus = true; });
     }
-    renderedPlaceholder = { mode, version: win.placeholderVersion, rewinds: win.recentsRewinds, failure: win.failure };
+    // Only while they are seen: a list hidden is not scrolled. Else once their view is chosen
+    const files = win.startView === "files";
+    const failed = files ? placeRecentFiles(renderedPlaceholder) : null;
+    // Keys don't go to a hidden panel but to the recent files, or to the list of the MCP Server
+    // page; when the press on a tab that shows them ends
+    if (renderedPlaceholder?.mode !== mode || renderedPlaceholder.version !== win.placeholderVersion
+        || renderedPlaceholder.view !== win.startView) pressFocus.request(() => focusStartView(failed));
+    const placed = files ? { rewinds: win.recentsRewinds, failure: win.failure }
+        : { rewinds: renderedPlaceholder?.rewinds, failure: renderedPlaceholder?.failure };
+    renderedPlaceholder = { mode, view: win.startView, version: win.placeholderVersion, ...placed };
 }
 
 // Native: the search view of a document shows something else now.
@@ -1001,7 +1113,7 @@ globalThis.onDocumentReopened = function (docId, json) {
 // tabs of the page say whether it runs
 globalThis.onMcpChanged = function () {
     mcpPage.update();
-    for (const pane of panes.values()) pane.markMcpTab(mcpPage.running());
+    markMcp();
 };
 
 // Native: a file was opened, in a new document or in the one that had it open
