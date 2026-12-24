@@ -51,7 +51,8 @@ final class Findings
     private Finding[] _findings;
     private uint _lastId;
 
-    //! Told the findings after each add or remove, outside the lock; null: none
+    //! Told the findings after each add or remove, outside the lock here but maybe under one of the caller (add_finding:
+    //! that of the logs): it takes a leaf lock only and never waits for the store's thread; null: none
     void delegate(const(Finding)[] findings) nothrow onChanged;
 
     this()

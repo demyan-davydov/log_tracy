@@ -2,7 +2,7 @@
 //! written to disk: AttachmentFiles, a folder under the folder of its process
 //! (`<temp>/log-tracy-attachments-<uid>/<pid>/<n>`), where each copy is written whole or not at all, its owner's only
 //! (utils/whole_file) under a name of its own fit for any system (fileNameOf; attachedName reads it back). A copy goes with
-//! its log unless a finding names it (mcp/logs, closerOf); what is left goes at the end of the one that made
+//! its log unless a finding names it or a tab still shows it (mcp/logs, closerOf); isCopy tells one by its folder; what is left goes at the end of the one that made
 //! AttachmentFiles (newAttachmentFiles), who calls removeAll then: the owner of the findings, the window over a restart
 //! of its server. The root is the user's alone (ownRoot): a shared temp folder (Linux's /tmp) shows the logs to no
 //! other user, and a folder or link put there by another is refused. sweepAttachmentFolders removes, at a
@@ -82,6 +82,7 @@ private shared size_t foldersMade;
 final class AttachmentFiles
 {
     private string _root, _folder;
+    private string _realRoot; // the root with the links on the way to it resolved: another spelling of the path of a copy
     private shared size_t _written; // files written: the number in the name of the next
 
     //! @param root - the folder of the folders of the processes (attachmentsRoot)
@@ -91,8 +92,10 @@ final class AttachmentFiles
     {
         import std.conv : to;
         import std.path : buildPath;
+        import utils.real_path : realPath;
 
         _root = root;
+        _realRoot = realPath(root);
         _folder = buildPath(root, pid.to!string, number.to!string);
     }
 
@@ -100,6 +103,34 @@ final class AttachmentFiles
     string folder() const pure nothrow @nogc @safe
     {
         return _folder;
+    }
+
+    //! @returns whether `path` is of a copy of a file sent in a log, of this process or another of the user: told by its
+    //!   folder, as the root is spelled or with the links on the way to it resolved, the disk not looked at (so of a copy
+    //!   removed too)
+    bool isCopy(string path) const
+    {
+        return isUnder(path, _root) || isUnder(path, _realRoot);
+    }
+
+    //! @returns the paths the copy at `path` (as write gave it) may be opened by: that one, and the one with the links on
+    //!   the way to the root resolved (a file dialog may give it), if it is another
+    string[] spellings(string path) const
+    {
+        import std.algorithm.searching : startsWith;
+
+        return _realRoot == _root || !path.startsWith(_root) ? [path] : [path, _realRoot ~ path[_root.length .. $]];
+    }
+
+    // Whether `path` is of a file somewhere in the folder `root`
+    private static bool isUnder(string path, string root)
+    {
+        import log_core.stream_address : sourceKey;
+        import std.path : filenameCmp, isDirSeparator;
+
+        const folder = sourceKey(root), of = sourceKey(path);
+        return of.length > folder.length && isDirSeparator(of[folder.length])
+            && filenameCmp(of[0 .. folder.length], folder) == 0;
     }
 
     //! @brief Writes the file `a` whole or not at all, its owner's only, with the bytes `fill` gives (it may throw to
@@ -326,6 +357,44 @@ unittest
     const first = one.write(a, (scope write) { write([1]); }), second = two.write(a, (scope write) { write([2]); });
     one.removeAll();
     assert(!exists(first) && exists(second), "the copies of the other stay");
+}
+
+@("AttachmentFiles.isCopy: a path in the folder of the copies, of any process; not one beside it, nor a stream")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : buildPath;
+
+    const folder = testRoot("is_copy"), root = buildPath(folder, "root");
+    scope (exit)
+        rmdirRecurse(folder);
+    auto files = new AttachmentFiles(root, 42, 1);
+    foreach (path; [buildPath(files.folder, "0-a.dlt"), buildPath(root, "43", "7", "0-a.dlt"),
+            buildPath(root, "42", ".", "x", "..", "1", "0-a.dlt")])
+        assert(files.isCopy(path), path);
+    foreach (path; [root, root ~ "-other/0-a.dlt", buildPath(root, "..", "0-a.dlt"), "/logs/a.dlt", "",
+            "tcp://127.0.0.1:3490"])
+        assert(!files.isCopy(path), path);
+}
+
+version (Posix)
+@("AttachmentFiles.isCopy: a path that reaches the folder of the copies past a link is of a copy too")
+unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, symlink;
+    import std.path : buildPath;
+    import utils.real_path : realPath;
+
+    const folder = realPath(testRoot("is_copy_link"));
+    scope (exit)
+        rmdirRecurse(folder);
+    mkdirRecurse(buildPath(folder, "real"));
+    symlink(buildPath(folder, "real"), buildPath(folder, "link"));
+    auto files = new AttachmentFiles(buildPath(folder, "link", "root"), 42, 1);
+    const copy = buildPath(files.folder, "0-a.dlt"), other = buildPath(folder, "real", "root", "42", "1", "0-a.dlt");
+    assert(files.isCopy(copy) && files.isCopy(other));
+    assert(files.spellings(copy) == [copy, other]);
+    assert(!files.isCopy(buildPath(folder, "real", "a.dlt")));
 }
 
 @("AttachmentFiles.removeAll: what can't be removed doesn't keep the others")

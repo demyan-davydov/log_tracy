@@ -44,8 +44,9 @@ log of an archive (`architecture-indexing.md`, Archives).
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
   reading of its parent and a format, until more packets of the file come: then it is written and opened anew; named by `attachedText`, not its file, in every text and the status; the
   zones an answer says are kept name it by `LogInfo.fileKey` instead, by the path of its log: a zone is of the file, not of a log open);
-  its copy goes once the store closed it, unless a finding names it (`Findings.namesFile`, asked by the closer on the store's
-  thread as the copy would go, outside the lock of the logs): the finding leads to it after its investigation is closed and over a
+  its copy goes with it, unless the store has another document of the file then (a tab shows it) or a finding names it
+  (`Findings.namesFile`), by either spelling of its path (`AttachmentFiles.spellings`: the temp folder of macOS is behind a link);
+  asked once, by the closer on the store's thread, outside the lock of the logs. So a finding leads to it after its investigation is closed and over a
   restart of the server. Nothing else removes one copy: `remove_finding` removes no file (a finding keeps only a path, which
   may be the user's own log), nor does the close of a tab. What is left the owner of the findings removes at its end
   (`AttachmentFiles.removeAll`: `WindowMcpHost.stop`, a server running or not; `mcp/headless`);
@@ -265,8 +266,9 @@ log of an archive (`architecture-indexing.md`, Archives).
   naming it (but `set_investigation_result`) is told the same words, `create_investigation` of the name makes it with a note to check the user wants
   it (`closedByUser`); there is no channel from the server into the model's conversation, so the server stops and
   tells. The window reads `Investigations` (`list` and `closing` with the programs running, `closedNames`): its lock is
-  never held while a call waits for the window. Locks: `add_finding` reads `InvestigationLogs`, then
-  adds to `Findings`, never one under the other; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
+  never held while a call waits for the window. Locks: `add_finding` adds to `Findings` under the lock of
+  `InvestigationLogs` (`look`: its log can't be let go in between, so the closer finds the finding), never the other way: the
+  lock of `Findings` is a leaf, and what `Findings.onChanged` runs takes a leaf at most; `IdHistory`'s lock is a leaf (`InvestigationLogs` writes it under its own,
   `UserTabs` under none); `Investigations` calls `InvestigationFields`, `InvestigationLogs.release` and `releaseOne`, and
   `onWork` (`InvestigationResults.markWentOn`, its lock a leaf), outside its own lock.
   `mcp/log_server` (`LogServer`: what the owner gives a server over the logs, `LogSession` serves over it; `newLogServer` makes the

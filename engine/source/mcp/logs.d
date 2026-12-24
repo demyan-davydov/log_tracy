@@ -9,9 +9,9 @@
 //! is held until every investigation that holds it is closed (release) or lets it go alone (releaseOne, close_log);
 //! both called by mcp/investigations alone, once no run of the investigation goes on: none opens or takes a log after,
 //! which nothing here checks; sharing tells the model what the user has open, not which documents an investigation may
-//! keep, so sharing off lets nothing go; the copy of a file sent in a log goes with its log, unless a finding names it.
-//! The tabs are read by mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
-//! findings). The files sent in a log are read of a log of the server only (attachments, openAttachments). Why an id
+//! keep, so sharing off lets nothing go; the copy of a file sent in a log goes with its log, unless a finding names it or a
+//! tab still shows it. The tabs are read by mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here
+//! without holding it (look, for findings: one is added under the lock here, before the log can be let go). The files sent in a log are read of a log of the server only (attachments, openAttachments). Why an id
 //! the model gives is no log of the server is what happened to it last (mcp/id_history, one object with the tabs: the
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
 //! is the server's (mcp/store_access), shared with the tabs too; the work makes all three and gives them here, and
@@ -236,7 +236,7 @@ final class InvestigationLogs
     //! generation) in the same format is one log: a later call, of this investigation or another, takes it, unless more
     //! of the file came since: that is another log, the one opened before stays as it was; another
     //! format is another log, as open opens a file in another format. The copy goes with the log (release),
-    //! unless a finding names it
+    //! unless a finding names it or a tab still shows it (closerOf)
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
     //!   checked here
     //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
@@ -506,13 +506,20 @@ final class InvestigationLogs
     //! @returns the log `id` now without holding it: a log of the server, or the document of a tab of the user
     //!   while the user shares the state of the app (a finding of a tab no investigation opened). Its stamp is of its
     //!   file now; `renumbered` is false for a tab
-    //! @throws NoSuchLog if it is neither
-    LogInfo look(uint id)
+    //! @param underLock - called with it on this thread before a log of the server can be let go: a finding it adds
+    //!   keeps the copy of a file sent in a log (closerOf). Every call of the server waits meanwhile: short, it takes a leaf
+    //!   lock only and calls neither the store nor the logs; what it throws goes out. The document of a tab no
+    //!   investigation holds may close meanwhile. null: nothing
+    //! @throws NoSuchLog if it is neither; StoreRefused if the store's thread didn't serve: `underLock` isn't called then
+    LogInfo look(uint id, scope void delegate(in LogInfo info) underLock = null)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        return onLooked(id, (Document doc) {});
+        auto info = onLooked(id, (Document doc) {});
+        if (underLock !is null)
+            underLock(info);
+        return info;
     }
 
     //! @returns of the documents `ids` the store still has, whoever holds them, their generation and the first
@@ -817,9 +824,10 @@ final class InvestigationLogs
     // other clients would wait for the lock all that time.
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
-    // The copy of a file sent in a log is removed once the store closed its document (not while a tab still reads it) if no
-    // finding names it: asked as it would go, a closer may run later than the log was let go. One that stays here
-    // stays till the end of its folder's owner: nothing removes it as the tab closes or the finding is removed
+    // The copy of a file sent in a log is removed with its log, unless the store has another document of it then (a tab
+    // shows it, reopened as another format say) or a finding names it: asked once, as the closer runs, maybe later than the
+    // log was let go. One that stays here stays till the end of its folder's owner: nothing removes it as the tab closes or
+    // the finding is removed
     // `entry` is read only
     private Closer closerOf(const ref Entry entry)
     {
@@ -833,8 +841,12 @@ final class InvestigationLogs
             try
             {
                 _store.release(hold);
-                if (file.length && !_store.isOpen(hold.docId) && (named is null || !named(file)))
-                    files.remove(file);
+                if (file.length == 0)
+                    return;
+                foreach (path; files.spellings(file)) // a tab may be opened by either, a finding is of what it shows
+                    if (_store.findBySourcePath(path).isValid || (named !is null && named(path)))
+                        return;
+                files.remove(file);
             }
             catch (Exception)
             {
@@ -2485,6 +2497,44 @@ unittest
 
     f.logs.closeAll();
     assert(!exists(first.path) && !exists(second.path));
+}
+
+@("InvestigationLogs.openAttachedLog: the copy stays while another document shows it (a tab reopened as another format)")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.file : exists;
+
+    auto f = ToolFixture.make("open_attached_tab");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const copy = f.logs.openAttachedLog(parent, 0, null, investigationA);
+    f.store.add(new LogDocument(copy.path, FormatChoice("plain-text", 0)), copy.path); // held by the tab
+    f.logs.release(investigationA, "q");
+    assert(!f.store.isOpen(copy.id) && exists(copy.path));
+}
+
+@("InvestigationLogs.openAttachedLog: the copy stays while a tab shows it by its path with the links resolved")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.file : exists;
+    import utils.real_path : realPath;
+
+    auto f = ToolFixture.make("open_attached_link");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const copy = f.logs.openAttachedLog(parent, 0, null, investigationA);
+    const other = realPath(copy.path); // another one on macOS: the temp folder is behind a link
+    f.store.add(new LogDocument(other, FormatChoice("plain-text", 0)), other);
+    f.logs.release(investigationA, "q");
+    assert(exists(copy.path));
 }
 
 version (Posix)
