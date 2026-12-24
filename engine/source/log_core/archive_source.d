@@ -611,6 +611,31 @@ unittest
     assert(source.data == content, "every byte there");
 }
 
+@("ArchiveSource: a gz whose sum differs ends with all of its bytes, damaged, no failure; one cut in its trailer fails")
+unittest
+{
+    import utils.archive.samples : gzipped, withWrongSum;
+
+    const folder = testFolder("archive_source_gz_sum");
+    scope (exit)
+        rmdirRecurse(folder);
+    const content = textOf(200_000);
+    const gz = withWrongSum(gzipped(content));
+    foreach (cut; [0, 2])
+    {
+        const path = buildPath(folder, cut ? "cut.log.gz" : "a.log.gz");
+        write(path, gz[0 .. $ - cut]);
+        auto source = new ArchiveSource(path, "", folder);
+        scope (exit)
+            source.close();
+        pollToEnd(source);
+        const last = source.state;
+        assert(last.failure.empty == (cut == 0), last.failure.text);
+        assert(last.damaged == (cut == 0));
+        assert(cut || source.data == content, "every byte there");
+    }
+}
+
 @("ArchiveSource: not an archive, or no file at all: it can't be made")
 unittest
 {

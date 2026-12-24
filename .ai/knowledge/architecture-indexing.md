@@ -629,12 +629,19 @@ the one place. The tests make their archives with `utils/archive/samples`.
   A source that fills is shared as a stream is (`SharedSource`, `LogDocument.reopenedOver`): its
   first bytes telling another format, or Open as, open it anew over the bytes unpacked; Retry
   unpacks it again.
-- A file of a zip is checked by its CRC-32 at its end (`utils/archive/zip`): the read after its last byte throws
-  `ArchiveSumDiffers`. That is no failure: the source ends with all its bytes and `State.damaged`, the log loads whole,
+- A file of a zip (`utils/archive/zip`) and of a gz (`utils/archive/archive`, `CheckedGz`) is checked by its CRC-32 at its
+  end: the read after its last byte throws `ArchiveSumDiffers`. That is no failure: the source ends with all its bytes and `State.damaged`, the log loads whole,
   and `DocumentState.damaged` tells it to the window (a strip under the main table till closed, `DocumentPane.showDamage`;
   a line of File Info, `damageText`) and to MCP. The first bytes read for the list of an archive aren't judged
-  (`readHead`). Bytes that can't be unpacked, and a gz whose sum differs (zlib), fail the load: the status view covers
-  the table. Its size told wrong is no damage: some archivers tell one over 4 GB modulo that.
+  (`readHead`). Bytes that can't be unpacked fail the load: the status view covers
+  the table. Its size told wrong is no damage: some archivers of a zip tell one over 4 GB modulo that; of a gz zlib compares
+  the length after the sum agreed, so the bytes are those archived.
+  Of a gz zlib checks the sum of each gzip member, and tells one that differs from other damage by its message only
+  (`InflateStream.endOf`); `InflateStream` goes on to the next member and keeps it (`sumDiffers`), its end is as any other: the
+  reader of a tar under it is told of no sum. The sum of a tar.gz is of the whole archive, which isn't unpacked past the file
+  opened: the file is damaged only by a sum met by its end, of an archive of several gzip members (`CheckedGz`), though the
+  damage may be in a file before. A sum that differs with
+  bytes after it that are no member fails the load: the deflate may have ended too early, a part of the file not given.
 - A name of a member that is no UTF-8 is read as one of the code page 866 (`utils/archive/member_name`):
   a guess for the letters, but no two such names become one, so the path shown finds the file again.
 - On Windows a file that grows after it was mapped is read into private memory, at most 16 MB a
