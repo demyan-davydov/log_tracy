@@ -56,6 +56,13 @@ test("a file that failed to open is shown in the placeholder, brought up if need
     assert.equal(newTabRequested(state).failure, null, "a fresh New Tab clears it too");
 });
 
+test("a fresh New Tab shows the recent files from the first one, the rest keeps their place", () => {
+    const state = newTabRequested(initialWindow);
+    assert.ok(state.recentsRewinds > initialWindow.recentsRewinds);
+    for (const kept of [recentFileRemoved(state, "/a"), documentClosed(state), openFailed(state, { path: "/a", error: "e" })])
+        assert.equal(kept.recentsRewinds, state.recentsRewinds);
+});
+
 test("the placeholder is rendered again when what it shows changes", () => {
     const start = initialWindow.placeholderVersion;
     assert.ok(newTabRequested(initialWindow).placeholderVersion > start, "a fresh New Tab");

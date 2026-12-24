@@ -509,6 +509,8 @@ was removed with the move to 6.0.5.7.
 - A block is centred in its parent by `margin: 0 *` (flex units); `margin: 0 auto` leaves it
   at the left. Vertical `*` margins take all the free height: a block after it (an `:after`)
   goes down to the bottom of the cell.
+- `style.display = "flex"` set by script overrides the `flow: vertical` of the stylesheet: the children stand in
+  a row. Show an element hidden by `display = "none"` by `display = ""` (seen on the start screen, macOS, 2026-12-24).
 - `outline` follows `border-radius`: a ring with a contrast around it is a round block with
   a `border` and an `outline` (tried for the found rows on `td.anchor:after`).
 - Foreground layers (6.0.5.5, tried on the log rows): `foreground-color` with alpha is drawn

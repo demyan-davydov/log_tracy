@@ -13,13 +13,17 @@
 //   placeholderVersion - grows when what the placeholder shows changed (it is
 //             rendered again then, not on every change of the documents: that
 //             would rebuild the recent files under the mouse)
+//   recentsRewinds - grows when the recent files are to be shown from the first
+//             one again; else a rendering leaves them where they were scrolled to
 // }
 import {
     noNewTab, openNewTab, activateNewTab, activateDocument, closeNewTab,
     documentOpened as newTabOnOpened, fileFailed, documentsCounted, shownDocument
 } from "./new-tab.js";
 
-export const initialWindow = Object.freeze({ docs: [], newTab: noNewTab, failure: null, placeholderVersion: 0 });
+export const initialWindow = Object.freeze({
+    docs: [], newTab: noNewTab, failure: null, placeholderVersion: 0, recentsRewinds: 0
+});
 
 const next = (state, changes) => Object.freeze({ ...state, ...changes });
 const renderPlaceholder = state => state.placeholderVersion + 1;
@@ -31,7 +35,10 @@ export function workspaceChanged(state, docs) {
 
 // "+": the New Tab, a fresh start
 export function newTabRequested(state) {
-    return next(state, { newTab: openNewTab(), failure: null, placeholderVersion: renderPlaceholder(state) });
+    return next(state, {
+        newTab: openNewTab(), failure: null, placeholderVersion: renderPlaceholder(state),
+        recentsRewinds: state.recentsRewinds + 1
+    });
 }
 
 // The tab of the New Tab was pressed

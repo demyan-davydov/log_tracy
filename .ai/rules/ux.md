@@ -227,6 +227,11 @@ modules stay: without them an agent makes its own.
     files. A file opened from it takes its place; ⌘O /
     File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
     isn't saved between sessions.
+    The hat, the title and why a file not in the list failed to open are always on screen: when
+    the recent files don't fit under them, only the files scroll, and their scrolling part is as
+    wide as the window; the gap over them doesn't scroll away. The files start from the first one
+    when the screen is entered and on "+", keep their place after "Remove from Recent", and a file
+    that has just failed to open is brought into view (the user's, 2026-12-24).
 25. **One menu, drawn as GNOME's main menu.** The menu is described once in D (`ui/app_menu`);
     macOS gets it native; Windows and Linux get one flat list behind a round button at the
     right of the tabs, drawn by the script from its JSON model, no menu bar, no mnemonics, no

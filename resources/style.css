@@ -80,15 +80,34 @@ header {
     flow: vertical;
     background: var(--bg-tab-active); /* that of the New Tab over it: the tab opens into its page */
     color: var(--text-main);
+    overflow: hidden;
+}
+
+/* The head (the hat, the title, why a file not among the recent ones failed) and the recent files under
+   it, centered together by flexible margins while both fit; else the head stays and the files scroll in
+   the rest, the scroll bar at the edge of the window. The gap between them is the head's bottom padding:
+   it doesn't scroll away */
+#placeholder-head {
+    flow: vertical;
+    margin-top: *;
+    padding: 24dip 0 28dip;
+}
+
+/* As tall as its files, the free height then split between the two margins. When the files don't fit,
+   its weight (100 against their 1) gives it nearly all of the free height, and it scrolls */
+#placeholder-scroll {
+    flow: vertical;
+    width: *;
+    height: 100*;
+    max-height: max-content;
+    margin-bottom: *;
     overflow-y: auto;
 }
 
-/* Centered both ways by flexible margins */
-.placeholder-body {
+.placeholder-column {
     flow: vertical;
     width: 420dip;
-    margin: * *;
-    padding: 24dip 0;
+    margin: 0 *;
 }
 
 /* The hat with a line of a log on its band; its cream is darker on the light ground */
@@ -149,7 +168,7 @@ header {
 
 .recent-files {
     flow: vertical;
-    margin-top: 28dip;
+    padding-bottom: 24dip;
 }
 
 /* The secondary text, smaller and grey. A hint: what a setting or a field does, what a part shows

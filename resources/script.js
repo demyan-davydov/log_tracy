@@ -2,6 +2,7 @@ import { $ } from "@sciter";
 import { dateOrderSetting } from "date-order.js";
 import { logTableLookChanged, logTableShownDocument } from "log-table-view.js";
 import { plusShown, failureNote, unlistedFailure } from "new-tab.js";
+import { wheelAtLimit } from "geometry.js";
 import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
@@ -51,8 +52,8 @@ let dateOrder = "system";
 // The state of the window (window-state.js): the documents, the New Tab, the
 // file that failed to open. Changed by its events only, rendered by refreshTabs()
 let win = initialWindow;
-// The placeholder rendered last: { mode, version } (see shown(),
-// placeholderVersion), null while a document is shown
+// The placeholder rendered last: { mode, version, rewinds, failure } (see shown(),
+// placeholderVersion, recentsRewinds), null while a document is shown
 let renderedPlaceholder = null;
 
 document.on("ready", function () {
@@ -160,11 +161,11 @@ function getRecentFiles() {
 // Fills the placeholder: the start screen while no document is open, the
 // content of the New Tab otherwise
 function renderPlaceholder() {
-    const placeholder = $("#empty-placeholder");
+    const head = $("#placeholder-head");
     const openShortcut = shortcutTextOf(windowMenu.menus, "file.open");
     const file = <span class="text-link" id="btn-placeholder-open">{trc("start screen", "file")}</span>;
     const stream = <span class="text-link" id="btn-placeholder-stream">{trc("start screen", "stream")}</span>;
-    placeholder.content(<div class="placeholder-body">
+    head.content(<div class="placeholder-column">
         <div class="placeholder-logo" />
         <div class="placeholder-title">{openShortcut
             ? trParts("Open a {file} {shortcut} or a {stream} (UART, TCP, UDP)",
@@ -174,18 +175,20 @@ function renderPlaceholder() {
     </div>);
     const recentFiles = getRecentFiles();
     const unlisted = unlistedFailure(win.failure, recentFiles);
-    if (unlisted) placeholder.$(".placeholder-body").append(<div class="placeholder-failure" title={unlisted.path}>
+    if (unlisted) head.$(".placeholder-column").append(<div class="placeholder-failure" title={unlisted.path}>
         <div class="placeholder-failure-name">{unlisted.name}</div>
         <div class="placeholder-failure-note error-note">{unlisted.note}</div>
     </div>);
+    const filesPane = $("#placeholder-scroll");
+    filesPane.content(<div class="placeholder-column" />);
     if (!recentFiles.length) return;
     const formats = backend.formats(); // for the menus of the files: one call for all of them
 
     // Items one by one: append() of JSX is known to work, nested arrays aren't
-    placeholder.$(".placeholder-body").append(<div class="recent-files">
+    filesPane.$(".placeholder-column").append(<div class="recent-files">
         <div class="recent-files-header">{tr("Recent files")}</div>
     </div>);
-    const list = placeholder.$(".recent-files");
+    const list = filesPane.$(".recent-files");
     const now = Date.now();
     for (const { path, name, dir, stream, exists, opened, format, lastUsed, detected, unfit } of recentFiles) {
         // The badge of the format remembered for the file; an empty one keeps the names aligned
@@ -219,6 +222,15 @@ function renderPlaceholder() {
             added.$(".recent-file-text").append(<div class="recent-file-note details">{note}</div>);
         }
     }
+}
+
+// Where the recent files stand after a rendering, `rendered` being the one before (null: the screen
+// is entered): from the first one on entering and on "+", else where they were; a file that has just
+// failed to open is brought into view, it may be anywhere in the list
+function placeRecentFiles(rendered) {
+    const filesPane = $("#placeholder-scroll");
+    if (rendered?.rewinds !== win.recentsRewinds) filesPane.scrollTo(0, 0);
+    if (win.failure && rendered?.failure !== win.failure) filesPane.$(".recent-file.failed")?.scrollIntoView();
 }
 
 // Why `path` failed to open now ("system", "unrecognized", "unreadable"), undefined if it didn't
@@ -579,6 +591,14 @@ function setupEvents() {
     platform.onMediaChange(followSystemTheme);
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
+    // The wheel past the limit of the recent files is eaten, else the file under the mouse blinks
+    // (wheelAtLimit); on the element itself, by the time it bubbles the scroll animation is on
+    const filesPane = $("#placeholder-scroll");
+    filesPane.on("wheel", evt => {
+        if (!wheelAtLimit(filesPane.scrollTop, filesPane.scrollHeight - filesPane.clientHeight, evt.deltaY)) return false;
+        evt.preventDefault();
+        return true;
+    });
 
     document.on("click", ".recent-file", (evt, item) => {
         if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
@@ -853,7 +873,7 @@ function showDocument() {
     const view = shown(win);
     const pane = view.placeholder ? null : panes.get(view.docId) ?? null;
     const empty = $("#empty-placeholder");
-    empty.style.display = pane ? "none" : "flex";
+    empty.style.display = pane ? "none" : "";
     // Hidden before its container is: hide() measures the panels it shows
     if (pane !== shownPane && shownPane) splitters = shownPane.hide();
     $("#document-panes").style.display = pane ? "" : "none";
@@ -879,10 +899,12 @@ function showDocument() {
     const mode = view.placeholder ?? "start"; // "start" too for a document without its panel yet
     if (renderedPlaceholder?.mode !== mode || renderedPlaceholder.version !== win.placeholderVersion) {
         renderPlaceholder();
-        // Keys don't go to a hidden panel; when the press on a tab that shows it ends
-        pressFocus.request(() => { if (!shownPane) empty.state.focus = true; });
+        placeRecentFiles(renderedPlaceholder);
+        // Keys don't go to a hidden panel but to the recent files, to scroll them; when the press
+        // on a tab that shows them ends
+        pressFocus.request(() => { if (!shownPane) $("#placeholder-scroll").state.focus = true; });
     }
-    renderedPlaceholder = { mode, version: win.placeholderVersion };
+    renderedPlaceholder = { mode, version: win.placeholderVersion, rewinds: win.recentsRewinds, failure: win.failure };
 }
 
 // Native: the search view of a document shows something else now.
