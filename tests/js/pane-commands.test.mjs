@@ -8,12 +8,12 @@ import { noSearch, runSearch, rerunSearch, keptSearch, searchPending, searchActi
     from "../../resources/pane-commands.js";
 import { setCatalog } from "../../resources/i18n/i18n.js";
 
-const chips = [{ text: "error", isRegex: false, matchCase: false }];
+const chips = [{ text: "error", kind: "text", matchCase: false }];
 
 test("the search kept by a Cancel of one that waited is the one the backend says, its chips in their colors", () => {
-    const kept = keptSearch([{ text: "a", isRegex: true, matchCase: true, color: 3 }, { text: "b", isRegex: false,
+    const kept = keptSearch([{ text: "a", kind: "regex", matchCase: true, color: 3 }, { text: "b", kind: "text",
         matchCase: false, withPrevious: true, color: 3 }]);
-    const query = [{ text: "a", isRegex: true, matchCase: true }, { text: "b", isRegex: false, matchCase: false,
+    const query = [{ text: "a", kind: "regex", matchCase: true }, { text: "b", kind: "text", matchCase: false,
         withPrevious: true }];
     assert.equal(searchPending(kept.search, query), false, "the chips the editor shows are those searched");
     assert.deepEqual(kept.search.colors, [3, 3]);
@@ -23,7 +23,7 @@ test("the search kept by a Cancel of one that waited is the one the backend says
 });
 
 test("a search the backend starts gets each chip with its match color", () => {
-    const two = [{ text: "a", isRegex: false, matchCase: false }, { text: "b", isRegex: true, matchCase: true }];
+    const two = [{ text: "a", kind: "text", matchCase: false }, { text: "b", kind: "regex", matchCase: true }];
     let query = null;
     const run = runSearch(noSearch, two, () => [5, 2], () => "", q => { query = q; return ""; });
     assert.equal(run.message, "");

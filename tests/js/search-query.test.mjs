@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { queryPrefix, makeChip, formatQuery, parseQuery, pastedText, pasteLimit } from "../../resources/search-query.js";
 
 const text = (t, matchCase = true) => makeChip(t, { matchCase });
-const regex = (t, matchCase = true) => makeChip(t, { isRegex: true, matchCase });
+const regex = (t, matchCase = true) => makeChip(t, { kind: "regex", matchCase });
 
 test("a new chip is text and ignores case", () => {
-    assert.deepEqual(makeChip("error"), { text: "error", isRegex: false, matchCase: false });
+    assert.deepEqual(makeChip("error"), { text: "error", kind: "text", matchCase: false });
 });
 
 test("formatQuery: chips after the prefix, joined by ' | '", () => {
@@ -86,8 +86,8 @@ test("pastedText: a long text is cut, an ellipsis shows it was", () => {
 
 test("pastedText: a regex is not cut, its line breaks become spaces", () => {
     const pattern = "(" + "alpha|".repeat(20) + "omega)";
-    assert.equal(pastedText(pattern, { isRegex: true }), pattern);
-    assert.equal(pastedText("a\nb", { isRegex: true }), "a b");
+    assert.equal(pastedText(pattern, { kind: "regex" }), pattern);
+    assert.equal(pastedText("a\nb", { kind: "regex" }), "a b");
 });
 
 test("formatQuery, parseQuery: chips joined with the previous one by '&'", () => {
@@ -102,10 +102,26 @@ test("formatQuery, parseQuery: chips joined with the previous one by '&'", () =>
 test("a regex that ends in a lone backslash is read back as it was", () => {
     for (const text of ["\\", "a\\", "a\\\\\\", "a/\\", "a\\\\"])
         for (const matchCase of [false, true]) {
-            const chips = [makeChip(text, { isRegex: true, matchCase }), makeChip("b", { withPrevious: true }),
-                makeChip("/", { isRegex: true })];
+            const chips = [makeChip(text, { kind: "regex", matchCase }), makeChip("b", { withPrevious: true }),
+                makeChip("/", { kind: "regex" })];
             assert.deepEqual(parseQuery(formatQuery(chips)), chips, formatQuery(chips));
         }
-    assert.equal(formatQuery([makeChip("a\\", { isRegex: true })]), `${queryPrefix} /a/\\i`);
+    assert.equal(formatQuery([makeChip("a\\", { kind: "regex" })]), `${queryPrefix} /a/\\i`);
     assert.equal(parseQuery(`${queryPrefix} "a"\\i`), null, "of a regex only");
+});
+
+test("formatQuery, parseQuery: a like chip is the word and its text in quotes, with no flag of case", () => {
+    const like = (t, more = {}) => makeChip(t, { kind: "like", ...more });
+    const chips = [like(`Retry "3" of 5\\`), like("b 1", { withPrevious: true }), text("like"), regex("like \\d")];
+    assert.equal(formatQuery(chips), `${queryPrefix} like "Retry \\"3\\" of 5\\\\" & like "b 1" | "like" | /like \\d/`);
+    assert.deepEqual(parseQuery(formatQuery(chips)), chips);
+    assert.deepEqual(parseQuery(`${queryPrefix}like"a"`), [like("a")], "the space is optional");
+    for (const bad of [`like`, `like "a`, `like "a"i`, `like /a/`, `likely "a"`, `like like "a"`])
+        assert.equal(parseQuery(`${queryPrefix} ${bad}`), null, bad);
+});
+
+test("pastedText: the text of a like chip is not cut: the whole message counts", () => {
+    const long = "x".repeat(pasteLimit + 10);
+    assert.equal(pastedText(long, { kind: "like" }), long);
+    assert.equal(pastedText("a\nb", { kind: "like" }), "a b");
 });

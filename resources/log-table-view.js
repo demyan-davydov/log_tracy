@@ -2,7 +2,7 @@
 //! the rows and handles the input; this script writes on its element what it shows (the attributes `doc`, `search` and `table`, the
 //! number the script talks to it by, and `hears`, what its handlers hear of the mouse: D reads them when the behavior attaches), carries what Sciter does not give it (the gestures of the trackpad, the menus, the clipboard,
 //! the notices, the tips of the titles) and tells it the look of the application. A view of a panel (view-table.js) holds one `LogTableView`.
-import { columns, setAnchor, logTableCall, logTableSetLook, logTableMinWidthNames } from "backend.js";
+import { columns, likeText, setAnchor, logTableCall, logTableSetLook, logTableMinWidthNames } from "backend.js";
 import { collectLook, lookSource } from "log-table-look.js";
 import { lockAxis, panAxis } from "log-table-gesture.js";
 import { anchorNotice, isAnchorClick } from "anchor-click.js";
@@ -252,12 +252,16 @@ export class LogTableView {
             const table = this.tableId;
             // The items name the message, not the row: the rows may move from under an open menu (the head of a stream's log goes)
             const message = hit.id ?? -1;
+            this.likeText = likeText(this.docId, message); // of the message now: it may go from under an open menu too
             evt.source = Element.create(<menu class="context">
                 {hit.hasText ? <li class="log-table-copy" table={table} kind="0" message={message} column={hit.index}>
                     {tr("Copy")}<span class="accesskey">{primaryShortcutText("C", isMac())}</span>
                 </li> : []}
                 <li class="log-table-copy" table={table} kind="2" message={message} column={hit.index}>{tr("Copy Cell")}</li>
                 <li class="log-table-copy" table={table} kind="1" message={message} column={hit.index}>{tr("Copy Row")}</li>
+                <hr />
+                {this.likeText ? <li class="log-table-like" table={table}>{tr("Find Similar")}</li>
+                    : <li class="log-table-like" table={table} disabled>{tr("Find Similar")}</li>}
             </menu>);
             return true;
         });
@@ -288,6 +292,12 @@ globalThis.logTableCopyCut = json => {
 document.on("click", "menu.context > li.log-table-copy", (evt, item) => {
     const number = name => parseInt(item.getAttribute(name));
     views.get(number("table"))?.call("copy", number("kind"), number("message"), number("column"));
+});
+
+// Find Similar: the panel of the table searches for the messages like the one the menu was opened on
+document.on("click", "menu.context > li.log-table-like", (evt, item) => {
+    const view = views.get(parseInt(item.getAttribute("table")));
+    if (view?.likeText && !item.hasAttribute("disabled")) view.findLike?.(view.likeText);
 });
 
 // A table tells what the mouse did to a title or a cell (JSON, `LogTableView.onPointer`); its view hands it to whoever listens

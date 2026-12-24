@@ -7,11 +7,11 @@ import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, insertChips,
     contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
-    backspaceInChip, edgeSpaces,
+    backspaceInChip, edgeSpaces, functionTyped, takeFunction,
 } from "../../resources/search-editing.js";
 
 const text = (t, matchCase = false) => makeChip(t, { matchCase });
-const regex = (t) => makeChip(t, { isRegex: true });
+const regex = (t) => makeChip(t, { kind: "regex" });
 const gap = (g) => ({ gap: g });
 const at = (chip, offset) => ({ chip, offset });
 
@@ -387,13 +387,13 @@ test("closeEmpty: the state without the empty chip the caret is in, for an undo 
 });
 
 test("toggleChip: the chip edited is left, so its regex is checked at once", () => {
-    assert.deepEqual(toggleChip({ chips: [a, b], pos: at(0, 1) }, 0, "isRegex"),
-        state([{ ...a, isRegex: true }, b], 1));
+    assert.deepEqual(toggleChip({ chips: [a, b], pos: at(0, 1) }, 0, "regex"),
+        state([{ ...a, kind: "regex" }, b], 1));
 });
 
 test("toggleChip: an empty chip edited stays, with its \"&\", to be typed in", () => {
-    assert.deepEqual(toggleChip({ chips: [a, and("")], pos: at(1, 0) }, 1, "isRegex"),
-        { chips: [a, { ...and(""), isRegex: true }], pos: at(1, 0) });
+    assert.deepEqual(toggleChip({ chips: [a, and("")], pos: at(1, 0) }, 1, "regex"),
+        { chips: [a, { ...and(""), kind: "regex" }], pos: at(1, 0) });
 });
 
 test("toggleChip: of a chip the caret is not in, the caret stays where it is", () => {
@@ -432,4 +432,27 @@ test("edgeSpaces: the spaces before and after the text of a chip, not those insi
     assert.deepEqual(edgeSpaces("row "), [{ from: 3, to: 4 }]);
     assert.deepEqual(edgeSpaces("  a b "), [{ from: 0, to: 2 }, { from: 5, to: 6 }]);
     assert.deepEqual(edgeSpaces("   "), [{ from: 0, to: 3 }], "only spaces: one range");
+});
+
+const like = (t, more = {}) => makeChip(t, { kind: "like", ...more });
+
+test("functionTyped: the word of a function typed alone in the chip the caret is in", () => {
+    assert.equal(functionTyped({ chips: [text("like")], pos: at(0, 4) }), "like");
+    assert.equal(functionTyped({ chips: [a, text("like")], pos: at(1, 1) }), "like", "wherever the caret is in it");
+    assert.equal(functionTyped({ chips: [text("like")], pos: gap(1) }), null, "the chip left is a text");
+    assert.equal(functionTyped({ chips: [text("like"), a], pos: at(1, 0) }), null, "another chip");
+    for (const other of [text("lik"), text("like "), text("likes"), text("Like"), text(""), text("constructor"), regex("like"), like("like")])
+        assert.equal(functionTyped({ chips: [other], pos: at(0, 0) }), null, JSON.stringify(other));
+});
+
+test("takeFunction: the chip becomes an empty one of the function, in its place, its group and its color", () => {
+    const chips = [a, { ...text("like"), withPrevious: true, color: 3 }, b];
+    const taken = takeFunction({ chips, pos: at(1, 4) });
+    assert.deepEqual(taken, { chips: [a, { ...like("", { withPrevious: true }), color: 3 }, b], pos: at(1, 0) });
+    assert.equal(takeFunction({ chips: [a], pos: at(0, 1) }), null, "no function typed");
+    assert.deepEqual(moveTo(taken, gap(1)).chips, [a, b], "left empty it goes as any chip");
+});
+
+test("sameQuery: a like chip is another query than a text one", () => {
+    assert.equal(sameQuery([text("a")], [like("a")]), false);
 });

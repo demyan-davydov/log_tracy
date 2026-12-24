@@ -8,7 +8,7 @@ module mcp.tools.tab_words;
 
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.rule_filter : Condition, FilterRule, FilterSet;
-import log_core.search_filter : SearchChip, chipGroups;
+import log_core.search_filter : ChipKind, SearchChip, chipGroups;
 
 //! @returns the rules of `sets` that filter a log of `columns` in words, in one of three forms:
 //!   "records where …" (include rules only), "records where …, except those where …" (both),
@@ -24,8 +24,8 @@ string rulesText(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
             (rule.kind == RuleKind.Include ? includes : excludes) ~= rule.conditions;
     if (includes.length == 0 && excludes.length == 0)
         return null;
-    const shown = includes.length ? "records where " ~ groupsText(columns, includes) : "every record";
-    return excludes.length ? shown ~ ", except those where " ~ groupsText(columns, excludes) : shown;
+    const shown = includes.length ? "records where " ~ groupsText(wordsOf(columns, includes)) : "every record";
+    return excludes.length ? shown ~ ", except those where " ~ groupsText(wordsOf(columns, excludes)) : shown;
 }
 
 //! A marker rule of a tab in words
@@ -44,7 +44,7 @@ MarkerText[] markersText(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
     MarkerText[] markers;
     foreach (ref rule; workingRules(columns, sets))
         if (rule.kind == RuleKind.Marker)
-            markers ~= MarkerText(rule.name, rule.rowColor, groupsText(columns, [rule.conditions]));
+            markers ~= MarkerText(rule.name, rule.rowColor, groupsText(wordsOf(columns, [rule.conditions])));
     return markers;
 }
 
@@ -55,19 +55,26 @@ string chipsText(const(ColumnInfo)[] columns, const(SearchChip)[] chips)
 {
     import log_core.column_lookup : firstPayloadColumn;
     import log_core.rule_filter : Check;
+    import std.algorithm.iteration : map;
+    import std.array : array;
+    import std.format : format;
 
     const payload = firstPayloadColumn(columns);
     const column = payload >= 0 ? columns[payload].id : "payload";
-    const(Condition)[][] groups;
-    foreach (group; chipGroups(chips))
+    // A chip as a condition of the rules, a like one in words of its own: no rule has it
+    string chipText(const ref SearchChip chip)
     {
-        Condition[] conditions;
-        foreach (i; group)
-            conditions ~= Condition(column, chips[i].isRegex ? Check.Regex : Check.Contains, chips[i].text, 0, 0,
-                chips[i].ignoreCase);
-        groups ~= conditions;
+        if (chip.kind == ChipKind.like)
+            return format!"%s is like %(%s%) (the numbers may be others)"(column, [chip.text]);
+        const check = chip.kind == ChipKind.regex ? Check.Regex : Check.Contains;
+        const condition = Condition(column, check, chip.text, 0, 0, chip.ignoreCase);
+        return conditionText(columns, condition);
     }
-    return groups.length ? "records where " ~ groupsText(columns, groups) : null;
+
+    string[][] groups;
+    foreach (group; chipGroups(chips))
+        groups ~= group.map!(i => chipText(chips[i])).array;
+    return groups.length ? "records where " ~ groupsText(groups) : null;
 }
 
 //! @returns `condition` in words: `app is "PLAY"`, `payload contains "crash" (any case)`, `payload matches
@@ -118,17 +125,25 @@ private string conditionText(const(ColumnInfo)[] columns, const ref Condition co
     }
 }
 
-// Groups of conditions in words: the conditions of a group joined by "and", the groups by "or", a group of several
-// in brackets when there are more groups
-private string groupsText(const(ColumnInfo)[] columns, const(Condition)[][] groups)
+// The conditions of each group in words
+private string[][] wordsOf(const(ColumnInfo)[] columns, const(Condition)[][] groups)
 {
     import std.algorithm.iteration : map;
+    import std.array : array;
+
+    return groups.map!(group => group.map!((ref const c) => conditionText(columns, c)).array).array;
+}
+
+// Groups of conditions, each in words, joined: the conditions of a group by "and", the groups by "or", a group of several
+// in brackets when there are more groups
+private string groupsText(const(string[])[] groups)
+{
     import std.array : join;
 
     string[] texts;
     foreach (group; groups)
     {
-        const text = group.map!((ref const c) => conditionText(columns, c)).join(" and ");
+        const text = group.join(" and ");
         texts ~= groups.length > 1 && group.length > 1 ? "(" ~ text ~ ")" : text;
     }
     return texts.join(" or ");
@@ -237,9 +252,12 @@ unittest
 unittest
 {
     // (connect & fail) | timeout, the empty chip inside the join joined with both sides
-    const chips = [SearchChip("connect", false, true), SearchChip("", false, false, true),
-        SearchChip("fail", false, true, true), SearchChip(`time\w+`, true, false)];
+    const chips = [SearchChip("connect", ChipKind.text, true), SearchChip("", ChipKind.text, false, true),
+        SearchChip("fail", ChipKind.text, true, true), SearchChip(`time\w+`, ChipKind.regex, false)];
     assert(chipsText(columns, chips) == `records where (payload contains "connect" (any case) and payload contains `
         ~ `"fail" (any case)) or payload matches regex "time\\w+"`, chipsText(columns, chips));
+    const like = [SearchChip("Retry 3 of 5", ChipKind.like), SearchChip("5", ChipKind.text, false, true)];
+    assert(chipsText(columns, like) == `records where payload is like "Retry 3 of 5" (the numbers may be others) and `
+        ~ `payload contains "5"`, chipsText(columns, like));
     assert(chipsText(columns, null) is null && chipsText(columns, [SearchChip("")]) is null);
 }

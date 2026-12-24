@@ -207,7 +207,7 @@ export const cancelSearchView = docId => {
 
 // ── Search ───────────────────────────────────────────────────────────────────
 
-// Searches the chips [{ text, isRegex, matchCase, color, withPrevious }]; none clear the search.
+// Searches the chips [{ text, kind, matchCase, color, withPrevious }]; none clear the search.
 // withPrevious (only when true): the chip is joined with the one before it (AND).
 // Returns: the error, "" if the search started
 export const startChipSearch = (docId, chips) => message(xcall("startChipSearch", docId, JSON.stringify(chips)));
@@ -253,6 +253,10 @@ export const loadDescriptions = (docId, path) => message(xcall("loadDescriptions
 export const unloadDescriptions = docId => message(xcall("unloadDescriptions", docId));
 // What is wrong with a regular expression, "" if nothing
 export const checkRegex = (pattern, matchCase) => message(xcall("checkRegex", pattern, matchCase));
+// The places [{ from, to }] in the text of a like chip of its values (numbers, hex), which may be others in a message like it
+export const likeValues = text => parsed(xcall("getLikeValues", text), []);
+// The text of the message `index` for a like chip that finds the ones like it, "" for one of no text or one that is gone
+export const likeText = (docId, index) => message(xcall("getLikeText", docId, index));
 
 // ── Files sent in the log ────────────────────────────────────────────────────
 

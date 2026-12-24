@@ -1,12 +1,14 @@
 //! The chips of a search query as the search editor of the script sends them:
-//! a JSON array of {"text", "isRegex", "matchCase", "color", "withPrevious"} (resources/pane-commands.js, `runSearch`).
+//! a JSON array of {"text", "kind", "matchCase", "color", "withPrevious"} (resources/pane-commands.js, `runSearch`).
+//! "kind" is a name of ChipKind; the queries kept before it was there say "isRegex", a boolean, instead.
 //! "withPrevious" is there only when true: the chip is joined with the one before it (AND).
 //! The same form, without the colors, keeps the queries of a file in the settings (its search history).
 //! Apart from the window so it can be tested.
 module ui.search_chips;
 
 import log_core.log_filter : LogFilter;
-import log_core.search_filter : SearchChip;
+import log_core.search_filter : ChipKind, SearchChip;
+import std.conv : to;
 import std.json : JSONException, JSONType, JSONValue;
 
 //! @brief Reads the chips of a query sent by the script.
@@ -27,7 +29,7 @@ SearchChip[] chipsFromJson(const JSONValue json)
         if (item.type != JSONType.object)
             throw new JSONException("a chip is not an object");
         const joined = ("withPrevious" in item.object) !is null && flag(item, "withPrevious");
-        chips ~= SearchChip(item["text"].str, flag(item, "isRegex"), !flag(item, "matchCase"), joined);
+        chips ~= SearchChip(item["text"].str, kindOf(item), !flag(item, "matchCase"), joined);
     }
     return chips;
 }
@@ -103,13 +105,42 @@ JSONValue chipsToJson(const(SearchChip)[] chips)
     JSONValue[] items;
     foreach (const ref chip; chips)
     {
-        auto item = JSONValue(["text": JSONValue(chip.text), "isRegex": JSONValue(chip.isRegex),
+        auto item = JSONValue(["text": JSONValue(chip.text), "kind": JSONValue(chip.kind.to!string),
             "matchCase": JSONValue(!chip.ignoreCase)]);
         if (chip.withPrevious)
             item["withPrevious"] = true;
         items ~= item;
     }
     return JSONValue(items);
+}
+
+// The kind of a chip, by its name or, in a query kept by an older version, by "isRegex"
+private ChipKind kindOf(const ref JSONValue chip)
+{
+    import std.traits : EnumMembers;
+
+    if ("kind" !in chip.object)
+        return flag(chip, "isRegex") ? ChipKind.regex : ChipKind.text;
+    const name = chip["kind"].str; // throws if not a string
+    foreach (kind; EnumMembers!ChipKind)
+        if (name == kind.to!string)
+            return kind;
+    throw new JSONException("no such kind of a chip");
+}
+
+//! @brief The places in `text`, the text of a like chip, of the values that may be others in a message like it:
+//! a JSON array of {"from", "to"} in UTF-16 units, as the script marks them (resources/platform.js, `markRanges`)
+JSONValue likeValuesToJson(string text)
+{
+    import utils.like_text : forEachValue;
+    import utils.utf : utf16Of;
+
+    JSONValue[] places;
+    forEachValue(utf16Of(text), (size_t start, size_t end) @trusted {
+        places ~= JSONValue(["from": start, "to": end]);
+        return true;
+    });
+    return JSONValue(places);
 }
 
 private bool flag(const ref JSONValue chip, string name)
@@ -120,9 +151,9 @@ private bool flag(const ref JSONValue chip, string name)
 @("chipsFromJson: the chips in their order, with their type and case")
 unittest
 {
-    const chips = chipsFromJson(`[{"text": "a|b", "isRegex": false, "matchCase": false},
-        {"text": "time(out|d)", "isRegex": true, "matchCase": true}, {"text": " ", "isRegex": false, "matchCase": true}]`);
-    assert(chips == [SearchChip("a|b", false, true), SearchChip("time(out|d)", true, false), SearchChip(" ")]);
+    const chips = chipsFromJson(`[{"text": "a|b", "kind": "text", "matchCase": false},
+        {"text": "time(out|d)", "kind": "regex", "matchCase": true}, {"text": " ", "kind": "text", "matchCase": true}]`);
+    assert(chips == [SearchChip("a|b", ChipKind.text, true), SearchChip("time(out|d)", ChipKind.regex, false), SearchChip(" ")]);
     assert(chipsFromJson(`[]`).length == 0);
 }
 
@@ -132,19 +163,35 @@ unittest
     import std.exception : assertThrown;
 
     assertThrown(chipsFromJson(`{"text": "a"}`), "not an array");
-    assertThrown(chipsFromJson(`[{"isRegex": false, "matchCase": true}]`), "no text");
-    assertThrown(chipsFromJson(`[{"text": 1, "isRegex": false, "matchCase": true}]`), "a text that isn't a string");
-    assertThrown(chipsFromJson(`[{"text": "a", "isRegex": "yes", "matchCase": true}]`), "a flag that isn't a boolean");
-    assertThrown(chipsFromJson(`[{"text": "a", "isRegex": false, "ignoreCase": true}]`), "no matchCase");
+    assertThrown(chipsFromJson(`[{"kind": "text", "matchCase": true}]`), "no text");
+    assertThrown(chipsFromJson(`[{"text": 1, "kind": "text", "matchCase": true}]`), "a text that isn't a string");
+    assertThrown(chipsFromJson(`[{"text": "a", "kind": 1, "matchCase": true}]`), "a kind that isn't a name");
+    assertThrown(chipsFromJson(`[{"text": "a", "kind": "text", "ignoreCase": true}]`), "no matchCase");
+    assertThrown(chipsFromJson(`[{"text": "a", "kind": "glob", "matchCase": true}]`), "no such kind");
+    assertThrown(chipsFromJson(`[{"text": "a", "isRegex": "yes", "matchCase": true}]`), "an old flag that isn't a boolean");
     assertThrown(chipsFromJson(`[`), "not JSON");
+}
+
+@("chipsFromJson: a query kept by an older version says isRegex, no kind")
+unittest
+{
+    assert(chipsFromJson(`[{"text": "a", "isRegex": false, "matchCase": false}, {"text": "b", "isRegex": true, "matchCase": true}]`)
+        == [SearchChip("a", ChipKind.text, true), SearchChip("b", ChipKind.regex, false)]);
+}
+
+@("likeValuesToJson: the places of the values in UTF-16 units, none for a text without them")
+unittest
+{
+    assert(likeValuesToJson("щит 😀 41 of 5").toString == `[{"from":7,"to":9},{"from":13,"to":14}]`);
+    assert(likeValuesToJson("started").toString == "[]" && likeValuesToJson("").toString == "[]");
 }
 
 @("queryFromJson: each chip with its color, a chip without one with its place")
 unittest
 {
-    const query = queryFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "color": 5},
-        {"text": "b", "isRegex": false, "matchCase": false}, {"text": "c", "isRegex": true, "matchCase": true, "color": 2}]`);
-    assert(query.chips == [SearchChip("a", false, true), SearchChip("b", false, true), SearchChip("c", true, false)]);
+    const query = queryFromJson(`[{"text": "a", "kind": "text", "matchCase": false, "color": 5},
+        {"text": "b", "kind": "text", "matchCase": false}, {"text": "c", "kind": "regex", "matchCase": true, "color": 2}]`);
+    assert(query.chips == [SearchChip("a", ChipKind.text, true), SearchChip("b", ChipKind.text, true), SearchChip("c", ChipKind.regex, false)]);
     assert(query.colors == [5, 1, 2]);
 }
 
@@ -153,9 +200,9 @@ unittest
 {
     import std.exception : assertThrown;
 
-    assertThrown(queryFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "color": "red"}]`));
-    assertThrown(queryFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "color": -1}]`));
-    assertThrown(queryFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "color": 1.5}]`));
+    assertThrown(queryFromJson(`[{"text": "a", "kind": "text", "matchCase": false, "color": "red"}]`));
+    assertThrown(queryFromJson(`[{"text": "a", "kind": "text", "matchCase": false, "color": -1}]`));
+    assertThrown(queryFromJson(`[{"text": "a", "kind": "text", "matchCase": false, "color": 1.5}]`));
 }
 
 @("SearchColors: the colors of the search that runs stay beside those of the latest query, others go")
@@ -183,17 +230,17 @@ unittest
 {
     import std.exception : assertThrown;
 
-    const chips = [SearchChip("a"), SearchChip("b", false, false, true)];
+    const chips = [SearchChip("a"), SearchChip("b", ChipKind.text, false, true)];
     const json = chipsToJson(chips);
     assert(chipsFromJson(json) == chips);
     assert("withPrevious" !in json[0].object && json[1]["withPrevious"].boolean);
-    assertThrown(chipsFromJson(`[{"text": "a", "isRegex": false, "matchCase": false, "withPrevious": 1}]`));
+    assertThrown(chipsFromJson(`[{"text": "a", "kind": "text", "matchCase": false, "withPrevious": 1}]`));
 }
 
 @("chipsToJson: the form chipsFromJson reads")
 unittest
 {
-    const chips = [SearchChip("a|b", false, true), SearchChip(`x\d+`, true, false)];
+    const chips = [SearchChip("a|b", ChipKind.text, true), SearchChip(`x\d+`, ChipKind.regex, false)];
     assert(chipsFromJson(chipsToJson(chips)) == chips);
     assert(chipsToJson(chips)[0]["text"].str == "a|b");
     assert(!chipsToJson(chips)[0]["matchCase"].boolean && chipsToJson(chips)[1]["matchCase"].boolean);

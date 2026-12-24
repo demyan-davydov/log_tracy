@@ -272,7 +272,7 @@ export class DocumentPane {
             progress: $(".search-progress"), isStream: () => this.stream !== null,
             dropped: kept => this.searchBar.restoreKept(kept) });
         this.follower = new SelectionFollower(table => this.followSelection(table));
-        this.hearRowsChosen();
+        this.hearTables();
 
         this.filterPanel = new FilterPanel(this.root.$(".filter-page"), docId, {
             theme: () => host.theme(),
@@ -317,9 +317,17 @@ export class DocumentPane {
         return [this.main, this.search];
     }
 
-    // A row the user selects in one table is shown in the other (followSelection): D tells the row chosen (`logTableRowChosen`)
-    hearRowsChosen() {
+    // What a table asks of the panel. A row the user selects in one table is shown in the other (followSelection): D tells the
+    // row chosen (`logTableRowChosen`). Find Similar of its menu searches for the messages like one, by the text of it
+    hearTables() {
+        for (const { logTable } of this.tables) logTable.findLike = text => this.findLike(text);
         for (const table of this.tables) table.logTable.rowChosen = (id, delayed) => this.rowChosen(table, delayed);
+    }
+
+    // The keys stay with the table the menu was of
+    findLike(text) {
+        this.showBottomPage("search");
+        this.searchBar.findLike(text);
     }
 
     // The tab shows another document, `docId` (its format changed to one of other records,
@@ -336,7 +344,7 @@ export class DocumentPane {
         const keys = this.tables.find(table => isInside(focused, table.logTable.element)) ?? null;
         for (const table of this.tables) table.retarget(docId);
         if (keys) keys.logTable.element.state.focus = true; // a status view over it takes them on its update
-        this.hearRowsChosen();
+        this.hearTables();
         this.hostSearchTable(); // a new table attaches as its page is shown or not
         this.filterPanel.docId = docId;
         this.searchBar.docId = docId;

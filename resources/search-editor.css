@@ -93,9 +93,12 @@
     border-color: var(--border-focus);
 }
 
-/* The hint of "&" after the last chip: it takes what is left of the chip's row, down to nothing,
-   and cuts its text there, so nothing moves and no row is added */
-.chip-editor > .join-hint {
+/* The hint after the last chip (of "&", of a function whose word is typed): it takes what is
+   left of the chip's row, down to nothing, and cuts its text there, so nothing moves and no row
+   is added. The hints lie one over another, each a block: of an inline one Sciter has a box of
+   8dip, whatever its text, and showing it by a class was seen a second late */
+.chip-editor > .chips-hint {
+    flow: stack;
     width: *;
     min-width: 0;
     height: 1.3em;
@@ -104,14 +107,15 @@
     white-space: nowrap;
 }
 
-.chip-editor .join-hint-text {
+.chip-editor .hint-text {
+    display: block;
     margin-left: 4dip;
     line-height: 1.3em;
     color: var(--text-hint);
     visibility: hidden;
 }
 
-.chip-editor > .join-hint.shown > .join-hint-text {
+.chip-editor .hint-text.shown {
     visibility: visible;
 }
 
@@ -170,6 +174,37 @@
    any match color */
 .chip-editor .chip-text::mark(edge-space) {
     background: var(--chip-edge-space);
+}
+
+/* The values in the text of a like chip: a message found may have others there */
+.chip-editor .chip-text::mark(value) {
+    background: var(--chip-edge-space);
+}
+
+/* The whole text of a message: a chip as wide as its text, up to a cap, where the text is cut only to the eye
+   (it scrolls after the caret). The cap is the chip's: on the text it would make every chip as wide as the cap */
+.chip-editor > .chip.like {
+    width: max-content;
+    max-width: 44em;
+}
+
+.chip-editor .chip.like > .chip-text {
+    width: *;
+    max-width: max-content;
+    overflow-x: hidden;
+}
+
+/* The text is the word of a function: Tab takes it as one (the hint says so) */
+.chip-editor .chip.function-word > .chip-text {
+    font-weight: bold;
+}
+
+/* The word of a function at the left of its chip */
+.chip-editor .chip-function {
+    line-height: 1.6em;
+    padding: 0 2dip;
+    color: var(--text-label);
+    cursor: default;
 }
 
 /* A mark of a switch of a chip (.* a regular expression, Aa the case): on the chip and in the history */
@@ -300,6 +335,19 @@ popup.search-history .history-chip {
     white-space: pre;
     border: 1dip solid var(--chip-border);
     border-radius: 4dip;
+}
+
+/* The text of a like chip may be a whole message: its start is enough to know it (sized as the chip of the editor) */
+popup.search-history .history-chip.like {
+    width: max-content;
+    max-width: 44em;
+}
+
+popup.search-history .history-text.like {
+    width: *;
+    max-width: max-content;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
 }
 
 popup.search-history .history-and {

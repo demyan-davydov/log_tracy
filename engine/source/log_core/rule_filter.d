@@ -1075,7 +1075,7 @@ unittest
 @("RuleFilter: a substring in any case is found as a text chip of the search finds it")
 unittest
 {
-    import log_core.search_filter : SearchChip, SearchFilter;
+    import log_core.search_filter : ChipKind, SearchChip, SearchFilter;
 
     foreach (pair; [["s", "ſ"], ["σ", "ς"], ["i", "İ"], ["k", "\u212A"], ["ошибка", "ОШИБКА"], ["ß", "ẞ"]])
     {
@@ -1083,7 +1083,7 @@ unittest
         r.text = pair[1];
         LogMessage!wchar msg;
         make(msg, r);
-        const search = SearchFilter.fromChips([SearchChip(pair[0], false, true)]);
+        const search = SearchFilter.fromChips([SearchChip(pair[0], ChipKind.text, true)]);
         assert(conditionMatches(text("payload", Check.Contains, pair[0], true), r) == search.matches(msg),
             pair[0] ~ " in " ~ pair[1]);
     }
