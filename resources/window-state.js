@@ -15,27 +15,58 @@
 //             would rebuild the recent files under the mouse)
 //   recentsRewinds - grows when the recent files are to be shown from the first
 //             one again; else a rendering leaves them where they were scrolled to
+//   startView - what the start screen shows: "files" (Open, the recent files) or "mcp" (the
+//             MCP Server page, which is in the bottom panel of a document else)
+//   mcpBehindFailure - "files" is shown only to tell of a file that failed to open over "mcp":
+//             the next file opened takes the page below it all the same
+//   mcpFollows - true from a file opened over the MCP Server view till its document is on screen
+//             with the page in its bottom panel, expanded (script.js does it, then mcpFollowed()):
+//             what is read stays on screen
 // }
+// "The start screen" in the names and comments is the New Tab too, unless the New Tab is named
+// apart: both show the same (shown()).
 import {
     noNewTab, openNewTab, activateNewTab, activateDocument, closeNewTab,
     documentOpened as newTabOnOpened, fileFailed, documentsCounted, shownDocument
 } from "./new-tab.js";
 
 export const initialWindow = Object.freeze({
-    docs: [], newTab: noNewTab, failure: null, placeholderVersion: 0, recentsRewinds: 0
+    docs: [], newTab: noNewTab, failure: null, placeholderVersion: 0, recentsRewinds: 0,
+    startView: "files", mcpBehindFailure: false, mcpFollows: false
 });
 
 const next = (state, changes) => Object.freeze({ ...state, ...changes });
 const renderPlaceholder = state => state.placeholderVersion + 1;
+// The start screen on `view`, chosen anew: nothing is left of a failure before
+const startOn = view => ({ startView: view, mcpBehindFailure: false });
+// What changes in `state` when a file just opened takes the place of the start screen: the MCP Server
+// page, if it was there, goes on below the file
+const startLeftForFile = state => state.startView === "mcp" || state.mcpBehindFailure
+    ? { ...startOn("files"), mcpFollows: true } : {};
 
-// The documents as the backend reports them now
+// The documents as the backend reports them now. The first ones take the place of the start
+// screen here, not in documentOpened(): either may come first
 export function workspaceChanged(state, docs) {
-    return next(state, { docs, newTab: documentsCounted(state.newTab, docs.length) });
+    const first = !state.docs.length && docs.length;
+    return next(state, {
+        docs, newTab: documentsCounted(state.newTab, docs.length), ...(first ? startLeftForFile(state) : {})
+    });
 }
 
-// "+": the New Tab, a fresh start
+// The files or the MCP Server page chosen on the start screen or the New Tab: `view` as startView
+export function startViewChosen(state, view) {
+    return next(state, startOn(view));
+}
+
+// The document shown has the MCP Server page in its bottom panel now (mcpFollows)
+export function mcpFollowed(state) {
+    return next(state, { mcpFollows: false });
+}
+
+// "+": the New Tab, a fresh start, on the files
 export function newTabRequested(state) {
     return next(state, {
+        ...startOn("files"),
         newTab: openNewTab(), failure: null, placeholderVersion: renderPlaceholder(state),
         recentsRewinds: state.recentsRewinds + 1
     });
@@ -57,28 +88,39 @@ export function documentPressed(state) {
     return next(state, { newTab: activateDocument(state.newTab) });
 }
 
-// A file was opened, or its open tab shown: from the New Tab if it was shown.
-// A failure shown in the placeholder goes with it.
+// A file was opened, or its open tab shown: from the New Tab if it was shown, which goes, its MCP
+// Server page on below the file (mcpFollows; on the start screen without documents it is
+// workspaceChanged() that sees to it). A failure shown in the placeholder goes too.
 export function documentOpened(state) {
     return next(state, {
+        ...(state.newTab.active ? startLeftForFile(state) : {}),
         newTab: newTabOnOpened(state.newTab), failure: null,
         placeholderVersion: state.failure ? renderPlaceholder(state) : state.placeholderVersion
     });
 }
 
 // A file failed to open: its reason is shown in the placeholder (under the file in the
-// recent files, or apart: unlistedFailure of new-tab.js), brought up if a document is shown
+// recent files, or apart: unlistedFailure of new-tab.js), brought up if a document is shown.
+// Other files opened with it may be on their way: the MCP Server page it failed over is
+// remembered for them (mcpBehindFailure)
 export function openFailed(state, failure) {
+    const mcpWasThere = shown(state).docId === undefined && (state.startView === "mcp" || state.mcpBehindFailure);
     return next(state, {
-        newTab: fileFailed(state.newTab, state.docs.length), failure,
+        startView: "files", mcpBehindFailure: mcpWasThere, newTab: fileFailed(state.newTab, state.docs.length), failure,
         placeholderVersion: renderPlaceholder(state)
     });
 }
 
-// A document was closed: the recent files show when its file was used now,
-// not "Opened"
-export function documentClosed(state) {
-    return next(state, { placeholderVersion: renderPlaceholder(state) });
+// A document was closed (called before workspaceChanged() tells the ones left): the recent files
+// show when its file was used now, not "Opened". If it was the last one and on screen, the start
+// screen comes instead of it: on the MCP Server page if `mcpBelow` (the page was on screen in the
+// bottom panel), else on the files. Closed under the New Tab shown, the New Tab stays as it is
+export function documentClosed(state, mcpBelow = false) {
+    const startComes = state.docs.length === 1 && shown(state).docId !== undefined;
+    return next(state, {
+        placeholderVersion: renderPlaceholder(state),
+        ...(startComes ? startOn(mcpBelow ? "mcp" : "files") : {})
+    });
 }
 
 // A file was removed from the recent files: they are rendered without it; a

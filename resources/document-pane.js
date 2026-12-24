@@ -606,6 +606,12 @@ export class DocumentPane {
         this.root.$(".bottom-tab[data-page=mcp]").classList.toggle("marked", running);
     }
 
+    // True while the MCP Server page is the one open in the bottom panel, by the state of the panel. Not
+    // McpPage.shown(), which asks whether the element of the page is laid out now, on the start screen too
+    showsMcp() {
+        return this.visible && !this.collapsed && this.bottomPage === "mcp";
+    }
+
     // The place of the MCP Server page: its content is the window's (mcp-page.js),
     // put here while this panel is shown
     mcpSlot() {

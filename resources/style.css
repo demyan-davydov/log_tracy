@@ -83,6 +83,30 @@ header {
     overflow: hidden;
 }
 
+/* Its two views, one shown: the files, and the MCP Server page on the ground it has in the bottom panel */
+#placeholder-files,
+#placeholder-mcp {
+    size: *;
+    flow: vertical;
+    overflow: hidden;
+}
+
+#placeholder-mcp {
+    background: var(--bg-table);
+    border-bottom: 1dip solid var(--border-strong);
+}
+
+/* The choice of the view: at one place in both, centered at the bottom of the window */
+#start-views {
+    width: max-content;
+    margin: 8dip *;
+}
+
+/* The mark of the MCP Server tab (.bottom-tab.marked); the button chosen has its own color */
+#start-views > button.marked:not(:checked) {
+    color: var(--text-link);
+}
+
 /* The head (the hat, the title, why a file not among the recent ones failed) and the recent files under
    it, centered together by flexible margins while both fit; else the head stays and the files scroll in
    the rest, the scroll bar at the edge of the window. The gap between them is the head's bottom padding:
@@ -2316,6 +2340,20 @@ button:active {
    of the buttons: a rule of its own lost to that rule's margin, the line was double) */
 .segmented > button:first-child,
 .segmented > .segment:first-child { margin-left: 0; }
+
+/* Buttons of their own near each other, not joined: a choice of what the window shows, not of a setting. Pills
+   (user, 2026-12-24): the radius is half of the height, so the height is in em as a whole, about that of the other
+   buttons. Not 50%: of a wide button it would make an ellipse */
+.segmented.apart { border-spacing: 6dip; }
+.segmented.apart > button,
+.segmented.apart > button:first-child,
+.segmented.apart > button:last-child {
+    box-sizing: border-box;
+    height: 2em;
+    margin: 0;
+    padding: 0 16dip; /* the text off the round ends */
+    border-radius: 1em;
+}
 
 .segmented > button:hover,
 .segmented > .segment:hover {

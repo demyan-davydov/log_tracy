@@ -26,13 +26,14 @@ export function summaryOf(state, settings) {
     return { failed: false, text: parts.join(" · ") };
 }
 
-// What the page shows under the summary: "summary" (nothing more: the server is off or failed, nothing of it kept),
-// "empty" (it runs, no work yet), "work". `work`: { investigations, closed, findings, results, journal }; the
+// What the page shows under the summary: "off" (the server is off, nothing of it kept: what it is for), "summary"
+// (nothing more: it failed to run, or its state is not known yet), "empty" (it runs, no work yet), "work". `work`: { investigations, closed, findings, results, journal }; the
 // findings and the results outlive the server
 export function pageKind(state, work) {
     const { investigations, closed, findings, results, journal } = work;
     if ([investigations, closed, findings, results, journal].some(part => part.length)) return "work";
-    return state?.enabled && state.running ? "empty" : "summary";
+    if (state && !state.enabled) return "off";
+    return state?.running ? "empty" : "summary";
 }
 
 // HH:MM of `ms` (since 1970), local

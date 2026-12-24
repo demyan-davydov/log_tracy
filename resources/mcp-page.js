@@ -1,6 +1,6 @@
 // The content of the MCP Server page of the bottom panel (docs/stories/mcp.md,
 // «Этап 9»; docs/stories/mcp-stateless.md, 5d): one for the whole window, put
-// into the panel of the document on screen (placeIn), so the item selected and
+// into the panel of the document on screen, or on the start screen (placeIn), so the item selected and
 // the scroll stay whichever tab is shown. A summary line of the server with
 // the link "Configure...", the clients that called within the hour;
 // then a list on the left (the findings of the server, its investigations open,
@@ -76,6 +76,7 @@ export class McpPage {
         this.dismissed = new Map(); // the investigations removed from the page, their names to their closedOrConcludedAt then (listItems)
         this.listTop = 0; // the scroll of the list, kept over a move to another panel
         this.detailTop = 0; // and of the item selected
+        this.scrollWaits = false; // the element was moved: its scroll is as kept (listTop, detailTop) only once shown
         this.renders = new PageRenders();
         this.updates = new HiddenUpdates();
         // The blocks of code colored (markShownCode), colored once: a patch keeps a block by its key, and the code
@@ -104,21 +105,20 @@ export class McpPage {
         return this.slots.has(slot);
     }
 
-    // Makes the element of the page anew in `park` (the hidden #mcp-park, never a panel shown: it is rendered only
-    // once shown, by placeIn): a panel it has been in goes (wasIn), wherever it is now. Sciter drops the handlers of
+    // Makes the element of the page anew in `place` (that of the start screen, which is never removed; it is rendered
+    // only once shown: shownChanged): a panel it has been in goes (wasIn), wherever it is now. Sciter drops the handlers of
     // an element once an element it was ever in is removed, though it was moved out long before
     // (.ai/knowledge/sciter.md): the old one goes with that panel. Rendered once shown, as a page that lost its
-    // content: laid out, so its scroll kept here is restored (a render in the park would scroll nothing, and placeIn
-    // would keep that)
-    renew(park) {
+    // content: laid out, so its scroll kept here is restored (a render while hidden would scroll nothing)
+    renew(place) {
         this.keepScroll();
         this.slots = new WeakSet(); // the new element has been in no panel
-        this.root.remove(); // it may be in the park or another panel, not in the one that goes
+        this.root.remove(); // it may be on the start screen or in another panel, not in the one that goes
         this.root = Element.create(<div class="mcp-content" />);
         this.bind();
         this.renders.stale();
         this.updates.lost();
-        park.append(this.root);
+        place.append(this.root);
     }
 
     // Asks the backend again for its state; while the page is shown, for the findings and the journal too, and
@@ -131,8 +131,9 @@ export class McpPage {
     }
 
     // The findings asked again, the results and the journal once their revisions changed, the item selected kept, rendered if anything is
-    // new
+    // new. The page is shown
     refresh() {
+        this.scrollBack(); // before a render reads the scroll
         if (this.data.journal !== this.journalRevision) {
             this.detail.journal = this.data.journal ? backend.mcpJournal() : [];
             this.journalRevision = this.data.journal;
@@ -165,7 +166,16 @@ export class McpPage {
     // panel collapsed or not: the window tells the last two, which change no size and fire no event here): what it
     // missed while hidden is rendered once it is shown
     shownChanged() {
-        if (this.updates.shownChanged(this.shown())) this.refresh();
+        const shown = this.shown();
+        if (shown) this.scrollBack();
+        if (this.updates.shownChanged(shown)) this.refresh();
+    }
+
+    // The page is shown: scrolled as it was before it was moved (placeIn), if it is not yet
+    scrollBack() {
+        if (!this.scrollWaits) return;
+        this.scrollWaits = false;
+        this.restoreScroll();
     }
 
     renderNew() {
@@ -206,19 +216,43 @@ export class McpPage {
         if (id !== null) this.findingElement(id)?.classList.add("pointed");
     }
 
-    // True while the server runs (the dot of the MCP Server tab)
+    // Scrolls the item selected so that the finding `id` pressed at `place` (noticeElement) is seen, if it is not: the page
+    // gets lower when it goes from the start screen to a bottom panel, and what was pressed may be left under its edge.
+    // On the next frame: the panel may have been expanded just now, and its height is known once it is laid out
+    bringIntoView(id, place) {
+        requestAnimationFrame(() => this.scrollToPressed(id, place));
+    }
+
+    scrollToPressed(id, place) {
+        const pressed = this.noticeElement(id, place), detail = this.root.$(".mcp-detail");
+        if (!pressed || !detail) return;
+        const box = pressed.getBoundingClientRect(), view = detail.getBoundingClientRect();
+        if (box.top >= view.top && box.bottom <= view.bottom) return;
+        const above = 6; // dip, of the page left over it
+        detail.scrollTo(0, Math.max(0, box.top - view.top + detail.scrollTop - above));
+    }
+
+    // Gives the keys to the list. @returns false if there is none (no work yet, the server off or failed): nothing on
+    // the page takes them
+    takeKeys() {
+        const list = this.root.$(".mcp-items");
+        if (list) list.state.focus = true;
+        return !!list;
+    }
+
+    // True while the server runs (the mark of the MCP Server tab)
     running() {
         return !!this.data.state?.running;
     }
 
-    // Puts the page into `slot` (the MCP Server page of a panel), or a hidden
-    // place while no panel is shown; its scroll stays
+    // Puts the page into `slot`: the MCP Server page of a panel, or its place on the start
+    // screen; its scroll stays, put back once the page is shown there (scrollBack): `slot` may be hidden yet
     placeIn(slot) {
         this.slots.add(slot);
         if (this.root.parentElement === slot) return;
         this.keepScroll();
         slot.append(this.root);
-        this.restoreScroll();
+        this.scrollWaits = true;
         this.shownChanged(); // its sizechange may come later, or not at all for the same size
     }
 
@@ -254,6 +288,11 @@ export class McpPage {
                 <div class="mcp-empty-title">{tr("No investigations")}</div>
                 <div class="mcp-empty-hint">{tr("An AI client connected to the server creates them itself.")}</div>
                 <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
+            </div> : []}
+            {kind === "off" ? <div class="mcp-empty">
+                <div class="mcp-empty-title">{tr("Let AI clients investigate your logs")}</div>
+                <div class="mcp-empty-hint">{tr("Turn the server on in Settings, then connect Claude Code or another client.")}</div>
+                <button class="inline-button mcp-connect">{tr("Set Up…")}</button>
             </div> : []}
             {kind === "work" ? this.renderWork() : []}
         </div>);
@@ -610,7 +649,9 @@ export class McpPage {
         if (list) list.state.focus = true; // the arrows go on from it
     }
 
+    // Not while the scroll kept waits to be put back: that of the element is not the one read last
     keepScroll() {
+        if (this.scrollWaits) return;
         const list = this.root.$(".mcp-items-scroll"), detail = this.root.$(".mcp-detail");
         if (list) this.listTop = list.scrollTop;
         if (detail) this.detailTop = detail.scrollTop;
