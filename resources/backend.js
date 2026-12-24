@@ -211,9 +211,14 @@ export const cancelSearchView = docId => {
 // withPrevious (only when true): the chip is joined with the one before it (AND).
 // Returns: the error, "" if the search started
 export const startChipSearch = (docId, chips) => message(xcall("startChipSearch", docId, JSON.stringify(chips)));
-// The queries searched in the file, the latest first: [[chips]]
-export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), []);
-// Removes a query [chips] from the history of the file: whether it was there
+// The queries to search by again, {pinned, searched: [[chips]], canPin, pinnedMax}: those pinned for the logs of the kind of the
+// document, and the others searched in the file, the latest first; canPin: a query can be pinned or
+// unpinned (its format and columns are told for good); pinnedMax: with so many pinned no other one can be
+export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), { pinned: [], searched: [], canPin: false, pinnedMax: 0 });
+// Pins a query [chips] for the logs of the kind, or unpins it (it is in the history then): whether it is so now (not if
+// it can't be: canPin, pinnedMax)
+export const setSearchPinned = (docId, chips, pinned) => xcall("setSearchPinned", docId, JSON.stringify(chips), pinned) === true;
+// Removes a query [chips] from the history of the file: whether it is not there now
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
 // {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, damaged, descriptions} of the document for
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,

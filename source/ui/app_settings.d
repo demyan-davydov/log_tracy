@@ -1,6 +1,6 @@
 //! The settings of the application, kept in settings.json next to the
 //! executable (in the user's folder for an installed copy): the window, the theme, the font size of the tables, the
-//! layouts of the columns (column_layout.layoutKey) and the recent files (ui.recent_files);
+//! layouts of the columns (column_layout.layoutKey), the pinned searches (ui.pinned_searches) and the recent files (ui.recent_files);
 //! read, merged with the state of the script, written.
 module ui.app_settings;
 
@@ -16,10 +16,13 @@ import std.string : chompPrefix;
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import log_core.column_layout : ColumnState;
 import log_core.search_filter : ChipKind, SearchChip;
+static import ui.pinned_searches;
+import ui.pinned_searches : PinnedSearches, pinnedSearchesFromJson, pinnedSearchesToJson;
 public import ui.recent_files; // the recent list is a part of the settings
 
-// One overload set with the copies of the recent list
+// One overload set of the copies of the parts of the settings
 alias copyOf = ui.recent_files.copyOf;
+alias copyOf = ui.pinned_searches.copyOf;
 
 struct WindowRect
 {
@@ -334,6 +337,7 @@ struct AppSettings
     bool monospacePayload; /// the payload of the log tables in the monospace font of the levels
     string dateOrder = "system"; /// of the dates of the log tables: "system" or a name of `utils.date_order.DateOrder`
     ColumnLayouts columnLayouts; /// the columns of the log tables, by layoutKey
+    PinnedSearches pinnedSearches; /// the queries pinned for the logs of a kind, by layoutKey
     string language; /// of the interface: a BCP 47 tag ("ru", "x-pseudo"); "": the language of the system
     string searchPanelHeight; /// of the search (bottom) panel of the documents, as on exit ("250dip"); "": the script's own
     /// the bottom panel is collapsed to its tabs; `searchPanelHeight` is then the height it expands to
@@ -353,6 +357,7 @@ struct AppSettings
         this.monospacePayload = rhs.monospacePayload;
         this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
+        this.pinnedSearches = copyOf(rhs.pinnedSearches);
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
@@ -372,6 +377,7 @@ struct AppSettings
         this.monospacePayload = rhs.monospacePayload;
         this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
+        this.pinnedSearches = copyOf(rhs.pinnedSearches);
         this.language = rhs.language;
         this.searchPanelHeight = rhs.searchPanelHeight;
         this.bottomPanelCollapsed = rhs.bottomPanelCollapsed;
@@ -391,6 +397,7 @@ struct AppSettings
             monospacePayload == rhs.monospacePayload &&
             dateOrder == rhs.dateOrder &&
             columnLayouts == rhs.columnLayouts &&
+            pinnedSearches == rhs.pinnedSearches &&
             language == rhs.language &&
             searchPanelHeight == rhs.searchPanelHeight &&
             bottomPanelCollapsed == rhs.bottomPanelCollapsed &&
@@ -416,6 +423,8 @@ struct AppSettings
         hash = hashOf(mcp, hash);
         foreach (id, layout; columnLayouts) // in no order: summed
             hash += hashOf(layout, hashOf(id));
+        foreach (id, queries; pinnedSearches)
+            hash += hashOf(queries, hashOf(id));
         return hash;
     }
 }
@@ -556,6 +565,8 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["attachmentListWidth"] = JSONValue(settings.attachmentListWidth);
     if (settings.columnLayouts.length)
         j.object["columnLayouts"] = columnLayoutsToJson(settings.columnLayouts);
+    if (settings.pinnedSearches.length)
+        j.object["pinnedSearches"] = pinnedSearchesToJson(settings.pinnedSearches);
     j.object["mcp"] = mcpToJson(settings.mcp);
 
     return j;
@@ -614,6 +625,7 @@ static AppSettings loadSettings(string path = defaultSettingsPath())
 
     readPreferences(j, settings);
     ifTold(j, "columnLayouts", (in JSONValue layouts) { settings.columnLayouts = columnLayoutsFromJson(layouts); });
+    ifTold(j, "pinnedSearches", (in JSONValue pinned) { settings.pinnedSearches = pinnedSearchesFromJson(pinned); });
     ifTold(j, "mcp", (in JSONValue mcp) { settings.mcp = mcpFromJson(mcp); });
     return settings;
 }
@@ -1021,6 +1033,27 @@ unittest
     std.file.write(path, `{"columnLayouts": [1, 2], "theme": "dark"}`);
     settings = loadSettings(path);
     assert(settings.theme == "dark" && settings.columnLayouts is null);
+}
+
+@("settings: the pinned searches survive a copy, a save and a load; without them the settings differ")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_pinned_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    settings.pinnedSearches["dlt"] = [[SearchChip("error")], [SearchChip("a|b", ChipKind.regex, false)]];
+    const AppSettings copy = settings;
+    AppSettings assigned;
+    assert(assigned != settings);
+    assigned = copy;
+    assert(copy == settings && assigned == settings && assigned.toHash == settings.toHash);
+    saveSettings(settings, path);
+    assert(loadSettings(path).pinnedSearches == settings.pinnedSearches);
+    assert(mergeAppStateFromScript(settings, `{"theme": "dark"}`).pinnedSearches == settings.pinnedSearches);
+
+    assigned.pinnedSearches["dlt"][0][0].text = "warn";
+    assert(settings.pinnedSearches["dlt"][0][0].text == "error", "a copy shares no query");
 }
 
 @("withColumnLayouts: the layouts of the dialog replace those of their formats; a default one is dropped")

@@ -453,11 +453,15 @@ class MainWindow : SciterWindow
             _session.cancelAttachmentSave();
             return true;
         case "getSearchHistory":
-            // getSearchHistory(docId) -> [[chips]] of the document, the latest first
+            // getSearchHistory(docId) -> {pinned, searched, canPin, pinnedMax}: the queries pinned for the logs of its kind, those of its file
             answer(_session.searchHistoryJson(docParam()));
             return true;
+        case "setSearchPinned":
+            // setSearchPinned(docId, chipsJson, pinned) -> whether the query is pinned, or unpinned, as asked
+            resultView = _session.setSearchPinned(docParam(), param!string(1), param!bool(2));
+            return true;
         case "removeSearch":
-            // removeSearch(docId, chipsJson) -> whether the query was in the history of the file
+            // removeSearch(docId, chipsJson) -> whether the query is not in the history of the file now
             resultView = _session.removeSearch(docParam(), param!string(1));
             return true;
         case "checkRegex":

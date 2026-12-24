@@ -367,6 +367,19 @@ modules stay: without them an agent makes its own.
     moves); a click on it removes that query from the history of the file, without confirmation,
     undo or tooltip, and doesn't take it. The item folds up and goes, the list stays open, the
     next query is marked. No key removes a query.
+80. **A query is pinned by hand for the logs of a kind.** The history list has two parts: the queries pinned, then,
+    under a line, those searched in the file; the pinned ones stay in view while the history scrolls (user, 2026-12-24).
+    Nothing gets into the pinned ones by itself: most queries are of one file. The kind is what a layout of columns is
+    of (rule 40). An item of the history under the mouse shows a "×" and, at the right edge, a pin; a click on the pin pins the query:
+    it goes to the end of the pinned ones, whose order no search changes. The list stays open and nothing in it moves by
+    a pin: the query pinned or unpinned is in its part when the list is opened next (user, 2026-12-25). A pinned query is shown once,
+    its pin, a filled one, seen without the mouse too, with no "×": a click on the pin unpins it, and it is in the
+    history of the file, on top if it was not searched there, so a click by mistake doesn't lose the query (the oldest one of a full history goes). The pinned ones of a kind have a limit (user, 2026-12-25): none goes to make room,
+    the pins of the others are pale then and their tooltip says to unpin one first. They take no place among the queries
+    the history of a file keeps. As the list opens the latest query of the history is
+    marked (the first pinned one if there is none), and the arrow up goes to the pinned ones. While the format or its
+    columns are not told for good (too few lines) there are no pins: a query pinned would be lost from the log once they
+    are told, one unpinned couldn't be pinned back; the pinned ones are shown still.
 
 63. **`&` joins search chips (AND).** Typed between two chips it joins them and the caret stays
     on the sign, typed again it takes them apart; at an end of the query it starts a joined
@@ -383,7 +396,9 @@ modules stay: without them an agent makes its own.
     the key and what it does ("Tab — find similar"), both at once as the word is typed; Tab makes the chip an
     empty one of the function with the caret in it, one undo step. Enter goes on searching the word as a text, and with no hint Tab moves the focus as anywhere.
     Other functions of the search come in the same way. The chip has the word at its left in the place of
-    the switches `.*` and `Aa`, and is as wide as its text, up to a cap (the rest is cut to the eye only).
+    the switches `.*` and `Aa`. Any chip is as wide as its text, up to a cap (the rest is cut to the eye only); one of a
+    long text narrows with the field, down to a width it can still be told by, and then the chips take another row
+    (user, 2026-12-25).
     A `like` chip finds the messages of the same text but for their numbers (hex and base64 too); in the
     chip these are shaded, in the rows found they are what is highlighted. "Find Similar" of the row
     context menu replaces the query by such a chip of that message and searches at once, on the Search

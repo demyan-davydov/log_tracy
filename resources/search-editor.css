@@ -181,14 +181,32 @@
     background: var(--chip-edge-space);
 }
 
-/* The whole text of a message: a chip as wide as its text, up to a cap, where the text is cut only to the eye
-   (it scrolls after the caret). The cap is the chip's: on the text it would make every chip as wide as the cap */
-.chip-editor > .chip.like {
+/* A chip, here and in the history, is as wide as its text. One of a long text (it may be a whole message) takes the room
+   there is, down to the least (.wide; the chips after it go to another row then) and up to the most (.long): the classes
+   are of the script, chip-width.js. One max-width can't say it: Sciter has no min(). 1000*: before the hint after the
+   chips, which takes what is left (*) */
+.chip-editor > .chip,
+popup.search-history .history-chip {
+    --chip-width-least: 16em;
+    --chip-width-most: 45em;
     width: max-content;
-    max-width: 44em;
+    box-sizing: border-box;
 }
 
-.chip-editor .chip.like > .chip-text {
+.chip-editor > .chip.wide,
+popup.search-history .history-chip.wide {
+    width: 1000*;
+    min-width: var(--chip-width-least);
+    max-width: max-content;
+}
+
+.chip-editor > .chip.wide.long,
+popup.search-history .history-chip.wide.long {
+    max-width: var(--chip-width-most);
+}
+
+/* The text is cut only to the eye: it scrolls after the caret */
+.chip-editor > .chip.wide > .chip-text {
     width: *;
     max-width: max-content;
     overflow-x: hidden;
@@ -258,24 +276,40 @@ button.btn-chip-history:hover {
     background: var(--btn-default-hover);
 }
 
-/* The search history: the queries of the document under the editor */
+/* The search history: the queries pinned for the logs of the kind, then those of the document, under the editor */
 popup.search-history {
     flow: vertical;
-    max-height: 20em;
-    overflow-y: auto;
     padding: 2dip;
     background: var(--bg-input);
     border: 1dip solid var(--border-input);
     border-radius: 4dip;
 }
 
-popup.search-history > .history-empty {
+/* Each part scrolls by itself: the pinned queries stay over a long history */
+popup.search-history > .history-part {
+    flow: vertical;
+    max-height: 20em;
+    overflow-y: auto;
+}
+
+popup.search-history.parted > .history-pinned {
+    max-height: 8em;
+    padding-bottom: 2dip;
+    border-bottom: 1dip solid var(--border-color);
+}
+
+popup.search-history.parted > .history-searched {
+    max-height: 12em;
+    padding-top: 2dip;
+}
+
+popup.search-history .history-empty {
     padding: 3dip 6dip;
     color: var(--text-hint);
 }
 
-popup.search-history > .history-item,
-popup.search-history > .history-gone {
+popup.search-history .history-item,
+popup.search-history .history-gone {
     flow: horizontal;
     padding: 3dip 4dip;
     border-radius: 2dip;
@@ -284,46 +318,97 @@ popup.search-history > .history-gone {
 
 popup.search-history .history-chips {
     width: *;
+    overflow-x: hidden; /* no wider than the room left: the pin and the cross stay in view */
     flow: horizontal-wrap;
     border-spacing: 4dip;
 }
 
-popup.search-history > .history-item.current {
+popup.search-history .history-item.current {
     background: var(--chip-selected);
 }
 
-/* The cross of a query, in a slot of its own (nothing moves when it shows): only on
-   the item under the mouse, not on one marked by the arrows */
-popup.search-history .history-remove {
+/* The cross and the pin of a query, each in a slot of its own (nothing moves when they show), the pins of both parts
+   one under another at the right edge: only on the item under the mouse, not on one marked by the arrows; the pin of
+   a pinned query always */
+popup.search-history .history-act {
     width: 16dip;
     height: 16dip;
     min-width: 16dip;
-    /* Sciter: flexible top/bottom margins center it; the right one keeps it clear of
-       the scrollbar of a long list, which lies over the items */
-    margin: * 10dip * 4dip;
+    margin: * 0 * 4dip; /* Sciter: flexible top/bottom margins center it */
     border-radius: 8dip;
-    color: var(--tab-close);
     visibility: hidden;
     transition: background-color linear 100ms;
 }
 
-popup.search-history > .history-item:hover .history-remove {
+/* The scrollbar of a long part lies over the items: the buttons of both parts stay clear of it */
+popup.search-history.scrolled .history-item,
+popup.search-history.scrolled .history-gone {
+    padding-right: 14dip;
+}
+
+popup.search-history .history-item.pinned .history-pin {
+    stroke: var(--text-link);
+    fill: var(--text-link);
     visibility: visible;
 }
 
-popup.search-history .history-remove:hover {
+popup.search-history .history-item:hover .history-act,
+popup.search-history .history-act:active {
+    visibility: visible;
+}
+
+/* A pinned query is only unpinned; the slot stays, so nothing moves as it is */
+popup.search-history .history-item.pinned .history-remove {
+    visibility: hidden;
+}
+
+/* As many are pinned as can be: the others can't, their tooltip says why */
+popup.search-history.pins-full .history-item:not(.pinned) .history-pin {
+    opacity: 0.4;
+}
+
+/* On the ground of the item marked the grey and the accent are too pale */
+popup.search-history .history-item.current .history-act,
+popup.search-history .history-act:hover {
     stroke: var(--text-main);
+}
+
+popup.search-history .history-item.current.pinned .history-pin,
+popup.search-history .history-item.pinned .history-pin:hover {
+    stroke: var(--text-main);
+    fill: var(--text-main);
+}
+
+popup.search-history .history-act:hover {
     background: var(--tab-close-hover);
 }
 
-/* A query removed folds up (historyFoldMs of search-editor.js), then goes */
-popup.search-history > .history-gone {
+/* Pressed: the plate of a switch that is on, at once */
+popup.search-history .history-item .history-act:active {
+    stroke: var(--chip-toggle-on-text);
+    background: var(--chip-toggle-on);
+    transition: none;
+}
+
+popup.search-history .history-item.pinned .history-pin:active {
+    stroke: var(--chip-toggle-on-text);
+    fill: var(--chip-toggle-on-text);
+}
+
+popup.search-history.pins-full .history-item:not(.pinned) .history-pin:hover,
+popup.search-history.pins-full .history-item:not(.pinned) .history-pin:active {
+    stroke: var(--text-main);
+    background: transparent;
+}
+
+/* A query removed folds up (historyFoldMs of search-history-list.js), then goes */
+popup.search-history .history-gone {
     overflow: hidden;
     transition: height cubic-out 200ms, padding-top cubic-out 200ms, padding-bottom cubic-out 200ms,
         opacity linear 200ms;
 }
 
-popup.search-history > .history-gone.folded {
+popup.search-history .history-gone.folded {
     padding-top: 0;
     padding-bottom: 0;
     opacity: 0;
@@ -337,19 +422,6 @@ popup.search-history .history-chip {
     border-radius: 4dip;
 }
 
-/* The text of a like chip may be a whole message: its start is enough to know it (sized as the chip of the editor) */
-popup.search-history .history-chip.like {
-    width: max-content;
-    max-width: 44em;
-}
-
-popup.search-history .history-text.like {
-    width: *;
-    max-width: max-content;
-    overflow-x: hidden;
-    text-overflow: ellipsis;
-}
-
 popup.search-history .history-and {
     color: var(--text-label);
     vertical-align: middle;
@@ -359,6 +431,14 @@ popup.search-history .history-flag {
     color: var(--border-focus);
     padding-right: 3dip;
     vertical-align: middle;
+}
+
+/* A long text is cut, whole in Sciter's own tooltip (max-content: the chip is as wide as its text) */
+popup.search-history .history-text {
+    width: *;
+    max-width: max-content;
+    overflow-x: hidden;
+    text-overflow: ellipsis;
 }
 
 popup.search-history .history-text.regex {
