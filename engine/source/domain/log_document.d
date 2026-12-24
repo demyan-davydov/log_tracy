@@ -23,7 +23,7 @@ import log_core.log_filter;
 
 import domain.anchors;
 import core.time : MonoTime;
-import domain.attachments : Attachment, AttachmentBytes, AttachmentState;
+import domain.attachments : Attachment, AttachmentBytes, AttachmentState, keepWhatWasRead;
 import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
@@ -80,6 +80,7 @@ class LogDocument : Document
     // query, or the search view would stay told cancelled with nothing to run again
     private bool _clearingSearch;
     private Anchors _anchors;
+    private const(Attachment)[] _attachmentsRead; // the list attachments() gave last while the source could be read
 
     private FormatChoice _formatChoice;
     private DescriptionsState _descriptions;
@@ -614,13 +615,16 @@ class LogDocument : Document
     }
 
     //! The document will trim its source no more (it failed, the source is lost): a stream takes no
-    //! more bytes, or its spool would grow with no limit. Once
+    //! more bytes, or its spool would grow with no limit; its files still sending are incomplete from now on
+    //! (attachments), which is told. Once
     private void stopTakingIfDone()
     {
         if (_stoppedTaking || !trimsNoMore)
             return;
         _stoppedTaking = true;
         _index.stopTaking();
+        if (_index.state.attachments)
+            _events.publish(AttachmentsChanged());
     }
 
     //! @brief Asks the source for the bytes written since, every pollInterval while no
@@ -945,7 +949,18 @@ class LogDocument : Document
 
     override Attachment[] attachments()
     {
-        return _index.attachments;
+        auto list = _index.attachments; // by its source: more of a file may come
+        const now = state;
+        // Asked after the read, which may be the one that finds the loss: what is read then may be zeros
+        if (_index.sourceLost)
+            keepWhatWasRead(list, _attachmentsRead);
+        else
+            _attachmentsRead = list.dup;
+        if (now.sourceLost || now.doneFor) // but no more is taken here
+            foreach (ref a; list)
+                if (a.state == AttachmentState.sending)
+                    a.state = AttachmentState.incomplete;
+        return list;
     }
 
     override AttachmentBytes openAttachment(size_t id)
@@ -5310,6 +5325,36 @@ version (Posix)
         assert(!doc.setAnchor(5, true));
     }
 
+    @("LogDocument: the files sent in a log lost keep the names and the types they had")
+    unittest
+    {
+        import formats.dlt.testing_utils : VerboseArgs;
+        import std.file : remove, tempDir, write;
+        import std.path : buildPath;
+
+        static immutable ubyte[] png = [0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        const path = buildPath(tempDir(), "dlt_document_lost_attachments.dlt");
+        write(path, VerboseArgs().str("FLST").u32(7).str("a.bin").u32(8).str("today").u32(1).u32(8).str("FLST").record()
+            ~ VerboseArgs().str("FLDA").u32(7).u32(1).raw(png).str("FLDA").record());
+        scope (exit)
+            remove(path);
+        auto doc = openWithTestClock(path);
+        scope (exit)
+            doc.destroy();
+        waitIdle(doc);
+        size_t changed;
+        doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
+        const before = doc.attachments();
+        assert(before.length == 1 && before[0].name == "a.bin" && before[0].type.id == "png");
+
+        truncateFile(path);
+        assert(doc.attachments() == before, "the read that finds the loss");
+        assert(doc.sourceLost);
+        doc.dispatchEvents();
+        assert(changed > 0, "a list shown reads it anew");
+        assert(doc.attachments() == before, "and one after it");
+    }
+
     @("LogDocument: losing the file while loading fails the load")
     unittest
     {
@@ -6898,6 +6943,34 @@ unittest
     doc.dispatchEvents();
     assert(doc._index.firstMessage == 2 && doc.attachments.length == 0);
     assert(changed == 1, "the transfer went with its records");
+}
+
+@("LogDocument: a file still sending as its log is lost comes no further: incomplete, told changed")
+unittest
+{
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    ubyte[] data = VerboseArgs().str("FLST").u32(7).str("a.bin").u32(6).str("today").u32(2).u32(3).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(7).u32(1).raw([1, 2, 3]).str("FLDA").record();
+    auto ring = new RingMemory(data.length);
+    ring.write(data);
+    auto source = new SharedSource(ring);
+    auto other = source.another(); // another document follows the stream: losing this one doesn't end it
+    scope (exit)
+        other.close();
+    auto doc = new LogDocument(source, detectFormat("x.dlt", data), 1);
+    scope (exit)
+        doc.destroy();
+    size_t changed;
+    doc.events.subscribe((const AttachmentsChanged e) { ++changed; });
+    waitIdle(doc);
+    assert(doc.attachments[0].state == AttachmentState.sending, "the stream goes on");
+    changed = 0;
+
+    doc.giveUp();
+    doc.dispatchEvents();
+    assert(doc.attachments[0].state == AttachmentState.incomplete && doc.attachments[0].inTurn == 1);
+    assert(changed == 1, "a list shown reads it anew");
 }
 
 @("LogDocument: two documents read one capture, its head goes as far as both trimmed")

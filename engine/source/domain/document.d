@@ -251,10 +251,17 @@ struct DocumentState
     }
     //! The load goes on: it hasn't reached the end of the log (loaded), and it will go on, its
     //! source not lost and the document not done for (doneFor). A stream: true until its first pass
-    //! is over, false after it while more comes (mcp/log_texts goesOn tells that)
+    //! is over, false after it while more comes (streamGoesOn tells that)
     bool loadGoesOn() const scope pure nothrow @nogc @safe
     {
         return !loaded && !sourceLost && !doneFor;
+    }
+    //! A stream goes on past its load: what it had at first is loaded, and more records of it will come, its
+    //! source not lost and the document not done for (expectsMore alone may stay true of such a one: another
+    //! document follows the same source, or bytes came that this one takes no more)
+    bool streamGoesOn() const scope pure nothrow @nogc @safe
+    {
+        return loaded && expectsMore && !sourceLost && !doneFor;
     }
     //! What the document told of its stream last (StreamWaitChanged, StreamStatusChanged): a view
     //! that begins with a document open for long starts from it, the events that told it are gone.
@@ -392,7 +399,9 @@ interface Document
     DocumentState state();
 
     //! The files sent in the log found so far (domain/attachments): the list grows and
-    //! changes while the file loads, AttachmentsChanged tells it
+    //! changes while the file loads, AttachmentsChanged tells it. None is still sending once the document is done
+    //! for or its source is lost: what came of it is all there will be (incomplete). Of a source lost the names and the
+    //! types are those of the list asked last before that; of a file not asked for before they may be empty
     Attachment[] attachments();
 
     //! @brief Opens the attachment `id` to be read on any thread (AttachmentBytes): its packets
@@ -573,8 +582,8 @@ struct ContentGrown
 }
 
 //! The files sent in the log (Document.attachments) are other than told before: more
-//! of them, more of their packets, their end, or the log loaded to its end (a file
-//! without its end is incomplete then). Not published for a log without any.
+//! of them, more of their packets, their end, or the log loaded to its end, lost or failed
+//! (a file without its end is incomplete then). Not published for a log without any.
 struct AttachmentsChanged
 {
     enum isOverridable = true;
@@ -791,6 +800,21 @@ unittest
     assert(!state.loadGoesOn);
     state = DocumentState(spoolFailed: true);
     assert(!state.loadGoesOn, "a stream whose bytes can't be kept takes no more");
+}
+
+@("DocumentState.streamGoesOn: once loaded, while more is expected; not once lost or done for")
+unittest
+{
+    const going = DocumentState(loaded: true, expectsMore: true);
+    assert(going.streamGoesOn);
+    assert(!DocumentState(loaded: true).streamGoesOn, "a file, or a stream that ended");
+    assert(!DocumentState(expectsMore: true).streamGoesOn, "in its first pass: its load goes on");
+    DocumentState state = going;
+    state.sourceLost = true;
+    assert(!state.streamGoesOn, "what still comes is taken no more");
+    state = going;
+    state.error = TrText("broken");
+    assert(!state.streamGoesOn);
 }
 
 @("DocumentState.mayBeTaken: not one done for, nor one whose source is lost")

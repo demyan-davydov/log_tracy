@@ -937,17 +937,12 @@ UI-поток.
   ищет файл в другой папке и отвечает «Log Tracy is not running», хотя окно отвечает. Вариант:
   пересыльщик проверяет и папку по `XDG_CONFIG_HOME`, и `~/.config/log_tracy`.
 
-## Потеря источника: тексты MCP считают потерянный лог грузящимся (2026-12-15)
+## Потеря источника: что осталось (2026-12-15)
 
-- Окно и MCP больше не раздают документ с потерянным источником (`DocumentState.mayBeTaken`), а `log.loading()`
-  ложно для потерянного и упавшего лога (`DocumentState.loadGoesOn`). Остались тексты MCP, которые судят по
-  `!loaded`: `add_finding` о логе, потерянном при загрузке, говорит «loading 43%» (`mcp/tools/finding_tools`); `logData` в
-  `mcp/log_texts` дает `remainingSeconds` при статусе `lost`; в `mcp/tools/script_logs` ответ `openLog` ставит
-  `loading: true` и пишет «loading N%» (около строки 452) для потерянного. Перевести их на `loadGoesOn`.
 - File Info по-прежнему видит загрузку, кончившуюся потерей между проходами, как `loaded == false` без ошибки.
 - `passFinished` намеренно не меняется: проход, упавший на потере, кончает документ через `failForGood`
-  (`error` заполнен), потеря между проходами — через `endRunning` (`error` пуст). После `mayBeTaken` разница видна
-  только в поле `error` данных лога MCP.
+  (`error` заполнен), потеря между проходами — через `endRunning` (`error` пуст). Данные лога MCP говорят о причине одинаково
+  (`whyEnded` в `mcp/log_texts`).
 
 ## `InvestigationLogs`: ожидание потока хранилища под замком (история `scripts`, 2026-12-12)
 

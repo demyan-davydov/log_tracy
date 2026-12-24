@@ -5,7 +5,6 @@
 module mcp.tools.log_waits;
 
 import core.time : Duration, MonoTime, msecs;
-import domain.document : DocumentState;
 import domain.document_id : DocumentId;
 import mcp.agent_scans : AgentScans;
 import mcp.logs : LogInfo, InvestigationLogs;
@@ -13,18 +12,6 @@ import std.typecons : Nullable;
 
 // How often a wait for a log looks at it
 package enum pollSlice = 200.msecs;
-
-// Why the load of a log in `state` ended before the end of the log (DocumentState.loadGoesOn false, not loaded)
-private string whyEnded(in DocumentState state)
-{
-    import utils.tr_text : english;
-
-    if (state.sourceLost)
-        return "its source is lost";
-    if (state.spoolFailed)
-        return "the bytes of its stream can't be kept";
-    return english(state.error);
-}
 
 //! The waits for the logs of one run, and what was said last of each loading
 struct LogWaits
@@ -129,6 +116,7 @@ struct LogWaits
     private Nullable!bool look(DocumentId log, Nullable!size_t records, Nullable!uint readGeneration)
     {
         import log_algebra.core_error : badArgument, CoreError, CoreErrorKind, CoreException, logClosed;
+        import mcp.log_texts : endedText;
         import mcp.logs : NoSuchLog;
         import mcp.store_access : StoreRefusal, StoreRefused;
 
@@ -148,16 +136,17 @@ struct LogWaits
                 ~ "found of it no longer holds", "run the program again");
         const state = info.state;
         if (!state.loaded && !state.loadGoesOn) // nothing more will load
-            throw badArgument("wait", "log " ~ log.toString ~ " failed to load: " ~ whyEnded(state));
+            throw badArgument("wait", "log " ~ log.toString ~ " will load no further" ~ endedText(info));
         if (records.isNull ? state.loaded : state.records >= records.get)
             return Nullable!bool(true);
-        return state.loaded && !state.expectsMore ? Nullable!bool(false) : Nullable!bool.init;
+        return state.loaded && !state.streamGoesOn ? Nullable!bool(false) : Nullable!bool.init;
     }
 }
 
 @("LogWaits.loading: a log whose source is lost or whose load failed is not loading")
 unittest
 {
+    import domain.document : DocumentState;
     import utils.tr_text : TrText;
 
     LogInfo info;
@@ -170,11 +159,58 @@ unittest
     assert(!waits.loading(DocumentId(3), () => info), "failed: a program run later finds no more");
 }
 
+@("LogWaits.wait: a stream lost after its load has no more records to wait for, though its source goes on")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+    import domain.document_store : DocumentStore;
+    import domain.log_document : LogDocument;
+    import log_core.log_format : ChoiceOrigin, FormatChoice;
+    import mcp.investigation_id : InvestigationId;
+    import mcp.store_thread : DirectStoreThread;
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    static class LostStream : LogDocument
+    {
+        this(string path, FormatChoice choice, ChoiceOrigin origin)
+        {
+            super(path, choice, origin);
+        }
+
+        override DocumentState state()
+        {
+            return DocumentState(records: 1, loaded: true, expectsMore: true, sourceLost: true);
+        }
+    }
+
+    const folder = buildPath(tempDir, "log_waits_lost_test_" ~ thisProcessID.to!string);
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const path = buildPath(folder, "lost.log");
+    write(path, "a line\n");
+    auto store = new DocumentStore;
+    scope (exit)
+        store.closeAll();
+    auto logs = new InvestigationLogs(store, new DirectStoreThread, (string p, FormatChoice c,
+        ChoiceOrigin o) => cast(imported!"domain.document".Document) new LostStream(p, c, o));
+    const id = logs.open(path, null, InvestigationId(1)).id;
+
+    auto waits = LogWaits(logs, null, null);
+    const start = MonoTime.currTime;
+    assert(!waits.wait(id, Nullable!size_t(2), 5.seconds, Nullable!uint.init), "it won't grow any more");
+    assert(MonoTime.currTime - start < 2.seconds, "at once, not at the end of the time");
+}
+
 @("LogWaits.wait: a log whose load failed is refused at once, not waited for")
 unittest
 {
     import core.time : seconds;
-    import domain.document : Document;
+    import domain.document : Document, DocumentState;
     import domain.document_store : DocumentStore;
     import domain.log_document : LogDocument;
     import log_algebra.core_error : CoreErrorKind, CoreException;
@@ -221,7 +257,7 @@ unittest
     auto waits = LogWaits(logs, null, null);
     const start = MonoTime.currTime;
     auto e = collectException!CoreException(waits.wait(id, Nullable!size_t.init, 5.seconds, Nullable!uint.init));
-    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.msg.canFind("failed to load"),
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.msg.canFind("no further, failed: broken"),
         "refused: nothing more will load");
     assert(MonoTime.currTime - start < 2.seconds, "at once, not at the end of the time");
 }

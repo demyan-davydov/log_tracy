@@ -145,11 +145,12 @@ struct Saving
 
 //! @brief Says in `result`, the answer of a program that wrote to the fields of its investigation or gave a log a zone,
 //!   what
-//! came of it: the fields saved and deleted and the zones kept, or why none was; with fields saved, each log the run read while it was loading
-//! (`whileLoading`, ScriptLogs.whileLoading): what it saved may be of what the log had then. The answer is not changed
+//! came of it: the fields saved and deleted and the zones kept, or why none was; with fields saved, each log the run read
+//! not loaded to its end (`whileLoading`, ScriptLogs.whileLoading), and why if no more of it will load: what it saved may be of what the log had then. The answer is not changed
 //! otherwise
 void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] whileLoading = null)
 {
+    import mcp.log_texts : whyEnded;
     import mcp.tool : addNote;
     import std.format : format;
     import std.json : JSONType, JSONValue;
@@ -170,13 +171,18 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
     if (saving.zoned.length)
         parts ~= format!"the zone of %-(%s, %)"(saving.zoned);
     addNote(result, format!"Saved in investigation %s: %-(%s; %)"(JSONValue(saving.investigation).toString, parts));
-    // What the run read while loading (ScriptLogs.whileLoading): the fields it saved may be of it
+    // What the run read of logs not loaded to their end (ScriptLogs.whileLoading): the fields it saved may be of it
     if (saving.written.length)
         foreach (ref read; whileLoading)
-            addNote(result, read.filesOnly ? format!("This run listed the files sent in log %s while it was loading "
+        {
+            const ended = whyEnded(read.info);
+            const how = ended is null ? "while it was loading" : "as far as it was loaded, no more of it will be: " ~ ended;
+            addNote(result, read.filesOnly ? format!("This run listed the files sent in log %s %s "
                 ~ "(it had records [#%s, #%s) then): the fields it saved may be of the files it had then")(
-                read.info.id.toInt, read.from, read.to) : format!("This run read log %s while it was loading (records "
-                ~ "[#%s, #%s)): the fields it saved may be of what it had then")(read.info.id.toInt, read.from, read.to));
+                read.info.id.toInt, how, read.from, read.to) : format!("This run read log %s %s (records "
+                ~ "[#%s, #%s)): the fields it saved may be of what it had then")(read.info.id.toInt, how, read.from,
+                read.to));
+        }
     if (isObject)
         result.structured["saved"] = JSONValue(["investigation": JSONValue(saving.investigation), "fields": JSONValue(saving.written),
             "deleted": JSONValue(saving.deleted), "zones": JSONValue(saving.zoned)]);
@@ -805,6 +811,33 @@ unittest
     noteSaving(refused, Saving("boot", ["x"], null, null, "investigation.helper is a function"));
     assert(refused.text.canFind("Fields not saved: investigation.helper is a function") && "saved" !in refused.structured.object
         && refused.structured["notSaved"].str == "investigation.helper is a function", refused.text);
+}
+
+@("noteSaving: a log read while loading is said so; one whose load had ended before its end, why it was read so far")
+unittest
+{
+    import domain.document : DocumentState;
+    import mcp.log_texts : whyEnded;
+    import std.json : JSONValue;
+
+    LogInfo info;
+    info.id = DocumentId(3);
+    string noted(bool filesOnly)
+    {
+        auto answer = ToolResult("1", JSONValue(["kind": JSONValue("number")]));
+        noteSaving(answer, Saving("boot", ["errors"]), [LoadingRead(info, 0, 40, filesOnly)]);
+        assert(answer.text.canFind("log 3") && answer.text.canFind("[#0, #40)"), answer.text);
+        return answer.text;
+    }
+
+    foreach (filesOnly; [false, true])
+    {
+        info.state = DocumentState(records: 40);
+        assert(noted(filesOnly).canFind("while it was loading"), noted(filesOnly));
+        info.state.sourceLost = true;
+        const lost = noted(filesOnly);
+        assert(!lost.canFind("was loading") && lost.canFind(whyEnded(info)), lost);
+    }
 }
 
 @("noteRest: the rest of a set cut read by its field and slice; a set shown whole tells nothing")

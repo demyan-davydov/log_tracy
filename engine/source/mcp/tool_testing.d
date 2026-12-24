@@ -467,6 +467,16 @@ version (unittest)
             assert(logs.info(id.to!uint).state.loaded);
         }
 
+        //! @brief The source of the log `id` is lost from now on, as a file whose disk is gone: nothing more of it loads
+        void loseSource(uint id)
+        {
+            import domain.document_id : DocumentId;
+
+            store.doc(DocumentId(id)).giveUp();
+            store.dispatchEvents();
+            assert(logs.info(id).state.sourceLost);
+        }
+
         //! @brief Waits for the log `id` to have `records` records, its load not over
         void waitRecords(uint id, size_t records)
         {

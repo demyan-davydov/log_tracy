@@ -106,7 +106,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     import std.datetime.systime : Clock;
 
     import mcp.tools.arguments : Arguments;
-    import mcp.log_texts : goneText, loadStatus, markGone, markRenumbered;
+    import mcp.log_texts : endedText, goneText, loadStatus, markGone, markRenumbered;
     import std.algorithm.comparison : among;
     import std.format : format;
     import std.json : JSONType;
@@ -139,11 +139,11 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     const last = records.intervals[$ - 1].last;
     if (last >= available)
     {
-        if (!info.state.loaded)
+        if (info.state.loadGoesOn)
             throw new ToolError(format!"log %s has %,d records loaded so far (%s): #%s is not loaded yet"(log,
                 available, loadStatus(info), last));
-        throw new ToolError(available > left ? format!"log %s has %,d records: %s"(log, available - left, recordsText(left,
-            available)) : format!"log %s has no records"(log));
+        throw new ToolError((available > left ? format!"log %s has %,d records: %s"(log, available - left, recordsText(left,
+            available)) : format!"log %s has no records"(log)) ~ endedText(info));
     }
     const goneAsked = records.intervals[0].first < left;
     if (goneAsked)
@@ -375,6 +375,22 @@ unittest
     const log = x.f.openLoading(10);
     const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
     assert(e.canFind("#100000") && e.canFind(loadStatus(x.f.logs.info(log.to!uint))), e);
+}
+
+@("add_finding: past the records of a log lost while loading, the error says no more will load and which there are")
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.conv : to;
+
+    auto x = Fixture.make("add_finding_lost");
+    scope (exit)
+        x.f.close();
+    const log = x.f.openGrowing(10);
+    x.f.loseSource(log.to!uint);
+    const e = errorOf({ x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "100000", "comment": "x"}`); });
+    assert(e.canFind("10 records") && e.canFind("file"), e);
+    assert(!e.canFind("yet") && !e.canFind("loading") && !e.canFind("%"), "nothing to wait for: " ~ e);
 }
 
 @("list_findings: all or of a log, a closed log said, the rest after the budget")

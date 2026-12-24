@@ -32,7 +32,7 @@ import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of InvestigationLogs get of it
 import mcp.attachment_files : attachedName;
-import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, sendingText;
+import mcp.log_texts : attachedText, noAttachmentText, pastText, sendingText;
 import mcp.id_history : IdHistory;
 import mcp.user_tabs : UserTabs;
 import mcp.tool : ToolResult;
@@ -261,9 +261,9 @@ final class InvestigationLogs
                 _lock.unlock();
             Attachment[] list;
             const info = infoOf(_logs[indexOf(parent)], (Document doc) { list = doc.attachments(); }, cancelled);
-            a = fileOf(list, parent, file, info);
+            a = fileOf(list, file, info);
             if (a.state == AttachmentState.sending)
-                throw new ToolError(sendingText(a, parent, goesOn(info)));
+                throw new ToolError(sendingText(a, info));
             generation = info.generation;
             parentKey = info.fileKey;
             if (const at = attachedAt(DocumentId(parent), generation, a, formatId))
@@ -679,12 +679,12 @@ final class InvestigationLogs
             parent, kind.kind));
     }
 
-    // The file `file` of the files `list` of the log `parent` (`info`: how far it loaded, for the refusal)
-    private static Attachment fileOf(Attachment[] list, uint parent, size_t file, in LogInfo info)
+    // The file `file` of the files `list` of the log of `info`
+    private static Attachment fileOf(Attachment[] list, size_t file, in LogInfo info)
     {
         const first = list.length ? list[0].id : 0;
         if (file < first || file - first >= list.length)
-            throw new ToolError(noAttachmentText(file, parent, first, list.length, info));
+            throw new ToolError(noAttachmentText(file, info, first, list.length));
         return list[file - first];
     }
 
@@ -2423,6 +2423,28 @@ unittest
     assert(refused.canFind("is an archive (LZ4 archive)"), refused);
     assert(asked == 2, "no packet read, so none written, past the head");
     assert(!exists(f.attachments) || dirEntries(f.attachments, SpanMode.shallow).walkLength == 0, "no file left");
+}
+
+@("InvestigationLogs.openAttachedLog: a file still sending as its log was lost opens as far as it came: nothing to wait for")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
+    import std.algorithm.searching : canFind;
+
+    auto f = ToolFixture.make("open_attached_lost");
+    scope (exit)
+        f.close();
+    const parent = f.openGrowing(VerboseArgs().str("FLST").u32(1).str("inner.dlt")
+        .u32(cast(uint) buildDltMessage().length * 3).str("today").u32(3).u32(4096).str("FLST").record()
+        ~ VerboseArgs().str("FLDA").u32(1).u32(1).raw(buildDltMessage()).str("FLDA").record(), 2, new DltFormat());
+    const sending = errorOf({ f.logs.openAttachedLog(parent, 0, null, investigationA); });
+    assert(sending.canFind("still sending") && sending.canFind("waitLoaded"), sending);
+
+    f.loseSource(parent);
+    const from = f.logs.openAttachedLog(parent, 0, null, investigationA).attachedFrom;
+    assert(!from.complete && from.inTurn == 1, "its first packet of three");
 }
 
 @("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the server")

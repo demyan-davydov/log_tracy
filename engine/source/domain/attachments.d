@@ -1,5 +1,5 @@
 //! The files sent in a log as the UI sees them: Attachment, what a transfer of the
-//! catalog (domain/index/transfers) is to the user, RecordTransfer, what a record of a row is to
+//! catalog (domain/index/transfers) is to the user (what was read of it kept once the log is lost: keepWhatWasRead), RecordTransfer, what a record of a row is to
 //! its transfer, and the writing of its bytes from the
 //! packets that came in turn; and a file opened to be read on any thread (AttachmentBytes,
 //! HeldAttachment): its packets, its format and a hold of the log from its start (RecordHold),
@@ -135,6 +135,28 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in
         a.state = loading && !t.ended ? AttachmentState.sending : AttachmentState.incomplete;
     a.type = fileTypeOf(firstPacket.kind == TransferKind.data ? firstPacket.bytes : null, a.name);
     return a;
+}
+
+//! @brief Puts back in `list`, read once the source of the log is lost, what the records of each file told while they
+//!   could be read (`known`, the list read last before that): its name, date and type and the codes of its error. The rest
+//!   is of the catalog, which stays: how much came, its state. A file `known` doesn't have stays as it is
+//! @param list, known - each in the order of the ids, none skipped
+void keepWhatWasRead(Attachment[] list, const(Attachment)[] known) pure nothrow @nogc @safe
+{
+    foreach (ref a; list)
+    {
+        if (known.length == 0 || a.id < known[0].id || a.id - known[0].id >= known.length)
+            continue;
+        const was = &known[a.id - known[0].id];
+        a.name = was.name;
+        a.date = was.date;
+        a.type = was.type;
+        if (a.error == 0 && a.osError == 0) // else told by the catalog
+        {
+            a.error = was.error;
+            a.osError = was.osError;
+        }
+    }
 }
 
 //! @brief A file sent in the log opened to be read (Document.openAttachment): its packets in turn
@@ -602,4 +624,41 @@ unittest
     auto file = new Packets;
     file.told = 1UL << 62;
     assert(readAttachment(file, size_t.max) == [1, 2, 3, 4, 5, 6, 7]);
+}
+
+@("keepWhatWasRead: a file read as zeros keeps its name, date, type and error; how much came is of now; the ids tell which")
+unittest
+{
+    import utils.file_type : FileKind;
+
+    Attachment file(size_t id, string name, size_t inTurn)
+    {
+        Attachment a;
+        a.id = id;
+        a.name = name;
+        a.inTurn = inTurn;
+        return a;
+    }
+
+    auto known = [file(3, "gone.png", 1), file(4, "a.png", 2), file(5, "b.txt", 0)];
+    known[1].date = "today";
+    known[1].type = FileType("png", FileKind.image, "png");
+    known[2].error = -400;
+    known[2].osError = -2;
+    // The head of the log went since (3), and one more file came (6)
+    auto list = [file(4, "", 7), file(5, "", 0), file(6, "new.bin", 1)];
+    list[0].state = AttachmentState.incomplete;
+    list[1].error = -500; // told after its start: of the catalog
+    keepWhatWasRead(list, known);
+    assert(list[0].name == "a.png" && list[0].date == "today" && list[0].type == known[1].type);
+    assert(list[0].inTurn == 7 && list[0].state == AttachmentState.incomplete);
+    assert(list[1].name == "b.txt" && list[1].error == -500);
+    assert(list[2] == file(6, "new.bin", 1), "not known: as it is");
+
+    list[1].error = 0;
+    keepWhatWasRead(list, known);
+    assert(list[1].error == -400 && list[1].osError == -2, "an error with no start before it: of its record");
+    keepWhatWasRead(list, null);
+    assert(list[0].name == "a.png");
+    keepWhatWasRead(null, known);
 }

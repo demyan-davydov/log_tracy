@@ -1,7 +1,9 @@
 //! What the tools say of a log, in English, for the model: its summary as text (summaryText) and as data (logData,
 //! logSchema): what it is, its format, how far it loaded, its columns; one line of it for a log inside a structure
 //! (logLine); a file sent in another log named as such (attachedText), with where it came from as data
-//! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
+//! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), or why
+//! no more of it will come, lost or failed (whyEnded, the one text of it here; endedText of a line, putLoadState of
+//! data; no such log is said to load), that
 //! it was read anew (markRenumbered: once, InvestigationLogs.renumberedSaid), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
@@ -110,14 +112,48 @@ void markRenumbered(ref ToolResult result, in LogInfo info)
         result.structured["renumbered"] = true;
 }
 
-//! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first
-//!   pass is over), more may come
-bool goesOn(in LogInfo info) pure nothrow @nogc
+//! @returns why no more of the log will come: its source is lost (said alone, whatever failed with it), its load or a
+//!   later pass failed, the bytes of its stream can't be kept; of a log loaded to its end and lost or failed later too.
+//!   Null for any other. A clause in the words of a model: `its file can't be read any more` (the window has its own
+//!   text, translated: LogIndex.sourceLostText)
+string whyEnded(in LogInfo info)
 {
-    return info.state.loaded && info.state.expectsMore;
+    import log_core.stream_address : isStreamAddress;
+    import utils.tr_text : english;
+
+    if (info.state.sourceLost)
+        return isStreamAddress(info.path) ? "its stream can't be read any more" : "its file can't be read any more";
+    if (!info.state.error.empty)
+        return english(info.state.error);
+    return info.state.spoolFailed ? "the bytes of its stream can't be kept" : null;
 }
 
-//! @returns how far a log that is loading has got, for a tool that can't answer all of it:
+// The state of a log in a word, `status` of its data. Lost and failed (whyEnded says why) win over loaded: a log loaded,
+// then lost, is lost
+private string statusOf(in LogInfo info)
+{
+    return info.state.sourceLost ? "lost" : info.state.doneFor ? "failed" : info.state.loaded ? "loaded" : "loading";
+}
+
+//! @returns what a line that names the log and its records adds of one that ended so (whyEnded): `, lost: its file
+//!   can't be read any more`; null for another
+string endedText(in LogInfo info)
+{
+    const why = whyEnded(info);
+    return why is null ? null : ", " ~ statusOf(info) ~ ": " ~ why;
+}
+
+//! @brief Adds to `data`, the short data of a log, what isn't usual of its load: `loading`: true while it loads, `status`
+//! lost or failed for one that whyEnded tells of, loaded before or not; nothing for a log loaded, a stream that goes on
+void putLoadState(ref JSONValue data, in LogInfo info)
+{
+    if (whyEnded(info) !is null)
+        data["status"] = statusOf(info);
+    else if (info.state.loadGoesOn)
+        data["loading"] = true;
+}
+
+//! @returns how far a log that is loading (DocumentState.loadGoesOn) has got, for a tool that can't answer all of it:
 //!   `loading 37%, about 16 s left`
 string loadStatus(in LogInfo info)
 {
@@ -139,10 +175,10 @@ double loadProgress(in LogInfo info)
     return info.state.totalBytes ? min(0.99, cast(double) info.state.loadedBytes / info.state.totalBytes) : 0;
 }
 
-//! @returns the seconds the load may still take, at the pace it had so far; -1 if unknown
+//! @returns the seconds the load may still take, at the pace it had so far; -1 if unknown, or it goes on no more
 double secondsLeft(in LogInfo info)
 {
-    if (info.state.loaded || info.state.loadedBytes == 0 || info.state.totalBytes < info.state.loadedBytes)
+    if (!info.state.loadGoesOn || info.state.loadedBytes == 0 || info.state.totalBytes < info.state.loadedBytes)
         return -1;
     const elapsed = info.elapsed.total!"msecs" / 1000.0;
     return elapsed * (info.state.totalBytes - info.state.loadedBytes) / info.state.loadedBytes;
@@ -175,30 +211,36 @@ string decimalText(long units, long perUnit)
     return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
 }
 
-//! @returns why the file `a` of the log `log`, still sending while the log loads, isn't opened yet: how much of it came,
-//!   and what to wait for: the load of the log, or more of a `stream` (it loads never)
-string sendingText(in Attachment a, uint log, bool stream = false)
+//! @returns why the file `a` of the log of `info`, still sending (AttachmentState.sending), isn't opened yet: how much
+//!   of it came, and what to wait for: the load of the log, or more of a stream that goes on (it loads never)
+string sendingText(in Attachment a, in LogInfo info)
 {
     import std.format : format;
 
     const came = a.packets ? format!"%,d of %,d packets"(a.inTurn, a.packets) : format!"%,d packets"(a.received);
-    const wait = stream ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
+    const log = info.id.toInt;
+    const wait = info.state.streamGoesOn ? format!"a stream sends the rest later: log.waitRecords(%s) waits for more of it, then try again"(
         a.lastRecord + 2) : "log.waitLoaded() first";
     return format!"attachment %s of log %s is still sending: %s so far; %s"(a.id, log, came, wait);
 }
 
-//! @returns why the log `log` (`info`) has no file `file`: its files are [first, first + count). While it loads, or a
-//!   stream goes on, it has none such so far: a file comes in turn with the records that carry it, so the text says
-//!   what to wait for
-string noAttachmentText(size_t file, uint log, size_t first, size_t count, in LogInfo info)
+//! @returns why the log of `info` has no file `file`: its files are [first, first + count). While it loads, or a stream
+//!   goes on, it has none such so far: a file comes in turn with the records that carry it, so the text says what to
+//!   wait for; of a log that loaded in part and will no further (whyEnded), that it is of that part
+string noAttachmentText(size_t file, in LogInfo info, size_t first, size_t count)
 {
     import std.format : format;
 
+    const log = info.id.toInt;
     const name = count ? format!"log %s has no attachment %s"(log, file) : format!"log %s has no attachments"(log);
     const listed = count ? format!"its attachments: [%s, %s)"(first, first + count) : "";
     const loading = info.state.loadGoesOn;
-    if (!loading && !goesOn(info))
-        return count ? name ~ "; " ~ listed : name;
+    if (!loading && !info.state.streamGoesOn)
+    {
+        const why = info.state.loaded ? null : whyEnded(info); // read whole: it has none
+        return name ~ (why is null ? "" : " in the part of it that loaded (no more will: " ~ why ~ ")")
+            ~ (count ? "; " ~ listed : "");
+    }
     const soFar = name ~ " so far" ~ (count ? ", " ~ listed : "") ~ ": ";
     return loading ? soFar ~ "it is " ~ loadStatus(info) ~ "; log.waitLoaded() first" : soFar
         ~ format!"a stream sends more later: log.waitRecords(%s) waits for more of it, then try again"(
@@ -212,18 +254,16 @@ string summaryText(in LogInfo info)
     import std.algorithm.iteration : map;
     import std.format : format;
     import std.path : baseName;
-    import utils.tr_text : english;
+    import std.string : capitalize;
 
     // A file sent in a log: by where it came from, not the file it was written to
     const attached = info.attachedFrom.isSet;
     auto text = format!"Log %s: %s (%s), %s, format %s (%s)"(info.id.toInt, attached ? attachedText(info.attachedFrom)
         : info.path.baseName, attached ? attachedName(info.path) : info.path, bytesText(info.state.totalBytes),
         info.format.name, info.format.id);
-    if (info.state.sourceLost)
-        text ~= "\nLost: the file can't be read any more";
-    else if (!info.state.error.empty)
-        text ~= "\nFailed: " ~ english(info.state.error);
-    else if (goesOn(info))
+    if (const why = whyEnded(info))
+        text ~= "\n" ~ statusOf(info).capitalize ~ ": " ~ why;
+    else if (info.state.streamGoesOn)
         text ~= "\nStream: " ~ grouped(info.state.records) ~ " records so far, more may come";
     else if (info.state.loaded)
         text ~= "\nLoaded: " ~ grouped(info.state.records) ~ " records";
@@ -276,7 +316,6 @@ JSONValue logData(const ref LogInfo info)
     import std.algorithm.iteration : map;
     import std.array : array;
     import std.path : baseName;
-    import utils.tr_text : english;
 
     JSONValue data = ["kind": JSONValue("log"), "logId": JSONValue(cast(long) info.id.toInt)];
     data["name"] = info.attachedFrom.isSet ? attachedText(info.attachedFrom) : info.path.baseName;
@@ -285,11 +324,10 @@ JSONValue logData(const ref LogInfo info)
         data["attachmentOf"] = attachedData(info.attachedFrom);
     data["bytes"] = cast(long) info.state.totalBytes;
     data["format"] = ["id": info.format.id, "name": info.format.name];
-    data["status"] = info.state.sourceLost ? "lost" : !info.state.error.empty ? "failed"
-        : info.state.loaded ? "loaded" : "loading";
+    data["status"] = statusOf(info);
     data["progress"] = loadProgress(info);
     data["records"] = cast(long) info.state.records;
-    if (goesOn(info))
+    if (info.state.streamGoesOn)
         data["live"] = true;
     if (info.state.damaged)
         data["damaged"] = true;
@@ -297,16 +335,17 @@ JSONValue logData(const ref LogInfo info)
         data["goneBefore"] = cast(long) info.state.firstRecord;
     data["elapsedSeconds"] = info.elapsed.total!"msecs" / 1000.0;
     const left = secondsLeft(info);
-    if (!info.state.loaded && left >= 0)
+    if (left >= 0)
         data["remainingSeconds"] = left;
-    if (!info.state.error.empty)
-        data["error"] = english(info.state.error);
+    if (const why = whyEnded(info))
+        data["error"] = why;
     data["columns"] = info.columns.map!(c => JSONValue(c.id)).array;
     data["attachments"] = cast(long) info.state.attachments;
     return data;
 }
 
-//! @returns one line of the log `info`, for a log inside a structure: its id, name, format and records
+//! @returns one line of the log `info`, for a log inside a structure: its id, name, format and records, and why no more
+//!   of them will load if it ended so (endedText)
 string logLine(in LogInfo info)
 {
     import std.format : format;
@@ -314,7 +353,7 @@ string logLine(in LogInfo info)
 
     return format!"log %s: %s, format %s, %s records%s"(info.id.toInt, info.attachedFrom.isSet
         ? attachedText(info.attachedFrom) : info.path.baseName, info.format.id, grouped(info.state.records),
-        info.state.loaded ? "" : " so far");
+        info.state.loadGoesOn ? " so far" : endedText(info));
 }
 
 //! @returns where a log that is a file sent in another came from, as data: `{logId, id, whole}`, the pair of attachedText
@@ -325,14 +364,13 @@ JSONValue attachedData(in AttachedFrom from)
 }
 
 
-//! @returns the short data of the log `info`, the pair of logLine: its id, path, format, records, and loading while
-//!   it loads
+//! @returns the short data of the log `info`, the pair of logLine: its id, path, format, records, and how it stands
+//!   (putLoadState)
 JSONValue logLineData(in LogInfo info)
 {
     JSONValue data = ["logId": JSONValue(cast(long) info.id.toInt), "path": JSONValue(info.path),
         "format": JSONValue(info.format.id), "records": JSONValue(cast(long) info.state.records)];
-    if (!info.state.loaded)
-        data["loading"] = true;
+    putLoadState(data, info);
     if (info.attachedFrom.isSet)
         data["attachmentOf"] = attachedData(info.attachedFrom);
     return data;
@@ -532,6 +570,59 @@ unittest
     assert(data["name"].str == "attachment 4 of log 3" && data["attachmentOf"]["id"].integer == 4, data.toString);
 }
 
+@("logData, logLine, summaryText: a log whose load ended before its end is no log loading: lost or failed, and why")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+    import std.algorithm.searching : canFind;
+    import utils.tr_text : trText;
+
+    LogInfo info;
+    info.path = "/logs/a.log";
+    info.elapsed = 43.seconds;
+    const going = DocumentState(loadedBytes: 43, totalBytes: 100, records: 1500);
+    void ended(string status, string why, int line = __LINE__)
+    {
+        import std.conv : to;
+
+        const where = " (line " ~ line.to!string ~ "): ";
+        const data = logData(info), item = logLineData(info), said = logLine(info), summary = summaryText(info);
+        assert(data["status"].str == status && "remainingSeconds" !in data.object, where ~ data.toString);
+        assert(data["error"].str.canFind(why), where ~ data.toString);
+        assert("loading" !in item.object && item["status"].str == status, where ~ item.toString);
+        assert(said.canFind("1,500 records") && !said.canFind("so far") && said.canFind(status) && said.canFind(why),
+            where ~ said);
+        assert(!summary.canFind("Loading") && summary.canFind(why), where ~ summary);
+    }
+
+    info.state = going;
+    assert(logData(info)["status"].str == "loading" && logData(info)["remainingSeconds"].floating == 57);
+    assert(logLineData(info)["loading"].boolean && "status" !in logLineData(info).object);
+    info.state.sourceLost = true;
+    ended("lost", "file");
+    info.path = "tcp://host:1";
+    ended("lost", "stream");
+    info.path = "/logs/a.log";
+    info.state = going;
+    info.state.error = trText("the disk failed");
+    ended("failed", "the disk failed");
+    info.state = going;
+    info.state.spoolFailed = true; // no error: the bytes of its stream can't be kept
+    ended("failed", "can't be kept");
+    info.state.loaded = true; // in its first pass or after it
+    ended("failed", "can't be kept");
+    info.state.spoolFailed = false;
+    info.state.expectsMore = true; // a stream another document follows still
+    info.state.error = trText("the disk failed");
+    ended("failed", "the disk failed");
+    assert("live" !in logData(info).object, logData(info).toString);
+    info.state = going;
+    info.state.loaded = true;
+    assert("status" !in logLineData(info).object && "loading" !in logLineData(info).object, "nothing to say of one loaded");
+    assert("error" !in logData(info).object);
+}
+
 @("loadStatus: the part loaded and the time left at the pace so far")
 unittest
 {
@@ -553,15 +644,17 @@ unittest
 {
     import core.time : seconds;
     import domain.document : DocumentState;
+    import domain.document_id : DocumentId;
     import std.algorithm.searching : canFind, startsWith;
     import std.conv : to;
 
     LogInfo info;
+    info.id = DocumentId(2);
     // What the text of the file `file` of log 2, of `count` files, names; `wait`: the call it says to wait by,
     // null: it says of none
     void says(size_t file, size_t count, string wait, string[] parts = null, int line = __LINE__)
     {
-        const said = noAttachmentText(file, 2, 0, count, info);
+        const said = noAttachmentText(file, info, 0, count);
         const where = " (line " ~ line.to!string ~ "): " ~ said;
         foreach (part; ["log 2", count ? "attachment " ~ file.to!string : "no attachments"] ~ parts)
             assert(said.canFind(part), part ~ where);
@@ -583,7 +676,12 @@ unittest
     info.state = DocumentState(loaded: true, expectsMore: true, records: 40); // a stream that goes on
     says(0, 0, "log.waitRecords(41)", ["so far"]);
 
-    info.state = DocumentState(sourceLost: true, records: 40); // lost while loading: nothing more comes
+    info.state = DocumentState(sourceLost: true, records: 40); // lost while loading: the rest was never read
+    says(0, 0, null, ["part", whyEnded(info)]);
+    says(9, 4, null, ["part", whyEnded(info)]);
+    info.state = DocumentState(sourceLost: true, records: 40, loaded: true); // read whole, lost later
+    assert(!noAttachmentText(0, info, 0, 0).canFind("part"), noAttachmentText(0, info, 0, 0));
+    info.state = DocumentState(sourceLost: true, records: 40, loaded: true, expectsMore: true);
     says(0, 0, null);
 }
 
@@ -606,6 +704,8 @@ unittest
 @("sendingText: how much of a file still sending came")
 unittest
 {
+    import domain.document : DocumentState;
+    import domain.document_id : DocumentId;
     import std.algorithm.searching : canFind;
 
     Attachment a;
@@ -613,15 +713,18 @@ unittest
     a.inTurn = 32_590;
     a.received = 32_590;
     a.packets = 116_681;
-    const loading = sendingText(a, 3);
+    LogInfo info;
+    info.id = DocumentId(3);
+    const loading = sendingText(a, info);
     assert(loading.canFind("attachment 2 of log 3") && loading.canFind("32,590 of 116,681")
         && loading.canFind("log.waitLoaded()") && !loading.canFind("log.waitRecords("), loading);
     a.packets = 0; // its start is not in the log
     a.received = 3;
-    const unsized = sendingText(a, 3);
+    const unsized = sendingText(a, info);
     assert(unsized.canFind("3 packets") && !unsized.canFind("116,681") && unsized.canFind("log.waitLoaded()"), unsized);
     a.lastRecord = 40;
-    const stream = sendingText(a, 3, true);
+    info.state = DocumentState(loaded: true, expectsMore: true);
+    const stream = sendingText(a, info);
     assert(stream.canFind("attachment 2 of log 3") && stream.canFind("3 packets") && stream.canFind("log.waitRecords(42)")
         && !stream.canFind("log.waitLoaded()"), stream);
 }

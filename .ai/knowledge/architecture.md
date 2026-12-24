@@ -370,6 +370,11 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
   its id while the user shares the tabs. `log.loading()` is `DocumentState.loadGoesOn` (`LogWaits.loading`): false
   for a log lost or failed while loading, which loads no further; `waitLoaded()` refuses such a log at once.
+  What an answer says of a log judges by the same: `mcp/log_texts` `whyEnded` is the one text of why no more will load,
+  `putLoadState` the short data (`loading`, or `status` lost or failed); `!loaded` alone is no sign of a load that goes
+  on, nor `expectsMore` of a stream that does (`DocumentState.streamGoesOn`). A file still sending in a log lost or
+  failed is `incomplete` (`LogDocument.attachments`), and the files of a lost one keep the names and types read before
+  (`keepWhatWasRead` of `domain/attachments`): its records may read as zeros.
   The store is of the UI thread: `add`, `hold`, `release` (its `destroy` cancels and joins the
   indexing), `doc` are called there, so a holder on another thread (the MCP core) hands its
   calls over to it. Its events are pumped by the window's idle loop

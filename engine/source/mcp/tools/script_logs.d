@@ -34,7 +34,8 @@ import utils.interval_set : Interval;
 import mcp.tool : ToolResult;
 import std.typecons : Nullable;
 
-//! A read of a log while it was loading (ScriptLogs.whileLoading): the log as it was then and the records [from, to)
+//! A read of a log not loaded to its end (ScriptLogs.whileLoading): one loading then, or one whose load had ended before
+//! its end (log_texts.whyEnded of `info`: no more will load): the log as it was then and the records [from, to)
 //! read; of a list of its files only (filesOnly), [from, to) are the records it had then, none of them read
 struct LoadingRead
 {
@@ -433,7 +434,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! the store busy) its id and path, not how much it has
     void noteOpened(ref ToolResult result)
     {
-        import mcp.log_texts : loadStatus;
+        import mcp.log_texts : endedText, loadStatus, putLoadState;
         import mcp.store_access : StoreRefused;
         import mcp.tool : addNote;
         import std.format : format;
@@ -466,9 +467,9 @@ final class ScriptLogs : TabHost, AttachmentHost
             if (known)
             {
                 one["records"] = cast(long) info.state.records;
-                line ~= ", " ~ (info.state.loaded ? format!"%,d records"(info.state.records) : loadStatus(info));
-                if (!info.state.loaded)
-                    one["loading"] = true;
+                line ~= ", " ~ (info.state.loadGoesOn ? loadStatus(info)
+                    : format!"%,d records"(info.state.records) ~ endedText(info));
+                putLoadState(one, info);
             }
             if (info.attachedFrom.isSet)
                 one["attachmentOf"] = attachedData(info.attachedFrom);
@@ -530,7 +531,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         return zone.isNull ? LogClock.init : LogClock.zoned(zone.get);
     }
 
-    //! @returns the logs the program read while they were loading, each as it was at its last read so and the records
+    //! @returns the logs the program read while they were not loaded to their end (LoadingRead), each as it was at its last read so and the records
     //!   read then, in the order opened: one read again once loaded too (what the program got before stays of then);
     //!   after them those whose files alone it listed while they loaded (attachments), with the records they had then
     const(LoadingRead)[] whileLoading() const
@@ -629,7 +630,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! that a stream goes on, and that a log was read anew (log_texts.markRenumbered), of an answer only
     void mark(ref ToolResult result, RunEnd ended)
     {
-        import mcp.log_texts : goesOn, loadStatus, markRenumbered;
+        import mcp.log_texts : loadStatus, markRenumbered;
         import mcp.tool : addNote;
         import std.format : format;
         import std.algorithm.sorting : sort;
@@ -678,7 +679,7 @@ final class ScriptLogs : TabHost, AttachmentHost
             }
             const from = opened.from, end = opened.to;
             size_t nowFrom = from, nowTo = end;
-            if (!info.state.loaded || goesOn(info))
+            if (!info.state.loaded || info.state.streamGoesOn)
             {
                 try
                 {
@@ -702,7 +703,7 @@ final class ScriptLogs : TabHost, AttachmentHost
                 ranges[$ - 1]["beforeWaitTo"] = JSONValue(cast(long) opened.firstTo);
             if (!info.state.loaded)
                 note ~= ", " ~ howFar(info) ~ (willLoad(info) ? "; log.waitLoaded() first to cover all of it" : "");
-            else if (goesOn(info))
+            else if (info.state.streamGoesOn)
                 note ~= ", a stream: more may come";
             addNote(result, note);
             if (shorter)
@@ -836,14 +837,10 @@ unittest
 // size to be a part of
 private string howFar(in LogInfo info)
 {
-    import mcp.log_texts : loadStatus;
-    import utils.tr_text : english;
+    import mcp.log_texts : loadStatus, whyEnded;
 
-    if (info.state.sourceLost)
-        return "as far as it was loaded before its file could not be read any more";
-    if (info.state.doneFor)
-        return "as far as it was loaded before its load failed" ~ (info.state.error.empty ? ""
-            : ": " ~ english(info.state.error));
+    if (const why = whyEnded(info))
+        return "as far as it was loaded, it will load no further: " ~ why;
     return info.state.expectsMore ? "while what the stream had at first was still being read"
         : "as far as it was loaded: " ~ loadStatus(info);
 }
@@ -1526,6 +1523,33 @@ unittest
     assert(opened.length == 3);
     foreach (one; opened)
         assert("path" in one && "records" !in one && "loading" !in one, one.toString);
+}
+
+@("ScriptLogs.noteOpened: a log lost while loading is not said to load")
+unittest
+{
+    import mcp.log_texts : endedText;
+    import std.json : JSONValue;
+
+    auto f = ToolFixture.make("script_logs_opened_lost");
+    scope (exit)
+        f.close();
+    const path = f.logs.info(f.openGrowing(10).to!uint).path;
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    scope (exit)
+        logs.close();
+    const id = logs.openPath(path, null).toInt; // a log of its own
+    f.waitRecords(id, 10);
+    auto loading = ToolResult("answer", JSONValue(string[string].init));
+    logs.noteOpened(loading);
+    assert(loading.text.canFind("loading") && loading.structured["opened"][0]["loading"].boolean, loading.text);
+
+    f.loseSource(id);
+    auto lost = ToolResult("answer", JSONValue(string[string].init));
+    logs.noteOpened(lost);
+    const one = lost.structured["opened"][0];
+    assert("loading" !in one && one["status"].str == "lost" && one["records"].integer == 10, one.toString);
+    assert(lost.text.canFind("10 records" ~ endedText(f.logs.info(id))) && !lost.text.canFind("loading"), lost.text);
 }
 
 @("ScriptLogs.openAttachment: a file that grew is another log, refused past the most a program opens; the same log isn't")

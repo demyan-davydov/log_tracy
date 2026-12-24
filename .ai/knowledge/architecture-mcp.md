@@ -79,7 +79,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   record, spans, a table of sets) is `logClosed`, `mcp/tools/script_answer_kinds`; one read again that grew meanwhile is said up to where it was read
   first, `beforeWaitTo`); `yields`: the ring of a stream read needs its room back, asked by the stop of
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
-  a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
+  a log still loading, or whose load ended before its end, is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
   zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by `LogInfo.fileKey`: the path, of a file sent in a log its number and the key of that log;
   nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
@@ -176,7 +176,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   past `maxEnded`, is told the journal (`CallObserver.taskDropped`). An HTTP session is not idle
   while its MCP session keeps work (`Served.keepsWork`: a call running, a result kept). The logs of the server
   (`mcp/logs.InvestigationLogs`, thread-safe, with what a tool says of a log loading or read anew, of a
-  stream going on (`goesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
+  stream going on (`DocumentState.streamGoesOn`) and of its records gone (`markGone`): a tool reads from `Records.first`)
   are held in the `DocumentStore` through a `StoreThread`: only holding and short reads of a
   document run on the store's thread; `run` (`mcp/store_thread`) either runs the work or
   throws `StoreUnavailable` and never runs it (`StoreStopping`: it stops and closes the
