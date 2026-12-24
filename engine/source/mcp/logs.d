@@ -4,13 +4,13 @@
 //! to it goes through a StoreThread (mcp/store_thread), and only holding and short reads run there; the files are
 //! resolved here. A program of an investigation opens a file (open) or takes a document by its id (take): a log of
 //! another investigation, or the document of a tab of the user while the user shares the state of the app
-//! (mcp/app_state), or opens a file sent in a log of the server as a log (openAttachedLog: written to a file of the
-//! server, mcp/attachment_files, the log knowing where it came from, AttachedFrom); nothing is taken otherwise. A log
+//! (mcp/app_state), or opens a file sent in a log of the server as a log (openAttachedLog: a copy of it written by
+//! mcp/attachment_files, the log knowing where it came from, AttachedFrom); nothing is taken otherwise. A log
 //! is held until every investigation that holds it is closed (release) or lets it go alone (releaseOne, close_log);
 //! both called by mcp/investigations alone, once no run of the investigation goes on: none opens or takes a log after,
 //! which nothing here checks; sharing tells the model what the user has open, not which documents an investigation may
-//! keep, so sharing off lets nothing go; the file of an attachment goes with its log. The tabs are read by
-//! mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
+//! keep, so sharing off lets nothing go; the copy of a file sent in a log goes with its log, unless a finding names it.
+//! The tabs are read by mcp/user_tabs (userTabs), on the same store's thread; a log is looked at here without holding it (look, for
 //! findings). The files sent in a log are read of a log of the server only (attachments, openAttachments). Why an id
 //! the model gives is no log of the server is what happened to it last (mcp/id_history, one object with the tabs: the
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
@@ -78,7 +78,8 @@ final class InvestigationLogs
     private DocumentStore _store;
     private StoreAccess _served; // the store's thread for the calls of the server, shared with the tabs
     private OpenDocument _open;
-    private AttachmentFiles _files; // where openAttachedLog writes the files; null: it opens none
+    private AttachmentFiles _files; // where openAttachedLog writes the copies; null: it opens none
+    private bool delegate(string path) _namedByFinding; // the copy `path` stays though its log goes; null: none does
     private MonoTime delegate() _now;
     private Entry[] _logs; // in the order they were opened
     private UserTabs _tabs; // of the user: read there, taken here (take)
@@ -103,7 +104,7 @@ final class InvestigationLogs
         uint toldGeneration; // of the document as the answers told of it last (renumberedSaid): behind it, read anew since
         FileStamp stamp; // of the file when it was opened, or found read anew
         InvestigationId[] owners; // the investigations that hold it: never empty while it is a log of the server
-        AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
+        AttachedFrom from; // of a file sent in a log: where it came from; its path is of its copy (closerOf)
         uint stampedGeneration; // of the document `stamp` was taken for
 
         this(DocumentHold hold, string path, MonoTime openedAt, uint generation, FileStamp stamp,
@@ -122,12 +123,16 @@ final class InvestigationLogs
     //! @param served - the store's thread of the server, the one `tabs` reads the window on
     //! @param tabs - of the user, read here and taken (take)
     //! @param history - of the ids of the server, shared with `tabs`: the logs let go are written there
-    //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are
+    //! @param files - where the files sent in logs opened as logs are written (openAttachedLog); null: none are. What is
+    //!   left there its maker removes (closeAll doesn't)
+    //! @param namedByFinding - whether a finding names the copy `path` of such a file, which stays then as its log goes
+    //!   (Findings.namesFile); asked on the store's thread, not under the lock here; null: none does
     this(DocumentStore store, StoreAccess served, OpenDocument open, UserTabs tabs, IdHistory history,
-        MonoTime delegate() now = null, AttachmentFiles files = null)
+        MonoTime delegate() now = null, AttachmentFiles files = null, bool delegate(string path) namedByFinding = null)
     {
         _store = store;
         _files = files;
+        _namedByFinding = namedByFinding;
         _served = served;
         _open = open;
         _history = history;
@@ -139,11 +144,12 @@ final class InvestigationLogs
     //! @brief ditto, with a store's thread, tabs of `state` (null: none) and a history of their own: logs whose
     //! parts no one else is given (the tests)
     this(DocumentStore store, StoreThread thread, OpenDocument open, MonoTime delegate() now = null,
-        AppState state = null, AttachmentFiles files = null)
+        AppState state = null, AttachmentFiles files = null, bool delegate(string path) namedByFinding = null)
     {
         auto served = new StoreAccess(thread);
         auto history = new IdHistory;
-        this(store, served, open, new UserTabs(state, store, served, history), history, now, files);
+        this(store, served, open, new UserTabs(state, store, served, history), history, now, files,
+            namedByFinding);
     }
 
     //! @brief The server stops: every call waiting for the store's thread, and every later one, is refused with a tool
@@ -225,11 +231,12 @@ final class InvestigationLogs
 
     //! @brief Opens the file `file` sent in the log `parent` (a log of the server) as a log for the investigation
     //!   `owner`: its
-    //! bytes as far as they came in turn written to a file of the server (AttachmentFiles), opened as open opens a
+    //! bytes as far as they came in turn written to a copy (AttachmentFiles), opened as open opens a
     //! file, its format detected (`formatId` null) or picked. The same file of the same reading of the parent (its
     //! generation) in the same format is one log: a later call, of this investigation or another, takes it, unless more
     //! of the file came since: that is another log, the one opened before stays as it was; another
-    //! format is another log, as open opens a file in another format. The file goes with the log (release)
+    //! format is another log, as open opens a file in another format. The copy goes with the log (release),
+    //! unless a finding names it
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
     //!   checked here
     //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
@@ -588,7 +595,8 @@ final class InvestigationLogs
         return infos;
     }
 
-    //! @brief Lets every log of the server go: the server stops
+    //! @brief Lets every log of the server go: the server stops. The copies findings name stay (closerOf), those
+    //! a tab shows too: the maker of the AttachmentFiles removes them at its end
     void closeAll()
     {
         Closer[] closers;
@@ -605,8 +613,6 @@ final class InvestigationLogs
             tellChanged();
         }
         runClosers(closers); // out of the lock: they may wait for the store's thread
-        if (_files !is null)
-            _files.removeAll(); // what is still open (a log let go later, on Windows) a later start sweeps
     }
 
     version (unittest)
@@ -811,20 +817,23 @@ final class InvestigationLogs
     // other clients would wait for the lock all that time.
     // An error of a document as it closes is swallowed, now or later: nobody is left to tell, and the caller's answer
     // and the logs it lets go after this one are not to be lost to it
-    // The file of an attachment is removed once the store closed its document: not while a tab still reads it.
+    // The copy of a file sent in a log is removed once the store closed its document (not while a tab still reads it) if no
+    // finding names it: asked as it would go, a closer may run later than the log was let go. One that stays here
+    // stays till the end of its folder's owner: nothing removes it as the tab closes or the finding is removed
     // `entry` is read only
     private Closer closerOf(const ref Entry entry)
     {
         auto hold = entry.hold;
         const file = entry.from.isSet ? entry.path : null;
         auto files = _files;
+        auto named = _namedByFinding;
 
         void close() nothrow
         {
             try
             {
                 _store.release(hold);
-                if (file.length && !_store.isOpen(hold.docId))
+                if (file.length && !_store.isOpen(hold.docId) && (named is null || !named(file)))
                     files.remove(file);
             }
             catch (Exception)
@@ -2447,7 +2456,7 @@ unittest
     assert(!from.complete && from.inTurn == 1, "its first packet of three");
 }
 
-@("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the files of the server")
+@("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the copies of the logs")
 unittest
 {
     import core.thread : Thread;
@@ -2475,7 +2484,7 @@ unittest
     assert(second.attachedFrom.generation == first.attachedFrom.generation + 1);
 
     f.logs.closeAll();
-    assert(!exists(f.attachments), "the folder of the server goes with it");
+    assert(!exists(first.path) && !exists(second.path));
 }
 
 version (Posix)
@@ -2495,7 +2504,7 @@ unittest
     scope (exit)
         f.close();
     const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
-    f.logs.openAttachedLog(parent, 0, null, investigationA); // makes the folder of the server
+    f.logs.openAttachedLog(parent, 0, null, investigationA); // makes the folder of the copies
     setAttributes(f.attachments, octal!500);
     scope (exit)
         setAttributes(f.attachments, octal!700);

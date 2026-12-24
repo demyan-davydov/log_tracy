@@ -1,12 +1,12 @@
 //! SharedWork: what the sessions of one start of an MCP server share (docs/stories/mcp-stateless.md, stage 5): the
 //! investigations with their fields, the logs they hold (with the tabs of the user and the history of the ids of logs),
-//! the files sent in logs opened as logs, the journal of the calls of every client (mcp/work_journal), what the calls of
+//! the journal of the calls of every client (mcp/work_journal), what the calls of
 //! each investigation came to (mcp/investigation_costs). Made once by whoever starts the server (ui/mcp_window's WindowMcp,
 //! mcp/headless) beside LogServer and given to each session (mcp/log_session); it ends with the server, once, in the
 //! order of docs/stories/mcp.md («Потоки: правила»): end. What the user sees of the logs held is kept here under a leaf
 //! lock (heldLogs), for the window to read: the locks of the logs may be held while a call waits for the window's
-//! thread. The findings and the results of the investigations are not here: the owner of the server keeps them
-//! (LogServer.findings, LogServer.results), the window over a restart of its server.
+//! thread. The findings, the results of the investigations and the copies of the files sent in logs are not here: the owner
+//! of the server keeps them (LogServer.findings, LogServer.results, LogServer.attachments), the window over a restart of its server.
 module mcp.shared_work;
 
 import mcp.investigations : Investigations;
@@ -33,25 +33,22 @@ final class SharedWork
     //!   marks so (they are read later, heldLogs, journal); null: none
     this(LogServer server, void delegate() nothrow changed = null)
     {
-        import core.atomic : atomicFetchAdd;
-        import mcp.attachment_files : AttachmentFiles;
         import mcp.id_history : IdHistory;
         import mcp.investigation_fields : InvestigationFields;
         import mcp.store_access : StoreAccess;
         import mcp.user_tabs : UserTabs;
-        import std.process : thisProcessID;
 
         _seen = new Mutex;
         _changed = changed;
         _journal = new WorkJournal(server.tasks.keep, changed); // a server restarted starts another
-        auto files = server.attachmentsRoot.length ? new AttachmentFiles(server.attachmentsRoot, thisProcessID,
-            atomicFetchAdd(worksMade, 1)) : null;
+        assert(server.findings !is null, "the findings of the server, given before its work is made");
         // Each part made here and given to those that use it: the store's thread and the history of the ids to the tabs
         // and the logs, the tabs to the logs (read and taken there), the logs to the investigations
         auto served = new StoreAccess(server.storeThread);
         auto history = new IdHistory;
         auto tabs = new UserTabs(server.appState, server.store, served, history);
-        _logs = new InvestigationLogs(server.store, served, server.open, tabs, history, null, files);
+        _logs = new InvestigationLogs(server.store, served, server.open, tabs, history, null, server.attachments,
+            &server.findings.namesFile);
         // Investigations closes the investigations and lets their logs go by InvestigationLogs.release, one of them
         // (close_log) by InvestigationLogs.releaseOne
         _investigations = new Investigations(new InvestigationFields, &_logs.release, &_logs.releaseOne);
@@ -113,6 +110,3 @@ final class SharedWork
             _changed();
     }
 }
-
-// The works made in this process: the number of the folder of the next one's attachments
-private shared size_t worksMade;

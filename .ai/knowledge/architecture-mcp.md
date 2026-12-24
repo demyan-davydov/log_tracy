@@ -39,12 +39,16 @@ log of an archive (`architecture-indexing.md`, Archives).
   too, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
   (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
-  `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
+  `mcp/attachment_files` (a folder of the process and the owner of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
   reading of its parent and a format, until more packets of the file come: then it is written and opened anew; named by `attachedText`, not its file, in every text and the status; the
   zones an answer says are kept name it by `LogInfo.fileKey` instead, by the path of its log: a zone is of the file, not of a log open);
-  its file goes once the store closed it;
+  its copy goes once the store closed it, unless a finding names it (`Findings.namesFile`, asked by the closer on the store's
+  thread as the copy would go, outside the lock of the logs): the finding leads to it after its investigation is closed and over a
+  restart of the server. Nothing else removes one copy: `remove_finding` removes no file (a finding keeps only a path, which
+  may be the user's own log), nor does the close of a tab. What is left the owner of the findings removes at its end
+  (`AttachmentFiles.removeAll`: `WindowMcpHost.stop`, a server running or not; `mcp/headless`);
   `mcp/findings`
   (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its

@@ -273,6 +273,7 @@ version (unittest)
 {
     import mcp.caller : Caller;
     import mcp.tool : CallContext;
+    import mcp.store_thread : StoreThread, StoreUnavailable;
     import mcp.tool_testing : ToolFixture, errorOf;
     import std.json : parseJSON;
 
@@ -284,13 +285,13 @@ version (unittest)
         InvestigationResults results;
         Tool[] tools;
 
-        static Fixture make(string name)
+        static Fixture make(string name, StoreThread thread = null)
         {
             Fixture x;
-            x.f = ToolFixture.make(name);
+            x.f = ToolFixture.make(name, thread);
             import mcp.investigation_fields : InvestigationFields;
 
-            x.findings = new Findings;
+            x.findings = x.f.findings;
             x.investigations = new Investigations(new InvestigationFields, null);
             x.results = new InvestigationResults;
             x.tools = findingTools(x.f.logs, x.investigations, x.findings, x.results);
@@ -719,4 +720,104 @@ unittest
     assert(intervalText("[1, 2, 3]") == "[1, 2, 3]");
     assert(intervalText("[1, 2], [3], 4") == "[1, 2), [3], 4");
     assert(intervalText("[1, 2, [5, 9]") == "[1, 2, [5, 9)", "a bracket inside opens the next item");
+}
+
+@("add_finding: the copy of a file sent in a log stays while a finding names it, past the log let go and the server's end; without one it goes")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import std.file : exists;
+    import utils.file_stamp : fileStamp;
+
+    auto x = Fixture.make("finding_copy");
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage() ~ buildDltMessage()));
+    const noted = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    const other = x.f.logs.openAttachedLog(parent, 0, "dlt", x.f.owner); // another format: a copy of its own
+    assert(noted.path != other.path && exists(noted.path) && exists(other.path));
+    x.f.waitLoaded(noted.id.toInt);
+    x.call("add_finding", `{"logId": ` ~ noted.id.toInt.to!string ~ `, "records": "0", "comment": "here"}`);
+
+    x.f.logs.release(x.f.owner, "q");
+    assert(exists(noted.path), "the finding leads to it");
+    assert(fileStamp(noted.path) == x.findings.list[0].log.stamp, "as it was read");
+    assert(!exists(other.path), "nothing leads to it");
+    x.f.logs.closeAll();
+    assert(exists(noted.path), "the server restarted: the findings outlive it");
+}
+
+@("add_finding: a finding added while the log let go waits for the store's thread keeps the copy")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.findings : FindingLog;
+    import mcp.tool_testing : nestedLog;
+    import std.datetime.systime : SysTime;
+    import std.file : exists;
+
+    // Runs every work at once, till it is busy: a work to run later waits for pump then
+    static final class BusyThread : StoreThread
+    {
+        bool busy;
+        private void delegate() nothrow[] _later;
+
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            if (busy)
+                throw new StoreUnavailable;
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            _later ~= work;
+        }
+
+        void pump()
+        {
+            foreach (work; _later)
+                work();
+            _later = null;
+        }
+    }
+
+    auto thread = new BusyThread;
+    auto x = Fixture.make("finding_copy_later", thread);
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const log = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    thread.busy = true;
+    x.f.logs.release(x.f.owner, "q");
+    x.findings.add(FindingLog(log.id.toInt, log.generation, log.path, log.choice, log.stamp), [Interval(0, 0)], "here",
+        null, ClientInfo.init, SysTime.init);
+    thread.pump();
+    assert(!x.f.store.isOpen(log.id), "let go");
+    assert(exists(log.path), "asked as the file would go, not as the log was let go");
+}
+
+@("remove_finding: removes no file: the log of the user stays, the copy of a file sent in a log too, till the owner's end")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+    import std.conv : to;
+    import std.file : exists;
+
+    auto x = Fixture.make("finding_removed");
+    scope (exit)
+        x.f.close();
+    const parent = x.f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const outer = x.f.logs.info(parent).path;
+    const copy = x.f.logs.openAttachedLog(parent, 0, null, x.f.owner);
+    x.f.waitLoaded(copy.id.toInt);
+    foreach (id; [parent, copy.id.toInt])
+        x.call("add_finding", `{"logId": ` ~ id.to!string ~ `, "records": "0", "comment": "here"}`);
+    x.f.logs.release(x.f.owner, "q");
+    foreach (id; ["1", "2"])
+        x.call("remove_finding", `{"id": ` ~ id ~ `}`);
+    assert(exists(outer) && exists(copy.path));
 }

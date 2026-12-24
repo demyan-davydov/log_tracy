@@ -6,6 +6,7 @@ module mcp.log_server;
 import domain.document_store : DocumentStore;
 import mcp.agent_scans : AgentScans;
 import mcp.app_state : AppState;
+import mcp.attachment_files : AttachmentFiles;
 import mcp.tool_texts : toolText;
 import mcp.findings : Findings;
 import mcp.investigation_results : InvestigationResults;
@@ -18,8 +19,8 @@ import std.datetime.timezone : TimeZone;
 
 //! What the owner gives a server over the logs, the same for every start of it: what it serves over (the store, its
 //! thread, how a log opens, the scans), how it answers (the home folder, the time zone, the settings of the programs
-//! and of the tasks of MCP), the findings and the results of the investigations, which outlive a restart of the server
-//! in the window. What one start of
+//! and of the tasks of MCP), the findings, the results of the investigations and the copies of the files sent in logs, which
+//! outlive a restart of the server in the window. What one start of
 //! the server shares among its sessions is SharedWork
 struct LogServer
 {
@@ -35,14 +36,15 @@ struct LogServer
     TaskSettings tasks; // how a call that runs long answers a client that takes tasks of MCP
     Findings findings; // of every session of every start: the owner's, the window's over a restart of its server
     InvestigationResults results; // of the investigations of every start: the owner's, as the findings; never null once served
-    // The folder of the folders of the processes where the files sent in logs opened as logs are written
-    // (mcp/attachment_files); null: no session opens them
-    string attachmentsRoot;
+    // Where the copies of the files sent in logs opened as logs are written: the owner's, together with the findings, which
+    // name them; the owner removes them at its end (removeAll). null: no session opens such files
+    AttachmentFiles attachments;
 }
 
 //! @brief The server over the logs of `store` as it runs on this machine: the home folder of
 //! the user (HOME, on Windows USERPROFILE), the local time zone, the instructions for the
-//! model; the defaults of LogServer otherwise. The MCP adapter makes it so, the window will
+//! model; findings, results and copies of files sent in logs of its own, whose owner the caller becomes; the defaults of
+//! LogServer otherwise. The MCP adapter makes it so, and the window, which gives it those it keeps
 //! @param version_ - of the application
 LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocument open, AgentScans scans,
     string version_)
@@ -54,14 +56,11 @@ LogServer newLogServer(DocumentStore store, StoreThread storeThread, OpenDocumen
         const home = environment.get("USERPROFILE", "");
     else
         const home = environment.get("HOME", "");
-    import mcp.attachment_files : attachmentsRoot, sweepAttachmentFolders;
-    import std.process : thisProcessID;
+    import mcp.attachment_files : newAttachmentFiles;
 
-    const root = attachmentsRoot();
-    sweepAttachmentFolders(root, thisProcessID); // left by a process that ended badly
     auto server = LogServer(ServerInfo("log-tracy", version_, serverInstructions), store, storeThread, open, scans,
         home, LocalTime());
-    server.attachmentsRoot = root;
+    server.attachments = newAttachmentFiles();
     server.findings = new Findings;
     server.results = new InvestigationResults;
     return server;
@@ -94,7 +93,7 @@ unittest
         assert(server.info.instructions.canFind(tool), "the tools that stay: " ~ tool);
     // Bytes, stricter than characters: a client cut them past 2048 a while, as descriptions (docs/stories/script-api.md)
     assert(server.info.instructions.length <= 2048, server.info.instructions.length.to!string);
-    assert(server.attachmentsRoot.length, "its sessions open attachments");
+    assert(server.attachments !is null, "its sessions open attachments");
     assert(server.findings !is null, "findings of its own: the window gives those it keeps");
     assert(server.results !is null, "results too");
     version (Windows)
