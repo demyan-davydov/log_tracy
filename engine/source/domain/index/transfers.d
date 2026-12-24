@@ -21,12 +21,20 @@ struct Transfer
     uint packets;
     bool ended; // the writer said the last packet was sent
     bool failed; // the writer said it can't send the file
-    size_t received; // packets, in turn or not
+    size_t received; // packets, in turn or not; not one that came again after its turn, nor past a complete file
     size_t inTurn; // packets 1 .. inTurn came in turn: the file up to there can be read
     size_t lastRecord; // the last message it took: its start, a packet (in turn or not), its end or its error
     int error, osError; // failed by an error while it was open: the codes it told
     private size_t firstPacket = Transfers.none, lastPacket = Transfers.none; // in turn
     private bool outOfTurn; // a packet came out of turn: no more are in turn
+
+    //! Every packet its start told came in turn, and its writer told no error: no packet to come changes its bytes, its
+    //! end neither. Of a start that told no packets, only a file of no bytes is complete. Its bytes may still be fewer
+    //! than `size` (domain/attachments.missingBytesOf)
+    bool complete() const pure nothrow @nogc @safe
+    {
+        return started && !failed && inTurn == packets && (packets != 0 || size == 0);
+    }
 }
 
 //! A packet in turn of a transfer: where its record is, the next one of the transfer, the transfer it is of
@@ -194,12 +202,19 @@ struct Transfers
         --_openCount;
     }
 
-    //! Adds the packet `number` of the record `record` at `offset` to the transfer `i`
+    //! Adds the packet `number` (from 1) of the record `record` at `offset` to the transfer `i`. One whose bytes are
+    //! here (it came again), or past those its start told, moves only the last record of the transfer
     private void addPacket(size_t i, uint number, size_t record, size_t offset) nothrow @nogc
     {
         Transfer t = _transfers[i];
-        ++t.received;
         t.lastRecord = record;
+        if (t.complete || (number != 0 && number <= t.inTurn))
+        {
+            // Past the packets told: an empty one read at the end of the file, or a damaged one
+            _transfers[i] = t;
+            return;
+        }
+        ++t.received;
         if (!t.outOfTurn && number == t.inTurn + 1)
         {
             if (!_packets.append(Packet(offset, nonePacket, cast(uint) i)))
@@ -493,10 +508,64 @@ unittest
     auto t = &log.t;
     assert((*t)[0].received == 5 && (*t)[0].inTurn == 2);
     assert(t.inTurnOffsets(0) == [200, 300]);
+}
 
-    Log again;
-    again.add(start(7, 3), data(7, 1), data(7, 1), data(7, 2));
-    assert(again.t[0].received == 3 && again.t[0].inTurn == 1, "a packet twice");
+@("Transfers: a packet that came again changes nothing of its file, which goes on in turn")
+unittest
+{
+    Log log;
+    log.add(start(7, 3), data(7, 1), data(7, 2), data(7, 2), data(7, 1));
+    auto t = &log.t;
+    assert((*t)[0].received == 2 && (*t)[0].inTurn == 2 && !(*t)[0].complete);
+    assert((*t)[0].lastRecord == 4, "a message of it all the same");
+    log.add(data(7, 3));
+    assert((*t)[0].complete && (*t)[0].received == 3 && t.inTurnOffsets(0) == [200, 300, 600]);
+
+    Log none;
+    none.add(start(7, 3), data(7, 0), data(7, 1)); // packets are numbered from 1: a damaged one
+    assert(none.t[0].inTurn == 0);
+}
+
+@("Transfers: a packet past those its start told changes nothing of a complete file")
+unittest
+{
+    Log log;
+    log.add(start(7, 2), data(7, 1), data(7, 2), data(7, 3)); // one more than told: empty, or damaged
+    auto t = &log.t;
+    assert((*t)[0].complete && (*t)[0].inTurn == 2 && (*t)[0].received == 2 && t.inTurnOffsets(0) == [200, 300]);
+    assert((*t)[0].lastRecord == 3, "a message of it all the same");
+
+    Log empty;
+    empty.add(start(7, 0), data(7, 1)); // a file of no bytes, sent with an empty packet
+    assert(empty.t[0].complete && empty.t[0].inTurn == 0);
+
+    Log headless; // its start is not in the log: how many come is not known
+    headless.add(data(7, 1), data(7, 2));
+    assert(!headless.t[0].complete && headless.t[0].inTurn == 2);
+}
+
+@("Transfer.complete: every packet told came in turn and no error; of none told, only a file of no bytes")
+unittest
+{
+    Log log;
+    log.add(start(7, 2), data(7, 1));
+    assert(!log.t[0].complete);
+    log.add(data(7, 2));
+    assert(log.t[0].complete, "without its end too");
+
+    Log empty;
+    empty.add(start(7, 0));
+    assert(empty.t[0].complete);
+
+    Log refused;
+    refused.add(start(7, 0), error(7));
+    assert(refused.t[0].failed && !refused.t[0].complete, "nothing came of it, not a file of no bytes");
+
+    TransferMessage damaged = start(7, 0);
+    damaged.size = 1000; // bytes, and no packet to bring them
+    Log none;
+    none.add(damaged);
+    assert(!none.t[0].complete);
 }
 
 @("Transfers: an error fails the open transfer of its serial and closes it")

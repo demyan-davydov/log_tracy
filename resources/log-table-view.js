@@ -5,8 +5,8 @@
 import { columns, setAnchor, logTableCall, logTableSetLook, logTableMinWidthNames } from "backend.js";
 import { collectLook, lookSource } from "log-table-look.js";
 import { lockAxis, panAxis } from "log-table-gesture.js";
-import { anchorClickPlan, isAnchorClick, rowMoved } from "anchor-click.js";
-import { anchorRefusalText } from "pane-commands.js";
+import { anchorNotice, isAnchorClick } from "anchor-click.js";
+import { anchorRefusalText, copyCutText } from "pane-commands.js";
 import { showNotice, showNoticeAt } from "notice.js";
 import { popupAtRect } from "rect-popup.js";
 import { ColumnTip, hintsOf } from "column-tip.js";
@@ -106,12 +106,6 @@ export class LogTableView {
     attach() {
         this.element.removeAttribute("detached");
         this.call("attach");
-    }
-
-    // The message of an anchor was set or cleared, from wherever it came (this table, the other one, the pass of the index that
-    // applied it later): the table reads its row again. `rows` as the backend tells it: { message, anchored, main, search }
-    anchorApplied(rows) {
-        this.call("anchorApplied", rows.message, rowMoved(rows, this.search) ? 1 : 0);
     }
 
     // A line of text at the right of the header, beside the title of the last column, shown only while all of it fits; "" for none.
@@ -282,12 +276,12 @@ globalThis.logTableRowChosen = json => {
 // The clipboard is the script's: a table hands the text selected over (Cmd/Ctrl+C)
 globalThis.logTableCopy = text => copyText(text);
 
-// A copy of rows stopped at the limit of the copy (a million characters, ui/log_table/log_table.d `logCopyFormat`): the user is told
-// how many rows went to the clipboard (JSON: table, copied, total)
+// A copy, of rows or of the text selected, stopped at the limit of the copy (a million characters, ui/log_table/log_table.d
+// `logCopyFormat`): the user is told what went to the clipboard (JSON: table, and what copyCutText takes)
 globalThis.logTableCopyCut = json => {
-    const { table, copied, total } = JSON.parse(json);
-    const view = views.get(table);
-    if (view) showNotice(view.element, tr("Copied {copied} of {total} rows: a copy holds at most a million characters", { copied, total }));
+    const cut = JSON.parse(json);
+    const view = views.get(cut.table);
+    if (view) showNotice(view.element, copyCutText(cut));
 };
 
 // The items of that menu copy from their address (D puts the text on the clipboard)
@@ -302,12 +296,10 @@ globalThis.logTableEvent = json => {
     views.get(event.table)?.pointer(event);
 };
 
-// A click on a cell of the anchor column sets or clears the anchor of its row: by the backend, `onAnchorApplied` (script.js) tells
-// every table of the document. A refusal says why in a notice right of the cell.
+// A click on a cell of the anchor column sets or clears the anchor of its row: by the backend, which tells
+// every table of the document, and the script by `onAnchorApplied`. A refusal says why in a notice right of the cell.
 function clickAnchor(event, view) {
     if (!isAnchorClick(event)) return;
-    const answer = setAnchor(view.docId, event.id, !event.anchored);
-    const { rows, notice } = anchorClickPlan(event, answer, anchorRefusalText);
-    if (rows) globalThis.onAnchorApplied?.(view.docId, JSON.stringify(rows));
+    const notice = anchorNotice(event, setAnchor(view.docId, event.id, !event.anchored), anchorRefusalText);
     if (notice) showNoticeAt(view.element, notice.rect, notice.text); // the rect is in the table's coordinates: the element's own
 }

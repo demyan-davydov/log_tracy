@@ -55,12 +55,14 @@ export const setColumnLayouts = layouts => xcall("setColumnLayouts", JSON.string
 
 // ── The MCP server ───────────────────────────────────────────────────────────
 
-// The MCP section of Settings: { enabled, port, token, agentThreads ("half",
-// "max" or a number), agentPriority ("low", "normal"), agentFullSpeed, state:
-// { enabled, running, port, sessions, error } }, null if none
+// The shapes of these answers are written by source/ui/mcp_json.d; times in ms since 1970, durations in ms.
+// The MCP section of Settings: { enabled, port, token, agentThreads ("half", "max" or a number), agentPriority ("low",
+// "normal"), agentFullSpeed, cores, state: { enabled (as applied to the server last), running, port, sessions (open
+// now), error, sharing } } (settingsJson). Before the window has its server: state.enabled false
 export const mcpSettings = () => parsed(xcall("getMcpSettings"), null);
-// The commands that connect Claude Code with `port` and `token` (saved or
-// not): { stdio, http }; Settings shows only stdio for now
+// The commands that connect an AI client with `port` and `token` (saved or not): { stdio (Claude Code), codex, gemini,
+// vscode, opencode, json, http }, {} if there is no server or no such port; Settings doesn't show http for now
+// (connectJson)
 export const mcpConnect = (port, token) => parsed(xcall("getMcpConnect", port, token), {});
 // Why the server can't listen on `port`, "" if it can. Unused for now: Settings
 // shows no port
@@ -71,38 +73,31 @@ export const newMcpToken = () => message(xcall("newMcpToken"));
 // The MCP section the Settings dialog closed with, as mcpSettings() gives it
 // (without state): the server restarts only if needed
 export const setMcpSettings = settings => xcall("setMcpSettings", JSON.stringify(settings));
-// The MCP Server page: { state: { enabled, running, port, sessions (going
-// on), error }, settings (as mcpSettings(), without the token and state),
-// logs: [{ id, path, investigations
-// (the names of those that hold it) }] (those the investigations of the server
-// hold), investigations: { investigations: [{ name, goal, created, lastCallBy,
-// lastCallAt, running, closing, totals }], closed: [{ name, goal, by ("model",
-// "idle", "sessionEnded", "user"), when, lastCallBy, lastCallAt, totals }], clients: [{ client,
-// lastCall }] } (times in ms since 1970; totals, once a call of it ended:
-// { spent, busy (ms), characters }), journal, results (the revisions of
-// mcpJournal() and mcpResults(): another once they changed) }, null if none. onMcpChanged() tells
-// when it changed
+// The MCP Server page: { state (as in mcpSettings()), settings (as mcpSettings(), without the token and state), logs:
+// [{ id, path, name (as its tab's), investigations (the names of those that hold it) }], investigations: {
+// investigations: [{ name, goal, created, lastCallBy, lastCallAt, running, closing, totals }], closed: [{ name, goal, by
+// ("model", "idle", "sessionEnded", "user"), when, lastCallBy, lastCallAt, totals }], clients: [{ client, lastCall }] }
+// (totals, once a call of it ended: { spent, busy, characters }), journal, results (the revisions of mcpJournal() and
+// mcpResults(): another once they changed) } (pageJson). Before the window has its server: state.enabled false,
+// the lists empty, the revisions 0. onMcpChanged() tells when it changed
 export const mcpState = () => parsed(xcall("getMcpState"), null);
-// The findings of the MCP server, of every session: [{ id, path, name (as its
-// tab's), records: [[first, last]], count, comment, jump ("tab", "open",
-// "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed":
-// where it leads now), firstRecord (the first left of the stream it leads to,
-// else 0), investigation ("" if none given), addedBy ("" if unnamed), added
-// (ms since 1970) }]. The file of each is looked at: asked while the page is
-// shown only
+// The findings of the MCP server, of every session: [{ id, path, name (as its tab's), records: [[first, last]], count,
+// comment, jump ("tab", "open", "formatDiffers", "fileChanged", "fileMissing", "streamClosed", "trimmed": where it leads
+// now), firstRecord (the first left of the stream it leads to, else 0), investigation ("" if none given), addedBy ("" if
+// unnamed), added }] (findingsJson). The file of each is looked at: asked while the page is shown only
 export const mcpFindings = () => parsed(xcall("getMcpFindings"), []);
 // The results of the investigations of the MCP server, also of those it knows no more, the one set the longest ago
 // first: [{ investigation, goal, question, outcome ("found", "suspected", "nothing_found", "not_enough_data"), answer,
 // conclusions: [{ statement, confidence ("proven", "likely", "guess"), findings, against (ids of mcpFindings, or of
 // ones removed), doubts }], hypotheses: [{ statement, status ("rejected", "undecided"), why }], checked, unchecked
-// (texts), client (that set it; "" if unnamed), when (ms since 1970), wentOn (it may be of the past) }]. Asked while the page is
-// shown only, once their revision (mcpState "results") changed
+// (texts), client (that set it; "" if unnamed), when, wentOn (it may be of the past) }] (resultsJson). Asked while the page
+// is shown only, once their revision (mcpState "results") changed
 export const mcpResults = () => parsed(xcall("getMcpResults"), []);
-// The journal of the calls of the MCP server, of every client: [{ id, tool,
-// client, investigation, investigationStep, arguments, code, started (ms since
-// 1970), took (ms), state ("running", "done", "failed", "cancelled"), error,
-// task ("none", "running", "waiting", "fetched"), keptUntil (ms, of "waiting") }]
-// (the oldest first). Hundreds of KB: asked while the page is shown only
+// The journal of the calls of the MCP server, of every client, the oldest first: [{ id, tool, client, investigation,
+// investigationStep ("none", "opens", "closes", "concludes"), arguments, code, started, took, state ("running", "done",
+// "failed", "cancelled"), error, errorLine, errorColumn (where its script failed, 0: not told), task ("none", "running",
+// "waiting", "fetched", "dropped"), keptUntil (of "waiting" only) }] (journalJson). Up to megabytes: asked while the page
+// is shown only, once its revision (mcpState "journal") changed
 export const mcpJournal = () => parsed(xcall("getMcpJournal"), []);
 // Closes the MCP investigation `name` as the user asks: its programs stop;
 // onMcpChanged() tells once it is closed. false while no server runs
@@ -194,14 +189,13 @@ export const systemDateOrder = () => parsed(xcall("systemDateOrder"), "ymd");
 
 // All the columns of the document (the rules may test any of them)
 export const columns = docId => parsed(xcall("getColumns", docId), []);
-// Sets or clears the anchor of a message: { refused, stream, max, full, pending, rows },
+// Sets or clears the anchor of a message: { refused, stream, max, full, pending },
 // refused: "limit" | "unavailable" | "gone" (nothing changed then), null if done; max: the
 // anchor limit; full: no room for another anchor (the text: anchorRefusalText in
-// pane-commands.js); pending: taken while a pass runs, onAnchorApplied tells its
-// rows later; rows: the rows it changed now, { message, anchored, main, search },
-// null if refused, pending or no row came or went
+// pane-commands.js); pending: taken while a pass runs, the views
+// list it later. The tables are told by D; onAnchorApplied comes whenever a row came or went, now or later
 export const setAnchor = (docId, messageIndex, value) =>
-    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false, rows: null });
+    parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false });
 export const cancelMainView = docId => xcall("cancelMainView", docId);
 // Cancel of the search view. A search that waited for the sort dropped: the chips of the search kept, whose results
 // the view shows, each with its color ([] for none), for the bar to take back; null if nothing was dropped
@@ -225,7 +219,7 @@ export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.
 // its File Info page (bytes and records of the live part, firstRecord the index of the first message left,
 // openedTrimmed: opened anew over a capture whose head had gone, its records counting from 0),
 // null if it isn't open. stream: an address, not a file. unfit: the ids of the formats that can't open the log. descriptions: null for a log that takes none (no FIBEX row), else
-// {taken, folder, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
+// {taken, folder, leftOut, choice, read, reading, problem} (source/ui/app_session.d, documentInfoJson)
 export const documentInfo = docId => parsed(xcall("getDocumentInfo", docId), null);
 // The views of the document show its records by time, once sorted; the end comes as onOrderChangeEnded(docId, end),
 // end "shown" | "cancelled" | "noTimes" | "inOrder" (source/ui/order_json.d). A log that can't be sorted
@@ -278,7 +272,9 @@ export const attachments = docId => parsed(xcall("getAttachments", docId), []);
 export const startAttachmentText = (docId, id) => parsed(xcall("startAttachmentText", docId, id), { error: "" });
 // Starts saving the file `id` to `path` in the background: its bytes from its first packet in
 // turn. onAttachmentSaveProgress(docId, {id, written, packets}) tells how far it got,
-// onAttachmentSaved(docId, {id, path, error, cancelled}) its end. One save at a time.
+// onAttachmentSaved(docId, {id, path, error, cancelled, missingBytes}) its end; missingBytes: how much
+// shorter the file written is than its size in the log, though all its packets came; else 0 (also of a file with packets
+// missing or to come, failed, cancelled). One save at a time.
 // Returns: why it can't start, "" if it did
 export const startSaveAttachment = (docId, id, path) => message(xcall("startSaveAttachment", docId, id, path));
 // Stops the save running: onAttachmentSaved tells it was cancelled

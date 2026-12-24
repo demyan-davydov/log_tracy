@@ -1,5 +1,5 @@
 //! The recent files: the list the placeholder shows (recentFilesMax files, the
-//! latest first) and what is kept for each of them (the format it was opened
+//! latest first; the open files past them are kept too, not shown) and what is kept for each of them (the format it was opened
 //! with, when it was used, its filter sets, its search history, its anchors), the
 //! operations on the list and how the settings keep it in JSON.
 module ui.recent_files;
@@ -21,7 +21,7 @@ import std.file;
 import std.json;
 import std.path;
 
-/// Length of the recent files list
+/// How many files the recent list shows, and keeps apart from the open ones
 enum recentFilesMax = 10;
 
 /// The spelling of `path` in the recent list: a file absolute and normalized, a stream by its
@@ -193,11 +193,26 @@ long nowMs()
     return unixMsecs(Clock.currTime);
 }
 
+/// The recent list no longer than recentFilesMax, but for the files open now (`open`, their paths): what is remembered of
+/// a log (its filters, its anchors, its searches) lives in its entry alone, and a log open is still changing it
+private RecentFile[] trimmed(RecentFile[] list, const string[] open)
+{
+    if (list.length <= recentFilesMax)
+        return list;
+    return list[0 .. recentFilesMax] ~ list[recentFilesMax .. $].filter!(f => open.canFind!(p => sameRecentFile(p, f.path))).array;
+}
+
 /// Returns the recent files list with `file` on top, without duplicates
 /// (paths are compared normalized, ignoring case where the OS does) and
-/// no longer than recentFilesMax. Without a format or a time the file keeps
+/// no longer than recentFilesMax, the files `open` now aside (trimmed). Without a format or a time the file keeps
 /// the one it had in the list (e.g. it failed to open this time).
-RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file)
+RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file, const string[] open = null)
+{
+    return trimmed(putOnTop(list, file), open);
+}
+
+// withRecentFile, the list of any length
+private RecentFile[] putOnTop(const RecentFile[] list, RecentFile file)
 {
     RecentFile[] result = copyOf(list);
     if (file.path.length)
@@ -220,30 +235,31 @@ RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file)
         }
         result = [file] ~ result.filter!(f => filenameCmp(f.path, file.path) != 0).array;
     }
-    return result[0 .. min(result.length, recentFilesMax)];
+    return result;
 }
 
 /// ditto
-RecentFile[] withRecentFile(const RecentFile[] list, string path)
+RecentFile[] withRecentFile(const RecentFile[] list, string path, const string[] open = null)
 {
-    return withRecentFile(list, RecentFile(path));
+    return withRecentFile(list, RecentFile(path), open);
 }
 
 /// Returns the recent list after `path` failed to open: a file already in the
 /// list stays where it is, as it was (its entry shows why it failed; moving it
 /// would pull it from under the mouse); a file new to it goes on top, to be
 /// tried again
-RecentFile[] withFailedFile(const RecentFile[] list, string path)
+RecentFile[] withFailedFile(const RecentFile[] list, string path, const string[] open)
 {
     const normalized = recentFilePath(path);
     if (list.canFind!(f => filenameCmp(f.path, normalized) == 0))
         return copyOf(list);
-    return withRecentFile(list, path);
+    return withRecentFile(list, path, open);
 }
 
 /// Returns the recent list with the files in `paths` (e.g. the open ones)
-/// used at `now`: on top, in the order they had in the list, with that time
-RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long now)
+/// used at `now`: on top, in the order they had in the list, with that time; no longer than recentFilesMax, the files
+/// `open` now aside (trimmed)
+RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long now, const string[] open)
 {
     const normalized = paths.map!(p => recentFilePath(p)).array;
     const isUsed = (const RecentFile f) => normalized.canFind!(p => filenameCmp(p, f.path) == 0);
@@ -255,12 +271,11 @@ RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long n
         copy.lastUsed = now;
         used ~= copy;
     }
-    foreach (path; normalized) // open, but pushed out of the list
+    foreach (path; normalized) // open, but not in the list (edited by hand, say)
         if (!used.canFind!(f => filenameCmp(f.path, path) == 0))
             used ~= RecentFile(path, FormatChoice.init, now);
 
-    RecentFile[] result = used ~ copyOf(list).filter!(f => !isUsed(f)).array;
-    return result[0 .. min(result.length, recentFilesMax)];
+    return trimmed(used ~ copyOf(list).filter!(f => !isUsed(f)).array, open);
 }
 
 /// Returns the recent list with the files in `paths` used at `now`, in place:
@@ -316,7 +331,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
 {
     const opened = openPaths.map!recentFilePath.array;
     JSONValue[] items;
-    foreach (file; list)
+    foreach (file; list[0 .. min(list.length, recentFilesMax)])
     {
         JSONValue item = ["path": file.path];
         // The name and what goes under it: a stream by its host and port (or port and speed), the
@@ -389,7 +404,7 @@ JSONValue recentFilesToJson(const RecentFile[] list)
 }
 
 /// The recent list the settings keep, cleaned: no duplicates, no empty paths,
-/// not too long; an entry that isn't a file is skipped. An entry of a path
+/// an entry that isn't a file is skipped; longer than recentFilesMax if more files were open as it was written, till the next change. An entry of a path
 /// only was written before the formats were saved.
 RecentFile[] recentFilesFromJson(const JSONValue json)
 {
@@ -400,12 +415,12 @@ RecentFile[] recentFilesFromJson(const JSONValue json)
     foreach_reverse (val; json.array)
     {
         if (val.type == JSONType.string)
-            list = withRecentFile(list, val.str);
+            list = putOnTop(list, RecentFile(val.str));
         else if (val.type == JSONType.object)
         {
             const filePath = "path" in val;
             if (filePath !is null && filePath.type == JSONType.string)
-                list = withRecentFile(list,
+                list = putOnTop(list,
                     RecentFile(filePath.str, formatOf(val), lastUsedOf(val), filtersOf(val), searchesOf(val), anchorsOf(val)));
         }
     }
@@ -594,16 +609,16 @@ unittest
 unittest
 {
     auto list = [RecentFile(testPath("/a.dlt"), FormatChoice("dlt"), 10), RecentFile(testPath("/b.dlt"), FormatChoice("logcat"), 20)];
-    const failed = withFailedFile(list, testPath("/b.dlt"));
+    const failed = withFailedFile(list, testPath("/b.dlt"), null);
     assert(failed.pathsOf == [testPath("/a.dlt"), testPath("/b.dlt")], "not moved on top");
     assert(failed[1] == list[1], "its format and time are kept");
-    assert(withFailedFile(list, testPath("/logs/../b.dlt")).pathsOf == [testPath("/a.dlt"), testPath("/b.dlt")], "the same file spelled otherwise");
+    assert(withFailedFile(list, testPath("/logs/../b.dlt"), null).pathsOf == [testPath("/a.dlt"), testPath("/b.dlt")], "the same file spelled otherwise");
 }
 
 @("withFailedFile: a file new to the list that fails to open goes on top, to be tried again")
 unittest
 {
-    assert(withFailedFile(recentList(testPath("/a.dlt")), testPath("/new.dlt")).pathsOf == [testPath("/new.dlt"), testPath("/a.dlt")]);
+    assert(withFailedFile(recentList(testPath("/a.dlt")), testPath("/new.dlt"), null).pathsOf == [testPath("/new.dlt"), testPath("/a.dlt")]);
 }
 
 @("withRecentFile: the recent list keeps the newest recentFilesMax files")
@@ -614,6 +629,20 @@ unittest
         list = withRecentFile(list, testPath("/") ~ i.to!string);
     assert(list.length == recentFilesMax);
     assert(list[0].path == testPath("/") ~ (recentFilesMax + 2).to!string);
+}
+
+@("withRecentFile: the files open now stay in the list past its length, in place; closed, they go with the next one")
+unittest
+{
+    RecentFile[] list;
+    const open = [testPath("/0"), testPath("/2")];
+    foreach (i; 0 .. recentFilesMax + 3)
+        list = withRecentFile(list, testPath("/") ~ i.to!string, open);
+    assert(list.length == recentFilesMax + 2);
+    assert(list[$ - 2 .. $].pathsOf == [testPath("/2"), testPath("/0")]);
+    assert(parseJSON(recentFilesJson(list, open)).array.length == recentFilesMax, "not shown");
+    assert(withFilesUsed(list, [testPath("/0")], 5, open[1 .. $]).pathsOf[0] == testPath("/0"));
+    assert(withRecentFile(list, testPath("/new"), open[1 .. $]).length == recentFilesMax + 1);
 }
 
 @("withRecentFile: even an empty path leaves no more than recentFilesMax files")
@@ -795,11 +824,11 @@ unittest
     const logcat = FormatChoice("logcat");
     auto list = [RecentFile(testPath("/b.log"), FormatChoice.init, 300), RecentFile(testPath("/a.log"), logcat, 200),
         RecentFile(testPath("/c.log"), FormatChoice.init, 100)];
-    auto used = withFilesUsed(list, [testPath("/c.log"), testPath("/a.log")], 1000);
+    auto used = withFilesUsed(list, [testPath("/c.log"), testPath("/a.log")], 1000, null);
     assert(used == [RecentFile(testPath("/a.log"), logcat, 1000), RecentFile(testPath("/c.log"), FormatChoice.init, 1000),
         RecentFile(testPath("/b.log"), FormatChoice.init, 300)]);
-    assert(withFilesUsed(list, [], 1000) == list);
-    assert(withFilesUsed(list, [testPath("/d.log")], 1000)[0] == RecentFile(testPath("/d.log"), FormatChoice.init, 1000),
+    assert(withFilesUsed(list, [], 1000, null) == list);
+    assert(withFilesUsed(list, [testPath("/d.log")], 1000, null)[0] == RecentFile(testPath("/d.log"), FormatChoice.init, 1000),
         "an open file the list lost (more tabs than its length) comes back");
 }
 
@@ -854,7 +883,7 @@ unittest
     auto filters = [SavedFilter("one.dlf", testPath("/f/one.dlf"))];
     auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"), FormatChoice("dlt"), 100, filters.dup)];
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].filters == filters);
-    assert(withFilesUsed(list, [testPath("/a.log")], 300)[0].filters == filters);
+    assert(withFilesUsed(list, [testPath("/a.log")], 300, null)[0].filters == filters);
 
     assert(savedFilters(list, testPath("/logs/../a.log")) == filters);
     assert(savedFilters(list, testPath("/c.log")) is null);
@@ -904,7 +933,7 @@ unittest
     assert(full[0].searches[0] == [SearchChip((searchHistoryMax + 4).to!string)], "the latest are kept");
 
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].searches == [a, c, b]);
-    assert(withFilesUsed(list, [testPath("/a.log")], 300)[0].searches == [a, c, b]);
+    assert(withFilesUsed(list, [testPath("/a.log")], 300, null)[0].searches == [a, c, b]);
 }
 
 @("withoutSearch: only that query of that file is removed, in place; anything else changes nothing")
@@ -941,7 +970,7 @@ unittest
     assert(withAnchors(list, testPath("/c.log"), [1]) == list, "a file not in the list isn't added");
 
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].anchors == [3, 17, 40]);
-    assert(withFilesUsed(list, [testPath("/a.log")], 300)[0].anchors == [3, 17, 40]);
+    assert(withFilesUsed(list, [testPath("/a.log")], 300, null)[0].anchors == [3, 17, 40]);
     assert(savedAnchors(withAnchors(list, testPath("/a.log"), []), testPath("/a.log")).length == 0, "all cleared");
 }
 

@@ -719,6 +719,7 @@ const tabStrip = new TabStrip({
     addTab: () => {
         win = newTabRequested(win);
         refreshTabs();
+        tabStrip.bringActiveIn(); // the New Tab may be the active one already, scrolled out of view
     },
     closeNewTab: () => {
         win = newTabClosed(win);
@@ -735,8 +736,12 @@ const tabStrip = new TabStrip({
 
 // A key while a press on a tab seems to last: its release was lost outside the
 // window. The focus it asked is given now, before what the key does (Cmd+O
-// opening a file must get the keys at once)
-document.on("^keydown", () => { if (pressFocus.pressing) pressFocus.release(); });
+// opening a file must get the keys at once), the strip told
+document.on("^keydown", () => {
+    if (!pressFocus.pressing) return;
+    pressFocus.release();
+    tabStrip.pressLost();
+});
 
 // Shows the status of the document (its panel) on its tab
 function showTabStatus(docId, pane) {
@@ -923,7 +928,7 @@ globalThis.onAttachmentSaveProgress = function (docId, json) {
     shownPane?.attachments.saveChanged();
 };
 
-// Native: the save of a file sent in the log ended: json {id, path, error, cancelled}. Its tab
+// Native: the save of a file sent in the log ended: json {id, path, error, cancelled, missingBytes}. Its tab
 // may be closed already: the line of the tab shown tells it; with no tab, only the log does
 globalThis.onAttachmentSaved = function (docId, json) {
     const status = attachmentSaveEnded(JSON.parse(json));
@@ -951,10 +956,10 @@ globalThis.onFileInfoChanged = function (docId) {
     pane?.updateCounts();
 };
 
-// Native: an anchor taken while a load, a filter or a search ran is in the views
-// now. json: the rows it changed, { message, anchored, main, search }
-globalThis.onAnchorApplied = function (docId, json) {
-    panes.get(docId)?.followAnchorRows(JSON.parse(json));
+// Native: an anchor brought a row into a view or took one out, at once or, set while a load, a filter or a search
+// ran, now (the tables were told by D). An anchored message is listed in the search results
+globalThis.onAnchorApplied = function (docId) {
+    panes.get(docId)?.updateCounts();
 };
 
 // Native: a document was opened anew in its tab, from its start: its file was truncated (a
@@ -976,6 +981,7 @@ globalThis.onMcpChanged = function () {
 globalThis.onDocumentOpened = function (docId) {
     win = documentOpened(win); // opened from the New Tab: takes its place
     refreshTabs(); // the table reloads when the file is loaded
+    tabStrip.bringActiveIn(); // its tab may be the active one already, scrolled out of view
 };
 
 globalThis.getAppState = function () {

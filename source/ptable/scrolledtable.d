@@ -11,6 +11,7 @@ import ptable.ports;
 import ptable.rowpicks : Pick;
 import ptable.scrollbar : Orientation, ScrollBar;
 import ptable.table : PointerMessage, Table, TableEvents, TablePorts;
+import ptable.selection : CopiedRows;
 import ptable.viewport : ScrollMetrics;
 
 import std.algorithm.comparison : max;
@@ -45,7 +46,7 @@ final class ScrolledTable
         table.events.pointer = (in PointerMessage m) { if (events.pointer !is null) events.pointer(m); };
         table.events.capture = (bool on) { if (events.capture !is null) events.capture(on); };
         table.events.needFrame = () { if (events.needFrame !is null) events.needFrame(); };
-        table.events.copyCut = (size_t copied, size_t total) { if (events.copyCut !is null) events.copyCut(copied, total); };
+        table.events.copyCut = (CopiedRows copied) { if (events.copyCut !is null) events.copyCut(copied); };
         table.events.followingEnd = (bool on) {
             bar.pinned = on; // told at the paint, before the bar is drawn: the badge and the thumb show it at once
             if (events.followingEnd !is null)
@@ -300,11 +301,14 @@ final class ScrolledTable
         return table.mouseUp(x, y, timestampMs);
     }
 
-    /// The window lost the mouse or the focus with a button down: a press of the table is over
+    /// The window lost the mouse or the focus with a button down: a press of the table or of a bar is over
     void cancelPress()
     {
         _footPressed = false;
         stopDwell();
+        bar.mouseUp();
+        if (across !is null)
+            across.mouseUp();
         table.cancelPress();
     }
 
@@ -395,6 +399,31 @@ unittest
 
     const plain = trackOf(new Painter, SideMargins.init);
     assert(trackOf(new Spaced, SideMargins(20, 10)) == plain, "the margins are room of the rows, not of the bar");
+}
+
+@("ScrolledTable: a press cancelled lets go of the thumb held, of either bar: the mouse moved after scrolls nothing")
+unittest
+{
+    auto layout = new ColumnLayout;
+    auto table = new Table(new NumbersModel(1000), new ColumnHost(layout), portsOf(new Painter));
+    auto scrolled = new ScrolledTable(table, new ScrollBar, new ScrollBar);
+    bool[] captured;
+    scrolled.bar.events.capture = (bool on) { captured ~= on; };
+    scrolled.resize(210, 121);
+    layout.setWidth("text", 400); // wider than the table: both bars are there
+    scrolled.paint(new RecordingCanvas);
+    assert(scrolled.mouseDown(205, 21 + 40) && scrolled.bar.dragging);
+    scrolled.cancelPress(); // the focus went elsewhere: no mouse up comes
+    assert(!scrolled.bar.dragging && captured == [true, false], "the mouse is let go too");
+    const first = table.position.first;
+    scrolled.mouseMove(205, 21 + 80);
+    assert(table.position.first == first);
+    assert(scrolled.mouseDown(100, 118) && scrolled.across.dragging);
+    scrolled.cancelPress();
+    assert(!scrolled.across.dragging);
+    const x = layout.scrollX;
+    scrolled.mouseMove(20, 118);
+    assert(layout.scrollX == x);
 }
 
 @("ScrolledTable: a bar at the bottom comes over the bottom of the body when the columns do not fit, scrolls the columns, and goes; the table keeps its height")

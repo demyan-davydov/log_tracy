@@ -145,12 +145,13 @@ function renderPane(splitters) {
                             with the list of the formats) and the FIBEX (a button with its list, then what decodes the log), the
                             pieces wrapped whole on a narrow page, a note of the FIBEX under them; last the time range of the log
                             (timeRangeText, no line while it isn't known). The "·" of a piece has the same margin on both
-                            sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece.
+                            sides (a space of the text on one side was dropped by Sciter), and goes to the next line with its piece:
+                            that of the FIBEX, a block that wraps by itself, stands in it (renderDescriptions).
                             The pieces stand on one line of the markup with no gap between them: a line break between inline
                             elements is a space on the line of facts, and it made the gaps at the "·" unequal */}
                         <div class="file-info">
                             <div class="file-path" />
-                            <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fact-sep">·</span><span class="fibex-cell" /></span></div>
+                            <div class="file-facts details"><span class="size-part"><span class="size-value" /><span class="dropped-part">{" "}<span class="dropped" /></span></span><span class="format-part"><span class="fact-sep">·</span><span class="format-cell" /></span><span class="fibex-part"><span class="fibex-cell" /></span></div>
                             <div class="fibex-note" />
                             <div class="file-range details empty" />
                         </div>
@@ -212,6 +213,16 @@ function renderPane(splitters) {
     </frameset>;
 }
 
+// Lays `element`, an inline-block and the last child of its parent, out for its content changed: Sciter keeps the size of
+// the old one, and what comes after it stays where it was. Taken out and put back: hidden and shown it keeps its
+// old height while its width is the same, that of two long paths (.ai/knowledge/sciter.md)
+function layOutAgain(element) {
+    const parent = element.parentElement;
+    element.remove();
+    parent.state.box("height"); // laid out without it
+    parent.append(element);
+}
+
 export class DocumentPane {
     // @param docId - the id of the document in the backend
     // @param container - the element the panel is appended to
@@ -266,6 +277,8 @@ export class DocumentPane {
             goToMessage: index => this.goToMessage(index),
             keysBack: () => { this.defaultFocus().state.focus = true; },
             setHasFiles: has => this.markTab("file-info", has),
+            // Its FIBEX may have changed while a file was shown instead of it, when it isn't laid out
+            summaryShown: () => this.layOutDescriptions(),
         });
         this.bind();
     }
@@ -510,7 +523,10 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.root.frameset.state = step.rows;
         this.hostSearchTable();
-        if (!collapsed) this.attachments.update(); // not rendered while its page was hidden
+        if (!collapsed) { // not rendered while their page was hidden
+            this.updateFileInfo();
+            this.attachments.update();
+        }
         if (collapsed && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPanelChanged(!collapsed);
     }
@@ -597,11 +613,12 @@ export class DocumentPane {
     }
 
     // Fills the Summary of the File Info page with what the backend knows of the document now,
-    // if the page is shown: also while a file is selected in its list and hides the Summary, so it is
-    // up to date when selected again (AttachmentPanel shows it). Only the texts that changed are set:
+    // if the page is shown (not on a collapsed panel: nothing is laid out there): also while a file is
+    // selected in its list and hides the Summary, so it is up to date when selected again
+    // (AttachmentPanel shows it). Only the texts that changed are set:
     // nothing is rebuilt by the progress of a load, a value being selected stays selected.
     updateFileInfo() {
-        if (!this.visible || this.bottomPage !== "file-info") return;
+        if (!this.visible || this.pageHidden(this.bottomPageElement("file-info"))) return;
         const facts = fileSummary(backend.documentInfo(this.docId), this.main.view?.status);
         const box = this.root.$(".file-info");
         const path = box.$(".file-path");
@@ -664,7 +681,8 @@ export class DocumentPane {
     }
 
     // The FIBEX of the Summary (fileSummary `fibex`, null for a log that takes none) in `cell`, on the line
-    // of the size: the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
+    // of the size: the "·" before it (here, not in the markup of the panel as that of the format: it goes to the
+    // next line only with the plate), the button "FIBEX" with its list (Load file..., Load folder..., Unload), then what
     // decodes the log (or "None", in italics) and whether it is a file or a folder; a note (a read going
     // on, why one failed) in `noteBox`, under that line. Rendered anew only when it changed: not by the
     // progress of a load, a path being selected stays selected. The button stays in place, as that of the
@@ -679,8 +697,8 @@ export class DocumentPane {
         let list = cell.$(".btn-fibex menu");
         if (!list) {
             cell.innerHTML = "";
-            // The button and the text on one line of the markup: a line break between them is a space
-            cell.append(<span class="descriptions-line"><button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button><span class="descriptions-value"></span></span>);
+            // The "·", the button and the text on one line of the markup: a line break between them is a space
+            cell.append(<span class="descriptions-line"><span class="fact-sep">·</span><button type="menu" class="btn-fibex info-menu-button"><span class="fibex-button-label"></span><menu class="popup"></menu></button><span class="descriptions-value"></span></span>);
             list = cell.$(".btn-fibex menu");
             cell.$(".fibex-button-label").innerText = menuButtonText("FIBEX");
         }
@@ -689,6 +707,7 @@ export class DocumentPane {
         value.innerHTML = "";
         value.append(<span class={(d.muted ? "descriptions-path muted" : "descriptions-path") + (d.none ? " none" : "")}>{row.value}</span>);
         if (d.kind) value.append(<span class="descriptions-kind">{d.kind}</span>);
+        this.layOutDescriptions();
         // The list, made anew when Unload turns on or off or the language changes (the texts are in the
         // key): the one open is shut first
         const listKey = JSON.stringify([d.canUnload, tr("Load file..."), tr("Load folder..."), tr("Unload")]);
@@ -702,11 +721,14 @@ export class DocumentPane {
             list.append(d.canUnload ? <li command="fibex-unload">{tr("Unload")}</li>
                 : <li command="fibex-unload" disabled>{tr("Unload")}</li>);
         }
-        if (d.note) {
-            noteBox.append(<div class={d.error ? "descriptions-note error" : "descriptions-note"}>
-                <span>{d.note}</span>
-            </div>);
-        }
+        for (const note of d.notes)
+            noteBox.append(<div class={"descriptions-note " + note.look}><span>{note.text}</span></div>);
+    }
+
+    // Lays the line of the FIBEX out for the text it has now; nothing before it is rendered
+    layOutDescriptions() {
+        const line = this.root.$(".file-info .descriptions-line");
+        if (line) layOutAgain(line);
     }
 
     // Asks the backend to read the FIBEX at `path` for the log: onFileInfoChanged
@@ -773,16 +795,6 @@ export class DocumentPane {
         if (!from.showsRowsOfView()) return;
         const index = from.followedMessage();
         if (index !== null) to.showMessage(index);
-    }
-
-    // ---- the rows: rule colors and anchors ----
-
-    // Follows the rows an anchor changed (backend: { message, anchored, main,
-    // search }): each table reads the row of the message again, also a hidden
-    // one (it has the rows kept and draws when shown)
-    followAnchorRows(rows) {
-        for (const table of this.tables) table.logTable.anchorApplied(rows);
-        this.updateCounts(); // an anchored message is listed in the search results
     }
 
     // ---- events of the elements of the panel ----

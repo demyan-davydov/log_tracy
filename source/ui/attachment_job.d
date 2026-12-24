@@ -124,6 +124,8 @@ version (unittest)
     {
         shared bool gate = true, failMidway, errorMidway, closed;
         immutable(ubyte)[] content; // set: the file is these bytes, one packet, no gate
+        ulong told; // the size its start told, 0: not known
+        bool partial; // not every packet of the file is among them
         shared size_t waiting; // the packet that waits at the gate is written
 
         size_t packets() const
@@ -133,7 +135,12 @@ version (unittest)
 
         ulong size() const
         {
-            return 0;
+            return told;
+        }
+
+        bool complete() const
+        {
+            return !partial;
         }
 
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled)

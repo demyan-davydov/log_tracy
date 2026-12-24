@@ -187,14 +187,14 @@ Caveated!SpanSet slice(const Caveated!SpanSet s, size_t from, size_t to)
 //!   a microsecond past the last record of its span (TimeWindows.through), on the common axis by
 //!   the clocks of the evaluation and made by them (within refuses them once a clock is set anew);
 //!   those that overlap joined. The caveats of `s`
-//! @throws CoreException: logClosed, cancelled (LogSources.of)
+//! @throws CoreException: badArgument for spans of a log without a time column; logClosed, cancelled (LogSources.of)
 Caveated!TimeWindows spanWindows(LogSources logs, const Caveated!SpanSet s)
 {
     import log_algebra.log_ref : LogReading;
 
     LogReading[] sources;
     foreach (ref reading; s.value.readings)
-        sources ~= logs.of(reading.log.log, "windows").reading;
+        sources ~= timedReading(logs, reading.log.log, "windows");
     TimeInterval[] intervals;
     foreach (ref span; s.value.spans)
         foreach (ref source; sources)
@@ -386,8 +386,9 @@ private SpanKeys spanKeys(LogSources logs, const SpanSet s, const Key key)
 
 //! @returns the spans of `s` that share a time with a span of `t` (any logs, on the common
 //!   axis by the clocks of the evaluation; bounds included); spans without time are in none.
-//!   Marked for every pair of a log of the result and a log of `t` of clocks not aligned
-//! @throws CoreException: logClosed, cancelled (LogSources.of)
+//!   Marked for every pair of a log of `s` and a log of `t` of clocks not aligned, none found too: that none
+//!   relates may be the clocks alone
+//! @throws CoreException: badArgument for spans of a log without a time column; logClosed, cancelled (LogSources.of)
 Caveated!SpanSet overlapping(LogSources logs, const Caveated!SpanSet s, const Caveated!SpanSet t)
 {
     import R = log_algebra.span_relations;
@@ -419,12 +420,10 @@ private Caveated!SpanSet related(string op, LogSources logs, const Caveated!Span
 
     const ss = s.value, ts = t.value;
     LogReading[DocumentId] now; // the reading of each log by the evaluation: its clock
-    LogReading readingOf(DocumentId log)
-    {
-        if (auto known = log in now)
-            return *known;
-        return now[log] = logs.of(log, op).reading;
-    }
+    foreach (set; [ss, ts])
+        foreach (ref made; set.readings)
+            if (made.log.log !in now)
+                now[made.log.log] = timedReading(logs, made.log.log, op);
 
     // The spans with a time, on the common axis, and where they are in their set
     void onAxis(const SpanSet set, out TimeInterval[] intervals, out size_t[] at)
@@ -432,7 +431,7 @@ private Caveated!SpanSet related(string op, LogSources logs, const Caveated!Span
         foreach (i, ref span; set.spans)
             if (span.time.known)
             {
-                intervals ~= axisTime(span, readingOf(span.log).clock);
+                intervals ~= axisTime(span, now[span.log].clock);
                 at ~= i;
             }
     }
@@ -443,20 +442,30 @@ private Caveated!SpanSet related(string op, LogSources logs, const Caveated!Span
     onAxis(ts, tTimes, tAt);
     const witness = relation(sTimes, tTimes);
     Span[] kept;
-    bool[DocumentId] keptLogs;
     foreach (i, w; witness)
         if (w >= 0)
-        {
             kept ~= ss.spans[sAt[i]];
-            keptLogs[ss.spans[sAt[i]].log] = true;
-        }
-    // Every pair of a log of the result and a log of t of clocks not aligned: the relation may
-    // rest on any span of t, whichever was the witness
+    // Every pair of a log of s and a log of t of clocks not aligned: the relation may rest on any span of t,
+    // whichever was the witness, and a span of s related to none may be so by the clocks alone
     Caveats caveats = s.caveats.join(t.caveats);
-    foreach (log, _; keptLogs)
+    foreach (ref mine; ss.readings)
         foreach (ref other; ts.readings)
-            caveats = caveats.join(Caveats.relating(readingOf(log), readingOf(other.log.log)));
+            caveats = caveats.join(Caveats.relating(now[mine.log.log], now[other.log.log]));
     return Caveated!SpanSet(ss.withSpans(kept), caveats);
+}
+
+// The reading of the log `log` by the evaluation, for the operation `op` over the times of its spans
+// @throws CoreException: badArgument for a log without a time column (its spans have no time: none would relate);
+//   as LogSources.of
+private imported!"log_algebra.log_ref".LogReading timedReading(LogSources logs, DocumentId log, string op)
+{
+    import log_algebra.core_error : badArgument;
+    import log_core.column_lookup : firstTimeColumn;
+
+    auto source = logs.of(log, op);
+    if (firstTimeColumn(source.columns) < 0)
+        throw badArgument(op, "the log has no time column", "relate by time only spans of logs with a Time column");
+    return source.reading;
 }
 
 version (unittest)
@@ -841,7 +850,7 @@ unittest
     assert(!gapRuns(loaded.evaluation, all(loaded.evaluation, one), Elapsed(5 * second)).caveats.undecided);
 }
 
-@("overlapping: every pair of logs of the result and of t of clocks not aligned marked, whichever span related")
+@("overlapping: every pair of logs of s and of t of clocks not aligned marked, whichever span related")
 unittest
 {
     auto t = TestEvaluation([one: frames(["10 can0 AA", "20 can0 BB"]), two: frames(["12 can0 AA", "15 can0 BB"]),
@@ -856,6 +865,32 @@ unittest
     const u = Caveated!SpanSet(SpanSet.of(both, u2.value.readings ~ u3.value.readings, Key.none));
     const found = overlapping(t.evaluation, s, u);
     assert(recordsOf(found) == [Interval(0, 1)] && found.caveats.unaligned == [one, DocumentId(3)]);
+}
+
+@("overlapping, containing, during: none found, still marked for the logs of clocks not aligned")
+unittest
+{
+    auto t = TestEvaluation([one: canStore([10, 11]), two: canStore([3610, 3611])]);
+    t.logs.clocks[two] = LogClock(TimeKind.Local); // an hour ahead, no zone given
+    const s = gapRuns(t.evaluation, all(t.evaluation, one), Elapsed(5 * second));
+    const u = gapRuns(t.evaluation, all(t.evaluation, two), Elapsed(5 * second));
+    foreach (found; [overlapping(t.evaluation, s, u), containing(t.evaluation, s, u), during(t.evaluation, s, u)])
+        assert(found.value.length == 0 && found.caveats.unaligned == [one, two]);
+    assert(overlapping(t.evaluation, s, s).caveats.empty, "one log");
+}
+
+@("overlapping, spanWindows: spans of a log without a time column are a wrong argument")
+unittest
+{
+    auto t = TestEvaluation([one: storeOf(3), two: canStore([10, 11])]);
+    const timeless = blocks(t.evaluation, all(t.evaluation, one), Predicate.condition("payload", Check.Contains, ModelValue("0")),
+        Predicate.condition("payload", Check.Contains, ModelValue("1")));
+    const timed = gapRuns(t.evaluation, all(t.evaluation, two), Elapsed(5 * second));
+    assert(timeless.value.length == 1);
+    foreach (e; [errorOf(overlapping(t.evaluation, timeless, timed)), errorOf(overlapping(t.evaluation, timed, timeless))])
+        assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "overlapping" && e.error.hint.length);
+    const e = errorOf(spanWindows(t.evaluation, timeless));
+    assert(e.error.kind == CoreErrorKind.badArgument && e.error.where == "windows");
 }
 
 @("blocks: a record both an opening and a closing, found by the one scan with two filters, closes a block or opens one")

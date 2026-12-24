@@ -22,10 +22,12 @@ function progressText(a) {
     if (!a.packets)
         return trn("{count} packet", "{count} packets", a.received, { count: groupDigits(a.received) });
     // By the number of the packets: "1 of 21 packet" is "1 из 21 пакета" in russian
+    // A packet that came again past a missing one is counted: never more than there are
+    const received = Math.min(a.received, a.packets);
     return trn("{received} of {packets} packet, {percent}%", "{received} of {packets} packets, {percent}%", a.packets, {
-        received: groupDigits(a.received),
+        received: groupDigits(received),
         packets: groupDigits(a.packets),
-        percent: Math.floor(a.received * 100 / a.packets), // 100 only once all came
+        percent: Math.floor(received * 100 / a.packets), // 100 only once all came
     });
 }
 
@@ -109,10 +111,10 @@ export function saveName(a) {
     return `${name}.incomplete`;
 }
 
-// True if something of the file `a` can be saved: its packets from the first one, or it is an
-// empty file
+// True if something of the file `a` can be saved: its packets from the first one, or it is complete with none (an
+// empty file)
 function canSave(a) {
-    return a.inTurn > 0 || (a.state === "complete" && a.packets === 0 && a.size === 0);
+    return a.inTurn > 0 || a.state === "complete";
 }
 
 // The progress of the save of the file `name` in words: {written, packets} of
@@ -124,14 +126,19 @@ export function savingText(progress, name) {
 
 // The line of the save of the application, shown on the File Info page of every document (one save
 // at a time): `save` is the one running ({running: true, name, progress}) or the last one ended
-// ({running: false, name, path, error, cancelled}), null if none. {text, running (Cancel is
+// ({running: false, name, path, error, cancelled, missingBytes (backend.startSaveAttachment)}), null if none. {text, running (Cancel is
 // offered), error}; null when there is nothing to tell (none, or the user cancelled it)
 export function saveStatus(save) {
     if (!save) return null;
     if (save.running) return { text: savingText(save.progress, save.name), running: true, error: false };
     if (save.cancelled) return null;
     if (save.error) return { text: save.error, running: false, error: true };
-    return { text: tr("{name} saved: {path}", { name: save.name, path: save.path }), running: false, error: false };
+    const { name, path } = save;
+    const text = save.missingBytes // the path last: it is copied from the line
+        ? tr("{name} saved, but it is {size} shorter than the log says: {path}",
+            { name, path, size: sizeText(save.missingBytes) })
+        : tr("{name} saved: {path}", { name, path });
+    return { text, running: false, error: false };
 }
 
 // Why Save... can't save the file of `row` (attachmentRow) now, null if it can: its start is not

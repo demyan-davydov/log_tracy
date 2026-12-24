@@ -9,10 +9,10 @@ import log_script.script_error : ScriptError;
 import log_script.script_stop : ScriptStop;
 import mcp.tools.record_range : rangesData, recordsText;
 import utils.interval_set : intervalsText;
-import mcp.log_texts : realText;
+import mcp.log_texts : decimalText, realText;
 import mcp.tools.script_answer : AnswerShape, cannotShow, ClockOf, cutText, errorAnswer;
 import mcp.tools.script_logs : ScriptLogs;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import utils.iso_time : isoUtcText;
 import std.conv : to;
 
@@ -77,46 +77,46 @@ package ToolResult leafAnswer(const EngineValue value, const ScriptLogs logs, sc
     return result;
 }
 
-//! The most intervals of a set an answer gives (RecordRanges)
-enum size_t setRanges = 100;
+//! The most intervals of a set an answer gives (SetIntervals)
+enum size_t setIntervals = 100;
 
-// The first intervals of the numbers of a set (setRanges at most), and whether it has more
-private struct RecordRanges
+// The first intervals of the numbers of a set (setIntervals at most), and whether it has more
+private struct SetIntervals
 {
     imported!"utils.interval_set".Interval[] intervals;
     bool more;
 }
 
 // ditto, walking the numbers until one past the last interval kept
-private RecordRanges rangesOf(const imported!"log_algebra.numbers".RecordNumbers numbers)
+private SetIntervals intervalsOf(const imported!"log_algebra.numbers".RecordNumbers numbers)
 {
     import utils.interval_set : Interval;
 
-    RecordRanges ranges;
+    SetIntervals found;
     for (auto n = numbers.cursor; !n.empty; n.popFront())
     {
-        if (ranges.intervals.length && ranges.intervals[$ - 1].last + 1 == n.front)
-            ++ranges.intervals[$ - 1].last;
-        else if (ranges.intervals.length == setRanges)
-            return RecordRanges(ranges.intervals, true);
+        if (found.intervals.length && found.intervals[$ - 1].last + 1 == n.front)
+            ++found.intervals[$ - 1].last;
+        else if (found.intervals.length == setIntervals)
+            return SetIntervals(found.intervals, true);
         else
-            ranges.intervals ~= Interval(n.front, n.front);
+            found.intervals ~= Interval(n.front, n.front);
     }
-    return ranges;
+    return found;
 }
 
-@("rangesOf: the intervals of the numbers of a set, the first setRanges of many and that it has more")
+@("intervalsOf: the intervals of the numbers of a set, the first setIntervals of many and that it has more")
 unittest
 {
     import log_algebra.numbers : RecordNumbers;
     import std.array : array;
     import std.range : iota;
 
-    const few = rangesOf(RecordNumbers.ofSorted([0u, 1, 3]));
+    const few = intervalsOf(RecordNumbers.ofSorted([0u, 1, 3]));
     assert(few.intervals.length == 2 && few.intervals[0].last == 1 && few.intervals[1].first == 3 && !few.more);
-    const many = rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(10 * setRanges), 2u).array.idup));
-    assert(many.intervals.length == setRanges && many.intervals[$ - 1].first == 2 * (setRanges - 1) && many.more);
-    assert(!rangesOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setRanges), 2u).array.idup)).more, "as many as it gives");
+    const many = intervalsOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(10 * setIntervals), 2u).array.idup));
+    assert(many.intervals.length == setIntervals && many.intervals[$ - 1].first == 2 * (setIntervals - 1) && many.more);
+    assert(!intervalsOf(RecordNumbers.ofSorted(iota(0u, cast(uint)(2 * setIntervals), 2u).array.idup)).more, "as many as it gives");
 }
 
 // The answer of a record set: how many, the first and last ones and their times, its first rows, its intervals
@@ -175,12 +175,13 @@ ToolResult setAnswer(const imported!"log_algebra.computed_records".ComputedRecor
     }
 
     // Its records as intervals, as add_finding takes them: in the text when they are more than first … last says
-    const ranges = rangesOf(set.numbers);
-    data["ranges"] = rangesData(ranges.intervals);
-    if (ranges.more)
-        data["rangesMore"] = true;
-    if (ranges.intervals.length > 1 || ranges.more)
-        head ~= "\nRecords: " ~ intervalsText(ranges.intervals) ~ (ranges.more ? " and more" : "");
+    // Under "intervals": "ranges" are of ScriptLogs.mark, the records of each log the program was computed over
+    const some = intervalsOf(set.numbers);
+    data["intervals"] = rangesData(some.intervals);
+    if (some.more)
+        data["intervalsMore"] = true;
+    if (some.intervals.length > 1 || some.more)
+        head ~= "\nRecords: " ~ intervalsText(some.intervals) ~ (some.more ? " and more" : "");
 
     auto line = RecordLine(records.columns, shape.maxChars, shape.zone);
     auto rows = AnswerRows(shape);
@@ -208,7 +209,7 @@ ToolResult recordAnswer(const imported!"log_algebra.value".RecordRef record, con
     import log_core.log_message : LogMessage;
     import log_script.script_error : ScriptErrorKind, scriptErrorOf;
     import mcp.tools.record_text : RecordLine, recordText;
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import std.format : format;
     import std.json : JSONValue;
 
@@ -367,7 +368,7 @@ private struct AnswerRows
     //!   `data` with shown and more, a last line of how many more and `rest`, how to read them
     ToolResult answer(string head, JSONValue data, string field, size_t count, string rest)
     {
-        import mcp.session : notedResult;
+        import mcp.tool : notedResult;
         import std.format : format;
 
         data[field] = _items;
@@ -378,23 +379,45 @@ private struct AnswerRows
     }
 }
 
-// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC
+// A time of a value as an answer gives it, in its text and its data
+private struct ShownTime
+{
+    string text;
+    imported!"std.json".JSONValue data;
+}
+
+// The time `ns`: UTC; `sinceBoot`: milliseconds since boot (of a log whose time is since boot alone, LogClock.bootTimeOnly),
+// as a program reads it (log_script/script_kinds.timeValue)
+private ShownTime shownTime(long ns, bool sinceBoot)
+{
+    import log_algebra.value : milliseconds;
+    import std.json : JSONValue;
+
+    if (sinceBoot)
+        return ShownTime(decimalText(ns, 1_000_000) ~ " ms", JSONValue(milliseconds(ns)));
+    const text = isoUtcText(ns);
+    return ShownTime(text, JSONValue(text));
+}
+
+// The answer of windows of time: how many, the first of them within the budget, each [from, to) in UTC; of a log whose
+// time is since boot alone in milliseconds since boot, as a program reads them (windows.at)
 package ToolResult windowsAnswer(const imported!"log_algebra.time_windows".TimeWindows windows, in AnswerShape shape)
 {
+    import log_algebra.time_windows : TimeWindows;
     import std.format : format;
     import std.json : JSONValue;
 
     const all = windows.intervals;
-    const head = format!"%,d window%s of time [from, to), to excluded (UTC)"(all.length, all.length == 1 ? "" : "s");
+    const sinceBoot = windows.sinceBoot;
+    const head = format!"%,d window%s of time [from, to), to excluded (%s)"(all.length, all.length == 1 ? "" : "s",
+        sinceBoot ? "ms since boot" : "UTC");
     auto rows = AnswerRows(shape);
     foreach (ref w; all)
     {
         if (rows.full)
             break;
-        import log_algebra.time_windows : TimeWindows;
-
-        const from = isoUtcText(w.first), to = isoUtcText(TimeWindows.endOf(w));
-        if (!rows.add(from ~ " … " ~ to, JSONValue(["from": from, "to": to])))
+        auto from = shownTime(w.first, sinceBoot), to = shownTime(TimeWindows.endOf(w), sinceBoot);
+        if (!rows.add(from.text ~ " … " ~ to.text, JSONValue(["from": from.data, "to": to.data])))
             break;
     }
     JSONValue data = ["kind": JSONValue("windows"), "count": JSONValue(cast(long) all.length)];
@@ -445,37 +468,13 @@ package ToolResult spansAnswer(const imported!"log_algebra.spans".SpanSet spans,
         if (span.time.known)
         {
             const duration = minus(span.time.end, span.time.start);
-            const at = clock.valueTime(span.time.start);
-            string start;
-            if (sinceBoot)
-            {
-                start = decimalText(at, 1_000_000) ~ " ms";
-                item["startTime"] = milliseconds(at);
-            }
-            else
-            {
-                start = isoUtcText(at);
-                item["startTime"] = start;
-            }
+            auto start = shownTime(clock.valueTime(span.time.start), sinceBoot);
+            item["startTime"] = start.data;
             item["durationMs"] = milliseconds(duration);
-            time = start ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
+            time = start.text ~ " | " ~ decimalText(duration, 1_000_000) ~ " ms";
         }
         if (!rows.add(format!"%s | %s | %s | %s"(records, time, span.block.status, span.block.depth), item))
             break;
     }
     return rows.answer(head, data, "spans", all.length, "spans.slice(from, to) or spans.at(k) reads them");
-}
-
-// `units` of 1/`perUnit` as a decimal without trailing zeros: 1500000 of 1/1e6 is 1.5 (milliseconds)
-string decimalText(long units, long perUnit)
-{
-    import std.format : format;
-    import std.string : stripRight;
-
-    const magnitude = units < 0 ? -units : units;
-    size_t digits;
-    for (long p = perUnit; p > 1; p /= 10)
-        ++digits;
-    auto fraction = format!"%0*d"(digits, magnitude % perUnit).stripRight("0");
-    return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
 }

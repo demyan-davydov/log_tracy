@@ -8,7 +8,8 @@ records and the pools of the readers (`architecture-indexing.md`, Indexing and T
 log of an archive (`architecture-indexing.md`, Archives).
 
 - `mcp/`: the core of the MCP server (`docs/stories/mcp.md`): a session over a stream of
-  JSON-RPC messages (`mcp/session`, `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
+  JSON-RPC messages (`mcp/session`, which writes what a tool (`mcp/tool`: `Tool`, `ToolResult`, `CallContext`, no protocol) answers;
+  who calls is `mcp/caller`, a refusal `mcp/tool_error`, which the stores throw too; `mcp/json_rpc`: what it writes is valid UTF-8, a half of a
   surrogate pair of a program string as U+FFFD) that knows no transport and speaks both eras of the protocol (a
   session agreed by `initialize`, or a request of revision 2026-07-28 served alone: its version, client and
   capabilities in `_meta`, read and checked by `mcp/request_meta`, which also names the headers of HTTP such a request
@@ -34,20 +35,21 @@ log of an archive (`architecture-indexing.md`, Archives).
   a program's (`log.attachments()`, `log.openAttachment(id)`: `log_script/script_attachments` through its
   `AttachmentHost`, `ScriptLogs` in `mcp`): listed by `Document.attachments` of a log of the server only, their
   first bytes read through `Document.openAttachment` (`InvestigationLogs.openAttachments`: a hold of the log from the start
-  of each file, closed once read) for their kind (`domain/attachment_kind`: `utils/file_kind`, an archive by
-  `utils/file_type`, one file compressed by gzip none: `utils/archive` reads it, a log by
+  of each file, closed once read) for their kind (`domain/attachment_kind`: the type of `utils/file_type` in English, an archive by it
+  too, one file compressed by gzip none: `utils/archive` reads it, a log by
   `formats/registry.detectStructuredFormat`); one opened as a log
   (`InvestigationLogs.openAttachedLog`: the third way an investigation takes a log, beside `open` and `take`) is written by
   `mcp/attachment_files` (a folder of the process and the work of the server under a root of the user's alone in the temp
   folder, `ownRoot`: 0700, the files 0600, by `utils/whole_file`; the folders of processes gone swept at a start)
   and opened as a file is, the log knowing where it came from (`AttachedFrom`, the key of one log per file of a
-  reading of its parent and a format; named by `attachedText`, not its file, in every text and the status);
+  reading of its parent and a format, until more packets of the file come: then it is written and opened anew; named by `attachedText`, not its file, in every text and the status; the
+  zones an answer says are kept name it by `LogInfo.fileKey` instead, by the path of its log: a zone is of the file, not of a log open);
   its file goes once the store closed it;
   `mcp/findings`
   (the notes of the model: `Findings` of the server, `LogServer.findings`, shared by its clients and kept by
   `WindowMcpHost` over a restart of the server, its lock a leaf; a finding keeps its
   `FindingLog`: path, `FormatChoice`, generation and the `FileStamp` of the file when the
-  server opened it, so it leads to that reading after the log is let go, and the name of the investigation the model
+  server opened it or found it read anew (a tab still showing that generation is gone to whatever the file is now), so it leads to that reading after the log is let go, and the name of the investigation the model
   gave; its id is the number the user sees, "5.", and names to the model (`Findings.get`); in memory only, the ids
   start again with Log Tracy; its tools, `mcp/tools/finding_tools`: `add_finding` reads the records and checks the
   investigation as it adds one, `list_findings` with `id` gives that one, `remove_finding` removes one by its id),
@@ -59,7 +61,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   investigation made last under the name (the same call rewrites it): by it a result is replaced and shown once the
   server remembers the investigation no more; its tool, `mcp/tools/result_tools`, checks the form alone,
   every fault in one refusal, and writes what `list_investigations`, `create_investigation` and `close_investigation`
-  say of a result; the page of the window has a JSON of its own, `WindowMcpHost.resultsJson`, so what the model reads
+  say of a result; the page of the window has a JSON of its own, `resultsJson` of `ui/mcp_json`, so what the model reads
   changes apart from it; `docs/stories/investigation-result.md`),
   `mcp/tools/run_script`
   (`run_script`: a program of `log_script` run while the call waits, under `ScriptSettings` of
@@ -79,7 +81,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   the run from any thread, read without a lock from a snapshot of the leases `open` publishes;
   a log still loading is read as far as it is loaded, `whileLoading` (the answer says so, of an error too: `mark`
   by `RunEnd`; a field saved of it is said, `noteSaving`); each log read by the
-  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by path;
+  zone the program gave its file, else the one its investigation did, `mcp/log_zones` (`LogZones`, one per investigation, by `LogInfo.fileKey`: the path, of a file sent in a log its number and the key of that log;
   nothing keeps it past the investigation and the window doesn't see it: an AI changes nothing of the
   app); the zones a program gives are its run's (`GivenZones`, `ScriptLogs.givenZones`) until `run_script` saves
   them with the fields, without the versions of the fields read when it wrote none) and
@@ -128,7 +130,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   share in `mcp/tool_testing`). An answer is a text and the same as data; a client may give
   the model the data alone (Claude Code does), so what the text says besides its rows is in
   the `notes` of the data too: a tool builds its answer with `notedResult` (head, rows,
-  tail), a line added later goes through `addNote` (`mcp/session`). A session sends through
+  tail), a line added later goes through `addNote` (`mcp/tool`). A session sends through
   a `MessageSink`, which is told the request a message belongs to: a transport with a channel
   per request uses it. Two transports, both adapters outside the core: lines of JSON
   (`mcp/line_connection`, stdio) and Streamable HTTP (`mcp/http_transport.StreamableHttp`,
@@ -181,7 +183,7 @@ log of an archive (`architecture-indexing.md`, Archives).
   documents itself; `QueueStoreThread` without a window, `DirectStoreThread` for tests only).
   A hold the server lets go for good is tried by `run` first (a wait up to its budget), then left to `later`; out of
   the lock of the logs (`closerOf`: the calls of every client would wait for it).
-  In the window (`ui/mcp_window`, the only module of `ui` that knows the core) the store's
+  In the window (`ui/mcp_window`, the only module of `ui` that knows the server itself, its threads and sessions) the store's
   thread is the window's: `WindowStoreThread` posts a work to its event loop
   (`postToWindowThread`, waited for by `utils/posted_work`), runs one of the window's thread at
   once, refuses others at once once stopped. `WindowMcp` runs the `McpServer` over the
@@ -209,16 +211,18 @@ log of an archive (`architecture-indexing.md`, Archives).
   content of the result, told at `callEnded`; none of a call cancelled), counted to the investigation open as it
   started by its `InvestigationId` (`Investigations.openId`; of `create_investigation`, as it ended): from the start of
   its first call to the end of its latest and the time while any of its calls ran (calls together counted once). A closed one is found by `ClosedName.id`; the
-  window gives them in `investigationsJson` (`totals`), the page shows them with an estimate of tokens
+  window gives them with the investigations (`McpInvestigations.costs`, `totals` of `pageJson`), the page shows them with an estimate of tokens
   (`investigationCost`). An investigation the user closes is
   closed by `McpServer.closeInvestigation` on a thread of its own. The window reads only the work of the server, never
   a session: its locks may be held while it waits for the window's thread. A change only marks a flag (`takeChanged`); the
   session's idle round turns it into `onMcpChanged` of the script. `WindowMcpHost` owns it for
   the window's life: made once by `app.d`, given to the session as `ui/mcp_control.McpControl`
-  (the session doesn't know the core), it starts, restarts or stops it as the settings saved
+  (values, never JSON: the session reads types of the window alone and hands the records of the core, `CallEntry`,
+  `InvestigationResult`, `InvestigationInfo`…, on to `ui/mcp_json` as they are, which writes the data of the page and
+  of Settings as JSON and is tested without a server), it starts, restarts or stops it as the settings saved
   say (`apply`: a restart only for on/off, port, token; the agent pool goes to
   `AgentScans.reconfigure`, the next scan runs as it says), tells its state, checks a port,
-  builds the commands that connect a client (`connectCommands`), shares the tabs as the user
+  gives the commands that connect a client (`commandsFor`, made by `ui/connect_commands`), shares the tabs as the user
   allows (`share`: its `AppState` over `McpTabs` of the session, `AppSession.sharedTabs`; the
   records selected asked of the log tables, `LogTables.pickedIn`: `tabs(n)` with the first n intervals of each
   tab for `list_tabs`, `tabs(0)` to find a tab by its log (no table asked), `selection(log, max)` the

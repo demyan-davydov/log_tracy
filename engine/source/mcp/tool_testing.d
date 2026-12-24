@@ -1,7 +1,7 @@
 //! What the tests of the tools over logs share (unittest builds only): a session's logs over
 //! a store, the agent scans, its own folder of logs written by the test
 //! (ToolFixture); the turn of the agent scans held by a test (TurnHeld); the message of a
-//! ToolError (errorOf); a string of a program written in a request of JSON by hand (scriptStringInJson).
+//! ToolError (errorOf); how the data of an answer differ from the output schema of a tool (schemaProblems); a string of a program written in a request of JSON by hand (scriptStringInJson).
 module mcp.tool_testing;
 
 version (unittest)
@@ -10,13 +10,14 @@ version (unittest)
     import domain.document_store : DocumentStore;
     import mcp.agent_scans : AgentScans;
     import mcp.logs : InvestigationLogs;
-    import mcp.session : ToolResult;
+    import mcp.tool : ToolResult;
     import domain.document : DocumentState;
     import domain.index.test_store : RingMemory;
     import domain.log_document : LogDocument;
     import log_core.byte_source : ByteSource;
     import log_core.log_format : FormatChoice, LogFormat;
     import mcp.investigation_id : InvestigationId;
+    import std.json : JSONType, JSONValue;
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
 
@@ -183,6 +184,25 @@ version (unittest)
             }
             assert(logs.info(id).state.complete);
             return id;
+        }
+
+        //! Appends `bytes` to the file of the log `id` and waits, 5 s at most, until its `records` records are there. The
+        //!   log holds the file open: Windows writes to it only by File
+        void grow(uint id, const(ubyte)[] bytes, size_t records)
+        {
+            import core.thread : Thread;
+            import core.time : MonoTime;
+            import std.stdio : File;
+
+            const before = logs.info(id);
+            File(before.path, "ab").rawWrite(bytes);
+            const deadline = MonoTime.currTime + 5.seconds;
+            while (logs.info(id).state.records < before.state.records + records && MonoTime.currTime < deadline)
+            {
+                store.dispatchEvents();
+                Thread.sleep(1.msecs);
+            }
+            assert(logs.info(id).state.records == before.state.records + records);
         }
 
         //! @returns the id, as text, of a text log of `lines` lines: "line <i> of the test log"
@@ -597,7 +617,7 @@ version (unittest)
         }
     }
 
-    //! @returns the notes of the data of an answer (mcp.session.notedResult); none if it has none
+    //! @returns the notes of the data of an answer (mcp.tool.notedResult); none if it has none
     string[] notesOf(in ToolResult result)
     {
         import std.algorithm.iteration : map;
@@ -609,10 +629,75 @@ version (unittest)
         return result.structured["notes"].array.map!(n => n.str).array;
     }
 
+    //! @returns how `data` differ from `schema`, a line each: a value of another type, not of its enum, a key the
+    //!   schema doesn't name (an object whose schema names none is free). Only what the output schemas of the tools
+    //!   use of JSON Schema: type (one or a list), enum, const, properties, required, items
+    string[] schemaProblems(const JSONValue schema, const JSONValue data, string where = "data")
+    {
+        import std.algorithm.searching : canFind;
+        import std.conv : to;
+
+        static bool isOf(const JSONValue data, string type)
+        {
+            switch (type)
+            {
+            case "object":
+                return data.type == JSONType.object;
+            case "array":
+                return data.type == JSONType.array;
+            case "string":
+                return data.type == JSONType.string;
+            case "boolean":
+                return data.type == JSONType.true_ || data.type == JSONType.false_;
+            case "integer":
+                return data.type == JSONType.integer;
+            case "number":
+                return data.type == JSONType.integer || data.type == JSONType.float_;
+            default:
+                assert(false, "a type schemaProblems doesn't know: " ~ type);
+            }
+        }
+
+        if (auto type = "type" in schema)
+        {
+            const types = type.type == JSONType.array ? type.array : [*type];
+            if (!types.canFind!(one => isOf(data, one.str)))
+                return [where ~ ": " ~ data.toString ~ " is not of type " ~ type.toString];
+        }
+        if (auto allowed = "enum" in schema)
+            if (!allowed.array.canFind(data))
+                return [where ~ ": " ~ data.toString ~ " is not of " ~ allowed.toString];
+        if (auto only = "const" in schema)
+            if (*only != data)
+                return [where ~ ": " ~ data.toString ~ " is not " ~ only.toString];
+        string[] problems;
+        if (data.type == JSONType.object)
+        {
+            if (auto required = "required" in schema)
+                foreach (key; required.array)
+                    if (key.str !in data)
+                        problems ~= where ~ ": no " ~ key.str;
+            if (auto properties = "properties" in schema)
+                foreach (key, value; data.object)
+                {
+                    if (auto one = key in *properties)
+                        problems ~= schemaProblems(*one, value, where ~ "." ~ key);
+                    else
+                        problems ~= where ~ ": the schema has no " ~ key;
+                }
+        }
+        if (data.type == JSONType.array)
+            if (auto items = "items" in schema)
+                foreach (i, value; data.array)
+                    problems ~= schemaProblems(*items, value, where ~ "[" ~ i.to!string ~ "]");
+        return problems;
+    }
+
+
     //! @returns the message of the ToolError `call` throws; null if none
     string errorOf(scope void delegate() call)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.exception : collectException;
 
         auto e = collectException!ToolError(call());
@@ -639,4 +724,19 @@ unittest
     const request = parseJSON(`{"script": "return openLog(` ~ scriptStringInJson(path) ~ `);"}`);
     assert(request["script"].str == `return openLog("C:\\Users\\u\\a \"b\".log");`, request["script"].str);
     assert(parseJSON(request["script"].str[15 .. $ - 2]).str == path, "the program reads the path as it was");
+}
+
+@("schemaProblems: nothing of data that match; a key unknown, a type, a value of no enum, a key missing are told by their place")
+unittest
+{
+    import std.json : parseJSON;
+
+    const schema = parseJSON(`{"type": "object", "properties": {"kind": {"type": "string", "enum": ["a", "b"]},
+        "rows": {"type": ["array", "integer"], "items": {"type": "object", "properties": {"n": {"type": "number"}}}},
+        "free": {"type": "object"}}, "required": ["kind"]}`);
+    assert(!schemaProblems(schema, parseJSON(`{"kind": "a", "rows": [{"n": 1}, {"n": 1.5}], "free": {"x": 1}}`)).length);
+    assert(!schemaProblems(schema, parseJSON(`{"kind": "b", "rows": 7}`)).length, "either type of two");
+    foreach (wrong; [`{"kind": "a", "more": 1}`, `{"kind": "c"}`, `{"rows": 7}`, `{"kind": "a", "rows": "x"}`,
+            `{"kind": "a", "rows": [{"n": "1"}]}`, `{"kind": "a", "rows": [{"m": 1}]}`, `[]`])
+        assert(schemaProblems(schema, parseJSON(wrong)).length == 1, wrong);
 }

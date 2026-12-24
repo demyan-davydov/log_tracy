@@ -34,8 +34,9 @@ import ui.sciter_table.input : endsPress, wheelIsAcross, cursorOf, isCopy, isOur
 
 import ui.sciter_table.sciter_host : SciterHost;
 import ptable.table : OverKinds, PointerMessage, TargetKind;
+import ptable.selection : CopiedRows;
 import ui.table_messages : copyCutJson, currentRowJson, hitJson, pointerJson, readsOf, rowChosenJson;
-import ui.table_script : dispatch, PickedRecords, pickedRecordsOf, pickedRunsOf, RowOf, ScriptArgs, ScriptResult, TableControl;
+import ui.table_script : dispatch, pickedOf, PickedRecords, RowOf, ScriptArgs, ScriptResult, TableControl;
 
 import core.time : MonoTime;
 import std.utf : toUTF16;
@@ -142,10 +143,10 @@ final class LogTableBehavior : SciterEventHandler
             _hooks.tell("logTableCopy", text);
     }
 
-    // A copy of rows was cut by the limit of the copy: the script tells the user how many rows went to the clipboard
-    private void copyCut(size_t copied, size_t total)
+    // A copy was cut by the limit of the copy: the script tells the user how much went to the clipboard
+    private void copyCut(CopiedRows copied)
     {
-        _hooks.tell("logTableCopyCut", copyCutJson(_hooks.id, copied, total).toUTF16);
+        _hooks.tell("logTableCopyCut", copyCutJson(_hooks.id, copied).toUTF16);
     }
 
     // The mouse came over a title or a cell, left it or clicked it: the script knows what it is for (an anchor, a tooltip). What is read
@@ -393,10 +394,8 @@ final class LogTableBehavior : SciterEventHandler
 
         PickedRecords pickedRecords(size_t max)
         {
-            // Rows of records that rise: the runs found by their ends; else the view tells them
-            auto picked = _log.recordsRise
-                ? pickedRecordsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.messageOf)
-                : pickedRunsOf(_log.table.selectedRanges, _log.rowCount, max, &_log.recordRunsOf);
+            auto picked = pickedOf(_log.table.selectedRanges, _log.rowCount, max, () => _log.recordsRise, &_log.messageOf,
+                &_log.recordRunsOf);
             long row;
             picked.hasCurrent = _log.table.currentRow(row) && _log.messageOf(cast(size_t) row, picked.current);
             return picked;
@@ -490,7 +489,6 @@ final class LogTableBehavior : SciterEventHandler
         void attach() { _log.table.attach(); }
         void hearOver(OverKinds kinds) { _log.table.hostHearsOver(kinds); }
         void headerNote(const(wchar)[] note) { _log.headerNote(note); }
-        void anchorApplied(size_t message, bool moved) { _log.anchorApplied(message, moved); }
         void updateRow(size_t item) { _log.table.updateRow(item); }
         void updateCell(size_t item, size_t column) { _log.table.updateCell(item, column); }
         wstring stats() { return statsJson(_frames, _log.table.stats, _host.textsMade, _host.textsKept, _host.sciterWrap); }

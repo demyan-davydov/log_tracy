@@ -20,6 +20,7 @@
 //! a marker.
 module formats.dlt.dlf;
 
+import formats.xml_problem : xmlProblem;
 import log_core.log_format : LogFormat;
 import log_core.rule_filter;
 import utils.tr_text : english, trText, TrText, TrTextException;
@@ -53,21 +54,25 @@ struct DlfFilter
 }
 
 //! @brief Reads the filters of a .dlf file
-//! @throws Exception if the file can't be read or isn't a .dlf
+//! @throws TrTextException if the file can't be read or isn't a .dlf
 DlfFilter[] readDlf(string path)
 {
     import std.file : readText;
 
-    return parseDlfFilters(readText(path));
+    try
+        return parseDlfFilters(readText(path));
+    catch (Exception e)
+        throw new TrTextException(xmlProblem(e));
 }
 
-//! @brief Writes the filters to a .dlf file
+//! @brief Writes the filters to a .dlf file, whole or not at all
 //! @throws Exception if the file can't be written
 void writeDlf(string path, const(DlfFilter)[] filters)
 {
-    import std.file : write;
+    import utils.whole_file : writeWhole;
 
-    write(path, toDlfXml(filters));
+    const xml = toDlfXml(filters);
+    writeWhole(path, (scope write) { write(cast(const(ubyte)[]) xml); });
 }
 
 //! @brief Parses the filters of a .dlf
@@ -876,6 +881,24 @@ unittest
     f.enabled = true;
     writeDlf(path, [f]);
     assert(readDlf(path) == [f]);
+}
+
+@("readDlf: a file that is no XML, or no UTF-8, is refused by a text to translate, not by a library's message")
+unittest
+{
+    import std.exception : collectException;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    const path = buildPath(tempDir, "log_tracy_no_xml_test.dlf");
+    scope (exit)
+        remove(path);
+    foreach (bytes; ["not xml <", "<dltfilter>\xFF</dltfilter>"])
+    {
+        write(path, cast(const(ubyte)[]) bytes);
+        const e = cast(TrTextException) collectException(readDlf(path));
+        assert(e !is null && !e.text.plain, bytes[0 .. 5]);
+    }
 }
 
 @("parseDlfFilters: what isn't a .dlf is refused")

@@ -31,7 +31,7 @@ import mcp.log_texts : attachedData, attachedText;
 import mcp.logs : LogInfo, InvestigationLogs;
 import mcp.investigation_id : InvestigationId;
 import utils.interval_set : Interval;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import std.typecons : Nullable;
 
 //! A read of a log while it was loading (ScriptLogs.whileLoading): the log as it was then and the records [from, to)
@@ -98,7 +98,8 @@ final class ScriptLogs : TabHost, AttachmentHost
     private LogInfo[uint] _described; // the logs the program named, as they were then
     private LogInfo[] _byProgram; // those it opened (openLog), as they were then, in that order
     private string[2][] _asked; // the path and format of each openLog that gave a log: asked again, the same log
-    private AttachmentAsked[] _askedFiles; // each file sent in a log the program opened: asked again, the same log
+    private AttachmentAsked[] _askedFiles; // each file sent in a log the program opened: asked again, the same log, but
+                                           // for a file more of which came since
     private LoadingRead[] _listedLoading; // the logs whose files the program listed while they loaded
     version (unittest) package void delegate() beforeKinds; // called before the files of a batch are opened
     private LogReading[uint] _keptTo; // of the values kept it read: of each log the reading of the shortest snapshot
@@ -130,7 +131,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     {
         const info = served(log, () => _logs.info(log.toInt, _cancelled));
         _described[log.toInt] = info;
-        return DescribedLog(info.columns, clockOf(info.path));
+        return DescribedLog(info.columns, clockOf(info.fileKey));
     }
 
     // What `ask` gives of the log `log`, a refusal of the session as an error of the engine
@@ -201,7 +202,7 @@ final class ScriptLogs : TabHost, AttachmentHost
         if (!again)
             _opened ~= read;
         watch();
-        return OpenedLog(LogRef(log, info.generation), lease, clockOf(info.path));
+        return OpenedLog(LogRef(log, info.generation), lease, clockOf(info.fileKey));
     }
 
     //! @brief Opens the log at `path` for a program (openLog), its format detected, or the format of the id `format`
@@ -352,12 +353,13 @@ final class ScriptLogs : TabHost, AttachmentHost
         if (format !is null)
             knownFormat(format);
         const ask = AttachmentAsked(log, file, format);
-        refuseOverOpened(where, _askedFiles.canFind(ask),
-            "keep the logs in fields of the investigation: investigation.inner = log.openAttachment(0)");
+        enum keep = "keep the logs in fields of the investigation: investigation.inner = log.openAttachment(0)";
+        refuseOverOpened(where, _askedFiles.canFind(ask), keep);
         LogInfo info = asked(where, usage, () {
             try
                 return _logs.openAttachedLog(log.toInt, file, format, _investigation,
-                    () => stopped() || (_cancelled !is null && _cancelled()));
+                    () => stopped() || (_cancelled !is null && _cancelled()),
+                    () => refuseOverOpened(where, false, keep)); // asked before, but more of the file came
             catch (NoSuchLog e) // let go meanwhile: closed, not a wrong argument
                 throw logClosed(where, e.msg, "list_investigations tells the logs of the investigations");
         });
@@ -373,7 +375,7 @@ final class ScriptLogs : TabHost, AttachmentHost
     {
         import log_algebra.core_error : badArgument;
         import mcp.store_access : StoreRefused;
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
 
         try
             return ask();
@@ -427,34 +429,49 @@ final class ScriptLogs : TabHost, AttachmentHost
             read is null ? Nullable!uint.init : Nullable!uint(read.info.generation));
     }
 
-    //! @brief Names in `result` the logs the program opened, each as it is now
+    //! @brief Names in `result` the logs the program opened, each as it is now; of one that can't be asked now (closed,
+    //! the store busy) its id and path, not how much it has
     void noteOpened(ref ToolResult result)
     {
         import mcp.log_texts : loadStatus;
-        import mcp.session : addNote;
+        import mcp.store_access : StoreRefused;
+        import mcp.tool : addNote;
         import std.format : format;
         import std.json : JSONType, JSONValue;
 
         JSONValue[] list;
+        bool served = true; // the store: once it refused, the others aren't asked, each would wait as long
         foreach (opened; _byProgram)
         {
             LogInfo info = opened;
-            try
-                info = _logs.info(opened.id.toInt, _cancelled);
-            catch (Exception)
+            bool known;
+            // Asked without the cancel of the run: of one stopped by its time or its memory it is requested, and a
+            // store thread would drop the question
+            if (served)
+                try
+                {
+                    info = _logs.info(opened.id.toInt);
+                    known = true;
+                }
+                catch (StoreRefused)
+                    served = false;
+                catch (Exception)
+                {
+                    // closed: how much it has is not said
+                }
+            const zone = zoneOf(info.fileKey);
+            JSONValue one = ["logId": JSONValue(cast(long) info.id.toInt), "path": JSONValue(info.path)];
+            string line = format!"Opened log %s: %s"(info.id.toInt, info.attachedFrom.isSet
+                ? attachedText(info.attachedFrom) : info.path);
+            if (known)
             {
-                // closed or the store busy: said as it was when opened
+                one["records"] = cast(long) info.state.records;
+                line ~= ", " ~ (info.state.loaded ? format!"%,d records"(info.state.records) : loadStatus(info));
+                if (!info.state.loaded)
+                    one["loading"] = true;
             }
-            const zone = zoneOf(info.path);
-            JSONValue one = ["logId": JSONValue(cast(long) info.id.toInt), "path": JSONValue(info.path),
-                "records": JSONValue(cast(long) info.state.records)];
-            string line = format!"Opened log %s: %s, %s"(info.id.toInt, info.attachedFrom.isSet
-                ? attachedText(info.attachedFrom) : info.path,
-                info.state.loaded ? format!"%,d records"(info.state.records) : loadStatus(info));
             if (info.attachedFrom.isSet)
                 one["attachmentOf"] = attachedData(info.attachedFrom);
-            if (!info.state.loaded)
-                one["loading"] = true;
             if (!zone.isNull)
             {
                 one["timeZoneMinutes"] = zone.get;
@@ -479,14 +496,14 @@ final class ScriptLogs : TabHost, AttachmentHost
         auto opened = find(log);
         if (named is null && opened is null)
             throw internalFault("setTimeZone", "log " ~ log.toString ~ " was not named by the program");
-        const path = named !is null ? named.path : opened.info.path;
+        const fileKey = named !is null ? named.fileKey : opened.info.fileKey;
         version (unittest)
         {
             import core.atomic : atomicOp;
 
             atomicOp!"+="(zonesGiven, 1);
         }
-        _given.give(path, minutes);
+        _given.give(fileKey, minutes);
     }
 
     //! @returns the zones the program gave the files of logs, null letting one go; in the order first given
@@ -495,21 +512,21 @@ final class ScriptLogs : TabHost, AttachmentHost
         return _given.all;
     }
 
-    // The zone of the file `path`: given by the program, else by the investigation; null: none
-    private Nullable!int zoneOf(string path) const
+    // The zone of the file `fileKey` (LogInfo.fileKey): given by the program, else by the investigation; null: none
+    private Nullable!int zoneOf(string fileKey) const
     {
         Nullable!int given;
-        if (_given.find(path, given))
+        if (_given.find(fileKey, given))
             return given;
-        return _zones is null ? Nullable!int.init : (cast() _zones).of(path);
+        return _zones is null ? Nullable!int.init : (cast() _zones).of(fileKey);
     }
 
-    // The clock of the file `path`: by the zone given to it, else as the log says
-    private auto clockOf(string path)
+    // The clock of the file `fileKey` (LogInfo.fileKey): by the zone given to it, else as the log says
+    private auto clockOf(string fileKey)
     {
         import log_algebra.clock : LogClock;
 
-        const zone = zoneOf(path);
+        const zone = zoneOf(fileKey);
         return zone.isNull ? LogClock.init : LogClock.zoned(zone.get);
     }
 
@@ -609,11 +626,11 @@ final class ScriptLogs : TabHost, AttachmentHost
     //! was read (and that it was read again once loaded). Timed out: as failed, and a file still loading as the answer
     //! is written is told to run again once it is loaded; none whose file is lost or whose load failed. Every way,
     //! the logs read while loading are listed (whileLoading);
-    //! that a stream goes on, and that a log was read anew (InvestigationLogs.markSaid), of an answer only
+    //! that a stream goes on, and that a log was read anew (log_texts.markRenumbered), of an answer only
     void mark(ref ToolResult result, RunEnd ended)
     {
-        import mcp.log_texts : goesOn, loadStatus;
-        import mcp.session : addNote;
+        import mcp.log_texts : goesOn, loadStatus, markRenumbered;
+        import mcp.tool : addNote;
         import std.format : format;
         import std.algorithm.sorting : sort;
         import std.json : JSONType, JSONValue;
@@ -730,7 +747,10 @@ final class ScriptLogs : TabHost, AttachmentHost
             result.structured["whileLoading"] = loading;
         if (answered)
             foreach (ref opened; _opened)
-                _logs.markSaid(result, opened.info);
+            {
+                markRenumbered(result, opened.info);
+                _logs.renumberedSaid(opened.info);
+            }
     }
 
     //! @returns whether the ring of a stream read needs the room of its records back
@@ -1459,4 +1479,75 @@ unittest
 
     auto closed = collectException!CoreException(logs.openAttachment(DocumentId(id + 50), 0, null, () => false));
     assert(closed !is null && closed.error.kind == CoreErrorKind.logClosed, closed is null ? "none" : closed.msg);
+}
+
+@("ScriptLogs.noteOpened: a store that is busy is asked once, not for each log; what isn't known then isn't said")
+unittest
+{
+    import mcp.store_thread : StoreThread, StoreUnavailable;
+    import std.json : JSONValue;
+
+    static final class Busy : StoreThread
+    {
+        bool busy;
+        size_t refused;
+
+        void run(scope void delegate() work, scope bool delegate() refused = null)
+        {
+            if (busy)
+            {
+                ++this.refused;
+                throw new StoreUnavailable;
+            }
+            work();
+        }
+
+        void later(void delegate() nothrow work) nothrow
+        {
+            work();
+        }
+    }
+
+    auto thread = new Busy;
+    auto f = ToolFixture.make("script_logs_opened_busy", thread);
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    scope (exit)
+        logs.close();
+    foreach (i; 0 .. 3)
+        logs.openPath(f.logs.info(f.open(i.to!string ~ ".log", cast(const(ubyte)[]) "one\n")).path, null);
+    thread.busy = true;
+    auto result = ToolResult("stopped", JSONValue(string[string].init), true);
+    logs.noteOpened(result);
+    thread.busy = false;
+    assert(thread.refused == 1, thread.refused.to!string);
+    const opened = result.structured["opened"].array;
+    assert(opened.length == 3);
+    foreach (one; opened)
+        assert("path" in one && "records" !in one && "loading" !in one, one.toString);
+}
+
+@("ScriptLogs.openAttachment: a file that grew is another log, refused past the most a program opens; the same log isn't")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+
+    auto f = ToolFixture.make("script_logs_attached_most");
+    scope (exit)
+        f.close();
+    ubyte[] packet(uint n) => VerboseArgs().str("FLDA").u32(1).u32(n).raw(buildDltMessage()).str("FLDA").record();
+    const parent = f.openComplete("outer.dlt", VerboseArgs().str("FLST").u32(1).str("inner.dlt")
+        .u32(cast(uint) buildDltMessage().length * 3).str("today").u32(3).u32(4096).str("FLST").record() ~ packet(1));
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    scope (exit)
+        logs.close();
+    const first = logs.openAttachment(DocumentId(parent), 0, null, () => false);
+    foreach (i; 1 .. maxOpenedByProgram)
+        logs.openPath(f.logs.info(f.open(i.to!string ~ ".log", cast(const(ubyte)[]) "one\n")).path, null);
+    assert(logs.openAttachment(DocumentId(parent), 0, null, () => false) == first, "asked again: the same log");
+    f.grow(parent, packet(2), 1);
+    auto e = collectException!CoreException(logs.openAttachment(DocumentId(parent), 0, null, () => false));
+    assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.msg.canFind("at most 8 logs"),
+        e is null ? "opened" : e.msg);
 }

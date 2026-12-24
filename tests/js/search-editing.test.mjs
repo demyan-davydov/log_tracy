@@ -7,7 +7,7 @@ import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, insertChips,
     contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
-    backspaceInChip,
+    backspaceInChip, edgeSpaces,
 } from "../../resources/search-editing.js";
 
 const text = (t, matchCase = false) => makeChip(t, { matchCase });
@@ -424,4 +424,12 @@ test("a chip instead of chips of two groups doesn't join what is left of them", 
 test("backspaceInChip: an empty chip goes with its \"&\"; in a chip with text the key is the field's", () => {
     assert.deepEqual(backspaceInChip({ chips: [a, and("")], pos: at(1, 0) }), state([a], 1));
     assert.equal(backspaceInChip({ chips: [a, and("b")], pos: at(1, 0) }), null);
+});
+
+test("edgeSpaces: the spaces before and after the text of a chip, not those inside", () => {
+    assert.deepEqual(edgeSpaces("row 1"), []);
+    assert.deepEqual(edgeSpaces(""), []);
+    assert.deepEqual(edgeSpaces("row "), [{ from: 3, to: 4 }]);
+    assert.deepEqual(edgeSpaces("  a b "), [{ from: 0, to: 2 }, { from: 5, to: 6 }]);
+    assert.deepEqual(edgeSpaces("   "), [{ from: 0, to: 3 }], "only spaces: one range");
 });

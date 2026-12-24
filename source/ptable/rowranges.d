@@ -23,6 +23,13 @@ struct RowRanges
         return rangeAt(index) != size_t.max;
     }
 
+    /// The last row of the range the row `index` is in, -1 if it is not in the set
+    long lastOf(size_t index) const pure nothrow @nogc @safe
+    {
+        const at = rangeAt(index);
+        return at == size_t.max ? -1 : cast(long) _ranges[at].last;
+    }
+
     /// The number of rows in the set
     ulong count() const pure nothrow @nogc @safe
     {

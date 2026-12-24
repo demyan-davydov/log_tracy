@@ -439,6 +439,12 @@ version (unittest)
     // (timestamp, 1/10 000 s) 1.5 s on record 1, 2.25 s on record 2, none on records 0 and 3
     ScriptOutcome runOnDlt(string code, bool storage = true, ScriptLimits limits = ScriptLimits.init)
     {
+        return runOnDlt(code, [0, 15_000, 22_500, 0], storage, limits);
+    }
+
+    // A DLT log of a record of each time since its ECU started of `ticks` (1/10 000 s; 0: none)
+    ScriptOutcome runOnDlt(string code, const uint[] ticks, bool storage = true, ScriptLimits limits = ScriptLimits.init)
+    {
         import core.time : seconds;
         import domain.index.test_store : storeOf, TestSource;
         import formats.dlt.format : DltFormat;
@@ -447,7 +453,7 @@ version (unittest)
         import log_script.script_stop : ScriptStop;
 
         ubyte[] bytes;
-        foreach (i, ts; [0u, 15_000, 22_500, 0])
+        foreach (i, ts; ticks)
         {
             BuildV1 r;
             r.storage = storage;
@@ -1096,11 +1102,11 @@ version (unittest)
 @("runScript: a field of the investigation: a set kept with its query returned again takes its memory once")
 unittest
 {
-    auto g = Growing.of(10_000);
-    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
-    g.write(10_100);
+    auto g = Growing.of(100_000);
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 14,286 records: 57 KB
+    g.write(100_100);
     ScriptLimits limits;
-    limits.valueBytes = 10_000; // once, not twice
+    limits.valueBytes = 100_000; // once, not twice
     const again = g.attempt(`return investigation.s;`, limits);
     assert(again.ok, again.error.message);
     const twice = g.attempt(twoSevens, limits);
@@ -1110,13 +1116,12 @@ unittest
 @("runScript: a field of the investigation: a set kept with its query built on many times does not copy its numbers kept")
 unittest
 {
-    auto g = Growing.of(10_000);
-    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 1,429 records: 5,716 bytes
-    g.write(10_100);
+    auto g = Growing.of(100_000);
+    g.run(`return openLogById(1).records().where(text(re("seven")));`, "s"); // 14,286 records: 57 KB
+    g.write(100_100);
     ScriptLimits limits;
-    // the patterns, the sets and their steps (some 5,100 bytes), not the numbers kept copied for the cache (5,884),
-    // for which the room is
-    limits.valueBytes = 9_000;
+    // the patterns, the sets and their steps, not the numbers kept copied for the cache
+    limits.valueBytes = 50_000;
     const many = g.attempt(`const s = investigation.s; `
         ~ `return [s.where(text(re("99"))).count(), s.where(text(re("98"))).count(), s.where(text(re("97"))).count()];`,
         limits);
@@ -1274,19 +1279,20 @@ unittest
     import domain.index.test_store : storeOf;
 
     ScriptLimits limits;
-    limits.valueBytes = 4500; // the 1,714 records of the set take 6,856 bytes; the predicates of the program fit
+    limits.valueBytes = 45_000; // the 17,142 records of the set take 68 KB; the predicates and steps of the program fit
     enum s = `const s = openLogById(1).records().where(text(re("[05]$")));`;
     ScriptOutcome of(string program)
     {
-        auto t = TestEvaluation([DocumentId(1): storeOf(10_000)]);
+        auto t = TestEvaluation([DocumentId(1): storeOf(100_000)]);
         return runScript(s ~ program, testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits)), limits);
     }
 
-    foreach (program; ["s.count(); return s.count();", "s.at(1500); s.at(1600); return s.count();",
+    foreach (program; ["s.count(); return s.count();", "s.at(15_000); s.at(16_000); return s.count();",
             `const a = s.where(text(re("line"))), b = s.where(text(re("seven"))); return s.count();`])
     {
         const outcome = of(program);
-        assert(outcome.ok && numberOf(outcome) == 1714, program ~ ": " ~ outcome.error.message);
+        assert(outcome.ok, program ~ ": " ~ outcome.error.message);
+        assert(numberOf(outcome) == 17_142, format!"%s: %s"(program, numberOf(outcome)));
     }
     // what the program keeps is still counted
     const kept = of("s.count(); return s.snapshot().count();");

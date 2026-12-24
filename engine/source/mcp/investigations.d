@@ -25,8 +25,9 @@ import log_algebra.message_ranks : MessageRankings;
 import mcp.log_zones : LogZones;
 import mcp.investigation_fields : Released, InvestigationFields;
 import mcp.investigation_id : InvestigationId;
+import mcp.investigation_info : InvestigationInfo;
 import core.time : Duration, MonoTime;
-import mcp.session : Caller;
+import mcp.caller : Caller;
 import std.datetime.systime : SysTime;
 
 //! The bytes the rankings of messages of an investigation may weigh (MessageRankings): a ranking of a set is 12 bytes a
@@ -63,22 +64,6 @@ string userClosedText(string name)
 
 // What the model is asked of an investigation the user closed
 private enum userClosedAdvice = "Do not create it again or go on with its question unless the user asks you to";
-
-//! An investigation as it is listed
-struct InvestigationInfo
-{
-    InvestigationId id;
-    string name;
-    string goal;
-    SysTime created;
-    SysTime lastRun; //!< when its last program started (list_investigations: "last run"); SysTime.init: none yet
-    Caller lastCaller; //!< of the last call that named it: create_investigation, run_script, close_log, set_investigation_result
-    SysTime lastCallAt; //!< when that call came
-    //! when it was last made, named by a call (create, check, noteResultCall, close_log) or a program of it ended:
-    //! idle since (closeIdle), unless a program of it runs. Not lastRun, the start of its last program the model is told
-    MonoTime lastActivity;
-    size_t running; //!< its programs running now, as list and closing tell
-}
 
 //! The most characters of the goal of an investigation
 enum size_t maxGoal = 300;
@@ -151,7 +136,7 @@ string investigationNameFault(string name)
 //! @throws ToolError if `name` is not a name of an investigation (investigationNameFault)
 void checkInvestigationName(string name)
 {
-    import mcp.session : ToolError;
+    import mcp.tool_error : ToolError;
 
     if (const why = investigationNameFault(name))
         throw new ToolError(why);
@@ -267,7 +252,7 @@ final class Investigations
     //! @throws ToolError if no log goes alone here (no releaseLog)
     LogClosing closeLog(InvestigationId investigation, uint log, Caller caller)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.algorithm.searching : canFind;
 
         if (_releaseLog is null)
@@ -333,16 +318,19 @@ final class Investigations
     // create, but for telling onWork
     private InvestigationInfo createLocked(string name, string goal, Caller caller)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.format : format;
         import std.json : JSONValue;
+        import std.range.primitives : walkLength;
         import std.string : strip;
+        import std.utf : byDchar;
 
         checkInvestigationName(name);
         if (goal.strip.length == 0)
             throw new ToolError("the goal is empty: say in one sentence what the investigation is to find out");
-        if (goal.length > maxGoal)
-            throw new ToolError(format!"the goal is too long: %s characters, at most %s; one sentence"(goal.length,
+        const characters = goal.byDchar.walkLength; // an invalid sequence counts as one, never throws
+        if (characters > maxGoal)
+            throw new ToolError(format!"the goal is too long: %s characters, at most %s; one sentence"(characters,
                 maxGoal));
         _lock.lock();
         scope (exit)
@@ -677,7 +665,7 @@ final class Investigations
     // server; the names of the investigations and how to create one. Under the lock
     private Exception missing(string name)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import mcp.time_text : minutesText, wallTimeText;
         import std.format : format;
 
@@ -804,7 +792,7 @@ unittest
 @("Investigations.noteResultCall: of one open and of one closed the goal, the call noted; of none an error")
 unittest
 {
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
 
     auto f = Fixture.make();
     f.investigations.create("boot", "why", Caller.init);
@@ -838,7 +826,7 @@ unittest
 @("Investigations.closeLastCalledBy: those a legacy session called last close as it ends; one another called since stays")
 unittest
 {
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
     import std.conv : to;
 
     auto f = Fixture.make();
@@ -885,7 +873,7 @@ unittest
 unittest
 {
     import core.time : hours, MonoTime;
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
     import std.conv : to;
 
     auto f = Fixture.make();
@@ -948,6 +936,7 @@ unittest
 unittest
 {
     import std.array : replicate;
+    import std.format : format;
 
     auto f = Fixture.make();
     f.investigations.create("boot", "a goal", Caller.init);
@@ -956,7 +945,10 @@ unittest
     assert(errorOf({ f.investigations.create("x", "", Caller.init); }).canFind("goal"));
     assert(errorOf({ f.investigations.create("x", " \n ", Caller.init); }).canFind("goal"));
     assert(errorOf({ f.investigations.create("x", "g".replicate(maxGoal + 1), Caller.init); }).canFind("goal"));
+    const long_ = errorOf({ f.investigations.create("x", "ж".replicate(maxGoal + 1), Caller.init); });
+    assert(long_.canFind(format!"%s characters"(maxGoal + 1)), long_);
     assert(f.investigations.names == ["boot"]);
+    f.investigations.create("ru", "ж".replicate(maxGoal), Caller.init); // characters, not bytes
 }
 
 @("quotedNames: each name quoted as JSON, joined by commas")

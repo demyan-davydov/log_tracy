@@ -11,7 +11,9 @@ import mcp.findings : Findings;
 import mcp.investigation_results : Conclusion, Confidence, Hypothesis, HypothesisStatus, InvestigationResult,
     InvestigationResults, Outcome, ResultContent;
 import mcp.investigations : Investigations, investigationNameSchema, quoted;
-import mcp.session : CallContext, Caller, Tool, ToolError, ToolResult;
+import mcp.caller : Caller;
+import mcp.tool : CallContext, Tool, ToolResult;
+import mcp.tool_error : ToolError;
 import mcp.tool_texts : toolText;
 import mcp.tools.script_answer : cutText;
 import std.json : JSONValue;
@@ -34,7 +36,7 @@ enum string resultSchema = `{"type": "object", "description": "without name: out
 //!   findings of `findings`
 Tool setResultTool(Investigations investigations, Findings findings, InvestigationResults results)
 {
-    import mcp.session : ToolAnnotations;
+    import mcp.tool : ToolAnnotations;
     import std.json : parseJSON;
 
     Tool tool = {
@@ -77,7 +79,7 @@ Tool setResultTool(Investigations investigations, Findings findings, Investigati
 private ToolResult setResult(Investigations investigations, Findings findings, InvestigationResults results,
     const JSONValue arguments, Caller caller)
 {
-    import mcp.session : notedResult;
+    import mcp.tool : notedResult;
     import mcp.time_text : wallTimeText;
     import mcp.tools.arguments : Arguments;
     import std.datetime.systime : Clock;
@@ -459,7 +461,7 @@ JSONValue resultData(in InvestigationResult result, in uint[] findingIds)
 version (unittest)
 {
     import mcp.findings : FindingLog;
-    import mcp.session : ClientInfo;
+    import mcp.caller : ClientInfo;
     import mcp.tool_testing : errorOf;
     import std.algorithm.searching : canFind;
     import std.json : parseJSON;

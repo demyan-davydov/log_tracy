@@ -12,7 +12,7 @@
 //   Level          { on, from, to }      level names, fatal..verbose (a range slider: levelRange)
 //   Enum           { on, value }         a label
 // The conditions a row can't show (on a column this log doesn't have, a
-// second one on a column) are kept as they are.
+// second one on a column, a label the column doesn't know) are kept as they are.
 import { tr } from "./i18n/i18n.js";
 
 const editableKinds = new Set(["Text", "Payload", "Integer", "Hex", "Enum", "Level"]);
@@ -90,6 +90,14 @@ function levelText(value) {
     return levelNames.includes(name) ? name : null;
 }
 
+// The label of an enum a condition names, in any case, by its other names too, as the backend takes it
+// (labelIndex of log_core/rule_filter); undefined if it names none
+function labelOf(text, column) {
+    const same = name => name.toLowerCase() === text.toLowerCase();
+    const alias = column.aliases?.find(([name]) => same(name));
+    return alias ? alias[1] : column.labels?.find(same);
+}
+
 // The row of a condition, or null if a row can't show it
 function rowOf(condition, column) {
     switch (column.kind) {
@@ -111,8 +119,10 @@ function rowOf(condition, column) {
             if (condition.check !== "equals" && condition.check !== "range") return null;
             return from && to ? { on: true, from, to } : null;
         }
-        case "Enum":
-            return condition.check === "equals" ? { on: true, value: String(condition.value) } : null;
+        case "Enum": {
+            const value = condition.check === "equals" ? labelOf(String(condition.value), column) : undefined;
+            return value === undefined ? null : { on: true, value };
+        }
     }
     return null;
 }

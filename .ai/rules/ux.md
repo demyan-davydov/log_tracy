@@ -120,10 +120,12 @@ modules stay: without them an agent makes its own.
     horizontal scrollbar; long text is cut in the middle, the full text available on hover
     (only the overflow tooltip, no `title` tooltip on tabs). Exceptions: the log table (rule 26),
     the mark of a stream's tab (rule 56), whose `title` says its state, the calls of the MCP
-    journal (rule 68), and, scrolled sideways, the columns of the Filters page (rule 44) and the
-    column strip of Settings (rule 39).
+    journal (rule 68), and, scrolled sideways, the columns of the Filters page (rule 44), the
+    column strip of Settings (rule 39) and the tabs (rule 11).
 11. **Content decides the size, no artificial caps.** A tab is as wide as its full name, with
     no maximum width (unlike Chrome's equal tabs); it is cut only when the strip has no room.
+    Tabs with no room even when cut scroll sideways with no scrollbar, never the window: the "+"
+    stays, and the active tab comes into view when it is chosen, also if it was active already.
 12. **Precise drawing.** Elements with the same role have the same geometry (the tab separator
     has exactly the width of the drop marker). An overlay covers what it replaces
     completely: no pixel may peek out (the strips of progress under a table are not covered:
@@ -156,7 +158,8 @@ modules stay: without them an agent makes its own.
 17. **Z-order.** The dragged object is on top; helper indicators (drop marker) are under it.
 18. **Feedback for drag and drop.** While dragging, the other items make room with animation
     and a marker shows where the item will land. Tooltips are hidden during a drag, including
-    any already shown when it starts.
+    any already shown when it starts. A dragged tab and its marker stay in
+    what is seen of the strip, and a tab its edge cuts keeps its place until it is pulled.
 
 ## Feedback and States
 
@@ -182,6 +185,10 @@ modules stay: without them an agent makes its own.
     (for the sort by time) leaves no status: the view as it was, the search before kept with
     its query in the bar, the filter panel put back to what the table shows (its boxes, rules
     and sets; the names and the files of the sets as they are now) (the user's, 2026-12-16).
+    A cancel of a filter gives back only what started it: the markers, the names and the sets that
+    filter nothing stay as they are now, and the search done before goes on being shown. A
+    cancelled search says so till another is asked, also when the view is filtered meanwhile (the
+    user's, 2026-12-23).
     The strips under a table stay seen over its status view: a sort under "Filter cancelled"
     keeps its Cancel. A sort by time, which shows nothing until it
     ends, shows its progress and Cancel in a strip under the table too when it takes long,
@@ -383,13 +390,15 @@ modules stay: without them an agent makes its own.
 ## Recent Files
 
 35. **Immediate and forgiving.** A file joins the recent list (newest first, max 10) as soon as
-    it opens, and the list is saved at once. A file that no longer exists stays listed, grayed,
+    it opens, and the list is saved at once. A file open past the ten isn't shown, but keeps what
+    is remembered of it (filters, anchors, searches, format) (the user's, 2026-12-23). A file that no longer exists stays listed, grayed,
     with a "File not found" note; a file that failed to open goes on top, marked "Failed to
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
     was shown; the reason disappears after a successful open or "+".
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
     time, not by detection; with no saved format it is detected and then remembered, unless it was
-    told by too few lines: such a file is detected at each open till it has enough (or an anchor). The
+    told by too few lines: such a file is detected at each open till it has enough (or an anchor), and
+    anew when it is written again from its start while open. The
     format is shown left of the name as a badge; all badges look uniform (three-letter
     abbreviations of the same shape). A file with no saved format has the same square, dashed
     and empty (user, 2026-12-17), not an empty place.
@@ -473,7 +482,9 @@ modules stay: without them an agent makes its own.
     log or a packet capture the FIBEX last: a menu button "FIBEX" (Load file..., Load folder...: the
     system dialogs pick files or folders, not both; Unload), then on a grey plate the path of the
     FIBEX with "file" or "folder" after it (or "None"; the remembered one muted while it is read or if
-    it can't be), a note under the line (reading, or why it can't be read: the one before stays). No name
+    it can't be), notes under the line: reading, or why it can't be read (the one before stays; in the
+    color of an error), and what files of the folder taken were left out and why (one bad file doesn't fail a folder; the
+    FIBEX works, so in the color of what is incomplete, and it stays beside a note of another read). No name
     (the tab shows it). Every value that carries information is selectable. The list of the files and
     the file selected look as the sections and a section of Settings, but both on the ground of the
     window, as every page of the panel: the list has a line on its right edge. A file of the list: its
@@ -543,7 +554,8 @@ modules stay: without them an agent makes its own.
     the file anew in its tab (a file not open: in a new one), the filters stay (a rule of a
     column the new format lacks, or of the same id in a text log whose lines are written
     otherwise, is not applied), the anchors go (they number the messages of the
-    old records), the choice is remembered for the file (rule 36). A format that can't read the
+    old records), the choice is remembered for the file (rule 36). The FIBEX is the user's choice, no part of
+    what the log tells: it stays unless another format is picked (user, 2026-12-23). A format that can't read the
     file leaves the log as it was, with a notice (rule 19) or, from the list, a note under the
     file.
 52. **A failed open says what failed.** The note under a file of the recent list that did not

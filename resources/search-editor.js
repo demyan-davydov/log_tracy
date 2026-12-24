@@ -15,10 +15,10 @@ import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, deleteSelection, insertChips,
     contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
-    backspaceInChip,
+    backspaceInChip, edgeSpaces,
 } from "search-editing.js";
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
-import { EditHistory } from "edit-history.js";
+import { EditHistory, typingIn } from "edit-history.js";
 import { matchColorCount, matchColorClass } from "match-colors.js";
 
 const isMac = platform.isMac;
@@ -138,6 +138,13 @@ export class SearchEditor {
     }
 
     chipEdit(i) { return this.root.$(`.chip[data-chip="${i}"] > .chip-text`); }
+
+    // The caret goes to another place, its chips and focus seen to by the caller: what is typed there is
+    // an undo step of its own
+    placeCaret(next) {
+        this.history.breakMerge();
+        this.state = next;
+    }
 
     // Goes to a new state: renders it if the chips changed, moves the focus.
     // A change of the query is an undo step; changes of the same `kind` in a row
@@ -343,8 +350,9 @@ export class SearchEditor {
         const i = this.chipIndexOf(edit);
         if (i < 0) return;
         const chips = [...this.state.chips];
+        const was = chips[i].text;
         chips[i] = { ...chips[i], text: edit.value };
-        if (!sameQuery(this.state.chips, chips)) this.history.record(closeEmpty(this.state), `type ${i}`);
+        if (!sameQuery(this.state.chips, chips)) this.history.recordText(closeEmpty(this.state), i, was, edit.value);
         this.state = { chips, pos: { chip: i, offset: edit.edit.selectionStart } };
         markEdgeSpaces(edit, edit.value);
         this.onEdited?.();
@@ -785,7 +793,7 @@ export class SearchEditor {
         if (this.state.pos.gap === undefined) return false; // typed into the chip by its edit
         const next = typeInGap(this.state, char);
         // the typing goes on in the new chip; an "&" between chips is a step of its own
-        this.go(next, next.pos.chip === undefined ? null : `type ${next.pos.chip}`);
+        this.go(next, next.pos.chip === undefined ? null : typingIn(next.pos.chip));
         return true;
     }
 
@@ -842,7 +850,7 @@ export class SearchEditor {
                 return true;
             }
             if (synced.pos.gap !== undefined || synced.pos.chip !== i) this.entryText = synced.chips[i].text;
-            this.state = next;
+            this.placeCaret(next);
             this.textAnchor = null;
             this.endDrag();
             this.drag = { chip: i, left: false };
@@ -1020,12 +1028,12 @@ export class SearchEditor {
             const next = moveTo(this.syncedState(), { gap: pos.chip + 1 });
             this.entryText = null;
             if (next.chips !== this.state.chips) {
-                this.state = next;
+                this.placeCaret(next);
                 this.render();
                 this.onEdited?.();
                 return;
             }
-            this.state = next;
+            this.placeCaret(next);
         }
         this.markState();
     }
@@ -1044,24 +1052,8 @@ function insideWindow(evt) {
         && evt.clientY >= box.top && evt.clientY < box.bottom;
 }
 
-// Spaces at the edges of a chip are significant: they are marked so they can be seen
+// Marks the spaces at the edges of a chip so they can be seen, those marked before no longer
 function markEdgeSpaces(edit, text) {
-    try {
-        edit.clearMarks?.();
-        const lead = text.length - text.trimStart().length;
-        const trail = text.length - text.trimEnd().length;
-        const node = edit.firstChild;
-        if (!node || (!lead && !trail)) return;
-        const mark = (from, to) => {
-            const range = new Range();
-            range.setStart(node, from);
-            range.setEnd(node, to);
-            range.applyMark("edge-space");
-        };
-        if (lead === text.length) { mark(0, text.length); return; }
-        if (lead) mark(0, lead);
-        if (trail) mark(text.length - trail, text.length);
-    } catch (e) {
-        console.log("markEdgeSpaces:", e);
-    }
+    platform.clearMark(edit, "edge-space");
+    platform.markRanges(edit, edgeSpaces(text).map(range => ({ mark: "edge-space", ...range })));
 }

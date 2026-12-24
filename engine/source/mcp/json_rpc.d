@@ -3,7 +3,7 @@
 //! (one line: the stdio transport of MCP separates messages by newlines). No batches: MCP
 //! dropped them (protocol version 2025-06-18). Every text written is UTF-8: a byte that is not is
 //! U+FFFD (utils/utf.repairedUtf8), as a string of a program of run_script may hold a half of a
-//! surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error.
+//! surrogate pair (a text cut in the middle of a character), echoed in a value, a name or an error. So is a text read.
 module mcp.json_rpc;
 
 import std.json : JSONValue;
@@ -70,18 +70,30 @@ class MessageException : Exception
     }
 }
 
-//! @brief Reads one message.
-//! @throws MessageException if `text` is not JSON (parseError) or not a message of
-//!   JSON-RPC 2.0 (invalidRequest), with the id when the message had a valid one
-Message parseMessage(const(char)[] text)
-{
-    import std.json : JSONException, JSONType, parseJSON;
+//! The deepest a message of a client nests: JSON is read by recursion, on the stack of a thread of its connection
+//! (512 KB on macOS: some 1000 levels end the application)
+enum int maxRequestDepth = 128;
 
+//! No limit of the depth, for a text of our own: an answer nests as its program made it (parseMessage)
+enum int anyDepth = -1;
+
+//! @brief Reads one message.
+//! @param maxDepth - the deepest it may nest, or anyDepth
+//! @throws MessageException if `text` is not JSON, or is one the server can't hold (a number out of range, nested
+//!   too deep) (parseError), or not a message of JSON-RPC 2.0 (invalidRequest), with the id when the message had a
+//!   valid one
+Message parseMessage(const(char)[] text, int maxDepth = maxRequestDepth)
+{
+    import std.json : JSONType, parseJSON;
+    import utils.utf : isUtf8;
+
+    if (!isUtf8(text))
+        text = repairedUtf8(text.idup);
     JSONValue json;
     try
-        json = parseJSON(text);
-    catch (JSONException e)
-        throw new MessageException(ErrorCode.parseError, "Parse error: " ~ e.msg);
+        json = parseJSON(text, maxDepth);
+    catch (Exception e) // of the JSON, of a number that doesn't fit (ConvException), of a broken escape (UTFException)
+        throw new MessageException(ErrorCode.parseError, "Parse error: " ~ e.msg, idIn(text));
     if (json.type != JSONType.object)
         throw new MessageException(ErrorCode.invalidRequest, "Invalid request: a message is a JSON object");
 
@@ -126,6 +138,80 @@ Message parseMessage(const(char)[] text)
     else
         refuse(`a response has a "result" or an "error"`);
     return message;
+}
+
+// The id of the message `text` that can't be read as a whole: of its outer object, followed by "," or "}"; null if
+// there is none that can be an id. Without recursion, whatever the text is
+private JSONValue idIn(const(char)[] text) nothrow
+{
+    import std.algorithm.searching : canFind;
+    import std.json : JSONType, parseJSON;
+
+    size_t i;
+    // The string or the word that starts at i, i after it
+    const(char)[] token()
+    {
+        const start = i;
+        if (text[i] == '"')
+        {
+            for (++i; i < text.length && text[i] != '"'; ++i)
+                if (text[i] == '\\')
+                    ++i;
+            i = i < text.length ? i + 1 : text.length;
+        }
+        else
+            while (i < text.length && !"{}[],:\" \t\r\n".canFind(text[i]))
+                ++i;
+        return text[start .. i];
+    }
+
+    void skipSpace()
+    {
+        while (i < text.length && " \t\r\n".canFind(text[i]))
+            ++i;
+    }
+
+    try
+    {
+        size_t depth;
+        const(char)[] key; // the last string of the outer object, when ":" follows it
+        while (i < text.length)
+        {
+            const c = text[i];
+            if (c == '{' || c == '[')
+                ++depth;
+            else if (c == '}' || c == ']')
+            {
+                if (depth <= 1)
+                    break;
+                --depth;
+            }
+            else if (c != ',' && c != ':' && !" \t\r\n".canFind(c))
+            {
+                const found = token();
+                skipSpace();
+                if (depth != 1 || found != `"id"` || i >= text.length || text[i] != ':')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= text.length)
+                    break;
+                const value = token();
+                skipSpace();
+                if (value.length == 0 || i >= text.length || (text[i] != ',' && text[i] != '}'))
+                    break;
+                auto id = parseJSON(value);
+                return id.type == JSONType.string || id.type == JSONType.integer || id.type == JSONType.uinteger ? id
+                    : JSONValue(null);
+            }
+            ++i;
+        }
+    }
+    catch (Exception)
+    {
+        // no id
+    }
+    return JSONValue(null);
 }
 
 //! @returns the text of a successful response to the request `id`
@@ -199,6 +285,39 @@ unittest
     // The id is answered when it was valid
     auto withId = collectException!MessageException(parseMessage(`{"jsonrpc": "2.0", "id": 9, "method": 5}`));
     assert(withId.id.integer == 9);
+}
+
+@("parseMessage: JSON the server can't hold is refused, with the id of its request: nested too deep, a number out of range, a broken pair")
+unittest
+{
+    import std.array : replicate;
+    import std.exception : collectException;
+
+    const deep = "[".replicate(1000) ~ "]".replicate(1000);
+    foreach (value; [deep, "100000000000000000000", "1e999", `"\ud800"`, `"\ud800\u0041"`])
+        foreach (text; [`{"jsonrpc": "2.0", "id": 9, "method": "x", "params": {"id": 5, "a": ` ~ value ~ `}}`,
+                `{"method": "x\\"id\\": 1", "params": [{"id": 5}, ` ~ value ~ `], "jsonrpc": "2.0", "id" : 9}`])
+        {
+            Exception thrown;
+            try
+                parseMessage(text);
+            catch (Exception e)
+                thrown = e;
+            auto refused = cast(MessageException) thrown;
+            assert(refused !is null && refused.code == ErrorCode.parseError, value[0 .. value.length < 30 ? $ : 30]);
+            assert(refused.id == JSONValue(9), refused.id.toString);
+        }
+    auto named = collectException!MessageException(parseMessage(`{"id": "a\"1", "x": 1e999}`));
+    assert(named.id.str == `a"1`);
+    auto cut = collectException!MessageException(parseMessage(`{"jsonrpc": "2.0", "id": 9`));
+    assert(cut.id.isNull, "a message cut short: its id may be too");
+}
+
+@("parseMessage: bytes that are not UTF-8 are read as U+FFFD")
+unittest
+{
+    auto message = parseMessage("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"x\", \"params\": {\"name\": \"a\xFFb\"}}");
+    assert(message.params["name"].str == "a\uFFFDb");
 }
 
 @("responseText: bytes that are not UTF-8 are written as U+FFFD, so is a message of an error and of a notification")

@@ -97,8 +97,8 @@ private FileType bySignature(const(ubyte)[] h, string ext)
 
     FileType compressed(string id)
     {
-        const tar = ext == "tar." ~ id;
-        return FileType(tar ? ext : id, FileKind.archive);
+        const tar = ext == "tar." ~ id || id == "gz" && ext == "tgz";
+        return FileType(tar ? "tar." ~ id : id, FileKind.archive);
     }
 
     // A UTF-16 text by its BOM, before an MP3 frame: FF FE would be one
@@ -136,6 +136,10 @@ private FileType bySignature(const(ubyte)[] h, string ext)
         return FileType("pdf", FileKind.document);
     if (at(0, "PK\x03\x04"))
         return FileType("zip", FileKind.archive);
+    if (at(0, "7z\xBC\xAF\x27\x1C"))
+        return FileType("7z", FileKind.archive);
+    if (at(0, "Rar!\x1A\x07"))
+        return FileType("rar", FileKind.archive);
     if (at(0, "\x1F\x8B"))
         return compressed("gz");
     if (at(0, "\xFD7zXZ\x00"))
@@ -153,6 +157,8 @@ private FileType bySignature(const(ubyte)[] h, string ext)
         const type = h[5] == 2 ? h[16] << 8 | h[17] : h[17] << 8 | h[16]; // big- or little-endian
         return FileType(type == 4 ? "core" : "elf", FileKind.binary);
     }
+    if (at(0, "SQLite format 3\x00"))
+        return FileType("sqlite", FileKind.binary);
     // Markup, at the start of a text (after a BOM, spaces)
     const text = textStart(h);
     if (startsWithAny(text, ["<svg"]) || (startsWithAny(text, ["<?xml"]) && contains(text, "<svg")))
@@ -233,6 +239,8 @@ private FileType byExtension(string ext)
         return FileType("pdf", FileKind.document);
     case "zip", "tar", "7z", "rar":
         return FileType(ext, FileKind.archive);
+    case "tgz":
+        return FileType("tar.gz", FileKind.archive);
     case "json", "xml", "csv", "html":
         return FileType(ext, FileKind.text);
     case "htm":
@@ -333,6 +341,22 @@ unittest
     auto tar = new ubyte[](512);
     tar[257 .. 262] = cast(const(ubyte)[]) "ustar";
     assert(fileTypeOf(tar, "bundle.tar") == FileType("tar", FileKind.archive, "tar"));
+}
+
+@("fileTypeOf: a 7z, a RAR and an SQLite database by their signatures, whatever their names")
+unittest
+{
+    assert(fileTypeOf(cast(const(ubyte)[]) x"377ABCAF271C0004", "dump.log") == FileType("7z", FileKind.archive, "log"));
+    assert(fileTypeOf(bytes("Rar!\x1A\x07\x01\x00"), "dump").id == "rar", "RAR 5");
+    assert(fileTypeOf(bytes("Rar!\x1A\x07\x00"), "dump").id == "rar", "RAR 4");
+    assert(fileTypeOf(bytes("SQLite format 3\x00\x10\x00"), "state") == FileType("sqlite", FileKind.binary, ""));
+}
+
+@("fileTypeOf: a .tgz is a tar.gz, by its first bytes and with no packet yet")
+unittest
+{
+    assert(fileTypeOf(null, "logs.tgz") == FileType("tar.gz", FileKind.archive, "tgz"));
+    assert(fileTypeOf(cast(const(ubyte)[]) x"1F8B0800", "logs.tgz") == FileType("tar.gz", FileKind.archive, "tgz"));
 }
 
 @("fileTypeOf: a PDF, an ELF core dump and another ELF")

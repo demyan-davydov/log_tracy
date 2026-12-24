@@ -106,6 +106,16 @@ export function filterExportDialog(canDlf, fileName) {
     return dialog;
 }
 
+// ── A copy of the log table ──────────────────────────────────────────────────
+
+// What the user is told when the limit of a copy cut it: { copied, total } rows; part: only the beginning of the first of them
+// was taken, longer than a copy by itself
+export function copyCutText({ copied, total, part }) {
+    if (part && total > 1) return tr("Copied only the beginning of the first of {total} rows: a copy holds at most a million characters", { total });
+    if (part) return tr("Copied only the beginning of the row: a copy holds at most a million characters");
+    return tr("Copied {copied} of {total} rows: a copy holds at most a million characters", { copied, total });
+}
+
 // ── Anchors ──────────────────────────────────────────────────────────────────
 
 // What the user is told when the backend refused an anchor: its answer

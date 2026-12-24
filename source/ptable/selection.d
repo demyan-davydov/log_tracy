@@ -3,7 +3,8 @@
 //! A selection is an anchor (where the drag began) and a focus (where the mouse is now). A
 //! position is the row of the view, the cell of the row (as the cells stand on the screen) and a
 //! place between two characters of what that cell shows (`Position.at`, a caret; ptable/model: the words); the text between
-//! the two ends is selected, `[start, end)`.
+//! the two ends is selected, `[start, end)`. And the text of a copy, of the text selected and of whole rows (ptable/rowcopy) alike: rows
+//! joined up to the limit of the format, counted (`CopiedText`, `CopiedRows`).
 module ptable.selection;
 
 version (unittest) import ptable.testing : plainText, tabbed, tabbedUpTo;
@@ -89,25 +90,94 @@ struct CopyCell
     const(TableColumn) column; /// the column the cell is of: it cuts the text for the clipboard
 }
 
+/// How many rows a copy took of how many it was asked for (those the model has, less the ones that have no text to give, met before it
+/// stopped): fewer when the limit of the format stopped it
+struct CopiedRows
+{
+    size_t copied;
+    size_t asked;
+    bool part; /// the only row copied is over the limit by itself: only its beginning was taken
+
+    bool cut() const
+    {
+        return copied < asked || part;
+    }
+}
+
+/// The text of a copy being put together, row after row, at most `format.limit` characters of whole rows; a first row over it by itself is
+/// cut, not dropped
+struct CopiedText
+{
+    import std.array : Appender;
+
+    private CopyFormat _format;
+    private Appender!wstring _text;
+    private CopiedRows _rows;
+
+    this(CopyFormat format, size_t asked)
+    {
+        _format = format;
+        _rows.asked = asked;
+    }
+
+    /// One of the rows asked for has no text to give
+    void skip()
+    {
+        --_rows.asked;
+    }
+
+    /// The next row; false if there is no room for it, or for more after it
+    bool add(wstring line)
+    {
+        const first = _rows.copied == 0; // not the length of the text: the rows before may be empty
+        const length = _text[].length + (first ? 0 : _format.rows.length) + line.length;
+        if (length > _format.limit && !first)
+            return false;
+        if (!first)
+            _text ~= _format.rows;
+        ++_rows.copied;
+        _rows.part = length > _format.limit;
+        _text ~= _rows.part ? beginningOf(line, _format.limit) : line;
+        return !_rows.part;
+    }
+
+    wstring text() const
+    {
+        return _text[];
+    }
+
+    CopiedRows rows() const
+    {
+        return _rows;
+    }
+
+    // At most `limit` units of the line, no pair of them in two
+    private static wstring beginningOf(wstring line, size_t limit)
+    {
+        const inPair = limit > 0 && line[limit] >= 0xDC00 && line[limit] < 0xE000 && line[limit - 1] >= 0xD800 && line[limit - 1] < 0xDC00;
+        return line[0 .. inPair ? limit - 1 : limit];
+    }
+}
+
 /// The selected text for the clipboard: the cells of a row and the rows joined as `format` says, at most its `limit` characters of
-/// whole rows. `cellTextsOf(row)` gives the texts of a row's cells, null
+/// whole rows (`CopiedText`; `copied`: how many of them). `cellTextsOf(row)` gives the texts of a row's cells, null
 /// if the row can't be read (it is left out); `rowCount` is the rows of the view. The offsets of `range` are in what the
 /// cells show; a cell selected whole gives its full text (its head too, or the text its own shown text stands for) if `wholeCellsInFull`.
 wstring rangeText(const TextRange range, scope const(CopyCell)[] delegate(size_t) cellTextsOf, in CopyFormat format,
-    size_t rowCount, bool wholeCellsInFull)
+    size_t rowCount, bool wholeCellsInFull, out CopiedRows copied)
 {
-    import std.array : appender;
-
-    auto result = appender!wstring;
-    if (rowCount == 0)
+    if (rowCount == 0 || range.start.row >= rowCount)
         return "";
     const last = min(range.end.row, rowCount - 1);
-    bool first = true;
+    auto result = CopiedText(format, last - range.start.row + 1);
     foreach (row; range.start.row .. last + 1)
     {
         const cells = cellTextsOf(row);
         if (cells is null)
+        {
+            result.skip();
             continue;
+        }
         wstring line;
         bool firstCell = true;
         foreach (col, ref cell; cells)
@@ -121,14 +191,11 @@ wstring rangeText(const TextRange range, scope const(CopyCell)[] delegate(size_t
             if (part.any)
                 line ~= cell.column.copyPart(cell.texts, part.from, part.to, wholeCellsInFull);
         }
-        if (result[].length + (first ? 0 : format.rows.length) + line.length > format.limit)
+        if (!result.add(line))
             break;
-        if (!first)
-            result ~= format.rows;
-        first = false;
-        result ~= line;
     }
-    return result[];
+    copied = result.rows;
+    return result.text;
 }
 
 /// How far in dips the mouse moves from a press before it is a drag selecting text
@@ -181,6 +248,14 @@ unittest
 
 version (unittest)
 {
+    // `rangeText` for the tests that ask only for the text
+    private wstring rangeText(const TextRange range, scope const(CopyCell)[] delegate(size_t) cellTextsOf, in CopyFormat format,
+        size_t rowCount, bool wholeCellsInFull)
+    {
+        CopiedRows copied;
+        return .rangeText(range, cellTextsOf, format, rowCount, wholeCellsInFull, copied);
+    }
+
     // The cells of rows of plain texts
     private const(CopyCell)[][] plainCells(const wstring[][] rows)
     {
@@ -213,6 +288,23 @@ unittest
     assert(rangeText(range, (size_t r) => rows[r], tabbed, 3, false) == "aaaa\nbbbb\ncccc");
     assert(rangeText(range, (size_t r) => rows[r], tabbedUpTo(8), 3, false) == "aaaa", "only whole rows within the limit");
     assert(rangeText(range, (size_t r) => r == 1 ? null : rows[r], tabbed, 3, false) == "aaaa\ncccc");
+}
+
+@("rangeText: how many rows it took of all selected; a first row over the limit is cut, not dropped, and no character in two")
+unittest
+{
+    const rows = plainCells([["aaaa"w], ["bbbb"w], ["cccc"w]]);
+    const range = TextRange(Position(0, 0, 0), Position(10, 0, Position.end));
+    CopiedRows copied;
+    rangeText(range, (size_t r) => rows[r], tabbed, 3, false, copied);
+    assert(copied == CopiedRows(3, 3) && !copied.cut);
+    rangeText(range, (size_t r) => rows[r], tabbedUpTo(9), 3, false, copied);
+    assert(copied == CopiedRows(2, 3) && copied.cut);
+    rangeText(range, (size_t r) => r == 0 ? null : rows[r], tabbed, 3, false, copied);
+    assert(copied == CopiedRows(2, 2), "a row that can't be read is not asked for");
+    assert(rangeText(range, (size_t r) => rows[r], tabbedUpTo(3), 3, false, copied) == "aaa" && copied == CopiedRows(1, 3, true));
+    const wide = plainCells([["ab\U0001F600"w]]);
+    assert(rangeText(range, (size_t r) => wide[r], tabbedUpTo(3), 1, false, copied) == "ab" && copied.cut, "one row, a part of it");
 }
 
 @("isDrag")

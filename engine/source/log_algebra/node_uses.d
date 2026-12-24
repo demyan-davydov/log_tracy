@@ -14,18 +14,21 @@ final class NodeUses
     private uint[const(RecordNode)] _uses;
     private bool[const(RecordNode)] _seen; // whose sources are counted
 
-    //! @brief Counts the edges of the tree of `root` not counted yet: a node seen before is not gone into again, so a
+    //! @brief Adds the tree of `root`, its edges not counted yet: a node seen before is not gone into again, so a
     //! tree counted twice, or a tree on a value counted already, counts each edge once
-    void count(const RecordNode root)
+    //! @returns how many nodes of the tree were not seen before: kept from now on, as long as the uses
+    size_t addTree(const RecordNode root)
     {
         if (root in _seen)
-            return;
+            return 0;
         _seen[root] = true;
+        size_t added = 1;
         foreach (source; root.sources)
         {
             ++_uses[source];
-            count(source);
+            added += addTree(source);
         }
+        return added;
     }
 
     //! @returns whether more than one node counted was built on `node`
@@ -54,10 +57,10 @@ unittest
     auto uses = new NodeUses;
     const all = RecordNode.all(log1), s = RecordNode.where(all, has("a"));
     const t = RecordNode.where(s, has("b"));
-    uses.count(s);
-    uses.count(t);
+    uses.addTree(s);
+    uses.addTree(t);
     assert(!uses.builtOnTwice(s) && !uses.builtOnTwice(all), "a chain: each built on once");
-    uses.count(RecordNode.where(s, has("c")));
+    uses.addTree(RecordNode.where(s, has("c")));
     assert(uses.builtOnTwice(s), "two sets on it");
 }
 
@@ -67,9 +70,8 @@ unittest
     auto uses = new NodeUses;
     const s = RecordNode.where(RecordNode.all(log1), has("a"));
     const t = RecordNode.where(s, has("b"));
-    foreach (_; 0 .. 3)
-        uses.count(t);
-    uses.count(s);
+    assert(uses.addTree(t) == 3, "t, s and all");
+    assert(uses.addTree(t) == 0 && uses.addTree(s) == 0);
     assert(!uses.builtOnTwice(s));
 }
 
@@ -78,10 +80,10 @@ unittest
 {
     auto uses = new NodeUses;
     const s = RecordNode.where(RecordNode.all(log1), has("a"));
-    uses.count(s);
-    uses.count(RecordNode.sliceByCount(RecordNode.where(s, has("b")), 0, 5));
+    uses.addTree(s);
+    uses.addTree(RecordNode.sliceByCount(RecordNode.where(s, has("b")), 0, 5));
     assert(!uses.builtOnTwice(s));
-    uses.count(RecordNode.where(s, has("c")));
+    uses.addTree(RecordNode.where(s, has("c")));
     assert(uses.builtOnTwice(s));
 }
 
@@ -92,6 +94,6 @@ unittest
     const all = RecordNode.all(log1), a = RecordNode.where(all, has("a"));
     const tree = RecordNode.unite(RecordNode.intersect(a, RecordNode.where(all, has("b"))),
         RecordNode.intersect(a, RecordNode.where(all, has("c"))));
-    uses.count(tree);
+    uses.addTree(tree);
     assert(uses.builtOnTwice(a) && uses.builtOnTwice(all));
 }

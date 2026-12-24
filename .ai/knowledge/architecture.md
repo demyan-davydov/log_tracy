@@ -80,12 +80,12 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
   sets, the time of a key), a descriptor
-  of the process taken for one writer (`utils/stdio_divert`), the kind of
-  a file by its magic bytes or name (`utils/file_kind`), a file written whole or not at all, or
+  of the process taken for one writer (`utils/stdio_divert`), the type of
+  a file by its first bytes or name (`utils/file_type`: the one table, for the window and the agents), a file written whole or not at all, or
   its owner's only besides (`utils/whole_file`), what tells a file changed (`utils/file_stamp`:
   there, size, time written; of any source, a file of an archive or a stream,
   `log_core/stream_address.sourceStamp`), a growing file written anew in place (`utils/rewrite_watch`),
-  a floating point number as text without the lock of the C library (`utils/fixed_decimal`), a request to a server of this machine and
+  a floating point number as text without the lock of the C library, with a point in any locale (`utils/fixed_decimal`), a request to a server of this machine and
   its response, whole or event by event (`utils/http_client`), reads and writes of a
   socket that a signal (EINTR) doesn't end and whether its peer closed it (`utils/socket_io`), whether a process runs
   (`utils/process_alive`), a work posted to another thread's queue and waited for, given up
@@ -119,9 +119,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `formats/someip/` is not a format: SOME/IP messages as text and their payloads by the
   service descriptions of a FIBEX, for the network traces of DLT and the pcap format; `formats/net/` neither: a captured frame read layer by layer, for
   `formats/pcap/` (`.ai/knowledge/formats.md`, Packet Captures).
-  `formats/descriptions.d` and `formats/fibex_xml.d` are not formats either: the walk over the
-  files of descriptions a format decodes by and what its FIBEX readers share
-  (`.ai/knowledge/formats.md`).
+  `formats/descriptions.d`, `formats/fibex_xml.d` and `formats/xml_problem.d` are not formats either: the walk over the
+  files of descriptions a format decodes by, what its FIBEX readers share, and why an XML file
+  (a FIBEX, a `.dlf`) can't be read, in a text to translate (`.ai/knowledge/formats.md`).
   `formats/generator/` is not a format: the test log generator, compiled only for the
   unittests and the `gen_log` tool (`.ai/knowledge/formats.md`, The Log Generator).
 - `domain/`: documents, indexes, anchors, the files of an archive a log can be opened of
@@ -229,10 +229,10 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   the version. The script grows a table on any view event of the same version, `ready` too:
   meant for sources that never end (story: `docs/stories/live-results.md`). One exception:
   an anchor adds or takes out the row of its message in place under the same version, while
-  the view grows too. The script learns it from the answer of `setAnchor` (`rows`) or from
-  `onAnchorApplied`, which the session queues before the view events of the same round
-  (`AppSession.takeScriptCalls`): the table reads that row again (`anchorApplied`) before it counts
-  the rows the view grew by. Another exception: the ring of a stream lets rows go from the top
+  the view grows too. The session tells the tables at once (`ViewListener.anchorChanged`: from
+  `setAnchor`, or at the dispatch of `AnchorApplied`), before the views shown after it: the table
+  reads that row again before it counts the rows the view grew by. The script only asks the numbers
+  of the records anew (`onAnchorApplied`, queued whenever a row came or went). Another exception: the ring of a stream lets rows go from the top
   of the views under the same version (their positions are absolute: the rows left keep theirs).
   The document tells it by `HeadTrimmed`, published before any event that follows the trim (the
   ends of the operations a pass ends with, the events of later passes) and delivered in the round
@@ -294,7 +294,9 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 
 - `settings.json` sits next to the executable and is rewritten on exit, whole and its
   owner's only (`writeWholeOwnerOnly`: it holds the token of the MCP server). Run a copy of
-  the binary from another folder to keep the developer's own settings.
+  the binary from another folder to keep the developer's own settings. A value of another type
+  costs only itself; a file that can't be read is renamed to `settings.json.broken` (`-2` and on
+  after it) before the defaults are written, never written over.
 - The distribution is another build type, `dist` (`dub.sdl`): a release with
   `version (Installed)`, whose settings live in the user's folder (`settingsDir` of
   `ui/app_settings`: `~/Library/Application Support/Log Tracy`, `%APPDATA%\Log Tracy`,
@@ -328,7 +330,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   run side by side.
 - A recent file (`ui/recent_files`) keeps its format choice, its filter sets, its search history
   and its anchors (message indexes: restored when the file is opened or retried, dropped when
-  it is opened anew otherwise).
+  it is opened anew otherwise). The list keeps `recentFilesMax` files and the open ones past them
+  (not shown): what is remembered of a log lives in its entry alone.
 - `main()` (`app.d`) puts the application together: it makes the `DocumentStore` and the
   `AppSession` over it with its factory of documents (`LogDocument`), so `ui/` doesn't create
   documents itself, gives the session to `MainWindow`, and closes the store after the window
@@ -350,7 +353,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   may be taken (`DocumentState.mayBeTaken`: not done for, `doneFor`, its tab could only be closed;
   its source not lost, the file may be readable again: a new document reads it) and reads the log as
   asked, the descriptions too, a format detected for an open that detects it again (or has nothing remembered)
-  (`ui/format_request`: `FormatRequest.readBy`, `Document.formatDetected`): its views start from
+  (`domain/format_request`: `FormatRequest.readBy`, the one rule for the window and the agents, over `Document.knownFormat`): its views start from
   where it is (`DocumentUi.joined`: `MainViewJoined`, `SearchViewJoined`, the stream's mark and
   wait from what it told last, `DocumentState.streamWait`, `streamStatus`), the tab shows it as a
   log just opened: the anchors of the file (a stream's are its document's), its filters and no
@@ -361,7 +364,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   again), by its path otherwise; the agent's stays as it is. A document opened anew as it asked
   (`ReopenWanted`) with no tab gets no `DocumentUi`. An agent's `openLog(path[, format])` takes the
   document the store has of that file read as asked (a tab's too, shared or not: a file is no state of the
-  app; `InvestigationLogs.takeStored`, by the window's rule `FormatRequest.readBy`: detection asked takes one whose
+  app; `InvestigationLogs.takeStored`, by the same `FormatRequest.readBy`: detection asked takes one whose
   format was detected, a format picked one of that id), only one that may be taken (`DocumentState.mayBeTaken`,
   the window's rule too: never one done for or lost; MCP has no Retry, a missing file is "no file"): an
   optimization, the program sees the log it asked for. Its investigation holds it until it is closed, as a tab taken by
@@ -443,7 +446,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
 - Record sets and the programs of AI over them: `log_algebra/`, `log_script/`
   (`architecture-scripts.md`)
 - The MCP server, its tools, investigations and findings: `mcp/`; in the window `ui/mcp_window`,
-  `ui/mcp_control`, `resources/mcp-page.js`, `resources/mcp-settings.js` (`architecture-mcp.md`)
+  `ui/mcp_control`, `ui/mcp_json` (its JSON), `resources/mcp-page.js`, `resources/mcp-settings.js` (`architecture-mcp.md`)
 - Files sent in a log (the file transfer of DLT; `AttachmentJob`: `architecture-indexing.md`):
   `formats/dlt/file_transfer`,
   `domain/index/transfers` (the catalog), `domain/attachments`, `AppSession.attachmentsJson`,

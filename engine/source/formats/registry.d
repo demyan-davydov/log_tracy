@@ -3,7 +3,7 @@
 //! (takesDescriptions, withDescriptions), their infos and columns.
 module formats.registry;
 
-import utils.tr_text : trText, TrTextException;
+import utils.tr_text : TrText, trText, TrTextException;
 
 import log_core.log_format;
 import log_core.text_encoding : guessUtf16, TextEncoding, utf16ByBom, utf8Head;
@@ -30,20 +30,19 @@ version (unittest) import std.exception : collectException;
 //! for packet captures
 bool takesDescriptions(const(LogFormat) format) pure nothrow @nogc
 {
-    import formats.dlt.format : takesFibex;
-    import formats.pcap.format : takesServices;
-
-    return takesFibex(format) || takesServices(format);
+    return format !is null && format.info.takesDescriptions;
 }
 
 //! @brief `format` decoding by the file of descriptions at `path` (FormatChoice.descriptions),
 //! by none for an empty one: the same records, decoded another way, of the same times
 //! (TimedFormat) and the same columns of time
 //! @param stop - asked while the file is read: true gives the read up
+//! @param leftOut - set to what of a folder was left out (readDescriptionFiles), empty for nothing; null: not wanted
 //! @returns null if `format` takes no descriptions (takesDescriptions) or `stop` gave the read up
-//! @throws TrTextException if the file can't be read, isn't one of descriptions or describes
-//! nothing `format` decodes by
-LogFormat withDescriptions(const(LogFormat) format, string path, scope bool delegate() nothrow stop = null)
+//! @throws TrTextException if the file (every one of a folder) can't be read or isn't one of descriptions, or nothing read
+//! describes what `format` decodes by (told with what was left out)
+LogFormat withDescriptions(const(LogFormat) format, string path, scope bool delegate() nothrow stop = null,
+    scope TrText* leftOut = null)
 {
     import formats.descriptions : readDescriptionFiles;
     import formats.dlt.fibex : FibexReader;
@@ -54,7 +53,7 @@ LogFormat withDescriptions(const(LogFormat) format, string path, scope bool dele
     // Each format that takes descriptions asked by name: a new one must be added here too
     const dlt = takesFibex(format);
     const pcap = takesServices(format);
-    assert(dlt || pcap || !takesDescriptions(format), "a format that takes descriptions not composed here");
+    assert((dlt || pcap) == takesDescriptions(format), "a format that takes descriptions not composed here");
     if (!dlt && !pcap)
         return null;
     if (!path.length)
@@ -63,18 +62,28 @@ LogFormat withDescriptions(const(LogFormat) format, string path, scope bool dele
     // Each file read once, its text given to the readers of what the format decodes by
     auto fibex = dlt ? new FibexReader : null;
     auto services = new SomeipServicesReader;
-    if (!readDescriptionFiles(path, (text) => (fibex is null || fibex.read(text, stop)) && services.read(text, stop), stop))
+    TrText refused;
+    if (!readDescriptionFiles(path, (text) => (fibex is null || fibex.read(text, stop)) && services.read(text, stop), stop,
+            &refused))
         return null;
+    if (leftOut !is null)
+        *leftOut = refused;
+    TrTextException noneOf(TrText nothing) // a file left out may be why
+    {
+        return new TrTextException(refused.empty ? nothing
+                : trText("{nothing} ({leftOut})", "nothing", nothing, "leftOut", refused));
+    }
+
     const someip = services.finish();
     if (pcap)
     {
         if (!someip.length)
-            throw new TrTextException(trText("no descriptions of SOME/IP services in {path}", "path", path));
+            throw noneOf(trText("no descriptions of SOME/IP services in {path}", "path", path));
         return withServices(format, someip);
     }
     const messages = fibex.finish();
     if (!messages.length && !someip.length)
-        throw new TrTextException(trText("no descriptions of DLT messages or SOME/IP services in {path}",
+        throw noneOf(trText("no descriptions of DLT messages or SOME/IP services in {path}",
                 "path", path));
     return withFibex(format, messages, someip);
 }
@@ -1125,6 +1134,52 @@ unittest
     auto nothing = cast(TrTextException) collectException(withDescriptions(new DltFormat(), empty));
     assert(nothing !is null && nothing.msg.canFind(empty) && nothing.msg.canFind("SOME/IP")
         && nothing.msg.canFind("DLT"), "both kinds named: " ~ (nothing is null ? "" : nothing.msg));
+}
+
+@("withDescriptions: a folder with a file cut short: the others are taken, nothing of that one")
+unittest
+{
+    import formats.dlt.format : DltFormat;
+    import formats.pcap.capture : CaptureKind, CaptureSettings;
+    import formats.pcap.format : PcapFormat;
+    import formats.someip.testing_utils;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+
+    const folder = buildPath(tempDir(), "log_tracy_registry_folder_test");
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    write(buildPath(folder, "b.xml"), someipFibex(serviceInterface("Good", 1, 1, methods(method("m", 1, "")))));
+    const cut = someipFibex(serviceInterface("Cut", 2, 1, methods(method("m", 1, ""))));
+    write(buildPath(folder, "a.xml"), cut[0 .. $ - 20]);
+
+    TrText leftOut;
+    auto capture = cast(PcapFormat) withDescriptions(new PcapFormat(CaptureSettings(CaptureKind.pcap)), folder, null, &leftOut);
+    assert(capture !is null && capture.services.length == 1 && !leftOut.empty);
+    auto dlt = cast(DltFormat) withDescriptions(new DltFormat(), folder, null, &leftOut);
+    assert(dlt !is null && dlt.services.length == 1 && !leftOut.empty);
+}
+
+@("withDescriptions: a folder of nothing the format decodes by is told so, the file left out beside as what may be why")
+unittest
+{
+    import formats.pcap.capture : CaptureKind, CaptureSettings;
+    import formats.pcap.format : PcapFormat;
+    import formats.someip.testing_utils : someipFibex;
+    import std.algorithm : canFind;
+    import std.exception : collectException;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+
+    const folder = buildPath(tempDir(), "log_tracy_registry_nothing_test");
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    write(buildPath(folder, "a.xml"), "<dltfilter/>");
+    write(buildPath(folder, "b.xml"), someipFibex(""));
+    auto e = cast(TrTextException) collectException(withDescriptions(new PcapFormat(CaptureSettings(CaptureKind.pcap)), folder));
+    assert(e !is null && e.msg.canFind("no descriptions of SOME/IP services") && e.msg.canFind("a.xml"), e is null ? "" : e.msg);
 }
 
 @("withDescriptions: stopped, null without an error")

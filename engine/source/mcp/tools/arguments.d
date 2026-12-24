@@ -4,7 +4,7 @@
 //! so a tool never runs on a wrong argument.
 module mcp.tools.arguments;
 
-import mcp.session : ToolError;
+import mcp.tool_error : ToolError;
 import std.json : JSONValue;
 
 //! @brief The arguments of one call (an object), read by name.

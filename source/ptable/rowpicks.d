@@ -141,17 +141,39 @@ struct RowPicks
         return ranges.clear();
     }
 
-    /// The rows before `gone` went from the top of the list: the others stay picked, `gone` lower; a current row or an anchor
-    /// that went is none (-1), a drag goes on from where it is
+    /// The row that was current is `index` now, the rows being other ones: picked alone if it was `picked`, else only current (Escape, or a
+    /// toggle, let go of it: a new order of the rows is no pick)
+    void restore(size_t index, bool picked)
+    {
+        ranges.clear();
+        if (picked)
+            ranges.only(index);
+        anchor = current = index;
+    }
+
+    /// The rows from `first` on are other ones, none of them picked. A current row among them is `currentNow` (-1: it is no more); an anchor
+    /// among them goes to the current row, wherever that is. The rows picked above stay
+    void tailReplaced(size_t first, long currentNow)
+    {
+        if (current >= cast(long) first)
+            current = currentNow;
+        if (anchor >= cast(long) first)
+            anchor = current;
+    }
+
+    /// The rows before `gone` went from the top of the list: the others stay picked, `gone` lower; a current row that went is none (-1),
+    /// and so is an anchor, unless rows of the range it is in are left: the range starts at the first of them then, so Shift goes on
+    /// from the rows picked, not from the one under the mouse. A drag goes on from where it is
     void dropHead(size_t gone)
     {
+        const rangeLeft = anchor >= 0 && anchor < cast(long) gone && ranges.lastOf(cast(size_t) anchor) >= cast(long) gone;
         static long shifted(long row, size_t gone)
         {
             return row < 0 || row < cast(long) gone ? -1 : row - cast(long) gone;
         }
 
         ranges.dropHead(gone);
-        anchor = shifted(anchor, gone);
+        anchor = rangeLeft ? 0 : shifted(anchor, gone);
         current = shifted(current, gone);
         _dragRow = shifted(_dragRow, gone);
         if (_base.length)
@@ -193,8 +215,16 @@ unittest
     p.dropHead(4);
     assert(p.ranges.ranges == [RowRange(6, 10)] && p.anchor == 6 && p.current == 10);
     p.dropHead(8);
-    assert(p.ranges.ranges == [RowRange(0, 2)] && p.anchor == -1 && p.current == 2);
+    assert(p.ranges.ranges == [RowRange(0, 2)] && p.anchor == 0 && p.current == 2, "its first rows went: the range starts at the first one left");
+    p.pick(5, Pick.extend);
+    assert(p.ranges.ranges == [RowRange(0, 5)], "Shift goes on from there, not from the row under the mouse");
+    p.pick(2, Pick.replace);
+    p.pick(9, Pick.toggle);
+    p.pick(2, Pick.toggle);
     p.dropHead(3);
+    assert(p.anchor == -1 && p.ranges.ranges == [RowRange(6, 6)], "a row alone, or none: gone with it");
+    p.pick(6, Pick.replace);
+    p.dropHead(7);
     assert(p.ranges.empty && p.current == -1);
 
     RowPicks d;

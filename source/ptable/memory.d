@@ -47,7 +47,7 @@ private size_t aligned(size_t n) pure nothrow @nogc @safe
 }
 
 /// A bump allocator: pieces come one after another from big blocks and are all given back by `reset`
-/// (the first block is kept) or `release` (all). Not thread safe: the table is of one thread.
+/// (its room is kept, as one block) or `release` (all). Not thread safe: the table is of one thread.
 struct Arena
 {
     private RCIAllocator _alloc;
@@ -74,21 +74,17 @@ struct Arena
         bytes = aligned(bytes == 0 ? 1 : bytes);
         if (_current is null || _current.used + bytes > _current.size)
         {
-            // the next block already held (after a reset) if it is big enough, else a new one
+            // the block held (after a reset) if it is big enough, else a new one
             BlockHeader* next = _current is null ? _first : _current.next;
             if (next is null || next.size < bytes)
             {
-                const size = bytes > _blockSize ? bytes : _blockSize;
-                auto fresh = cast(BlockHeader*) take(_alloc, BlockHeader.sizeof + size);
+                auto fresh = newBlock(bytes > _blockSize ? bytes : _blockSize, next);
                 if (fresh is null)
                     return null;
-                fresh.size = size;
-                fresh.next = next;
                 if (_current is null)
                     _first = fresh;
                 else
                     _current.next = fresh;
-                blocks++;
                 next = fresh;
             }
             next.used = 0;
@@ -123,10 +119,35 @@ struct Arena
         return piece;
     }
 
-    /// Everything given out is free again; the blocks stay for the next round
+    /// Everything given out is free again; the room stays for the next round, as one block of all of it. Kept as blocks, those too
+    /// small for a long text met in another order would stay beside a new one each round, and pile up
     void reset() nothrow
     {
+        if (_first !is null && _first.next !is null)
+            join();
         _current = null;
+    }
+
+    // One block of the size of all of them in their place; none if the source has no memory for it (the next piece asks again)
+    private void join() nothrow
+    {
+        size_t size;
+        for (auto block = _first; block !is null; block = block.next)
+            size += block.size;
+        release(); // first: the source need not hold both
+        _first = newBlock(size, null);
+    }
+
+    private BlockHeader* newBlock(size_t size, BlockHeader* next) nothrow
+    {
+        auto block = cast(BlockHeader*) take(_alloc, BlockHeader.sizeof + size);
+        if (block is null)
+            return null;
+        block.size = size;
+        block.used = 0;
+        block.next = next;
+        blocks++;
+        return block;
     }
 
     /// Gives every block back
@@ -389,7 +410,7 @@ struct HashMap(K, V)
     }
 }
 
-@("Arena: pieces are zeroed and aligned, a reset gives them all back without freeing the blocks")
+@("Arena: pieces are zeroed and aligned, a reset gives them all back and keeps the room")
 unittest
 {
     auto arena = Arena(mallocAllocator(), 256);
@@ -407,7 +428,40 @@ unittest
     auto b = arena.makeArray!ulong(4);
     assert(b[0] == 0, "zeroed again");
     arena.makeArray!ubyte(1000);
-    assert(arena.blocks == blocks, "the blocks were reused");
+    assert(arena.blocks <= blocks, "the room was reused");
+}
+
+@("Arena: rounds of pieces of other sizes, in another order, keep the room of the largest round, not one more block each")
+unittest
+{
+    import std.experimental.allocator.building_blocks.stats_collector : Options, StatsCollector;
+
+    StatsCollector!(Mallocator, Options.bytesUsed | Options.numAllocate) stats;
+    auto allocator = allocatorObject(&stats);
+    const base = stats.bytesUsed;
+    auto arena = Arena(allocator, 256);
+    size_t largest;
+    foreach (round; 0 .. 400)
+    {
+        arena.reset();
+        size_t sum;
+        foreach (piece; 0 .. 5)
+        {
+            const size = 100 + (round * 7 + piece * 13) % 31 * 100; // a long text now here, now there
+            assert(arena.allocate(size) !is null);
+            sum += size + 16;
+        }
+        largest = sum > largest ? sum : largest;
+    }
+    assert(stats.bytesUsed - base <= largest * 3, "the blocks do not pile up");
+    const allocated = stats.numAllocate;
+    foreach (round; 0 .. 400)
+    {
+        arena.reset();
+        foreach (piece; 0 .. 5)
+            arena.allocate(100 + (round * 7 + piece * 13) % 31 * 100);
+    }
+    assert(stats.numAllocate == allocated, "nothing is taken from the source once the room has grown");
 }
 
 @("Arena: release gives the blocks back, an empty request is a null array")

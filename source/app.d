@@ -126,6 +126,7 @@ private string endpointPath()
 private int runMcpRelay()
 {
 	import mcp.endpoint_file : Endpoint, findEndpoint;
+	import mcp.http_path : mcpPath;
 	import mcp.relay : relay;
 	import std.path : dirName;
 
@@ -144,7 +145,7 @@ private int runMcpRelay()
 		return 1;
 	}
 	auto protocol = protocolOutput();
-	stderr.writeln("MCP over stdio, relayed to Log Tracy at http://127.0.0.1:", endpoint.port, "/mcp (process ",
+	stderr.writeln("MCP over stdio, relayed to Log Tracy at http://127.0.0.1:", endpoint.port, mcpPath, " (process ",
 		endpoint.pid, ")");
 	return relay(stdin, protocol, endpoint, (string line) { stderr.writeln("mcp ", line); },
 		(out Endpoint found) => findEndpoint(path, found));
@@ -197,7 +198,7 @@ private int runMcpHttp(string port)
 		import ui.app_version : appVersion;
 		import core.atomic : atomicLoad;
 		import mcp.headless : serveHttp;
-		import mcp.http_transport : mcpPath;
+		import mcp.http_path : mcpPath;
 		import std.conv : ConvException, to;
 		import mcp.server : McpPortUnavailable;
 		import utils.secure_random : secureRandomId;

@@ -7,7 +7,7 @@ import formats.dlt.fibex : Fibex;
 import formats.someip.services : SomeipServices;
 import formats.dlt.parser : dltTimeOf, parseDltItem;
 import formats.dlt.file_transfer : dltMayBeTransferAt, dltTransferOf;
-import formats.dlt.parser : VerboseStart, findVerboseStart, storageSizeOf;
+import formats.dlt.parser : VerboseArgument, VerboseStart, findVerboseStart, readArgument, storageSizeOf;
 import formats.dlt.parts : dltMayBePartAt, dltPartOf, parseDltParts;
 import formats.dlt.header_v2 : HeaderV2, HeaderV2Status, baseHeaderV2Size, messageLengthV2,
     protocolVersion, readHeaderV2;
@@ -19,7 +19,7 @@ import formats.dlt.fields : DltField;
 import std.algorithm.comparison : max, min;
 
 //! How the user and the settings know DltFormat
-enum FormatInfo dltFormatInfo = FormatInfo("dlt", "DLT", "DLT");
+enum FormatInfo dltFormatInfo = FormatInfo("dlt", "DLT", "DLT", takesDescriptions: true);
 
 //! @returns true if the records of `format` can be decoded by a FIBEX (withFibex)
 bool takesFibex(const(LogFormat) format) pure nothrow @nogc
@@ -161,8 +161,8 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
                     pos = data.length;
                     break;
                 }
-                // A truncated last record or a corrupt length: look for the
-                // next header inside it
+                // A truncated last record, or a corrupt length nothing proves broken
+                // (endBeforeWholeRecord): look for the next header inside it
                 pos = start + DLT_PATTERN.length;
                 continue;
             }
@@ -194,9 +194,11 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
             return null;
 
         const layout = layoutOf(buffer);
-        if (layout.length == 0 || !layout.coversHeaders)
-            return null;
-        return buffer[0 .. layout.length];
+        // The scan found a record here: one that goes on past the data is given up to its end (LogFormat.recordAt),
+        // unless its headers are cut, which a length of 0 doesn't tell
+        if (layout.length == 0)
+            return _hasStorageHeader && coversItsHeaders(buffer) ? buffer : null;
+        return layout.coversHeaders ? buffer[0 .. layout.length] : null;
     }
 
     override bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc
@@ -243,14 +245,17 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
 
     override TransferMessage transferOf(const(ubyte)[] data, size_t offset) const nothrow @nogc
     {
-        // The record as recordAt cuts it: a length too long is not trusted
+        // The record as recordAt cuts it: a length too long is not trusted, the data ends it at the latest
         return dltTransferOf(recordAt(data, offset), _hasStorageHeader);
     }
 
     //! @returns the layout of the record at the start of `buffer`. Versions 0
     //! (old loggers) and 1 share their headers; the length of a version 3..7
     //! message is taken where version 1 has it, its headers are left to the
-    //! decoder, which says it can't show them.
+    //! decoder, which says it can't show them. The length is the one its base header tells; with storage
+    //! headers the bytes after the record may tell that it is broken, then it ends at the next storage header:
+    //! a length that ends inside `buffer` by cutAtNextHeader, one that runs past it by endBeforeWholeRecord.
+    //! 0 if nothing tells so of the latter: the record may still be being written, or go on past a window
     private RecordLayout layoutOf(const(ubyte)[] buffer) const nothrow @nogc
     {
         RecordLayout layout;
@@ -270,8 +275,13 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
         // A corrupt length shorter than the base header still moves on
         size_t length = max(head.length, head.baseHeader);
         if (storage + length > buffer.length)
-            return layout;
-        if (_hasStorageHeader)
+        {
+            const end = _hasStorageHeader ? endBeforeWholeRecord(buffer, storage, storage + head.baseHeader) : 0;
+            if (end == 0)
+                return layout;
+            length = end - storage;
+        }
+        else if (_hasStorageHeader)
             length = cutAtNextHeader(buffer, storage + head.baseHeader, storage + length) - storage;
 
         // Reserved values of version 2: shown as an invalid header, the length is right
@@ -335,8 +345,8 @@ private Covers coversOf(const(ubyte)[] record, ubyte version_) pure nothrow @nog
 //! Where the record at the start of a buffer ends, and if it is sound
 private struct RecordLayout
 {
-    size_t length; // with the storage header; 0: the buffer ends before the record does
-    bool coversHeaders; // the length covers the headers the record announces
+    size_t length; // with the storage header; 0: its headers are cut, or it may go on past the buffer
+    bool coversHeaders; // the length covers the headers the record announces; tells nothing for a length of 0
 }
 
 //! Recognises DLT by its storage headers (files), or by messages without them that follow one
@@ -370,8 +380,9 @@ final class DltDetector : FormatDetector
         const headerless = Detection(headerlessScore(head), Variant.noStorageHeader);
         // Messages without storage header that follow one another up to the end of the head
         // are surer than a storage header found after "garbage": that one is in a payload (a
-        // DLT file sent in the log)
-        if (headerless.score >= wholeChainScore)
+        // DLT file sent in the log). But lengths alone may be chance: in a file whose start is cut in
+        // a record, two or three read out of the rest of it may well reach the end
+        if (headerless.score >= wholeChainScore && (namedBeforeStored(head) || storedChainToEnd(head) <= headerlessChain(head).messages))
             return headerless;
         if (findNextStorageHeader(head).length != 0)
             return Detection(0.8f); // garbage before the first message
@@ -399,13 +410,14 @@ final class DltDetector : FormatDetector
     //! lengths, so each is to be where the length of the one before ends. The first bytes of a
     //! stream are few (one message of a slow one is enough) and stop anywhere (a cut last one
     //! counts none). Text has no zero byte: its first byte may look like a header of version 1
-    //! or 2 (a digit, a capital letter)
+    //! or 2 (a digit, a capital letter). Text in UTF-16 has them, and reads as short lengths
     //! @returns 0 if not; above the plain text fallback and below a storage header after garbage
     private static float headerlessScore(const(ubyte)[] head) pure nothrow @nogc
     {
         import log_core.text.text_format : looksLikeText;
+        import log_core.text_encoding : TextEncoding, guessUtf16;
 
-        if (head.length == 0 || looksLikeText(head))
+        if (head.length == 0 || looksLikeText(head) || guessUtf16(head) != TextEncoding.utf8)
             return 0;
         const chain = headerlessChain(head);
         if (!chain.reachesEnd)
@@ -418,7 +430,8 @@ final class DltDetector : FormatDetector
 //! Messages without storage header that follow one another from the start of a buffer
 private struct HeaderlessChain
 {
-    size_t messages; // whole ones, but those of an odd type (TypeV1.odd)
+    size_t messages; // whole ones that tell something (Evidence.known, named)
+    size_t named; // those of them that are surely messages (Evidence.named)
     bool reachesEnd; // up to the end of the buffer, the last one may be cut there
 }
 
@@ -444,13 +457,16 @@ private HeaderlessChain headerlessChain(const(ubyte)[] data) pure nothrow @nogc
         const record = message[0 .. head.length];
         if (coversOf(record, head.version_) != Covers.yes)
             return chain;
-        final switch (typeOfV1(record, head.version_))
+        final switch (evidenceOf(record, head.version_))
         {
-        case TypeV1.reserved:
+        case Evidence.against:
             return chain;
-        case TypeV1.odd:
-            break; // goes on, but tells nothing
-        case TypeV1.known:
+        case Evidence.none:
+            break; // goes on
+        case Evidence.named:
+            chain.named++;
+            goto case;
+        case Evidence.known:
             chain.messages++;
             break;
         }
@@ -460,26 +476,78 @@ private HeaderlessChain headerlessChain(const(ubyte)[] data) pure nothrow @nogc
     return chain;
 }
 
-//! What the message type of a message tells of a chain without storage headers (typeOfV1)
-private enum TypeV1
+//! What the headers of a message tell of a chain without storage headers (evidenceOf)
+private enum Evidence
 {
+    named, // as known, and hardly chance: the ID of an ECU or an application in it, or a header of version 2
     known, // counts for the chain
-    odd, // a type info out of the range of its type, as some loggers send: the chain goes on, it counts for nothing
-    reserved, // a reserved message type: no message
+    none, // odd headers, as some loggers write, or as other data has: the chain goes on, it counts for nothing
+    against, // a reserved value: no message
 }
 
-//! @param record - a message of `version_` whose length covers its headers (coversOf)
-//! @returns of version 0 or 1 with an extended header: reserved for a message type MSTP 4..7,
-//! odd for a type info out of the range of its type; known for any other
-private TypeV1 typeOfV1(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
+//! @param record - a message of `version_` 0..2 whose length covers its headers (coversOf)
+//! @returns against for a message type MSTP 4..7 or a flag no version 2 has yet (to detect only: a file with
+//! storage headers may be of a later one); none for a type info out of the range of its type, an ID that is no text,
+//! a header of zeros, which many a media file begins with; named or known for any other
+private Evidence evidenceOf(const(ubyte)[] record, ubyte version_) pure nothrow @nogc
 {
+    if (version_ == 2)
+        return (record[1] & 0xF0) != 0 || record[2] != 0 || record[3] != 0 ? Evidence.against : Evidence.named;
     auto standardHeader = cast(const(StandardHeader)*) record.ptr;
-    if (version_ > 1 || !standardHeader.useExtendedHeader)
-        return TypeV1.known;
-    const info = MessageInfo(record[standardHeader.fullHeaderSize()]);
+    const ecuId = standardHeader.withEcuId ? record[StandardHeader.sizeof .. $][0 .. 4] : null;
+    if (standardHeader.headerType == 0 || !isId(ecuId))
+        return Evidence.none;
+    const ecuNamed = ecuId.length && ecuId[0] != 0;
+    if (!standardHeader.useExtendedHeader)
+        return ecuNamed ? Evidence.named : Evidence.known;
+    const extended = record[standardHeader.fullHeaderSize() .. $][0 .. ExtendedHeader.sizeof];
+    const info = MessageInfo(extended[0]);
     if (info.reservedType)
-        return TypeV1.reserved;
-    return info.typeInfoKnown ? TypeV1.known : TypeV1.odd;
+        return Evidence.against;
+    if (!info.typeInfoKnown || !isId(extended[2 .. 6]) || !isId(extended[6 .. 10]))
+        return Evidence.none;
+    return ecuNamed || extended[2] != 0 ? Evidence.named : Evidence.known;
+}
+
+//! @returns true if `field` is an ID as loggers write it: printable ASCII, zeros after it
+private bool isId(const(ubyte)[] field) pure nothrow @nogc
+{
+    size_t length = field.length;
+    while (length && field[length - 1] == 0)
+        --length;
+    foreach (c; field[0 .. length])
+        if (c < 0x20 || c > 0x7E)
+            return false;
+    return true;
+}
+
+//! @returns true if `data` begins with messages without storage headers, each surely one (Evidence.named), before the first
+//! storage header in it: a rest of a cut record has its first length nearly always past that
+private bool namedBeforeStored(const(ubyte)[] data) pure nothrow @nogc
+{
+    const chain = headerlessChain(data[0 .. $ - findNextStorageHeader(data).length]);
+    return chain.reachesEnd && chain.messages != 0 && chain.named == chain.messages;
+}
+
+//! @returns how many records with storage headers follow one another from the first one in `data` up to its end,
+//! where the last one may be cut (counted too); 0 if they don't
+private size_t storedChainToEnd(const(ubyte)[] data) pure nothrow @nogc
+{
+    size_t records;
+    for (auto rest = findNextStorageHeader(data); rest.length; ++records)
+    {
+        if (rest.length >= DLT_PATTERN.length && !startsWithStoragePattern(rest))
+            return 0;
+        const storage = readStorageHeader(rest).size;
+        const head = messageHeadOf(rest[storage .. $]);
+        const length = storage + head.length;
+        if (storage == 0 || head.baseHeader == 0 || length > rest.length)
+            return records + 1; // cut by the end
+        if (head.length < head.baseHeader)
+            return 0;
+        rest = rest[length .. $];
+    }
+    return records;
 }
 
 //! @returns true if `buffer` starts with a storage header pattern and holds
@@ -519,14 +587,84 @@ private const(ubyte)[] findNextStorageHeader(const(ubyte)[] buffer) pure @nogc n
 //! bytes of its own headers (ECU ID, counter) don't cut it.
 private size_t cutAtNextHeader(const(ubyte)[] buffer, size_t from, size_t end) pure @nogc nothrow
 {
-    const after = buffer[end .. $];
-    if (after.length >= DLT_PATTERN.length ? startsWithStoragePattern(after)
-        : after == DLT_PATTERN[0 .. after.length])
+    if (mayFollowRecord(buffer[end .. $]))
         return end;
     // A header starting inside the message, whole in the buffer
     const area = buffer[from .. min(buffer.length, end + StorageHeader.sizeof - 1)];
     const found = findNextStorageHeader(area);
     return found.length == 0 ? end : found.ptr - buffer.ptr;
+}
+
+//! @returns where the record at the start of `buffer`, whose length runs past the end of it, really ends: at the
+//! first storage header inside it; 0 if it may go on past the end, being written still or cut by the end of a window
+//! (cutAtNextHeader, of a record whose end is in the data, needs no such proof: no header follows that end).
+//! A sound record can hold headers too (a DLT file sent in the log), so two things are to be true: the message ends
+//! before that header by its own arguments, and a whole record comes at that header or at a later one (the next may be
+//! broken too). Any message but a verbose one with arguments tells nothing of its size and is waited for, the records
+//! after it with it.
+//! A length is 64 KB at most, so is the search
+//! @param storage - the size of its storage header
+//! @param from - where its base header ends
+private size_t endBeforeWholeRecord(const(ubyte)[] buffer, size_t storage, size_t from) pure @nogc nothrow
+{
+    const next = findNextStorageHeader(buffer[from .. $]);
+    if (next.length == 0)
+        return 0;
+    const end = next.ptr - buffer.ptr;
+    if (!holdsItsArguments(buffer[storage .. end]))
+        return 0;
+    for (const(ubyte)[] rest = next; rest.length != 0; rest = findNextStorageHeader(rest[DLT_PATTERN.length .. $]))
+        if (startsWithWholeRecord(rest))
+            return end;
+    return 0;
+}
+
+//! @returns true if the verbose message `piece` starts with (no storage header) has arguments and all of them are in
+//! `piece`; false if one goes past it or is of an unknown type, and for any other message: nothing tells its size
+private bool holdsItsArguments(const(ubyte)[] piece) pure @nogc nothrow
+{
+    VerboseStart start;
+    if (!findVerboseStart(piece, start) || start.arguments == 0 || start.at > piece.length)
+        return false;
+    const(ubyte)[] payload = piece[start.at .. $];
+    foreach (_; 0 .. start.arguments)
+    {
+        VerboseArgument argument;
+        if (!readArgument(payload, start.msbf, argument))
+            return false;
+    }
+    return true;
+}
+
+//! @returns true if the message of the record `record` (with its storage header) covers the headers it announces
+private bool coversItsHeaders(const(ubyte)[] record) pure @nogc nothrow
+{
+    const storage = readStorageHeader(record).size;
+    if (storage == 0)
+        return false;
+    const message = record[storage .. $];
+    const head = messageHeadOf(message);
+    return head.baseHeader != 0 && coversOf(message, head.version_) != Covers.no;
+}
+
+//! @returns true if the record at the storage header `buffer` starts with is whole by its length, and the next record or
+//! the end of the data comes after it
+private bool startsWithWholeRecord(const(ubyte)[] buffer) pure @nogc nothrow
+{
+    const storage = readStorageHeader(buffer).size;
+    if (storage == 0)
+        return false;
+    const message = buffer[storage .. $];
+    const head = messageHeadOf(message);
+    return head.baseHeader != 0 && head.length >= head.baseHeader && head.length <= message.length
+        && coversOf(message[0 .. head.length], head.version_) != Covers.no && mayFollowRecord(message[head.length .. $]);
+}
+
+//! @returns true if `after`, the data from the end of a record on, is what comes after a record: a storage header, the start
+//! of one still being written, or nothing
+private bool mayFollowRecord(const(ubyte)[] after) pure @nogc nothrow
+{
+    return after.length >= DLT_PATTERN.length ? startsWithStoragePattern(after) : after == DLT_PATTERN[0 .. after.length];
 }
 
 //! @returns true if `buffer` starts with a storage header pattern followed by
@@ -547,7 +685,7 @@ private bool isPlausibleStorageHeader(const(ubyte)[] buffer) pure @nogc nothrow
 
 version (unittest)
 {
-    import formats.dlt.testing_utils : BuildV1, buildDltMessage;
+    import formats.dlt.testing_utils : BuildV1, buildDltMessage, bytesOf;
 
     /// All records of `data` scanned in one go, as the index does for a file
     private size_t[] scanAll(const(DltFormat) format, const(ubyte)[] data)
@@ -815,7 +953,8 @@ unittest
     assert(format.recordAt(data, garbage.length) == msg, "a message at its offset");
     assert(format.recordAt(data, 0).length == 0, "garbage at the offset: no message");
     assert(format.recordAt(data, data.length).length == 0, "offset at the end");
-    assert(format.recordAt(data[0 .. $ - 1], garbage.length).length == 0, "truncated");
+    assert(format.recordAt(data[0 .. $ - 1], garbage.length) == msg[0 .. $ - 1], "its length past the data given: to the end of it");
+    assert(format.recordAt(data[0 .. garbage.length + StorageHeader.sizeof + 3], garbage.length).length == 0, "its header cut");
 }
 
 @("DltFormat.decode: decodes a record with its extended header")
@@ -1078,21 +1217,61 @@ unittest
     assert(appColumnId(new DltFormat().columns) == "app");
 }
 
-@("DltFormat.scanRecords: a length running past the end doesn't hide the records after it")
+@("DltFormat.scanRecords: a length running past the end doesn't hide the records after it, in a growing file too")
 unittest
 {
-    auto broken = buildDltMessage("ECU1", 1, 0, 0, 1, [1, 2, 3]);
-    broken[StorageHeader.sizeof + 2 .. StorageHeader.sizeof + 4] = [0xFF, 0xFF];
+    import formats.dlt.testing_utils : VerboseArgs;
+
     auto msg2 = buildDltMessage("ECU1", 2, 0, 0, 2, [4]);
     auto msg3 = buildDltMessage("ECU1", 3, 0, 0, 3, [5]);
+    auto broken = VerboseArgs().str("length too long").u32(7).record();
+    broken[StorageHeader.sizeof + 2 .. StorageHeader.sizeof + 4] = [0xFF, 0xFF];
+    const second = broken.length, third = broken.length + msg2.length;
     auto data = broken ~ msg2 ~ msg3;
 
-    assert(scanAll(new DltFormat(), data) == [broken.length, broken.length + msg2.length]);
-
-    // Without final_ the record may still be growing: wait for it
+    auto format = new DltFormat();
+    assert(scanAll(format, data) == [0, second, third]);
     size_t[4] offsets;
-    const r = new DltFormat().scanRecords(data, 0, offsets[], false);
+    auto r = format.scanRecords(data, 0, offsets[], false);
+    assert(offsets[0 .. r.count] == [0, second, third] && r.next == data.length, "no waiting for its rest");
+    assert(format.recordAt(data, 0) == broken, "the row is cut where the scan cut it");
+    assert(format.recordAt(data[0 .. second], 0) == broken, "so it is in the data up to the next record, as a row is read");
+
+    // The last record is being written
+    r = format.scanRecords(data[0 .. $ - 1], 0, offsets[], false);
+    assert(offsets[0 .. r.count] == [0, second] && r.next == third);
+
+    // No whole record after it yet: nothing tells that its length is wrong
+    r = format.scanRecords(data[0 .. second + msg2.length - 1], 0, offsets[], false);
     assert(r.count == 0 && r.next == 0);
+
+    // Two broken ones in a row
+    r = format.scanRecords(broken ~ broken ~ msg2, 0, offsets[], false);
+    assert(offsets[0 .. r.count] == [0, broken.length, 2 * broken.length]);
+}
+
+@("DltFormat.scanRecords: a record cut by the end of the data that holds DLT records waits for its rest")
+unittest
+{
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    auto inner = buildDltMessage("ECU2", 1, 0, 0, 1, [1, 2, 3]);
+    BuildV1 nonVerbose = { verbose: false, payload: cast(ubyte[]) [1, 0, 0, 0] ~ inner ~ inner ~ inner };
+    BuildV1 noArguments = { payload: inner ~ inner ~ inner };
+    // The first one: a piece of a DLT file sent in the log
+    foreach (outer; [VerboseArgs().str("FLDA").raw(inner ~ inner ~ inner).str("FLDA").record(), nonVerbose.bytes, noArguments.bytes])
+    {
+        auto data = outer ~ buildDltMessage("ECU1", 2, 0, 0, 2, [4]);
+        auto format = new DltFormat();
+        size_t[4] offsets;
+        foreach (cut; 1 .. outer.length)
+        {
+            auto r = format.scanRecords(data[0 .. cut], 0, offsets[], false);
+            assert(r.count == 0 && r.next == 0, "no record of what is inside it");
+            r = format.scanRecords(data, r.next, offsets[], false);
+            assert(offsets[0 .. r.count] == [0, outer.length]);
+        }
+    }
 }
 
 @("DltFormat.scanRecords: a length too long doesn't cover the records after it")
@@ -1376,4 +1555,114 @@ unittest
     auto plain = cast(DltFormat) withFibex(described, null);
     assert(plain.fibex is null && plain.decode(msg, record) && msg.payloadText == "[3]"w);
     assert(withFibex(new PlainTextFormat(), fibex) is null, "a format that takes no FIBEX");
+}
+
+@("DltDetector: media files and other binary data, whose first bytes pass for headers, are no messages without storage header")
+unittest
+{
+    auto detector = new DltDetector();
+    ubyte[] box(uint size, string type)
+    {
+        return bytesOf(size) ~ cast(ubyte[]) type.dup ~ new ubyte[size - 8];
+    }
+
+    // A video: the sizes of its boxes stand where the length of a message is, the first byte is 0
+    assert(detector.detect("x.mp4", box(24, "ftyp") ~ box(8, "free") ~ box(0x2000, "mdat")[0 .. 100]).score == 0);
+
+    foreach (at; [1, 2, 3])
+    {
+        auto data = headerlessV2(3);
+        data[at] |= 0x80; // no version of the protocol has flags there yet
+        assert(detector.detect("x", data).score == 0);
+    }
+
+    BuildV1 b;
+    b.storage = false;
+    b.appId = "A\0B\xFF"; // no ID: a text, zeros only after it
+    assert(detector.detect("x", b.bytes() ~ b.bytes() ~ b.bytes()).score == 0);
+    b.appId = "AB\0\0";
+    b.ctxId = "\0\0\0\0";
+    b.ecuId = "ECU\0";
+    assert(detector.detect("x", b.bytes() ~ b.bytes() ~ b.bytes()).score > 0, "a short one, an empty one");
+    b.ecuId = "\x01\x02";
+    assert(detector.detect("x", b.bytes() ~ b.bytes() ~ b.bytes()).score == 0);
+
+    b.ecuId = "ECU1"; // messages without the extended header: told by the flags of what they have
+    b.extended = false;
+    assert(detector.detect("x", b.bytes() ~ b.bytes() ~ b.bytes()).score > 0);
+}
+
+@("DltDetector: text in UTF-16 without a byte order mark is no DLT")
+unittest
+{
+    import std.array : replicate;
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
+
+    auto detector = new DltDetector();
+    foreach (line; ["2024-05-12 10:00:24 INFO Timeout: Start\r\n", "Error: ok\nError: net\n", "0123\n"])
+        foreach (count; [1, 3, 50])
+            foreach (encoding; [TextEncoding.utf16le, TextEncoding.utf16be])
+                assert(detector.detect("x.log", utf16Bytes(line.replicate(count), encoding)).score == 0, line);
+}
+
+@("DltDetector: a file whose start is cut in a record is still one with storage headers")
+unittest
+{
+    import std.conv : to;
+
+    ubyte[] log;
+    uint noise = 1;
+    foreach (i; 0 .. 600)
+    {
+        BuildV1 b;
+        b.storageSeconds = 1_700_000_000 + i;
+        b.storageMicroseconds = i * 1373;
+        b.counter = cast(ubyte) i;
+        b.extended = b.verbose = false;
+        b.withTimestamp = true;
+        b.timestamp = i * 977;
+        foreach (_; 0 .. 20 + i % 40)
+        {
+            noise = noise * 1_103_515_245 + 12_345;
+            b.payload ~= cast(ubyte)(noise >> 16);
+        }
+        log ~= b.bytes();
+    }
+    foreach (cut; 1 .. 400)
+        assert(new DltDetector().detect("x.dlt", log[cut .. $]).variant == DltDetector.Variant.storageHeader, cut.to!string);
+
+    // Digits pass for headers of version 1 with IDs of text
+    ubyte[] digits;
+    foreach (i; 0 .. 600)
+    {
+        BuildV1 b;
+        b.payload = cast(ubyte[]) (i * 7_654_321L).to!string.dup ~ cast(ubyte[]) " 0123 4567 89 5\0".dup;
+        digits ~= b.bytes();
+    }
+    foreach (cut; 1 .. 400)
+        assert(new DltDetector().detect("x.dlt", digits[cut .. $]).variant == DltDetector.Variant.storageHeader, cut.to!string);
+}
+
+@("DltDetector: a stream whose last message holds records with storage headers is still one without them")
+unittest
+{
+    import std.conv : to;
+
+    ubyte[] sent; // a piece of a DLT file
+    foreach (i; 0 .. 40)
+        sent ~= BuildV1().bytes();
+    BuildV1 own;
+    own.storage = false;
+    auto carrier = own;
+    carrier.payload = sent;
+    foreach (before; [2, 3, 6])
+    {
+        ubyte[] stream;
+        foreach (_; 0 .. before)
+            stream ~= own.bytes();
+        const length = stream.length + 600;
+        stream ~= carrier.bytes();
+        foreach (head; [stream, stream[0 .. length]])
+            assert(new DltDetector().detect("x", head).variant == DltDetector.Variant.noStorageHeader, before.to!string);
+    }
 }

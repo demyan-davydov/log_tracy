@@ -21,7 +21,7 @@ import { wheelAtLimit } from "geometry.js";
 import { Throttle } from "throttle.js";
 
 // The save of the application as saveStatus takes it: the one running ({running: true, name,
-// progress}), or the last one ended ({running: false, name, path, error, cancelled}); null if none
+// progress}), or the last one ended ({running: false, name, path, error, cancelled, missingBytes}); null if none
 let save = null;
 
 // How far the save got (onAttachmentSaveProgress: {written, packets})
@@ -29,10 +29,11 @@ export function attachmentSaveProgress(progress) {
     if (save?.running) save.progress = progress;
 }
 
-// The save ended (onAttachmentSaved: {path, error, cancelled}): its line tells it till the next one
+// The save ended (onAttachmentSaved: {path, error, cancelled, missingBytes}): its line tells it till the next one
 // @returns what its line says now, null if nothing (a cancel)
 export function attachmentSaveEnded(result) {
-    save = { running: false, name: save?.name ?? "", path: result.path, error: result.error, cancelled: result.cancelled };
+    save = { running: false, name: save?.name ?? "", path: result.path, error: result.error, cancelled: result.cancelled,
+        missingBytes: result.missingBytes };
     return saveStatus(save);
 }
 
@@ -59,7 +60,7 @@ export class AttachmentPanel {
     // @param docId - the id of the document in the backend
     // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
     //   keysBack() - the keys go back to the panel (what had them is hidden); setHasFiles(has) - the log has
-    //   files sent in it
+    //   files sent in it; summaryShown() - the Summary came into view: at first, after a file, of a log opened anew
     constructor(page, docId, host) {
         this.page = page;
         this.root = page.$(".attachments");
@@ -327,6 +328,7 @@ export class AttachmentPanel {
         if (shown !== this.viewShown) {
             this.viewShown = shown;
             view.scrollTo(0, 0);
+            if (!row) this.host.summaryShown();
         }
         if (!row) return;
         const facts = view.$(".attachment-facts");

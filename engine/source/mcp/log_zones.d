@@ -1,5 +1,5 @@
 //! LogZones: the zones the programs of run_script of one investigation gave the logs (log.setTimeZone), saved
-//! with its fields, by the path of the file: a log opened again reads its time by its zone too in the investigation.
+//! with its fields, by the key of the file (LogInfo.fileKey, not its path): a log opened again reads its time by its zone too in the investigation.
 //! Of the investigation alone: other investigations, sessions and the window don't see them, nothing keeps them past
 //! it (the user's decision: an AI changes nothing of the app). A log of no zone given reads its
 //! time as it says (docs/stories/scripts.md, the clocks of logs). Thread-safe: a leaf lock. How a zone given
@@ -21,34 +21,34 @@ final class LogZones
         _lock = new Mutex;
     }
 
-    //! @returns the zone given to the file `path`; null: none, its log reads its time as it says
-    Nullable!int of(string path)
+    //! @returns the zone given to the file `fileKey`; null: none, its log reads its time as it says
+    Nullable!int of(string fileKey)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        if (auto minutes = path in _zones)
+        if (auto minutes = fileKey in _zones)
             return Nullable!int(*minutes);
         return Nullable!int.init;
     }
 
-    //! @brief Gives the file `path` the zone `minutes`; null: lets its zone go
-    void give(string path, Nullable!int minutes)
+    //! @brief Gives the file `fileKey` the zone `minutes`; null: lets its zone go
+    void give(string fileKey, Nullable!int minutes)
     {
         _lock.lock();
         scope (exit)
             _lock.unlock();
         if (minutes.isNull)
-            _zones.remove(path);
+            _zones.remove(fileKey);
         else
-            _zones[path] = minutes.get;
+            _zones[fileKey] = minutes.get;
     }
 }
 
 //! A zone a program gave the file of a log
 struct GivenZone
 {
-    string path;
+    string fileKey; //!< of its log (LogInfo.fileKey): no path of a file sent in a log
     Nullable!int minutes; //!< null: the program let the zone go
 }
 
@@ -60,23 +60,23 @@ struct GivenZones
 {
     private GivenZone[] _zones; // in the order first given: a run names a few logs
 
-    //! @brief Gives the file `path` the zone `minutes`; null: lets its zone go, over that of the investigation
-    void give(string path, Nullable!int minutes)
+    //! @brief Gives the file `fileKey` the zone `minutes`; null: lets its zone go, over that of the investigation
+    void give(string fileKey, Nullable!int minutes)
     {
         foreach (ref zone; _zones)
-            if (zone.path == path)
+            if (zone.fileKey == fileKey)
             {
                 zone.minutes = minutes;
                 return;
             }
-        _zones ~= GivenZone(path, minutes);
+        _zones ~= GivenZone(fileKey, minutes);
     }
 
-    //! @returns true and the zone given to the file `path` in `minutes` (null: let go) if one was
-    bool find(string path, out Nullable!int minutes) const
+    //! @returns true and the zone given to the file `fileKey` in `minutes` (null: let go) if one was
+    bool find(string fileKey, out Nullable!int minutes) const
     {
         foreach (ref zone; _zones)
-            if (zone.path == path)
+            if (zone.fileKey == fileKey)
             {
                 minutes = zone.minutes;
                 return true;
@@ -117,7 +117,7 @@ unittest
     given.give("/a.log", Nullable!int(-60));
     assert(given.find("/a.log", minutes) && minutes.get == -60);
     assert(given.find("/b.log", minutes) && minutes.isNull, "let go is given too");
-    assert(given.all.length == 2 && given.all[0].path == "/a.log" && given.all[1].path == "/b.log");
+    assert(given.all.length == 2 && given.all[0].fileKey == "/a.log" && given.all[1].fileKey == "/b.log");
 }
 
 @("LogZones: a zone given to a file is its zone until let go; another file has none")

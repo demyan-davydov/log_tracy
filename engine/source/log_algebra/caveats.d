@@ -1,6 +1,6 @@
 //! What a value of the record sets carries besides itself (Caveats): the logs it related by
-//! clocks not aligned (log_algebra/clock), whether two were related with
-//! the days or years of one counted from its first record, whether an operation over a growing log left
+//! clocks not aligned (log_algebra/clock), the logs of a time since boot alone that times given were laid on, whether two
+//! were related with the days or years of one counted from its first record, whether an operation over a growing log left
 //! records undecided in it, and the logs whose earlier records (the head of a stream, cut by its
 //! ring) were gone when it was made of them: a closing alone may have had its opening there, a run
 //! or a count may be cut. They are about how an answer was found, so an empty value and no
@@ -24,18 +24,22 @@ struct Caveats
     //! (LogClock.datesCounted): times written alike may be days or years apart
     bool datesCounted;
     immutable(DocumentId)[] trimmed; //!< logs whose earlier records were gone when the value was made of them, in order
+    //! Logs of a time since boot alone that times given, of no log, were laid on (layingGiven), in order: each on its
+    //! own, related to no other
+    immutable(DocumentId)[] givenSinceBoot;
 
     //! @returns true if there are none
     bool empty() const pure nothrow @nogc
     {
-        return unaligned.length == 0 && !undecided && trimmed.length == 0 && !datesCounted;
+        return unaligned.length == 0 && !undecided && trimmed.length == 0 && !datesCounted
+            && givenSinceBoot.length == 0;
     }
 
     //! @returns the caveats of both
     Caveats join(const Caveats other) const pure nothrow
     {
         return Caveats(joined(unaligned, other.unaligned), undecided || other.undecided,
-            datesCounted || other.datesCounted, joined(trimmed, other.trimmed));
+            datesCounted || other.datesCounted, joined(trimmed, other.trimmed), joined(givenSinceBoot, other.givenSinceBoot));
     }
 
     // The logs of both, each in order, once each and in order
@@ -90,6 +94,14 @@ struct Caveats
         return Caveats([first, second]).join(comparing(a, b));
     }
 
+    //! @returns the caveat of laying times given, of no log, on the log of `reading`: the log, if its time is since boot
+    //!   alone (LogClock.bootTimeOnly): the times are taken as since its boot, and a date is none of them. Not an error:
+    //!   a time since boot of the log itself (the start of a span) is given so too
+    static Caveats layingGiven(in LogReading reading) pure nothrow
+    {
+        return reading.clock.bootTimeOnly ? Caveats(givenSinceBoot: [reading.log.log]) : Caveats.init;
+    }
+
     //! @returns the caveat of comparing the times of the logs of `a` and `b` as they are, aligned or not: `datesCounted` if the
     //!   days or years of either are
     static Caveats comparing(const LogReading a, const LogReading b) pure nothrow @nogc
@@ -134,6 +146,25 @@ unittest
     assert(a.join(b).trimmed == [DocumentId(1), DocumentId(2)] && a.join(b).unaligned == [DocumentId(3)]);
     assert(b.join(a) == a.join(b) && a.join(Caveats.init) == a && Caveats.init.join(a) == a);
     assert(!a.empty);
+}
+
+@("Caveats.join: the logs times given were laid on, apart from those not aligned")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_algebra.log_ref : LogRef;
+    import log_core.log_message : TimeKind;
+
+    static Caveats laidOn(uint log)
+    {
+        return Caveats.layingGiven(LogReading(LogRef(DocumentId(log), 1), 10, LogClock(TimeKind.SinceBoot)));
+    }
+
+    const two = laidOn(2).join(laidOn(1)), pair = Caveats([DocumentId(1), DocumentId(3)]);
+    assert(two.givenSinceBoot == [DocumentId(1), DocumentId(2)] && two.unaligned.length == 0, "not related to each other");
+    assert(!laidOn(1).empty && two.join(Caveats.init) == two);
+    assert(two.join(pair).unaligned == pair.unaligned && two.join(pair).givenSinceBoot == two.givenSinceBoot);
+    assert(Caveats.layingGiven(LogReading(LogRef(DocumentId(1), 1), 10, LogClock(TimeKind.Local))).empty, "a log of dates");
 }
 
 @("Caveats.losing, headless: the log if records of the set, or of the log, are gone")

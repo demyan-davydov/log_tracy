@@ -3,7 +3,7 @@
 // mouse within the strip, the items it passes slide aside, a marker shows where
 // it will land; on drop it slides into that place. The caller keeps the state of
 // the drag (adding what its strip needs to it) and decides what a drop means.
-// The drag: { items, rects, spans, from, to, startX, dx, markerOrigin, active,
+// The drag: { items, rects, spans, view, from, to, startX, dx, markerOrigin, active,
 //             settling }; items get the classes dragging, shifting and settling.
 import { clampShift, dragTarget, settleShift } from "drag-order.js";
 
@@ -16,11 +16,13 @@ export function setShift(item, dx) {
 }
 
 // The drag of a press on item `from` of `items`: it stays a press until the
-// mouse moves far enough
-export function pressItem(items, from, clientX) {
+// mouse moves far enough. `view`: what is seen of a strip that scrolls ({ start, end } on the
+// screen), the item isn't dragged out of it; the strip is not to scroll during the drag. None: the item
+// stays within the strip only
+export function pressItem(items, from, clientX, view = undefined) {
     const rects = items.map(item => item.getBoundingClientRect());
     return {
-        items, rects, from, to: from,
+        items, rects, view, from, to: from,
         spans: rects.map(r => ({ start: r.left, end: r.right })), // see drag-order.js
         startX: clientX, dx: 0, markerOrigin: null,
         active: false, settling: false
@@ -42,7 +44,7 @@ export function dragTo(d, clientX, onStart) {
         for (const item of d.items) if (item !== dragged) item.classList.add("shifting");
         onStart(d);
     }
-    d.dx = clampShift(d.spans, d.from, dx);
+    d.dx = clampShift(d.spans, d.from, dx, d.view);
     setShift(dragged, d.dx);
     // The item takes the place of every item whose middle its leading edge has passed
     const { to, shifts } = dragTarget(d.spans, d.from, d.dx);

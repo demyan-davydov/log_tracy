@@ -1,7 +1,7 @@
 //! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s, and where its rows begin
 //! among the positions of the view. Free of Sciter. The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version
 //! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it; the version
-//! right after, of its records reordered (ViewVersion.reordering), is the rows there were, and maybe more, in another order
+//! right after (or a few after, told as one: ViewVersion.steps), of its records reordered (ViewVersion.reordering), is the rows there were, and maybe more, in another order
 //! (`reordered`: a log that grows had records that waited for a batch), or the rows there were and more as records were merged into a sorted log (Reorder.tailMerged: the window stays where it was).
 module ui.log_table.view_events;
 
@@ -22,10 +22,20 @@ struct ViewChangeTracker
     private size_t _count; // the rows the model was told it has
     private size_t _first; // the position of the row 0
 
-    /// The model starts on a view that begins at `first`
-    void begin(size_t first)
+    /// The model starts on the view `shown` as it is, its positions end at `end` and begin at `first`: what it has now is
+    /// read of it, what comes after is told
+    void begin(ViewVersion shown, size_t end, size_t first)
     {
         _first = first;
+        _known = shown.has;
+        _version = shown.value;
+        _count = rows(end);
+    }
+
+    /// The views told next are of another document in the place of the one heard: their versions start anew
+    void restart()
+    {
+        _known = false;
     }
 
     /// The rows of a view whose positions end at `end`: those from its first one
@@ -67,10 +77,10 @@ struct ViewChangeTracker
         }
         if (replaced)
         {
-            // Only the version after the one heard, of as many rows from the same first or more (records that waited for
-            // a batch or came meanwhile): else something more changed
+            // Only if the version heard is among those reordered (the one before, or further back: ViewVersion.steps), and of
+            // as many rows from the same first or more (records that waited for a batch or came meanwhile): else something more changed
             const how = shown.reordering.how;
-            const reordered = how != Reorder.none && count >= _count && _known && shown.value == _version + 1 && first == firstBefore;
+            const reordered = how != Reorder.none && count >= _count && _known && isReorderedFrom(shown, _version) && first == firstBefore;
             change = ModelChange(!reordered ? ModelChange.Kind.everything
                 : how == Reorder.tailMerged ? ModelChange.Kind.tailReplaced : ModelChange.Kind.reordered);
             size_t row;
@@ -82,6 +92,19 @@ struct ViewChangeTracker
             return false;
         change = ModelChange(ModelChange.Kind.count, _count, count);
         return true;
+    }
+
+    // The content of `shown` is that of the version `heard`, reordered
+    private static bool isReorderedFrom(ViewVersion shown, uint heard) pure nothrow @nogc @safe
+    {
+        return shown.value > heard && shown.value - heard <= shown.steps;
+    }
+
+    /// An anchor brought a row into the view, or took one out of it, under the same version: its positions end at `end` now.
+    /// Returns the rows it has now, for the caller to tell the model; what is appended next is counted from them
+    size_t recount(size_t end)
+    {
+        return _count = rows(end);
     }
 
     /// The head of the log went: the view begins at `first` now, read of it. Rows went from the top if it begins later than the
@@ -120,12 +143,24 @@ unittest
     assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything, "it only grows under a version");
 }
 
+@("ViewChangeTracker: a row an anchor took out or brought in is no other list: rows appended after it are counted from what it left")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    assert(t.recount(9) == 9, "taken out");
+    assert(!t.next(ViewVersion(true, 1), 9, 0, c), "told already");
+    assert(t.next(ViewVersion(true, 1), 10, 0, c) && c == ModelChange(ModelChange.Kind.count, 9, 10), "as many came as left");
+    assert(t.recount(11) == 11 && !t.next(ViewVersion(true, 1), 11, 0, c), "brought in");
+}
+
 @("ViewChangeTracker: rows gone from the top under one version are told gone, the rows after grow from the count left")
 unittest
 {
     ViewChangeTracker t;
     ModelChange c;
-    t.begin(0);
+    t.begin(ViewVersion.init, 0, 0);
     t.next(ViewVersion(true, 1), 10, 0, c);
     assert(t.headTrimmed(4, c) && c == ModelChange(ModelChange.Kind.headGone, 0, 4));
     assert(t.rows(10) == 6 && t.positionOf(0) == 4);
@@ -140,7 +175,7 @@ unittest
 {
     ViewChangeTracker t;
     ModelChange c;
-    t.begin(5);
+    t.begin(ViewVersion.init, 0, 5);
     t.next(ViewVersion(true, 2), 5, 5, c); // a filtered view whose rows all went
     // The document opened anew in the tab: its view has the version the old one had
     assert(t.next(ViewVersion(true, 2), 20, 0, c) && c.kind == ModelChange.Kind.everything);
@@ -152,7 +187,7 @@ unittest
 {
     ViewChangeTracker t;
     ModelChange c;
-    t.begin(5);
+    t.begin(ViewVersion.init, 0, 5);
     t.next(ViewVersion(true, 1), 20, 5, c);
     assert(t.rows(20) == 15, "a view subscribed to after a trim begins at its first");
     assert(t.next(ViewVersion(true, 2), 3, 0, c) && c.kind == ModelChange.Kind.everything && t.positionOf(0) == 0, "a filter: from 0");
@@ -190,4 +225,40 @@ unittest
     assert(c.first == 6, "the first row replaced: what is picked above it stays");
     assert(t.next(ViewVersion(true, 3, Reordering(Reorder.sameRows)), 15, 0, c) && c.kind == ModelChange.Kind.reordered);
     assert(t.next(ViewVersion(true, 4, Reordering(Reorder.tailMerged)), 12, 0, c) && c.kind == ModelChange.Kind.everything, "never fewer");
+}
+
+@("ViewChangeTracker: several reorderings told as one, of the versions since the one heard, are told as such")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.next(ViewVersion(true, 3), 10, 0, c);
+    assert(t.next(ViewVersion(true, 6, Reordering(Reorder.tailMerged, 4), 3), 16, 0, c) && c.kind == ModelChange.Kind.tailReplaced
+        && c.first == 4);
+    assert(t.next(ViewVersion(true, 8, Reordering(Reorder.sameRows), 3), 16, 0, c) && c.kind == ModelChange.Kind.reordered,
+        "one of them heard already: a table made between");
+    assert(t.next(ViewVersion(true, 11, Reordering(Reorder.sameRows), 2), 16, 0, c) && c.kind == ModelChange.Kind.everything,
+        "a version before them was not heard");
+}
+
+@("ViewChangeTracker: a model made on a view that is there hears only what comes after")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.begin(ViewVersion(true, 2), 25, 5);
+    assert(t.rows(25) == 20 && !t.next(ViewVersion(true, 2), 25, 5, c), "the view it was made on");
+    assert(t.next(ViewVersion(true, 2), 27, 5, c) && c == ModelChange(ModelChange.Kind.count, 20, 22));
+    t.begin(ViewVersion(false, 0), 0, 0);
+    assert(t.next(ViewVersion(true, 1), 3, 0, c) && c.kind == ModelChange.Kind.everything, "made on a view without content");
+}
+
+@("ViewChangeTracker: the views of another document in the place of the one heard start again, whatever their version")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.next(ViewVersion(true, 1), 10, 0, c);
+    t.restart();
+    assert(t.next(ViewVersion(true, 1), 12, 0, c) && c.kind == ModelChange.Kind.everything);
 }

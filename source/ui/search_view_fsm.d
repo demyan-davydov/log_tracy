@@ -57,13 +57,13 @@ struct SearchingView
     bool waiting;
 }
 
-/// The search was cancelled: no result until the next search
+/// The search was cancelled: no result until the next search, whatever filters the main view meanwhile
 struct SearchCancelledView
 {
     enum status = "searchCancelled";
 }
 
-/// The search failed: no result until the next search
+/// The search failed: no result until the next search (SearchCancelledView)
 struct SearchFailedView
 {
     enum status = "searchFailed";
@@ -163,7 +163,7 @@ private void show(View)(ref SearchViewContext c, View v)
     c.view.show(SearchViewModel(v));
 }
 
-/// Transitions shared by the states that show a search outcome: a new search
+/// Transitions shared by the states that show what the main view has: a new search
 /// starts over, a new filter makes the result obsolete
 private Transition onSearchOrFilterStarted(in OperationStarted e, ref SearchViewContext c)
 {
@@ -413,6 +413,9 @@ struct Searching
     }
 }
 
+/// The query of the bar has no results: only a search ends that. A filter of the main view doesn't repeat the search: were the
+/// view listed again after it, it would tell that nothing was found. One that replaced the filter the search ran over is
+/// followed by the Started of the search
 struct SearchCancelled
 {
     void onEnter(ref SearchViewContext c)
@@ -422,7 +425,7 @@ struct SearchCancelled
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
     {
-        return onSearchOrFilterStarted(e, c);
+        return e.operation == searchOperation ? To!Searching : NoTransition;
     }
 
     Transition on(in OperationWaits e, ref SearchViewContext c)
@@ -439,6 +442,7 @@ struct SearchCancelled
     }
 }
 
+/// As SearchCancelled: only a search ends it
 struct SearchFailed
 {
     void onEnter(ref SearchViewContext c)
@@ -448,7 +452,7 @@ struct SearchFailed
 
     Transition on(in OperationStarted e, ref SearchViewContext c)
     {
-        return onSearchOrFilterStarted(e, c);
+        return e.operation == searchOperation ? To!Searching : NoTransition;
     }
 
     Transition on(in OperationWaits e, ref SearchViewContext c)
@@ -801,19 +805,31 @@ unittest
     assert(f.sink.last == vm(SearchResultsView(2)), "the results of before are gone: the table reloads");
 }
 
-@("SearchViewFsm: a filter replacing a running search lists the anchors of the view it builds")
+@("SearchViewFsm: a search cancelled or failed stays told so when the view is filtered: only a search ends that")
 unittest
 {
-    // The document cancels the search before it starts the filter
+    foreach (result; [Result.Cancelled, Result.Failed])
+    {
+        auto f = Fixture.searching();
+        f.finish(searchOperation, result, result == Result.Failed ? "x" : null);
+        const stopped = f.sink.last;
+        foreach (end; [Result.Completed, Result.Cancelled])
+        {
+            f.start(filterOperation);
+            f.finish(filterOperation, end);
+            assert(f.sink.last == stopped, "no results: the query of the bar found nothing yet");
+        }
+        f.start(searchOperation);
+        f.finish(searchOperation, Result.Completed);
+        assert(f.sink.last == vm(SearchResultsView(3)));
+    }
+
+    // The document cancels the search that runs before it starts a filter, and repeats it with it
     auto f = Fixture.searching();
     f.finish(searchOperation, Result.Cancelled);
     f.start(filterOperation);
-    assert(f.sink.last == vm(SearchResultsView(3)));
-
-    auto failed = Fixture.searching();
-    failed.finish(searchOperation, Result.Failed, "x");
-    failed.start(filterOperation);
-    assert(failed.sink.last == vm(SearchResultsView(3)));
+    f.start(searchOperation);
+    assert(f.sink.last == vm(SearchingView(0, 3)));
 }
 
 @("SearchViewFsm: a cancelled or failed filter leaves the view waiting")

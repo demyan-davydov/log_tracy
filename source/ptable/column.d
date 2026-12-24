@@ -157,7 +157,7 @@ class TableColumn
     }
 
     /// The range a double (`Unit.word`) or a triple click (`Unit.cell`) at the place `at` selects, as two places in the cell; the whole cell by
-    /// default
+    /// default. For a word `at` is the place the character under the mouse begins at, not the caret nearest to the mouse; for a cell, that caret
     size_t[2] expand(ref const CellInput cell, size_t at, Unit unit)
     {
         return [Position.begin, Position.end];

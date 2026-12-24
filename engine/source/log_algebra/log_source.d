@@ -199,6 +199,10 @@ interface LogSource
     //! @returns the columns its records are decoded with
     const(ColumnInfo)[] columns() const;
 
+    //! @returns which decoding of its records this is: another one once their format was replaced (descriptions taken or
+    //!   let go), the records the same. What is kept of their texts or fields past the evaluation holds for one alone
+    uint decoding() const;
+
     //! @brief For a long rule over what its passes gave (log_algebra/changes_news): stops it as a cancel stops a pass
     //! @throws CoreException: cancelled, met by `where`, once the evaluation is stopped (ScanResources.cancelled)
     void stopIfCancelled(string where) const;

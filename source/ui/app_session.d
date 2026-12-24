@@ -18,6 +18,7 @@ import domain.document;
 import domain.document_id;
 import domain.document_item : DocumentItem;
 import domain.document_store;
+import domain.format_request : FormatRequest;
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceStamp;
 import formats.registry : DetectedFormat, formatInfo, inVariantOf;
 import ui.detected_formats : DetectedFormats;
@@ -30,8 +31,8 @@ import ui.document_tabs : DocumentTabs;
 import ui.document_ui : DocumentUi;
 import ui.filter_commands : DocumentFilters;
 import ui.finding_jump : FindingJump;
-import ui.format_request : FormatRequest;
 import ui.mcp_control : McpControl, McpFinding, McpSelection, McpTab, McpTabs;
+import ui.mcp_json : ServerShown;
 import utils.file_stamp : FileStamp;
 import ui.table_columns : TableColumns;
 import ui.table_script : PickedRecords;
@@ -49,7 +50,7 @@ import ui.attachment_text_reads : AttachmentTextReads;
 import ui.dom_text : safeForDom;
 import ui.attachment_url : attachmentUrl;
 import utils.file_type : FileKind;
-import utils.interval_set : Interval;
+import utils.interval_set : addJoined, Interval;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 static import utils.file_manager;
@@ -154,10 +155,7 @@ McpSelection selectedRecords(const(PickedRecords)[] picked, size_t max)
     each.sort!((a, b) => a.first < b.first);
     Interval[] all; // the intervals of both, overlapping and adjacent ones joined
     foreach (interval; each)
-        if (all.length && interval.first <= all[$ - 1].last + 1)
-            all[$ - 1].last = interval.last > all[$ - 1].last ? interval.last : all[$ - 1].last;
-        else
-            all ~= interval;
+        all.addJoined(interval);
     Interval[] taken;
     foreach (interval; all)
     {
@@ -269,6 +267,8 @@ final class AppSession
             for (Throwable t = e; t !is null; t = t.next)
                 writeln("Document event handler failed: ", t.msg);
         }
+        foreach (ui; _documentUis)
+            ui.eventsProcessed();
         // Opened anew apart from the dispatch: the documents are replaced
         auto reopened = _reopen;
         _reopen = null;
@@ -301,7 +301,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, toldFor(current, choice), current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given, Capture.kept);
+            fresh = openAnew(docId, current.knownFormat.choiceAnew(choice), current.knownFormat.originAnew, Capture.kept);
         catch (Exception e)
         {
             writeln("Not shown by its columns: ", e.msg);
@@ -330,7 +330,8 @@ final class AppSession
 
     /// The file of a document is to be opened anew (ReopenWanted: truncated by a rotation or written anew,
     /// or of a format its first bytes tell): it is, in its tab, by the format told (`told`), else
-    /// the format choice of the document, without its anchors, and the script resets the tab
+    /// the format of the document, detected again if it was a guess (KnownFormat.sure), without its anchors, and the
+    /// script resets the tab
     private void reopenWanted(DocumentId docId, FormatChoice told)
     {
         import std.stdio : writeln;
@@ -339,9 +340,9 @@ final class AppSession
             return; // closed meanwhile
         // The same bytes read another way (a stream keeps its capture; a file has nothing to keep). A
         // format detected stays so, told by them or not; the variant they tell of one chosen is chosen
-        auto current = _documents.doc(docId);
-        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        const error = reopen(docId, told.isSet ? toldFor(current, told) : current.columnsTentative ? unguessed(current) : current.formatChoice, origin, Capture.kept, AnchorsOnReopen.dropped);
+        const known = _documents.doc(docId).knownFormat;
+        const choice = told.isSet ? known.choiceAnew(told) : known.sure;
+        const error = reopen(docId, choice, known.originAnew, Capture.kept, AnchorsOnReopen.dropped);
         if (error.length == 0)
         {
             if (told.isSet)
@@ -363,9 +364,9 @@ final class AppSession
     /// text of a file (onAttachmentText), then the documents opened and
     /// the anchors applied (onAnchorApplied), as they came, then the views that
     /// changed, each followed by the order its views show (to the tables drawn by D, ViewListener.orderChanged: a
-    /// reorder after the rows reordered). An anchor comes before the views of
-    /// its round: the table edits the row of the anchor in place before it
-    /// counts the rows its view grew by, which take that row in already
+    /// reorder after the rows reordered). The tables hear of an anchor before all of them, as its document tells it
+    /// (ViewListener.anchorChanged): the row of the anchor is edited in place before the rows its view grew by are
+    /// counted, which take that row in already
     ScriptCall[] takeScriptCalls()
     {
         takeArchiveNews();
@@ -376,17 +377,15 @@ final class AppSession
 
         foreach (docId, ui; _documentUis)
         {
-            if (ui.mainViewChanged)
+            if (ui.mainViewUntold.changed)
             {
-                ui.mainViewChanged = false;
-                tellViewShown(docId, false, versionOf(ui.mainViewShown));
+                tellViewShown(docId, false, ui.mainViewUntold.take());
                 _scriptCalls ~= ScriptCall("onMainViewChanged", idOf(docId),
                     toJson(ui.mainViewShown, &textForUser).toString());
             }
-            if (ui.searchViewChanged)
+            if (ui.searchViewUntold.changed)
             {
-                ui.searchViewChanged = false;
-                tellViewShown(docId, true, versionOf(ui.searchViewShown));
+                tellViewShown(docId, true, ui.searchViewUntold.take());
                 _scriptCalls ~= ScriptCall("onSearchViewChanged", idOf(docId),
                     toJson(ui.searchViewShown, &textForUser).toString());
             }
@@ -416,9 +415,8 @@ final class AppSession
     }
 
     /// The tables drawn by D hear the views of `docId` at the moment the script is told of them (and not
-    /// through the script), the order its views show after them (once for a document opened in its tab, then as it may change:
-    /// a change asked or cancelled, its end, the records reordered, the load or a pass done, the source lost, the log grown while
-    /// its records went by time or had none), the head of its log gone at the dispatch of the trim (before the views of the round), and a
+    /// through the script), the order its views show after them (once for a document opened in its tab, then as the document
+    /// tells it changed: OrderStateChanged), the head of its log gone at the dispatch of the trim (before the views of the round), and a
     /// change of the columns of any document. Returns the handle for `unsubscribeViews`.
     size_t subscribeViews(DocumentId docId, ViewListener listener)
     {
@@ -431,19 +429,31 @@ final class AppSession
         _viewListeners.unsubscribe(handle);
     }
 
+    /// The version of the content a view of `docId` shows now, for a table made on it; of no content if it has no tab
+    ViewVersion viewVersion(DocumentId docId, bool search)
+    {
+        const ui = _documentUis.get(docId, null);
+        return ui is null ? ViewVersion.init : search ? versionOf(ui.searchViewShown) : versionOf(ui.mainViewShown);
+    }
+
     private void tellViewShown(DocumentId docId, bool search, ViewVersion shown)
     {
         _viewListeners.viewShown(docId, search, shown);
     }
 
-    // The order the views of the document show may be another one (DocumentUi.orderChanged): read once, told to its tables
+    // The order the views of the document show is another one (DocumentUi.orderChanged): read once, told to its tables, and
+    // to the File Info if the records go by time now, or no more (timeRangeJson)
     private void tellOrder(DocumentId docId, DocumentUi ui)
     {
         ui.orderChanged = false;
         auto document = _documents.doc(docId);
         if (document is null)
             return;
+        const before = ui.lastOrderShown.unavailable;
         ui.lastOrderShown = OrderShown.of(document.orderState);
+        const now = ui.lastOrderShown.unavailable;
+        if ((before == OrderUnavailable.alreadyByTime) != (now == OrderUnavailable.alreadyByTime))
+            ui.fileInfoChanged = true;
         _viewListeners.orderChanged(docId, ui.lastOrderShown);
     }
 
@@ -453,13 +463,6 @@ final class AppSession
     {
         auto ui = _documentUis.get(docId, null);
         return ui is null ? OrderShown.init : ui.lastOrderShown;
-    }
-
-    // The order the views of the document show may change: told to its tables in the round (takeScriptCalls)
-    private void orderMayChange(DocumentId docId)
-    {
-        if (auto ui = _documentUis.get(docId, null))
-            ui.orderChanged = true;
     }
 
     private void tellColumnsChanged()
@@ -553,7 +556,7 @@ final class AppSession
     /// top of the files closed before (they were being worked with until now)
     void saveOnClose(const(char)[] appStateJson)
     {
-        _settings.recentFiles = withFilesUsed(_settings.recentFiles, openPaths(), nowMs());
+        _settings.recentFiles = withFilesUsed(_settings.recentFiles, openPaths(), nowMs(), openPaths());
         saveSettings(appStateJson);
         _closing = true;
     }
@@ -608,17 +611,26 @@ final class AppSession
     }
 
     /// Opens `path` as the user picked for a file not open yet: in the format `formatId`, detected
-    /// again if it is empty (not the one it had last time: that is `openFile`)
+    /// again if it is empty (not the one it had last time: that is `openFile`). The descriptions (FIBEX) it is remembered
+    /// with stay, unless another format is picked (FormatRequest.pick)
     OpenResult openFileAs(string path, string formatId)
     {
-        return open(path, FormatRequest.pick(formatId));
+        return open(path, FormatRequest.pick(formatId, rememberedFormat(path)));
     }
 
     /// Opens `path` in a new tab, or shows its tab if it is open already
     /// Params: choice = the format to read it in; unset: as it was opened last time, else detected
     OpenResult openFile(string path, FormatChoice choice = FormatChoice.init)
     {
-        return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered);
+        return open(path, choice.isSet ? FormatRequest.exact(choice) : FormatRequest.remembered(rememberedFormat(path)));
+    }
+
+    // The choice the file `path` is remembered with (an archive of volumes by its first one), unset if none is
+    private FormatChoice rememberedFormat(string path)
+    {
+        import utils.archive.volumes : mainPathOf;
+
+        return savedFormat(_settings.recentFiles, mainPathOf(path));
     }
 
     // Shows the tab of `docId`, the script told
@@ -653,7 +665,6 @@ final class AppSession
         // A document another holder (an AI session) holds without a tab: the tab is given to it,
         // if it reads the records asked for and may be taken (not done for, not lost); a stream is
         // not connected again then
-        const saved = savedFormat(_settings.recentFiles, path);
         const held = heldToJoin(path, request);
         if (held.isValid)
         {
@@ -668,7 +679,7 @@ final class AppSession
             // Opened the way it was last time: the format may have been chosen by hand
             const openStart = MonoTime.currTime;
             const origin = request.origin;
-            const choice = request.chosen(saved);
+            const choice = request.chosen;
             // Read beside a log another holder holds without a tab in another format, over its bytes
             // where they can't be had again (a stream: not connected again); that one stays as it is
             auto document = readBeside(path, choice, origin);
@@ -689,7 +700,7 @@ final class AppSession
             writeln("Error opening file ", path, ": ", e.msg);
             // Listed with the reason, to retry or see: a file of the list stays
             // where it is, a new one goes on top
-            _settings.recentFiles = withFailedFile(_settings.recentFiles, path);
+            _settings.recentFiles = withFailedFile(_settings.recentFiles, path, openPaths());
             settingsChanged();
             JSONValue failure = ["path": recentFilePath(path), "error": _catalog.translate(trTextOf(e)),
                 "kind": failureKindOf(e)];
@@ -737,7 +748,7 @@ final class AppSession
             JSONValue told = ["archive": e.archive];
             if (e.failure !is null)
             {
-                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive);
+                _settings.recentFiles = withFailedFile(_settings.recentFiles, e.archive, openPaths());
                 settingsChanged();
                 told["failure"] = ["path": recentFilePath(e.archive), "error": _catalog.translate(trTextOf(e.failure)),
                     "kind": failureKindOf(e.failure)];
@@ -761,12 +772,12 @@ final class AppSession
         return reopen(docId);
     }
 
-    /// The one rule of the format the log at `path` is remembered by, shown by `document`: the one it has; none for a
-    /// guess (Document.formatTentative: more of the log tells better the next time), the descriptions the user chose
-    /// still; the one chosen without its columns while few lines told them (columnsTentative). A guess is remembered while anchors are kept with the file: they are numbers of its records
-    private FormatChoice rememberedChoice(string path, Document document)
+    /// The one rule of the format to keep of the log at `path`, shown by `document`: what it is remembered by (rememberFormat)
+    /// and what Retry opens it in (reopen). Without what is a guess (KnownFormat.sure), but the one it has while anchors are kept with the file: they are numbers of its records
+    private FormatChoice choiceToKeep(string path, Document document)
     {
-        return hasKeptAnchors(path) ? document.formatChoice : unguessed(document);
+        const known = document.knownFormat;
+        return hasKeptAnchors(path) ? known.choice : known.sure;
     }
 
     /// Whether the file has anchors kept in the settings; never a stream (saveAnchors)
@@ -775,31 +786,7 @@ final class AppSession
         return savedAnchors(_settings.recentFiles, path).length != 0;
     }
 
-    /// The choice of a document without what few lines told: the format of a guess is to be detected, the descriptions as
-    /// they are; of one chosen the columns are to be told
-    private static FormatChoice unguessed(Document document)
-    {
-        auto choice = document.formatChoice;
-        if (document.formatTentative)
-        {
-            choice = FormatChoice.init;
-            choice.descriptions = document.formatChoice.descriptions;
-        }
-        else if (document.columnsTentative)
-            choice.lineTemplate = null;
-        return choice;
-    }
-
-    /// The choice to open the log of `current` anew by, which its lines told: `told`, but of a format chosen without its
-    /// columns, so that the new document tells them itself and knows whether its lines are enough
-    private static FormatChoice toldFor(Document current, FormatChoice told)
-    {
-        if (!current.formatDetected)
-            told.lineTemplate = null;
-        return told;
-    }
-
-    /// Brings the format of the file in the recent list to what the document `docId` tells by now (rememberedChoice): the
+    /// Brings the format of the file in the recent list to what the document `docId` tells by now (choiceToKeep): the
     /// one it had is replaced, or forgotten for a guess. After the anchors kept with the file: they decide of a guess.
     /// Only by a tab: what an agent reads the file in is not what the user opens it in.
     /// Returns: whether the list changed
@@ -808,7 +795,7 @@ final class AppSession
         const path = sourcePathOf(docId);
         if (!path.length || !_tabs.has(docId))
             return false;
-        const choice = rememberedChoice(path, _documents.doc(docId));
+        const choice = choiceToKeep(path, _documents.doc(docId));
         if (savedFormat(_settings.recentFiles, path) == choice)
             return false;
         _settings.recentFiles = withFormat(_settings.recentFiles, path, choice);
@@ -817,8 +804,8 @@ final class AppSession
 
     /// Opens the file of the tab `id` anew, in the format picked by hand (its id; the variant and
     /// the encoding are those the file has for it), or detected again if `formatId` is empty; its
-    /// anchors dropped, its filters kept. The same records (FormatChange.decoding) are read anew
-    /// into the same document, as Retry. Other records are another document, under another id,
+    /// descriptions kept unless another format is picked, its anchors dropped, its filters kept.
+    /// The same records (FormatChange.decoding) are read anew into the same document, as Retry. Other records are another document, under another id,
     /// in the place of the tab: one another holder holds already (an AI session) if it reads them
     /// (heldToJoin), else one opened now (over the capture of a stream or of a file being
     /// unpacked). The document the tab had is let go as by closing it (closeDocument): another
@@ -835,15 +822,12 @@ final class AppSession
         const path = sourcePathOf(docId);
         auto current = _documents.doc(docId);
         const had = current.formatChoice;
-        auto choice = FormatChoice(formatId);
-        if (had.id == formatId)
-            choice.descriptions = had.descriptions; // the same format still decodes by them
-        const origin = formatId.length ? ChoiceOrigin.picked : ChoiceOrigin.given;
+        const request = FormatRequest.pick(formatId, had);
 
         // A document of the records asked another holds without a tab: the tab moves to it, nothing
         // is read anew. Not for the format the tab has picked again: that asks to read the file anew
-        // (`pick` matches by the id alone: one decoded without the descriptions of the tab would do)
-        const held = formatId == had.id ? DocumentId.init : heldToJoin(path, FormatRequest.pick(formatId));
+        // (readBy goes by the id of a format picked: it would take a document opened before the file changed)
+        const held = formatId == had.id ? DocumentId.init : heldToJoin(path, request);
         if (held.isValid)
         {
             const filters = savedFiltersOf(docId);
@@ -857,7 +841,7 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, Capture.kept);
+            fresh = openAnew(docId, request.chosen, request.origin, Capture.kept);
         catch (Exception e)
         {
             writeln("Reopening failed for ", path, ": ", e.msg);
@@ -930,15 +914,14 @@ final class AppSession
     private string reopen(DocumentId docId)
     {
         auto current = _documents.doc(docId);
-        if ((current.formatTentative || current.columnsTentative) && !hasKeptAnchors(sourcePathOf(docId)))
-            return reopen(docId, unguessed(current), ChoiceOrigin.given, Capture.anew, AnchorsOnReopen.kept);
-        const origin = current.formatDetected ? ChoiceOrigin.detected : ChoiceOrigin.given;
-        return reopen(docId, current.formatChoice, origin, Capture.anew, AnchorsOnReopen.kept);
+        return reopen(docId, choiceToKeep(sourcePathOf(docId), current), current.knownFormat.originAnew, Capture.anew,
+            AnchorsOnReopen.kept);
     }
 
     /// Opens the file of the document anew in its place, in the format `choice` (`origin`:
     /// where it comes from; picked by the user, none other is tried), its filters restored, its anchors as `anchors`
-    /// tells. A document that can't be opened stays as it was.
+    /// tells. A guess to be detected anew (`choice` unset) is kept if no format is detected: zeros at the start of a text
+    /// written anew are no log to detection. A document that can't be opened stays as it was.
     /// Returns: an error message for the UI, "" if it was replaced
     private string reopen(DocumentId docId, FormatChoice choice, ChoiceOrigin origin, Capture capture, AnchorsOnReopen anchors)
     {
@@ -947,7 +930,17 @@ final class AppSession
         const openStart = MonoTime.currTime;
         Document fresh;
         try
-            fresh = openAnew(docId, choice, origin, capture);
+        {
+            const had = _documents.doc(docId).formatChoice;
+            try
+                fresh = openAnew(docId, choice, origin, capture);
+            catch (FormatException e)
+            {
+                if (choice.isSet || !had.isSet)
+                    throw e;
+                fresh = openAnew(docId, had, origin, capture);
+            }
+        }
         catch (Exception e)
         {
             writeln("Reopening failed for ", sourcePathOf(docId), ": ", e.msg);
@@ -999,6 +992,7 @@ final class AppSession
             // The files of the new log are numbered anew: a read of a text of the old one is no one's, and
             // would hold the old log till its end
             _textReads.giveUp(docId);
+            _viewListeners.replaced(docId);
             // Whatever fails below, the old one lets its source go (it may share it with the new one)
             bool oldGone;
             scope (exit)
@@ -1194,13 +1188,13 @@ final class AppSession
         return ui is null ? null : ui.searchColors.of(_documents.doc(docId).searchFilter);
     }
 
-    /// Sets or clears the anchor of a message.
+    /// Sets or clears the anchor of a message. The tables of the document are told here (ViewListener.anchorChanged): the
+    /// row of the message looks another way, and may have come into a view or left it; of an anchor the views take later,
+    /// they are told that once it is applied. The script hears `onAnchorApplied` whenever a row came or went, now or then.
     /// Returns: JSON `{"refused": null | "limit" | "unavailable" | "gone" (the
     /// message went with the earlier records of a stream), "stream": <of a
     /// stream>, "max": <the anchor limit>, "full": <no room for another anchor now>, "pending": <the
-    /// views take it later, onAnchorApplied tells its rows then>, "rows": <the
-    /// rows it changed (anchorRowsJson), null if refused, pending or none came
-    /// or went>}`; nothing
+    /// views take it later>}`; nothing
     /// changes when refused: at the anchor limit, or when the document can't
     /// change (its file is lost). The script writes the text (plural forms of
     /// the limit: trn). The anchors are kept in the settings of the file, as its
@@ -1215,12 +1209,15 @@ final class AppSession
         const change = whole ? doc.setAnchor(cast(size_t) messageIndex, value)
             : AnchorChange(AnchorRefusal.unavailable);
         if (change)
+        {
             saveAnchors(docId);
+            // Pending: no row came or went yet, but the mark is there already
+            tellAnchor(docId, AnchorRows(cast(size_t) messageIndex, change.rows.main, change.rows.search));
+        }
         JSONValue json = ["full": doc.anchorsFull];
         json["max"] = Anchors.MaxAnchors;
         json["pending"] = change.pending;
         json["stream"] = isStreamAddress(sourcePathOf(docId)); // its refusal is worded so
-        json["rows"] = change.rows.moved ? anchorRowsJson(change.rows) : JSONValue(null);
         final switch (change.refusal)
         {
         case AnchorRefusal.none: json["refused"] = null; break;
@@ -1232,7 +1229,7 @@ final class AppSession
     }
 
     /// The anchors of the document kept in the settings of its file, if they changed, and its format with them: a guess
-    /// is remembered from the first of them to the last (rememberedChoice)
+    /// is remembered from the first of them to the last (choiceToKeep)
     private void saveAnchors(DocumentId docId)
     {
         const path = sourcePathOf(docId);
@@ -1278,7 +1275,10 @@ final class AppSession
         if (auto ui = _documentUis.get(docId, null))
         {
             // The cancelled filter isn't applied: the boxes go back to what the view shows; one that waited for the sort
-            // never touched the view, one stopped left it incomplete, built anew
+            // never touched the view, one stopped left it incomplete, built anew, and stopped the search over it: the user
+            // cancelled the filter, so the search is asked again
+            auto doc = _documents.doc(docId);
+            auto search = cast() doc.searchAsked; // the document's own, given back to it
             final switch (ui.pressMainCancel())
             {
             case Document.CancelOutcome.none:
@@ -1288,6 +1288,8 @@ final class AppSession
                 break;
             case Document.CancelOutcome.stopped:
                 filterCommand(docId, (DocumentFilters filters) => filters.restoreShownAndFilter());
+                if (search !is null)
+                    doc.applySearchFilter(search);
                 break;
             }
         }
@@ -1410,8 +1412,8 @@ final class AppSession
     /// bytes, records, firstRecord, openedTrimmed, descriptions}, null if it isn't open: bytes and records of the
     /// live part, firstRecord the index of the first message left (0 unless the head of a stream's log went),
     /// openedTrimmed: opened anew over a capture whose head had gone (its records count from 0). descriptions: null for a log that
-    /// takes none, else {taken, folder, choice, read, reading, problem} (Document.descriptions;
-    /// choice: those formatChoice names, problem translated), "" for none
+    /// takes none, else {taken, folder, leftOut, choice, read, reading, problem} (Document.descriptions;
+    /// choice: those formatChoice names; leftOut and problem translated), "" for none
     string documentInfoJson(DocumentId docId)
     {
         import formats.registry : takesDescriptions;
@@ -1429,6 +1431,7 @@ final class AppSession
             descriptions = JSONValue([
                 "taken": JSONValue(d.taken),
                 "folder": JSONValue(d.folder),
+                "leftOut": JSONValue(d.leftOut.empty ? "" : _catalog.translate(d.leftOut)),
                 "choice": JSONValue(document.formatChoice.descriptions),
                 "read": JSONValue(d.read),
                 "reading": JSONValue(d.reading),
@@ -1459,20 +1462,14 @@ final class AppSession
     void startTimeSort(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.startTimeSort();
-            orderMayChange(docId);
-        }
     }
 
     /// The views of the document are to show its records in the order of the file (Document.showFileOrder)
     void showFileOrder(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.showFileOrder();
-            orderMayChange(docId);
-        }
     }
 
     /// The change of the order of the document's views asked for is given up (Document.cancelOrderChange): also the
@@ -1480,10 +1477,7 @@ final class AppSession
     void cancelOrderChange(DocumentId docId)
     {
         if (auto document = orderedDocument(docId))
-        {
             document.cancelOrderChange();
-            orderMayChange(docId);
-        }
     }
 
     /// A table of the document's views holds a press (Document.holdMerges): the tables drawn by D tell it as they
@@ -1529,7 +1523,7 @@ final class AppSession
     /// OrderUnavailable.alreadyByTime): whether the times of the log never go back
     /// (absent while not told: the log loads and no record that goes back is found yet, or the summary is far
     /// behind it). The passes of a file build its time summary as they load it; onFileInfoChanged tells each one
-    /// that changed it (TimeSummaryChanged), and a sort that ended inOrder. While the log
+    /// that changed it (TimeSummaryChanged), and an order found by a sort (tellOrder). While the log
     /// loads, or once its source is lost, by the blocks of the summary alone. `order` and `zone`: of the dates,
     /// as the log tables write them
     string timeRangeJson(DocumentId docId, DateOrder order, immutable TimeZone zone)
@@ -1675,7 +1669,7 @@ final class AppSession
 
     /// Starts saving the attachment `id` of the document to the file `path` in the background
     /// (ui/attachment_saves): the script is told its progress (onAttachmentSaveProgress, {id,
-    /// written, packets}) and its end (onAttachmentSaved, {id, path, error, cancelled}). The file
+    /// written, packets}) and its end (onAttachmentSaved, {id, path, error, cancelled, missingBytes}). The file
     /// is opened now (Document.openAttachment): the save goes on after its document is closed or
     /// opened anew. One save at a time in the application.
     /// Returns: why it can't start, "" if it did
@@ -1961,56 +1955,62 @@ final class AppSession
         }
     }
 
-    /// The MCP section of the Settings dialog: the settings as in their file, "enabled" as it
-    /// is in effect, "state" of the server (McpControl.stateJson) and "cores" of the processor
-    /// (the choice of threads goes up to them)
+    /// The MCP section of the Settings dialog (ui/mcp_json settingsJson); before the server is given its state is off
     string mcpSettingsJson()
     {
-        import std.json : parseJSON;
-        import std.parallelism : totalCPUs;
+        import ui.mcp_json : settingsJson;
 
-        auto j = mcpToJson(_settings.mcp);
-        j.object["enabled"] = JSONValue(mcpEnabled(_settings.mcp, _mcpDebugBuild));
-        j.object["cores"] = JSONValue(totalCPUs);
-        j.object["state"] = _mcp !is null ? parseJSON(_mcp.stateJson((const TrText t) => _catalog.translate(t)))
-            : JSONValue(["running": false]);
-        return j.toString;
+        return settingsJson(mcpServerShown());
     }
 
-    /// The MCP page: {"state" (McpControl.stateJson),
-    /// "settings" (as mcpSettingsJson, without the token: its summary), "logs" (McpControl.heldLogsJson),
-    /// "investigations" (McpControl.investigationsJson), "journal" (the revision of the journal:
-    /// McpControl.journalRevision), "results" (the revision of the results: McpControl.resultsRevision)}
+    /// The MCP page but its findings, results and journal (ui/mcp_json pageJson). Before the server is given
+    /// (setMcpControl; the page is loaded earlier) it is off, with nothing
     string mcpStateJson()
     {
-        import std.json : parseJSON;
+        import ui.mcp_json : pageJson, PageShown;
 
-        auto settings = parseJSON(mcpSettingsJson());
-        settings.object.remove("token");
-        JSONValue j = ["state": settings["state"]];
-        settings.object.remove("state");
-        j.object["settings"] = settings;
-        j.object["logs"] = parseJSON(_mcp !is null ? _mcp.heldLogsJson() : "[]");
-        j.object["investigations"] = parseJSON(_mcp !is null ? _mcp.investigationsJson()
-            : `{"investigations": [], "closed": [], "clients": []}`);
-        j.object["journal"] = JSONValue(_mcp !is null ? _mcp.journalRevision() : 0);
-        j.object["results"] = JSONValue(_mcp !is null ? _mcp.resultsRevision() : 0);
-        return j.toString;
+        auto page = PageShown(mcpServerShown());
+        if (_mcp !is null)
+        {
+            page.logs = _mcp.heldLogs();
+            page.investigations = _mcp.investigations();
+            page.journalRevision = _mcp.journalRevision();
+            page.resultsRevision = _mcp.resultsRevision();
+        }
+        return pageJson(page);
     }
 
-    /// The journal of the calls of the MCP server, of every client (McpControl.journalJson), for its page. Apart from
+    // The server with its settings, as Settings and the page show it; its state off before it is given
+    private ServerShown mcpServerShown()
+    {
+        import std.parallelism : totalCPUs;
+
+        auto shown = ServerShown(_settings.mcp, mcpEnabled(_settings.mcp, _mcpDebugBuild), totalCPUs);
+        if (_mcp !is null)
+        {
+            shown.state = _mcp.state();
+            shown.error = shown.state.failure.empty ? "" : _catalog.translate(shown.state.failure);
+        }
+        return shown;
+    }
+
+    /// The journal of the calls of the MCP server, of every client (ui/mcp_json journalJson), for its page. Apart from
     /// mcpStateJson: with the code of its calls it is up to megabytes, so the page asks only while it is shown and
-    /// only once its revision (mcpStateJson "journal") changed. As McpControl writes it, not parsed and written again
+    /// only once its revision (mcpStateJson "journal") changed
     string mcpJournalJson()
     {
-        return _mcp !is null ? _mcp.journalJson() : "[]";
+        import ui.mcp_json : journalJson;
+
+        return journalJson(_mcp !is null ? _mcp.journal() : null);
     }
 
-    /// The results of the investigations of the MCP server for its page (McpControl.resultsJson), asked only once their
-    /// revision (mcpStateJson "results") changed. As McpControl writes them, not parsed and written again
+    /// The results of the investigations of the MCP server for its page (ui/mcp_json resultsJson), asked only once their
+    /// revision (mcpStateJson "results") changed
     string mcpResultsJson()
     {
-        return _mcp !is null ? _mcp.resultsJson() : "[]";
+        import ui.mcp_json : resultsJson;
+
+        return resultsJson(_mcp !is null ? _mcp.results() : null);
     }
 
     /// Closes the MCP investigation `name` as the user asks (McpControl.closeInvestigation): onMcpChanged tells once
@@ -2020,22 +2020,17 @@ final class AppSession
         return _mcp !is null && _mcp.closeInvestigation(name);
     }
 
-    /// The findings of the MCP server, of every session, for its page: [{"id", "path", "name" (of its tab), "records":
-    /// [[first, last]], "count", "comment", "jump" (where it leads: FindingJump), "firstRecord" (the first left of a
-    /// stream it leads to, else 0), "investigation" (its name, "" if none given), "addedBy" (the client, "" if
-    /// unnamed), "added" (ms since 1970)}]. Apart from mcpStateJson, asked on each change of the server: the file of each
+    /// The findings of the MCP server, of every session, for its page, each with where it leads now (ui/mcp_json
+    /// findingsJson). Apart from mcpStateJson, asked on each change of the server: the file of each
     /// finding is looked at, so the page asks only while it is shown
     string mcpFindingsJson()
     {
-        import std.conv : to;
+        import ui.mcp_json : findingsJson, FindingShown;
         import utils.file_stamp : FileStamp;
-        import utils.iso_time : unixMsecs;
 
-        JSONValue[] findings;
-        if (_mcp is null)
-            return "[]";
+        FindingShown[] shown;
         FileStamp[string] stamps; // each file looked at once
-        foreach (f; _mcp.findings())
+        foreach (f; _mcp !is null ? _mcp.findings() : null)
         {
             auto now = f.path in stamps;
             if (now is null)
@@ -2043,21 +2038,10 @@ final class AppSession
                 stamps[f.path] = sourceStamp(f.path);
                 now = f.path in stamps;
             }
-            JSONValue[] records;
-            foreach (r; f.records)
-                records ~= JSONValue([JSONValue(r.first), JSONValue(r.last)]);
             const jump = findingJumpOf(f, *now);
-            JSONValue j = ["id": JSONValue(f.id), "path": JSONValue(f.path), "comment": JSONValue(f.comment),
-                "name": JSONValue(sourceDisplayName(f.path)), "jump": JSONValue(jump.to!string)];
-            j.object["firstRecord"] = JSONValue(firstRecordOf(f, jump));
-            j.object["records"] = JSONValue(records);
-            j.object["count"] = JSONValue(f.count);
-            j.object["investigation"] = JSONValue(f.investigation);
-            j.object["addedBy"] = JSONValue(f.addedBy);
-            j.object["added"] = JSONValue(unixMsecs(f.added));
-            findings ~= j;
+            shown ~= FindingShown(f, jump, firstRecordOf(f, jump));
         }
-        return JSONValue(findings).toString;
+        return findingsJson(shown);
     }
 
     /// Goes to the finding `id` of the MCP server: shows the tab of its log, or opens
@@ -2080,7 +2064,8 @@ final class AppSession
             if (jump != FindingJump.tab && jump != FindingJump.open)
                 return JSONValue(["refused": jump.to!string]).toString;
             DocumentId docId;
-            if (isStreamAddress(f.path)) // the tab of its document, never another connection
+            // The tab of its document: of a stream never another connection, of a file though it grew since
+            if (isStreamAddress(f.path) || showsReadingOf(f))
             {
                 docId = DocumentId(f.log);
                 showTab(docId);
@@ -2115,16 +2100,29 @@ final class AppSession
             return streamJump(f.generation, shown ? _documents.generation(id) : 0, f.records[$ - 1].last,
                 shown ? _documents.doc(id).state.firstRecord : 0);
         }
-        const tab = _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
+        const sameReading = showsReadingOf(f);
+        const tab = sameReading ? DocumentId(f.log)
+            : _documents.findBySourcePath(f.path, (DocumentId id) => _tabs.has(id));
         const choice = tab.isValid ? _documents.doc(tab).formatChoice : FormatChoice.init;
         // The file may be opened since by the variant its lines have now: the same numbers
-        return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null);
+        return findingJump(f.stamp, now, inVariantOf(f.choice, choice), tab.isValid ? &choice : null, sameReading);
     }
 
-    /// The commands that connect a client to the server on `port` with `token`, saved or not
+    // Whether a tab shows the document of the finding `f` as it was read when the finding was added
+    private bool showsReadingOf(in McpFinding f)
+    {
+        const id = DocumentId(f.log);
+        return _tabs.has(id) && _documents.generation(id) == f.generation;
+    }
+
+    /// The commands that connect a client to the server on `port` with `token`, saved or not (ui/mcp_json connectJson);
+    /// "{}" for a number that is no port, and before the server is given
     string mcpConnectJson(int port, string token)
     {
-        return _mcp !is null && port >= 1 && port <= ushort.max ? _mcp.connectJson(cast(ushort) port, token) : "{}";
+        import ui.mcp_json : connectJson;
+
+        return _mcp !is null && port >= 1 && port <= ushort.max
+            ? connectJson(_mcp.commandsFor(cast(ushort) port, token)) : "{}";
     }
 
     /// Why the server can't listen on `port`: translated, "" if it can
@@ -2220,20 +2218,15 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
-            // records that went by time may not now (a record that goes back: OrderUnavailable.alreadyByTime), records with
-            // no time may have one now (noTimeRead); else growth makes no other order (what it changes else is told at the
-            // end of its pass)
-            if (auto ui = _documentUis.get(e.docId, null))
-            {
-                const unavailable = ui.lastOrderShown.unavailable;
-                if (unavailable == OrderUnavailable.alreadyByTime || unavailable == OrderUnavailable.noTimeRead)
-                    ui.orderChanged = true;
-            }
         });
         // The records shown in another order (a sort by time, or records merged into it): both views are new content
         events.subscribe((const DocumentEvent!OrderReplaced e) {
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId);
+        });
+        // The order shown, asked or offered: told to the tables after the views of the round
+        events.subscribe((const DocumentEvent!OrderStateChanged e) {
+            if (auto ui = _documentUis.get(e.docId, null))
+                ui.orderChanged = true;
         });
         events.subscribe((const DocumentEvent!ReopenWanted e) {
             _reopen ~= Reopening(e.docId, e.event.told);
@@ -2254,15 +2247,10 @@ final class AppSession
             import ui.order_json : orderChangeEndJson;
 
             _scriptCalls ~= ScriptCall("onOrderChangeEnded", idOf(e.docId), orderChangeEndJson(e.event.end));
-            orderMayChange(e.docId);
-            // a sort found the records in order: the File Info tells it now (timeRangeJson), the summary may not have
-            if (e.event.end == OrderChangeEnd.inOrder)
-                if (auto ui = _documentUis.get(e.docId, null))
-                    ui.fileInfoChanged = true;
         });
-        // An anchor taken while a pass ran: the tables follow the rows it changed
+        // An anchor taken while a pass ran: the tables follow the rows it changed at once, before the views of the round
         events.subscribe((const DocumentEvent!AnchorApplied e) {
-            _scriptCalls ~= ScriptCall("onAnchorApplied", idOf(e.docId), anchorRowsJson(e.event.rows).toString);
+            tellAnchor(e.docId, e.event.rows);
         });
         // Why a stream shows no record: a state of its main view, said over the empty table
         events.subscribe((const DocumentEvent!StreamWaitChanged e) {
@@ -2292,7 +2280,6 @@ final class AppSession
         events.subscribe((const DocumentEvent!TimeSummaryChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
-            orderMayChange(e.docId); // the summary may tell the records go by time, or not now
         });
         // The ring let the head of a stream's log go: its tables hear it at once, before the views shown of the round (each view
         // begins at its first now), and File Info shows the live part
@@ -2304,7 +2291,6 @@ final class AppSession
         events.subscribe((const DocumentEvent!SourceLost e) {
             writeln("Source lost, doc ", e.docId.toInt(), ": ", _documents.sourcePath(e.docId));
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId); // a change waiting is dropped, none can be asked
         });
         events.subscribe((const DocumentEvent!OperationFinished e) {
             writeln("Operation ", e.event.operation, " ", e.event.result, ", doc ", e.docId.toInt(),
@@ -2321,7 +2307,6 @@ final class AppSession
                     _loadStarted.remove(e.docId);
                 }
             processDocumentEvent(e.docId, e.event);
-            orderMayChange(e.docId); // the load done (what can be sorted is known), or a pass a change waited for
         });
     }
 
@@ -2333,14 +2318,13 @@ final class AppSession
         return format("%.1f ms", time.total!"usecs" / 1000.0);
     }
 
-    /// The rows an anchor changed, for the script: {"message", "anchored", "main", "search"}
-    private static JSONValue anchorRowsJson(in AnchorRows rows)
+    // An anchor of the document was set or cleared, or its row came into the views later: the tables hear it at once, the script when a row
+    // came or went (the numbers of the records are others)
+    private void tellAnchor(DocumentId docId, in AnchorRows rows)
     {
-        JSONValue json = ["message": JSONValue(rows.message)];
-        json["anchored"] = rows.anchored;
-        json["main"] = rows.main;
-        json["search"] = rows.search;
-        return json;
+        _viewListeners.anchorChanged(docId, rows);
+        if (rows.moved)
+            _scriptCalls ~= ScriptCall("onAnchorApplied", idOf(docId));
     }
 
     private void processDocumentEvent(E)(DocumentId docId, in E e)
@@ -2430,21 +2414,14 @@ final class AppSession
 
     /// The one rule of which open document of a file reads it as asked: a document of the log at
     /// `path`, with no tab unless `tabbed` says, that may be taken (DocumentState.mayBeTaken) and
-    /// reads it as `request` asks (FormatRequest.readBy, by the choice the file is remembered
-    /// with, its variant whatever the lines told the document: inVariantOf); invalid if none. A
-    /// guess is not the format remembered, though the same by now: more lines may change it. Nor is
-    /// one whose lines told a better format what detection gives
+    /// reads it as `request` asks (FormatRequest.readBy); invalid if none
     private DocumentId documentReading(string path, FormatRequest request, Tabbed tabbed)
     {
-        const remembered = savedFormat(_settings.recentFiles, path);
         return _documents.findBySourcePath(path, (DocumentId id) {
             auto doc = _documents.doc(id);
-            const saved = inVariantOf(remembered, doc.formatChoice);
             if ((tabbed == Tabbed.not && _tabs.has(id)) || !doc.state.mayBeTaken)
                 return false;
-            if (request.kind == FormatRequest.Kind.remembered && saved.isSet && doc.formatTentative)
-                return false;
-            return request.readBy(doc.formatChoice, doc.formatDetected, doc.formatOutdone, saved);
+            return request.readBy(doc.knownFormat);
         });
     }
 
@@ -2472,7 +2449,7 @@ final class AppSession
         letTabGo(docId);
         if (path.length)
         {
-            _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs());
+            _settings.recentFiles = withFilesUsed(_settings.recentFiles, [path], nowMs(), openPaths());
             settingsChanged();
         }
     }
@@ -2513,7 +2490,7 @@ final class AppSession
     private void rememberOpened(string path, DocumentId docId)
     {
         const saved = savedFormat(_settings.recentFiles, path);
-        const choice = rememberedChoice(path, _documents.doc(docId));
+        const choice = choiceToKeep(path, _documents.doc(docId));
         rememberRecentFile(RecentFile(path, choice, nowMs()));
         // With no format the list keeps the one it has (withRecentFile): not for a guess
         if (saved.isSet && !choice.isSet && rememberFormat(docId))
@@ -2523,7 +2500,7 @@ final class AppSession
     /// Puts the file opened (or tried) on top of the recent list
     private void rememberRecentFile(RecentFile file)
     {
-        _settings.recentFiles = withRecentFile(_settings.recentFiles, file);
+        _settings.recentFiles = withRecentFile(_settings.recentFiles, file, openPaths());
         settingsChanged();
     }
 
@@ -2688,6 +2665,12 @@ version (unittest)
         }
         // As LogDocument's: the search asked last (unless it waits), none once it is stopped
         const(LogFilter!wchar) searchFilter() { return current; }
+        const(LogFilter!wchar) searchAsked() { return searchWaits && searches.length ? searches[$ - 1] : current; }
+        size_t filtersWait; // how many of `viewFilters`, the last ones, wait: the view is of the one before
+        const(LogFilter!wchar) viewFilter()
+        {
+            return viewFilters.length > filtersWait ? viewFilters[$ - 1 - filtersWait] : null;
+        }
         LogFilter!wchar stopped; // what stoppedSearch() tells: the one requestCancel stopped
         const(LogFilter!wchar) stoppedSearch() { return stopped; }
         ViewCounts counts; // what viewCounts() tells
@@ -2731,16 +2714,10 @@ version (unittest)
         }
         bool lost;
         bool sourceLost() { return lost; }
-        FormatChoice choice = FormatChoice("plain-text", 0); // what formatChoice() tells
-        FormatChoice formatChoice() const { return choice; }
-        bool tentative;
-        bool formatTentative() const { return tentative; }
-        bool fewLines; // what columnsTentative tells
-        bool columnsTentative() const { return fewLines; }
-        bool detected = true; // what formatDetected tells: an agent opens a log so
-        bool formatDetected() const { return detected; }
-        bool outdone; // what formatOutdone tells
-        bool formatOutdone() const { return outdone; }
+        FormatChoice choice = FormatChoice("plain-text", 0); // of its knownFormat()
+        FormatTold told = FormatTold.settled; // how knownFormat tells its format came: an agent opens a log so
+        bool outdone; // and whether a better one was told
+        KnownFormat knownFormat() const { return KnownFormat(choice, told, outdone); }
         bool sameLog = true; // what isSameLog tells
         bool isSameLog(Document other) { return sameLog; }
         DetectedFormat streamFormat; // what detectedStreamFormat tells
@@ -2828,6 +2805,7 @@ version (unittest)
             string[] shown; // in the file manager
             bool refuseOpen; // every file opened from now on fails
             bool guess; // the format of the next one opened is a guess
+            bool undetectable; // no format fits the files opened from now on: they open by a choice only
             TrText refusal; // every file opened from now on fails with this text
         }
 
@@ -2859,7 +2837,7 @@ version (unittest)
                     import utils.tr_text : trText;
                     throw new FormatException(FormatException.Kind.unreadable, trText("unknown log format"));
                 }
-                if (path.canFind("refused"))
+                if (path.canFind("refused") || records.undetectable && !choice.isSet)
                 {
                     import log_core.log_format : FormatException;
                     import utils.tr_text : trText;
@@ -2867,7 +2845,8 @@ version (unittest)
                         trText("not a log of {kinds}", "kinds", "DLT or text"));
                 }
                 auto doc = new FakeDocument();
-                doc.tentative = records.guess;
+                if (records.guess)
+                    doc.told = FormatTold.byFewLines;
                 records.guess = false;
                 if (byHand)
                     doc.choice = choice; // the format picked is the one it is open in
@@ -3381,7 +3360,7 @@ unittest
     const id = f.session.openFile(path).docId;
     f.session.dispatchEvents();
 
-    f.docOf(path).detected = false; // remembered: its variant told by the first bytes is no detection
+    f.docOf(path).told = FormatTold.chosen; // remembered: its variant told by the first bytes is no detection
     f.docOf(path).bus.publish(ReopenWanted(ReopenWanted.Why.formatTold, FormatChoice("logcat", 1)));
     f.session.dispatchEvents();
     assert(f.records.lastChoice == FormatChoice("logcat", 1) && f.records.lastOrigin == ChoiceOrigin.given,
@@ -3391,7 +3370,7 @@ unittest
     f.session.dispatchEvents();
     assert(f.records.lastOrigin == ChoiceOrigin.detected, "detected before (a fake opens detected)");
 
-    f.docOf(path).detected = false;
+    f.docOf(path).told = FormatTold.chosen;
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
     assert(f.records.lastOrigin == ChoiceOrigin.given, "Retry of a chosen one");
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
@@ -3441,7 +3420,7 @@ unittest
     static FakeDocument guess()
     {
         auto doc = new FakeDocument;
-        doc.tentative = true;
+        doc.told = FormatTold.byFewLines;
         doc.choice = FormatChoice("custom-text", 0);
         return doc;
     }
@@ -3479,9 +3458,9 @@ unittest
     f.session.dispatchEvents();
     assert(savedFormat(f.session.settings.recentFiles, path) == picked);
 
-    agents.tentative = true;
+    agents.told = FormatTold.byFewLines;
     auto anew = new FakeDocument;
-    anew.tentative = true;
+    anew.told = FormatTold.byFewLines;
     agents.offered = anew;
     agents.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     f.session.dispatchEvents();
@@ -3496,7 +3475,7 @@ unittest
     auto settings = AppSettings.init;
     const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
     auto guess = new FakeDocument;
-    guess.tentative = true;
+    guess.told = FormatTold.byFewLines;
     settings.recentFiles = [RecentFile(a, guess.choice, 1)];
     auto f = Fixture.make(settings);
     const guessHold = f.store.add(guess, a);
@@ -3504,7 +3483,7 @@ unittest
     assert(savedFormat(f.session.settings.recentFiles, a) == guess.choice);
 
     auto outdone = new FakeDocument;
-    outdone.tentative = true;
+    outdone.told = FormatTold.byFewLines;
     const outdoneHold = f.store.add(outdone, b);
     const joined = f.session.openFile(b).docId;
     assert(joined == outdoneHold.docId, "few lines still: the same log");
@@ -3827,7 +3806,7 @@ unittest
     const path = testPath("/logs/a.log");
     auto held = new FakeDocument; // opened by an AI session in logcat
     held.choice = FormatChoice("logcat", 1);
-    held.detected = false;
+    held.told = FormatTold.chosen;
     held.shownState.loaded = true;
     const agent = f.store.add(held, path);
     scope (exit)
@@ -3855,7 +3834,7 @@ unittest
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
     auto first = f.docOf(path);
-    first.detected = false;
+    first.told = FormatTold.chosen;
     first.shownState.loaded = true;
     assert(first.anchored == [3, 5]);
     const agent = f.store.hold(id);
@@ -4074,9 +4053,9 @@ unittest
 
     const opened = f.session.openFile(testPath("/logs/a.log")).docId;
     auto filters = f.session.filters(opened);
-    assert(filters.enableSet(0, false).empty);
-    filters.restoreShownAndFilter(); // as a cancel of a later filter does
-    assert(filters.sets.length == 1 && filters.sets[0].enabled, "the view shows them: applied");
+    assert(filters.addRule(0, `{"name": "later", "conditions": [{"column": "payload", "check": "contains", "value": "x"}]}`).empty);
+    filters.restoreShownAndFilter(); // as a cancel of that filter does
+    assert(filters.sets.length == 1 && filters.sets[0].enabled && filters.sets[0].rules.length == 0, "the view shows them: applied");
 }
 
 @("AppSession: the filters of the file waiting for the sort in a document joined, cancelled: their boxes off, as the view shows")
@@ -4225,7 +4204,7 @@ unittest
     auto f = Fixture.make();
     const a = testPath("/logs/a.log"), b = testPath("/logs/b.log");
     auto chosen = new FakeDocument; // the tab closed before had it picked by hand
-    chosen.detected = false;
+    chosen.told = FormatTold.chosen;
     const chosenHold = f.store.add(chosen, a);
     const detectedHold = f.store.add(new FakeDocument, b);
     scope (exit)
@@ -4540,16 +4519,16 @@ unittest
     doc.shown = new DltFormat();
     auto none = parseJSON(f.session.documentInfoJson(id))["descriptions"];
     assert(none["taken"].str == "" && none["choice"].str == "" && none["read"].str == "");
-    assert(!none["folder"].boolean && !none["reading"].boolean && none["problem"].str == "");
+    assert(!none["folder"].boolean && !none["reading"].boolean && none["problem"].str == "" && none["leftOut"].str == "");
 
     doc.choice = FormatChoice("dlt", 0);
     doc.choice.descriptions = testPath("/fibex");
-    doc.described = DescriptionsState(testPath("/fibex"), true, testPath("/fibex/new.xml"), false,
+    doc.described = DescriptionsState(testPath("/fibex"), true, trText("one left out"), testPath("/fibex/new.xml"), false,
         trText("no such file"));
     auto d = parseJSON(f.session.documentInfoJson(id))["descriptions"];
     assert(d["taken"].str == testPath("/fibex") && d["folder"].boolean && d["choice"].str == testPath("/fibex"));
     assert(d["read"].str == testPath("/fibex/new.xml") && !d["reading"].boolean);
-    assert(d["problem"].str == "no such file", "the reason for the user");
+    assert(d["problem"].str == "no such file" && d["leftOut"].str == "one left out", "the reasons for the user");
 }
 
 @("AppSession: a format choice replaced is written to the recent list in place, the File Info told")
@@ -4908,19 +4887,25 @@ unittest
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onOrderChangeEnded", cast(int) id.toInt(), `"noTimes"`)));
 }
 
-@("AppSession: a sort that found the records in order tells the File Info; another end does not")
+@("AppSession: records that go by time now, or no more, are told to the File Info; another change of the order is not")
 unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
+    auto doc = f.docOf(testPath("/logs/a.dlt"));
     f.session.takeScriptCalls();
-    const fileInfo = ScriptCall("onFileInfoChanged", cast(int) id.toInt());
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.noTimes));
-    f.session.dispatchEvents();
-    assert(!f.session.takeScriptCalls().canFind(fileInfo));
-    f.docOf(testPath("/logs/a.dlt")).bus.publish(OrderChangeEnded(OrderChangeEnd.inOrder));
-    f.session.dispatchEvents();
-    assert(f.session.takeScriptCalls().canFind(fileInfo), "the File Info tells it in order now");
+    bool toldAfter(OrderState state)
+    {
+        doc.sortState = state;
+        doc.bus.publish(OrderStateChanged());
+        f.session.dispatchEvents();
+        return f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt()));
+    }
+
+    OrderState asked = {asked: ViewOrder.byTime}, inOrder = {unavailable: OrderUnavailable.alreadyByTime};
+    assert(!toldAfter(asked));
+    assert(toldAfter(inOrder), "a sort found it");
+    assert(toldAfter(OrderState.init), "a record went back");
 }
 
 @("AppSession: the head of a stream's log gone is heard by the tables of its document at the dispatch, before the views shown; File Info is told")
@@ -4946,17 +4931,10 @@ unittest
 
 version (unittest)
 {
-    // What a table of a document hears of its order ("order <shown> <phase>") and of its views ("shown"), in turn
+    // What a table of a document hears of its order ("order <shown>", " changing") and of its views ("shown"), in turn
     private final class OrderHeard
     {
         string[] heard;
-
-        bool told() const
-        {
-            import std.algorithm : startsWith;
-
-            return heard.canFind!(h => h.startsWith("order"));
-        }
     }
 
     private OrderHeard hearOrder(ref Fixture f, DocumentId docId)
@@ -4968,7 +4946,7 @@ version (unittest)
         ViewListener listener;
         listener.viewShown = (bool search, ViewVersion v) { ears.heard ~= "shown"; };
         listener.orderChanged = (in OrderShown order) {
-            ears.heard ~= "order " ~ order.shown.to!string ~ " " ~ order.phase.to!string;
+            ears.heard ~= "order " ~ order.shown.to!string ~ (order.changing ? " changing" : "");
         };
         f.session.subscribeViews(docId, listener);
         return ears;
@@ -4985,91 +4963,29 @@ unittest
     auto ears = hearOrder(f, id);
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file none"), "once for the document opened");
+    assert(ears.heard.count!(h => h.startsWith("order")) == 1 && ears.heard.canFind("order file"), "once for the document opened");
     ears.heard = null;
     f.session.takeScriptCalls();
     assert(ears.heard.length == 0, "nothing changed: not told again");
 
     auto doc = f.docOf(testPath("/logs/a.dlt"));
-    f.session.startTimeSort(id);
     doc.sortState.asked = ViewOrder.byTime;
-    doc.sortState.phase = OrderChangePhase.waitsForPass;
+    doc.bus.publish(OrderStateChanged());
+    f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard == ["order file waitsForPass"], "from the moment it is asked");
-    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, OrderChangePhase.waitsForPass));
+    assert(ears.heard == ["order file changing"], "asked");
+    assert(f.session.lastOrderShown(id) == OrderShown(ViewOrder.file, true));
 
     ears.heard = null;
     doc.sortState = OrderState.init;
     doc.sortState.shown = doc.sortState.asked = ViewOrder.byTime;
     doc.bus.publish(OrderReplaced());
     doc.bus.publish(OrderChangeEnded(OrderChangeEnd.shown));
+    doc.bus.publish(OrderStateChanged());
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime none", "after the views of the round");
+    assert(ears.heard.length && ears.heard[$ - 1] == "order byTime", "after the views of the round");
     assert(ears.heard.count!(h => h.startsWith("order")) == 1, "one tell for the round");
-}
-
-@("AppSession: a change of the order cancelled, a lost source, the end of a pass tell the order to the tables")
-unittest
-{
-    auto f = Fixture.make();
-    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
-    auto ears = hearOrder(f, id);
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    auto doc = f.docOf(testPath("/logs/a.dlt"));
-    void heardAfter(void delegate() what, string why)
-    {
-        ears.heard = null;
-        what();
-        f.session.dispatchEvents();
-        f.session.takeScriptCalls();
-        assert(ears.told, why);
-    }
-
-    heardAfter(() { f.session.cancelOrderChange(id); }, "cancelled");
-    heardAfter(() { f.session.showFileOrder(id); }, "back to the order of the file");
-    heardAfter(() { doc.bus.publish(SourceLost()); }, "a change waiting is dropped with the source");
-    heardAfter(() { doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex)); }, "the load done: what can be sorted is known");
-    heardAfter(() { doc.bus.publish(TimeSummaryChanged()); }, "the summary may tell the records go by time");
-}
-
-@("AppSession: a log that grows tells the tables its order only while its records went by time or had no time")
-unittest
-{
-    auto f = Fixture.make();
-    const id = f.session.openFile(testPath("/logs/a.dlt")).docId;
-    auto ears = hearOrder(f, id);
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    auto doc = f.docOf(testPath("/logs/a.dlt"));
-    ears.heard = null;
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(!ears.told, "not by time: growth can't make it so");
-
-    doc.sortState.unavailable = OrderUnavailable.alreadyByTime;
-    doc.bus.publish(TimeSummaryChanged());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    ears.heard = null;
-    doc.sortState.unavailable = OrderUnavailable.none; // a record went back
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(ears.heard.canFind("order file none"), "by time: a record that goes back is told");
-
-    doc.sortState.unavailable = OrderUnavailable.noTimeRead;
-    doc.bus.publish(TimeSummaryChanged());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    ears.heard = null;
-    doc.sortState.unavailable = OrderUnavailable.alreadyByTime; // records with a time came, in order
-    doc.bus.publish(ContentGrown());
-    f.session.dispatchEvents();
-    f.session.takeScriptCalls();
-    assert(ears.told, "no time: records with one are told, before a block of the summary fills");
 }
 
 @("DocumentRows: rowRunsOf tells the rows of the messages of a range as runs, those before the first left out")
@@ -5154,6 +5070,103 @@ unittest
     auto heard = reopenHeard(ReopenWanted(ReopenWanted.Why.truncated));
     auto lists = heard.filter!(c => c.kind == ModelChange.Kind.everything);
     assert(!lists.empty && lists.all!(c => !c.keepsFollowing));
+}
+
+@("DocumentRows: a log written anew over itself is another list, its view of the same version with more rows too")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).view.end = 3;
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    static void load(FakeDocument doc)
+    {
+        doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+        doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex));
+    }
+
+    load(f.docOf(path));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    heard = null;
+
+    auto old = f.docOf(path);
+    old.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    f.session.dispatchEvents();
+    assert(f.docOf(path) !is old);
+    f.docOf(path).view.end = 6;
+    load(f.docOf(path)); // as short as the old one: loaded at once
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.everything)], heard.to!string);
+}
+
+@("DocumentRows: a tab opened over a log held open: the lines written after are told as such")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/held.log");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).view.end = 3;
+    f.docOf(path).shownState.loaded = true;
+    f.store.hold(id); // an agent's
+    f.session.closeTab(cast(int) id.toInt());
+    assert(f.session.openFile(path).docId == id, "the document held");
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls(); // the script makes the tables now
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    f.docOf(path).view.end = 5;
+    f.docOf(path).bus.publish(ContentGrown());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.count, 3, 5)], heard.to!string);
+}
+
+@("DocumentRows: merges of a sorted log untold for a while (a dialog is open) keep the place: told as one, from the first row replaced")
+unittest
+{
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/sorted.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.view.end = 100;
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    foreach (from; [90, 80, 95])
+    {
+        doc.view.end += 2;
+        doc.bus.publish(OrderReplaced(true, from, 0));
+        f.session.dispatchEvents(); // all the loop of a dialog does
+    }
+    f.session.takeScriptCalls();
+    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 80)], heard.to!string);
 }
 
 version (unittest)
@@ -5441,6 +5454,169 @@ unittest
     f.session.cancelMainView(id);
     assert(doc.viewFilters.length == asked + 2, "the view left incomplete is filtered anew");
     assert(f.session.filters(id).sets[0].enabled);
+}
+
+@("AppSession: a log open keeps what is remembered of it, whatever number of files is opened after it; the list shows the newest")
+unittest
+{
+    import std.conv : to;
+    import std.json : parseJSON;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/first.log");
+    const id = f.session.openFile(path).docId;
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    foreach (i; 0 .. recentFilesMax + 2)
+        f.session.openFile(testPath("/logs/") ~ i.to!string ~ ".log");
+    assert(f.session.startChipSearch(id, `[{"text": "late", "isRegex": false, "matchCase": false}]`) == "");
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    assert(parseJSON(f.session.recentFilesJson()).array.length == recentFilesMax);
+
+    const filters = f.session.filters(id).saved.length;
+    assert(filters == 2);
+
+    f.session.closeTab(cast(int) id.toInt());
+    assert(f.session.settings.recentFiles[0].path == path);
+    assert(savedFilters(f.session.settings.recentFiles, path).length == filters
+        && savedSearches(f.session.settings.recentFiles, path).length == 1, "kept once it is closed");
+    f.session.openFile(path);
+    foreach (i; 0 .. recentFilesMax + 2)
+        f.session.closeTab(cast(int) f.session.openFile(testPath("/logs/") ~ i.to!string ~ ".log").docId.toInt());
+    f.session.saveOnClose("{}");
+    assert(savedFilters(f.session.settings.recentFiles, path).length == filters, "written on exit");
+    assert(f.session.settings.recentFiles.length <= recentFilesMax + 1, "of those closed as many as are shown");
+}
+
+@("AppSession: a cancel of a filter that ran asks the search it stopped again, over the view as it was; of one that waited, asks none")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto search = doc.current;
+
+    void filterAsked()
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) {
+            filters.newSet();
+            return filters.addRule(0, `{"name": "A", "conditions": [{"column": "payload", "check": "equals", "value": "a"}]}`);
+        });
+        doc.bus.publish(OperationStarted(Document.Operation.BuildFilterIndex));
+        f.session.dispatchEvents();
+    }
+
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.searches.length == 2 && doc.current is search, "the same search: its colors stay");
+    doc.bus.publish(OperationFinished(Document.Operation.BuildFilterIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(doc.searches.length == 2, "its results are still shown");
+
+    doc.searchWaits = true; // for the pass before it to stop
+    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    auto asked = doc.searches[$ - 1];
+    filterAsked();
+    doc.cancelled = Document.CancelOutcome.stopped;
+    f.session.cancelMainView(id);
+    assert(doc.searches[$ - 1] is asked && doc.searches.length == 4, "the one the bar shows, though it hasn't begun");
+
+    doc.searchWaits = false;
+    assert(f.session.startChipSearch(id, "[]") == "");
+    filterAsked();
+    f.session.cancelMainView(id);
+    assert(doc.current is null, "none was there to go back to");
+}
+
+@("AppSession: a filter that ended as the next one began to wait for the sort is what a cancel of the next goes back to")
+unittest
+{
+    import domain.document : OperationWaits;
+    import std.format : format;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    alias Op = Document.Operation;
+    void addRule(string name, string kind = "include")
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) => filters.addRule(0, format(
+            `{"name": "%s", "kind": "%s", "conditions": [{"column": "payload", "check": "contains", "value": "%s"}]}`, name, kind, name)));
+    }
+
+    string[] names()
+    {
+        string[] result;
+        foreach (rule; f.session.filters(id).sets[0].rules)
+            result ~= rule.name;
+        return result;
+    }
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    doc.bus.publish(OperationStarted(Op.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Op.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    addRule("first");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    addRule("next"); // asked while the first runs
+    addRule("marker", "marker");
+    doc.filtersWait = 1;
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    doc.bus.publish(OperationWaits(Op.BuildFilterIndex)); // the sort goes first
+    f.session.dispatchEvents();
+    assert(names() == ["first", "next", "marker"]);
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(names() == ["first", "marker"], "the boxes of the view, and what filters nothing");
+}
+
+@("AppSession: a filter that ended after another was asked is not what a cancel of the other goes back to")
+unittest
+{
+    import std.format : format;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    alias Op = Document.Operation;
+    void addRule(string name)
+    {
+        f.session.filterCommand(id, (DocumentFilters filters) => filters.addRule(0,
+            format(`{"name": "%s", "conditions": [{"column": "payload", "check": "contains", "value": "%s"}]}`, name, name)));
+    }
+
+    f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
+    doc.bus.publish(OperationStarted(Op.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Op.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    addRule("shown");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+
+    addRule("passing");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    // It ends, the next one asked before the window hears of it
+    doc.bus.publish(OperationFinished(Op.BuildFilterIndex, OperationFinished.Result.Completed));
+    addRule("last");
+    doc.bus.publish(OperationStarted(Op.BuildFilterIndex));
+    f.session.dispatchEvents();
+    f.session.cancelMainView(id);
+    const rules = f.session.filters(id).sets[0].rules;
+    assert(rules.length == 1 && rules[0].name == "shown", "the last view the user saw complete");
 }
 
 @("AppSession: a cancel of a search that waited for the sort gives the query of the search kept, its colors too; of one that ran, none")
@@ -5870,60 +6046,76 @@ unittest
     assert(answer["refused"].str == "gone" && answer["stream"].boolean, "the script words it as a stream's");
 }
 
-@("AppSession: setAnchor tells the rows the anchor changed, or that the views take it later")
+@("AppSession: setAnchor tells the tables the rows the anchor changed; one the views take later, that its row looks another way")
 unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     auto doc = f.docOf(testPath("/logs/a.log"));
 
+    AnchorRows[] told;
+    ViewListener ears;
+    ears.anchorChanged = (in AnchorRows rows) { told ~= rows; };
+    f.session.subscribeViews(id, ears);
+    f.session.takeScriptCalls();
+    size_t scriptTold() { return f.session.takeScriptCalls().filter!(c => c.name == "onAnchorApplied").array.length; }
+
     AnchorChange applied;
-    applied.rows = AnchorRows(4, true, true, false);
+    applied.rows = AnchorRows(4, true, false);
     doc.anchorChange = applied;
     auto answer = parseJSON(f.session.setAnchor(id, 4, true));
-    assert(!answer["pending"].boolean);
-    assert(answer["rows"] == parseJSON(`{"message": 4, "anchored": true, "main": true, "search": false}`));
+    assert(!answer["pending"].boolean && told == [AnchorRows(4, true, false)]);
+    assert(scriptTold == 1, "the numbers of the records are others");
 
     AnchorChange pending;
     pending.pending = true;
     doc.anchorChange = pending;
     answer = parseJSON(f.session.setAnchor(id, 4, true));
-    assert(answer["pending"].boolean && answer["rows"].isNull);
+    assert(answer["pending"].boolean && told.length == 2 && told[1] == AnchorRows(4, false, false));
 
     doc.anchorChange = AnchorChange.init; // as asked already, or no view moved
-    answer = parseJSON(f.session.setAnchor(id, 4, true));
-    assert(!answer["pending"].boolean && answer["rows"].isNull, "no row came or went");
+    answer = parseJSON(f.session.setAnchor(id, 4, false));
+    assert(!answer["pending"].boolean && told.length == 3 && told[2] == AnchorRows(4, false, false), "no row came or went");
+
+    doc.anchorChange = AnchorChange(AnchorRefusal.limit);
+    f.session.setAnchor(id, 5, true);
+    assert(told.length == 3, "refused: nothing changed");
+    assert(scriptTold == 0, "no row came or went since the first");
 }
 
-@("AppSession: the script is told the rows of an anchor the views took later")
+@("AppSession: the script is told of an anchor the views took later")
 unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
 
-    f.docOf(testPath("/logs/a.log")).bus.publish(AnchorApplied(AnchorRows(7, false, false, true)));
+    f.docOf(testPath("/logs/a.log")).bus.publish(AnchorApplied(AnchorRows(7, false, true)));
     f.session.dispatchEvents();
     const calls = f.session.takeScriptCalls().filter!(c => c.name == "onAnchorApplied").array;
     assert(calls.length == 1 && calls[0].docId == id.toInt());
-    assert(parseJSON(calls[0].json) == parseJSON(`{"message": 7, "anchored": false, "main": false, "search": true}`));
 }
 
-@("AppSession: an anchor applied is told before the views that changed in the same round")
+@("AppSession: the tables hear of an anchor applied before the views that changed in the same round")
 unittest
 {
     import std.algorithm : countUntil;
 
     auto f = Fixture.make();
-    f.session.openFile(testPath("/logs/a.log"));
+    const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
+    string[] heard;
+    ViewListener ears;
+    ears.viewShown = (bool search, ViewVersion v) { heard ~= search ? "search" : "main"; };
+    ears.anchorChanged = (in AnchorRows rows) { heard ~= "anchor"; };
+    f.session.subscribeViews(id, ears);
 
     auto bus = f.docOf(testPath("/logs/a.log")).bus;
     bus.publish(OperationProgress(Document.Operation.BuildOffsetIndex, 0.5f)); // the view grew
-    bus.publish(AnchorApplied(AnchorRows(7, true, true, false)));
+    bus.publish(AnchorApplied(AnchorRows(7, true, false)));
     f.session.dispatchEvents();
-    const names = namesOf(f.session.takeScriptCalls());
-    const anchor = names.countUntil("onAnchorApplied"), view = names.countUntil("onMainViewChanged");
+    f.session.takeScriptCalls();
+    const anchor = heard.countUntil("anchor"), view = heard.countUntil("main");
     assert(anchor >= 0 && view >= 0 && anchor < view, "the row of the anchor would be counted as grown");
 }
 
@@ -5999,11 +6191,18 @@ unittest
 
 version (unittest)
 {
+    // The records of the core the server gives: the session itself names none of them (ui/mcp_control)
+    import mcp.call_journal : CallEntry;
+    import mcp.investigation_info : InvestigationInfo;
+    import mcp.investigation_results : InvestigationResult;
+    import ui.connect_commands : ConnectCommands;
+    import ui.mcp_control : McpHeldLog, McpInvestigations, McpServerState;
+
     // The MCP server of the window as the session sees it: what it was given, a state of its own
     private final class FakeMcp : McpControl
     {
         McpSettings[] applied;
-        string error; // why it doesn't serve, "" if it does
+        TrText failure; // why it doesn't serve, empty if it does
         ushort busy; // the port checkPort says another program has
 
         void apply(in McpSettings settings)
@@ -6011,10 +6210,9 @@ version (unittest)
             applied ~= McpSettings(settings.enabled, settings.port, settings.token, settings.agents);
         }
 
-        string stateJson(scope string delegate(const TrText) translate)
+        McpServerState state()
         {
-            const why = error.length ? translate(trText(error)) : "";
-            return JSONValue(["running": JSONValue(why == ""), "error": JSONValue(why), "sessions": JSONValue(2)]).toString;
+            return McpServerState(true, failure.empty, 47_231, 2, failure);
         }
 
         TrText checkPort(ushort port)
@@ -6022,11 +6220,12 @@ version (unittest)
             return port == busy ? trText("Port {port} is busy: another program listens on it", "port", port) : TrText.init;
         }
 
-        string connectJson(ushort port, string token)
+        ConnectCommands commandsFor(ushort port, string token)
         {
             import std.conv : text;
 
-            return JSONValue(["stdio": "relay", "http": text(port, " ", token)]).toString;
+            ConnectCommands commands = {stdio: "relay", http: text(port, " ", token)};
+            return commands;
         }
 
         bool changed; // marked as the server marks it
@@ -6038,24 +6237,26 @@ version (unittest)
             return findingsOf;
         }
 
-        string heldLogsJson()
+        McpHeldLog[] heldLogs()
         {
-            return `[{"id": 4, "path": "/logs/a.log", "name": "a.log"}]`;
+            return [McpHeldLog(4, "/logs/a.log")];
         }
 
-        string journalJson()
+        CallEntry[] journal()
         {
-            return `[{"id": 1, "tool": "search", "state": "done"}]`;
+            CallEntry call = {id: 1, tool: "search"};
+            return [call];
         }
 
-        string resultsJson()
+        InvestigationResult[] results()
         {
-            return `[{"investigation": "boot", "outcome": "found"}]`;
+            return [InvestigationResult("boot")];
         }
 
-        string investigationsJson()
+        McpInvestigations investigations()
         {
-            return `{"investigations": [{"name": "boot"}], "closed": [], "clients": []}`;
+            InvestigationInfo boot = {name: "boot"};
+            return McpInvestigations([boot]);
         }
 
         ulong resultsRevision()
@@ -6106,16 +6307,36 @@ unittest
     settings.mcp.token = "secret";
     auto f = Fixture.make(settings);
     auto mcp = new FakeMcp;
-    mcp.error = "no luck";
+    mcp.failure = trText("Port {port} is busy: another program listens on it", "port", 50_000);
     f.session.setMcpControl(mcp, true);
     const j = parseJSON(f.session.mcpSettingsJson());
     assert(j["enabled"].boolean, "a debug build: on unless the settings say");
     assert(j["port"].integer == 50_000 && j["token"].str == "secret" && j["agentThreads"].str == "half", j.toString);
-    assert(j["state"]["error"].str == "no luck" && j["state"]["sessions"].integer == 2, "the state of the server");
+    assert(j["state"]["error"].str == "Port 50000 is busy: another program listens on it"
+        && j["state"]["sessions"].integer == 2, "the state of the server: " ~ j.toString);
+    f.session.useTranslations([CatalogFile("ru.json", `{"locale": "ru", "name": "Русский", "messages": {
+        "Port {port} is busy: another program listens on it": "Порт {port} занят"}}`)]);
+    f.session.useLanguage("ru");
+    foreach (json; [f.session.mcpSettingsJson(), f.session.mcpStateJson()])
+        assert(parseJSON(json)["state"]["error"].str == "Порт 50000 занят", "translated: " ~ json);
     import std.parallelism : totalCPUs;
 
     assert(j["cores"].integer == totalCPUs, "the cores, for the choice of threads");
     assert(parseJSON(f.session.mcpConnectJson(47_231, "draft"))["http"].str == "47231 draft", "the commands of the draft");
+}
+
+@("AppSession: before the MCP server is given the page finds it off, with nothing; no commands without a server or a port")
+unittest
+{
+    auto f = Fixture.make();
+    const j = parseJSON(f.session.mcpStateJson());
+    assert(!j["state"]["enabled"].boolean && !j["state"]["running"].boolean && j["logs"].array.length == 0
+        && j["investigations"]["investigations"].array.length == 0 && j["journal"].integer == 0, j.toString);
+    assert(f.session.mcpFindingsJson() == "[]" && f.session.mcpJournalJson() == "[]" && f.session.mcpResultsJson() == "[]");
+    assert(f.session.mcpConnectJson(47_231, "t") == "{}");
+    f.session.setMcpControl(new FakeMcp, true);
+    assert(f.session.mcpConnectJson(47_231, "t") != "{}" && f.session.mcpConnectJson(70_000, "t") == "{}"
+        && f.session.mcpConnectJson(0, "t") == "{}", "no port");
 }
 
 @("AppSession: MCP settings saved go to the server and are written; the token is kept, made if turned on without one")
@@ -6163,7 +6384,7 @@ unittest
     f.session.setMcpControl(mcp, true);
     const j = parseJSON(f.session.mcpStateJson());
     assert(j["state"]["sessions"].integer == 2 && "sessions" !in j, j.toString);
-    assert(j["settings"]["port"].integer == 47_231, "the summary of the settings too");
+    assert(j["settings"]["port"].integer == 47_231 && "token" !in j["settings"], "the summary of the settings too");
     assert(j["logs"].array[0]["path"].str == "/logs/a.log", "the logs of the server, of no session");
     assert(j["investigations"]["investigations"].array[0]["name"].str == "boot", "its investigations");
     assert(j["results"].integer == 3, "the revision of its results, as of the journal");
@@ -6251,6 +6472,14 @@ unittest
     assert(parseJSON(f.session.goToMcpFinding(3))["refused"].str == "fileMissing");
     assert(parseJSON(f.session.goToMcpFinding(4))["refused"].str == "fileChanged");
     assert(parseJSON(f.session.goToMcpFinding(9))["refused"].str == "gone");
+
+    // Of the reading its tab shows: the file grew since, the numbers are the same; of an earlier reading they aren't
+    const generation = f.session._documents.generation(DocumentId(cast(uint) first));
+    mcp.findingsOf = [McpFinding(5, a, text, changed, [Interval(0, 0)], 1, "grown", cast(uint) first, generation),
+        McpFinding(6, a, text, changed, [Interval(0, 0)], 1, "read anew", cast(uint) first, generation + 1)];
+    assert(jumps() == ["tab", "fileChanged"], jumps().to!string);
+    f.session.switchTab(cast(int) opened["docId"].integer);
+    assert(parseJSON(f.session.goToMcpFinding(5))["docId"].integer == first);
 }
 
 @("AppSession: a finding leads to the tab of its file whatever variant of its text format the tab reads, not of DLT")
@@ -6555,8 +6784,7 @@ unittest
 unittest
 {
     auto g = GuessedLog.make();
-    g.doc.tentative = g.doc.detected = false;
-    g.doc.fewLines = true;
+    g.doc.told = FormatTold.chosenByFewLines;
     g.doc.choice = FormatChoice("custom-text");
     g.doc.choice.lineTemplate = "{level} {rest}";
     g.doc.bus.publish(FormatReplaced(false));
@@ -6666,6 +6894,147 @@ unittest
     assert(!namesOf(g.f.session.takeScriptCalls()).canFind("onDocumentReopened"));
 }
 
+@("AppSession: Retry of a format chosen whose columns few lines told tells them anew, unless anchors name its records")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.told = FormatTold.chosenByFewLines;
+    g.doc.choice = FormatChoice("custom-text");
+    g.doc.choice.lineTemplate = "{level} {rest}";
+    const shown = g.doc.choice;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.records.lastChoice == FormatChoice("custom-text") && g.f.records.lastOrigin == ChoiceOrigin.given);
+
+    auto anchored = g.f.docOf(g.path);
+    anchored.told = FormatTold.chosenByFewLines;
+    anchored.choice = shown;
+    g.f.session.setAnchor(g.id, 4, true);
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.records.lastChoice == shown && g.f.records.lastOrigin == ChoiceOrigin.given, "the anchors are of its records");
+}
+
+@("AppSession: a file truncated is opened anew in the format it had: one detected for good or chosen; its columns told anew if few lines told them")
+unittest
+{
+    // What the log of `doc` is opened anew by once its file is truncated
+    static void truncated(ref GuessedLog g, out FormatChoice asked, out ChoiceOrigin origin)
+    {
+        g.doc.asked = &asked;
+        g.doc.askedOrigin = &origin;
+        g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+        g.f.session.dispatchEvents();
+        assert(g.f.session.doc(g.id) is g.over);
+    }
+
+    FormatChoice asked;
+    ChoiceOrigin origin;
+    auto settled = GuessedLog.make();
+    settled.doc.told = FormatTold.settled;
+    truncated(settled, asked, origin);
+    assert(asked == FormatChoice("plain-text") && origin == ChoiceOrigin.detected);
+
+    auto chosen = GuessedLog.make();
+    chosen.doc.told = FormatTold.chosen;
+    truncated(chosen, asked, origin);
+    assert(asked == FormatChoice("plain-text") && origin == ChoiceOrigin.given);
+
+    auto fewLines = GuessedLog.make();
+    fewLines.doc.told = FormatTold.chosenByFewLines;
+    fewLines.doc.choice = FormatChoice("custom-text");
+    fewLines.doc.choice.lineTemplate = "{level} {rest}";
+    truncated(fewLines, asked, origin);
+    assert(asked == FormatChoice("custom-text") && origin == ChoiceOrigin.given);
+}
+
+@("AppSession: a file truncated whose format was a guess is another log: detected anew, its descriptions kept, an agent's too")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.choice.descriptions = testPath("/fibex/ecu.xml");
+    FormatChoice asked = g.doc.choice;
+    g.doc.asked = &asked;
+    g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    assert(!asked.isSet && asked.descriptions == testPath("/fibex/ecu.xml"));
+
+    auto held = new FakeDocument; // without a tab: nobody opens it anew by a better format later
+    held.told = FormatTold.byFewLines;
+    held.offered = new FakeDocument;
+    held.asked = &asked;
+    asked = held.choice;
+    const agent = g.f.store.add(held, testPath("/logs/b.log"));
+    scope (exit)
+        g.f.store.release(agent);
+    held.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    assert(!asked.isSet);
+}
+
+@("AppSession: a guess that detection finds no format for any more is opened anew by the choice it had, truncated or by Retry")
+unittest
+{
+    auto g = GuessedLog.make();
+    g.doc.offered = null; // a file: opened by its path
+    g.f.records.undetectable = true; // zeros at its start: no log detection knows, a text still
+    g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
+    g.f.session.dispatchEvents();
+    auto anew = g.f.docOf(g.path);
+    assert(anew !is g.doc && g.f.session.doc(g.id) is anew && !anew.givenUp);
+    assert(g.f.records.lastChoice == FormatChoice("plain-text") && g.f.records.lastOrigin == ChoiceOrigin.detected,
+        "a guess still");
+
+    anew.told = FormatTold.byFewLines;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
+    assert(g.f.session.doc(g.id) is g.f.docOf(g.path) && g.f.docOf(g.path) !is anew);
+
+    g.f.docOf(g.path).told = FormatTold.byFewLines;
+    g.f.records.refuseOpen = true;
+    assert(g.f.session.retryDocument(cast(int) g.id.toInt()).canFind("no such file"), "not for want of a format");
+}
+
+@("AppSession.reopenAs: detected again, the log is decoded by its descriptions still; a document of an agent decoded without them is not taken")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.dlt");
+    const id = f.session.openFile(path).docId;
+    f.docOf(path).choice = FormatChoice("dlt", 1);
+    f.docOf(path).choice.descriptions = testPath("/fibex/ecu.xml");
+    auto held = new FakeDocument; // opened by an AI session: detected, with no FIBEX
+    held.choice = FormatChoice("dlt", 1);
+    held.shownState.loaded = true;
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "");
+    assert(moved.error == "" && moved.docId != agent.docId);
+    assert(!f.records.lastChoice.isSet && f.records.lastChoice.descriptions == testPath("/fibex/ecu.xml"));
+    assert(!held.loads.length, "the agent's is as it was");
+
+    f.docOf(path).choice = FormatChoice("dlt", 1);
+    f.docOf(path).choice.descriptions = testPath("/fibex/ecu.xml");
+    f.session.reopenAs(cast(int) moved.docId.toInt(), "logcat");
+    assert(f.records.lastChoice == FormatChoice("logcat"), "another format takes none of it");
+}
+
+@("AppSession.openFileAs: a file not open keeps the descriptions remembered for it, detected again or picked in the same format")
+unittest
+{
+    auto dlt = FormatChoice("dlt", 1);
+    dlt.descriptions = testPath("/fibex/ecu.xml");
+    const path = testPath("/logs/a.dlt");
+    foreach (id; ["", "dlt", "logcat"])
+    {
+        auto settings = AppSettings.init;
+        settings.recentFiles = [RecentFile(path, dlt, 1)];
+        auto f = Fixture.make(settings);
+        f.session.openFileAs(path, id);
+        assert(f.records.lastChoice.id == id);
+        assert(f.records.lastChoice.descriptions == (id == "logcat" ? "" : dlt.descriptions), "opened as " ~ id);
+    }
+}
+
 @("AppSession: a guessed format is remembered from the first anchor to the last, not for a stream")
 unittest
 {
@@ -6675,7 +7044,7 @@ unittest
     assert(g.f.session.retryDocument(cast(int) g.id.toInt()) == "");
     assert(g.f.records.lastChoice == g.doc.choice && g.f.records.lastOrigin == ChoiceOrigin.detected, "Retry: by the same");
 
-    g.f.docOf(g.path).tentative = true;
+    g.f.docOf(g.path).told = FormatTold.byFewLines;
     g.f.session.setAnchor(g.id, 9, true);
     g.f.session.setAnchor(g.id, 4, false);
     assert(g.saved.isSet, "one is left");
@@ -6697,7 +7066,7 @@ unittest
     g.f.session.setAnchor(g.id, 4, true);
     assert(g.saved.isSet);
     g.f.records.guess = true;
-    g.over.tentative = true;
+    g.over.told = FormatTold.byFewLines;
     g.doc.bus.publish(ReopenWanted(ReopenWanted.Why.truncated));
     g.f.session.dispatchEvents();
     assert(!g.saved.isSet);

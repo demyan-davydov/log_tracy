@@ -115,7 +115,7 @@ private bool scanWhole(T)(size_t length, size_t blockLength,
     auto room = uninitializedArray!(T[])(inFlight * slotLength);
     // After the blocks: none uses the room once scanBlocks returns, and it may be megabytes
     scope (exit)
-        GC.free(room.ptr);
+        GC.free(GC.addrOf(room.ptr)); // of its block: a big array begins past the start of it, and free() of that does nothing
 
     return scanBlocks!size_t(length, blockLength, inFlight,
         (size_t slot, size_t lo, size_t hi, ScanStop stop) {
@@ -436,6 +436,26 @@ unittest
     // The GC rounds a size up, to twice it at most
     assert(roomTaken(30, 10) <= 2 * 30 * size_t.sizeof, "3 blocks: room for 3");
     assert(roomTaken(5, 100) <= 2 * 5 * size_t.sizeof, "a block shorter than blockLength: room for its positions");
+}
+
+@("parallelScan: the room of the blocks goes at the end of the scan, not by a collection")
+unittest
+{
+    import core.memory : GC;
+
+    enum blocks = 4, blockLength = 16_384;
+    size_t hidden; // the address turned over: the collector doesn't take it for a reference
+    parallelScan!uint(blocks * blockLength, blockLength,
+        (size_t lo, size_t hi, uint[] found, ScanStop stop) { found[0] = cast(uint) lo; return size_t(1); },
+        (size_t done, const(uint)[] found) {
+            if (done == blockLength)
+            {
+                hidden = ~cast(size_t) found.ptr;
+                assert(GC.addrOf(cast(void*) ~hidden) !is null, "in a block of the GC");
+            }
+            return true;
+        });
+    assert(GC.addrOf(cast(void*) ~hidden) is null, "freed");
 }
 
 @("parallelScan: deliver returning false stops the scan")

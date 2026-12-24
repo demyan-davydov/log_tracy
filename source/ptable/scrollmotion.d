@@ -210,13 +210,13 @@ final class ScrollMotion
         return _glide.active;
     }
 
-    /// A press of the mouse: a glide to a place that lands on a press lands now and gives the pixels left of its way (the caller
-    /// moves them at once); any other scroll stops where it is (0)
-    double press()
+    /// A press of the mouse: every scroll stops where it is. True if it was a glide to a place that lands on a press: the caller puts
+    /// the rows at the place now (the pixels left of the way may not be the way any more: the rows met on it set other heights)
+    bool press()
     {
-        const rest = _landsOnPress && _glide.active ? _glide.left : 0;
+        const lands = _landsOnPress && _glide.active;
         stop();
-        return rest;
+        return lands;
     }
 
     // ---- the pan and its coast ----
@@ -532,31 +532,30 @@ unittest
     assert(!motion.glideTo(0, 6000, wheelShape, true) && !motion.active, "a glide of nothing");
 }
 
-@("ScrollMotion: a press lands a glide to a place that lands on a press and gives what was left of it; any other scroll it only stops")
+@("ScrollMotion: a press lands a glide to a place that lands on a press; any other scroll it only stops")
 unittest
 {
-    import std.math : isClose;
-
     auto motion = new ScrollMotion;
     motion.glideTo(200, 0, wheelShape, true);
     const moved = motion.tick(16).pixels;
     assert(moved > 0 && moved < 200);
-    assert(isClose(moved + motion.press(), 200) && !motion.active, "the rest of the way, to be moved now");
+    assert(motion.press() && !motion.active, "the caller puts the rows at the place");
+    assert(!motion.press(), "once");
 
     auto stops = new ScrollMotion;
     stops.glideTo(200, 0, wheelShape, false);
     stops.tick(16);
-    assert(stops.press() == 0 && !stops.active, "a glide that does not land on a press stops where it is");
+    assert(!stops.press() && !stops.active, "a glide that does not land on a press stops where it is");
 
     auto wheel = new ScrollMotion;
     wheel.wheel(120, 0, 500);
     wheel.tick(16);
-    assert(wheel.press() == 0 && !wheel.active, "the wheel's glide stops where it is");
+    assert(!wheel.press() && !wheel.active, "the wheel's glide stops where it is");
 
     auto taken = new ScrollMotion;
     taken.glideTo(200, 0, wheelShape, true);
     taken.wheel(50, 10, 500);
-    assert(taken.press() == 0, "a step of the wheel took it over: no more a glide to a place");
+    assert(!taken.press(), "a step of the wheel took it over: no more a glide to a place");
 }
 
 @("ScrollMotion: a glide to a place goes by the shape it is given and lands on its distance")

@@ -3,17 +3,17 @@
 //! transport hands it, of any number of clients, their ids told apart by the transport (they
 //! key the calls running). It takes each message received as text and sends what it answers to
 //! a MessageSink: it knows no transport (stdio, HTTP, a socket of the window). It negotiates the
-//! protocol, lists its tools and calls them; what a tool does is the tool's (a Tool of its registry).
+//! protocol, lists its tools and calls them; what a tool does is the tool's (a Tool of its registry, mcp/tool).
 module mcp.session;
 
 import core.time : Duration;
-import mcp.call_journal : InvestigationStep;
+import mcp.caller : Caller, ClientInfo, clientText;
 import mcp.json_rpc : ErrorCode, Message, RequestError;
-import std.json : JSONValue;
-
-import mcp.request_meta : legacyProtocolVersions, statelessProtocolVersions;
-import mcp.request_meta : RequestMeta;
+import mcp.request_meta : legacyProtocolVersions, RequestMeta, statelessProtocolVersions;
 import mcp.running_calls : Call, CallObserver, RunningCalls, StartCall;
+import mcp.tool : CallContext, Tool, ToolResult;
+import mcp.tool_error : ToolError;
+import std.json : JSONValue;
 
 //! Where a session sends its messages (responses, notifications), each one a text. Its
 //! implementation is the transport's; it may be called from any thread
@@ -34,181 +34,6 @@ struct ServerInfo
     string name;
     string version_;
     string instructions; // for the model: how to use the tools; empty for none
-}
-
-//! What a client told about itself: in `initialize`, or in `_meta` of a stateless request
-struct ClientInfo
-{
-    string name;
-    string version_;
-}
-
-//! @returns `client` as the answers name it: `codex 0.9`; null for a client without a name
-string clientText(const ClientInfo client) pure @safe
-{
-    return client.name.length == 0 ? null : client.version_.length ? client.name ~ " " ~ client.version_ : client.name;
-}
-
-@("clientText: the name and the version; none without a name")
-unittest
-{
-    assert(clientText(ClientInfo("codex", "0.9")) == "codex 0.9" && clientText(ClientInfo("codex")) == "codex");
-    assert(clientText(ClientInfo(null, "1")) is null);
-}
-
-//! Who a call of a tool comes from, as the tools record it (the investigation it names, the finding it adds)
-struct Caller
-{
-    ClientInfo client; //!< of its request: in `_meta` (stateless), or `initialize` (a legacy session)
-    uint session; //!< the legacy session of its request, as its owner keys it (McpSession); 0: none, a stateless one
-}
-
-//! The hints MCP gives a client about a tool (`annotations`): a client may ask the user
-//! before it calls one that changes something
-struct ToolAnnotations
-{
-    bool readOnly; // changes nothing
-    bool destructive; // may destroy what is there (overwrite a file); only if not readOnly
-    bool idempotent; // calling it again with the same arguments changes nothing more
-}
-
-//! What a tool answers: a text for the model, and the same as data when the tool has an
-//! output schema
-struct ToolResult
-{
-    string text;
-    JSONValue structured; // an object matching the output schema; null if none
-    bool isError; // the call failed: `text` says why and what to do
-}
-
-//! The most characters of one answer (of a program, the findings). Claude Code gives the model the data of an answer
-//! as JSON, and one past 50,000 characters it writes to a file instead: the rest up to there is for the notes and marks
-//! added to an answer
-enum size_t answerBudget = 40_000;
-
-//! @returns the answer of a tool whose text is `head`, then `rows` (the lines that show the
-//!   items of `data`), then `tail`; rows and tail are empty or lines each after a "\n". The
-//!   lines of head and tail are the `notes` of the data too: a client may give the model the
-//!   data alone (Claude Code does), and they say what its fields don't say in words: what was
-//!   looked at, how the question was understood, the call that goes on
-ToolResult notedResult(string head, string rows, string tail, JSONValue data)
-{
-    import std.algorithm.iteration : filter, map, splitter;
-    import std.array : array;
-
-    auto result = ToolResult(head ~ rows ~ tail, data);
-    result.structured["notes"] = (head ~ tail).splitter('\n').filter!(line => line.length).map!(line => JSONValue(line)).array;
-    return result;
-}
-
-//! @brief Adds a line to the text of `result` and, if it has data, to the notes of its data
-//! (notedResult)
-void addNote(ref ToolResult result, string line)
-{
-    import std.json : JSONType;
-
-    result.text ~= "\n" ~ line;
-    if (result.structured.type != JSONType.object)
-        return;
-    if ("notes" in result.structured.object)
-        result.structured["notes"].array ~= JSONValue(line);
-    else
-        result.structured["notes"] = [JSONValue(line)];
-}
-
-//! Thrown by a tool for a call it can't do (an argument out of range, no such log): the
-//! model gets its message as the result of the call, marked an error, and can call again
-class ToolError : Exception
-{
-    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
-    {
-        super(msg, file, line);
-    }
-}
-
-//! What a tool may do while it runs, besides answering
-struct CallContext
-{
-    private MessageSink _sink;
-    private JSONValue _request; // the id of the request of the call
-    private JSONValue _progressToken; // null if the client asked for no progress
-    private Call _call; // null: a call nobody cancels
-    private Caller _caller;
-
-    //! @returns who the call comes from
-    Caller caller() const pure nothrow @nogc
-    {
-        return _caller;
-    }
-
-    //! @returns the context of a call from `caller` that nobody is told of or cancels: a tool called by a test
-    static CallContext from(Caller caller) pure nothrow @nogc
-    {
-        CallContext context;
-        context._caller = caller;
-        return context;
-    }
-
-    //! @returns true once the call was cancelled (`notifications/cancelled`, tasks/cancel of the task it became, the
-    //!   session ended): nobody wants its answer any more. Any thread
-    bool cancelled() const nothrow @nogc
-    {
-        return _call !is null && _call.cancelled;
-    }
-
-    //! @returns true if the client asked to be told how far the call has got
-    bool wantsProgress() const pure nothrow @nogc
-    {
-        return !_progressToken.isNull;
-    }
-
-    //! @brief Tells the client how far the call has got, if it asked to be told
-    //! (`_meta.progressToken` of the call) and the call still answers its request; nothing otherwise: a task of MCP
-    //! has no progress (its statusMessage tells how long it runs)
-    //! @param total - 0 if unknown
-    void progress(double done, double total = 0, string message = null)
-    {
-        import mcp.json_rpc : notificationText;
-
-        if (_progressToken.isNull)
-            return;
-        JSONValue params = ["progress": JSONValue(done)];
-        params["progressToken"] = _progressToken;
-        if (total > 0)
-            params["total"] = total;
-        if (message.length)
-            params["message"] = message;
-        const text = notificationText("notifications/progress", params);
-        if (_call is null)
-            return _sink.send(text, _request, false);
-        _call.whileAnswering({ _sink.send(text, _request, false); });
-    }
-}
-
-//! A tool of the server
-struct Tool
-{
-    string name; // what the model calls it by: stable
-    string title; // for people; empty for none
-    string description; // for the model: what it does and when to use it
-    JSONValue inputSchema; // JSON Schema of its arguments: an object
-    JSONValue outputSchema; // JSON Schema of `ToolResult.structured`; null if none
-    ToolAnnotations annotations;
-    //! The argument that names the investigation of run_script a call is of (`investigation`, `name`), and what a call
-    //! answered without an error does to it: for the journal of the window (mcp/log_session reads them, call_journal);
-    //! the session only keeps them. Empty: a call of no investigation
-    string investigationArgument;
-    InvestigationStep investigationStep;
-    //! The argument that is the code a call runs (`script`): the journal of the window shows it, its lines kept,
-    //! apart from the short text of the other arguments, up to maxCode of mcp.call_journal (16 KB, cut past it with
-    //! "…"). Empty: none
-    string codeArgument;
-    //! The longest a call runs, if it may become a task of MCP (mcp/running_calls): a call of a client that takes
-    //! tasks that runs longer than TaskSettings.answerWithin answers by a task. Zero: it never becomes one
-    Duration taskLimit;
-    //! Runs a call: `arguments` is an object (empty if none were given). Throws ToolError
-    //! for a call it can't do; any other exception is an internal error of the server
-    ToolResult delegate(const JSONValue arguments, CallContext context) run;
 }
 
 //! @brief One MCP session (see the module): give it every message received, in order (`receive`), on one
@@ -475,8 +300,7 @@ final class McpSession
         import mcp.json_rpc : errorText, responseText;
         import mcp.running_calls : CallError, CallOutcome, CallResponder;
 
-        CallContext context;
-        const tool = toolOf(request.params, context);
+        const tool = toolOf(request.params);
         JSONValue arguments = argumentsOf(request.params);
         JSONValue id = request.id;
         auto call = _calls.begin(id.toString, meta.wantsTasks ? tool.taskLimit : Duration.zero, CallResponder(
@@ -492,11 +316,10 @@ final class McpSession
             }));
         if (call is null) // the session ended since receive() looked
             return;
-        context._call = call;
-        context._request = id;
-        context._caller = meta.stateless ? Caller(ClientInfo(meta.clientName, meta.clientVersion)) : Caller(client, _key);
+        const caller = meta.stateless ? Caller(ClientInfo(meta.clientName, meta.clientVersion)) : Caller(client, _key);
+        const context = CallContext(caller, &call.cancelled, progressOf(call, request));
         const stateless = meta.stateless;
-        _calls.run(call, tool.name, clientText(context._caller.client), arguments, () {
+        _calls.run(call, tool.name, clientText(caller.client), arguments, () {
             import mcp.request_meta : markComplete;
 
             CallOutcome outcome;
@@ -523,18 +346,39 @@ final class McpSession
         });
     }
 
-    // The tool a call names, and its context; throws RequestError for a wrong one
-    private const(Tool)* toolOf(const JSONValue params, ref CallContext context)
+    // The tool a call names; throws RequestError for a wrong one
+    private const(Tool)* toolOf(const JSONValue params)
     {
         const name = stringOf(params, "name");
         const tool = toolNamed(name);
         if (!tool)
             throw new RequestError(ErrorCode.invalidParams, name.length ? "Unknown tool: " ~ name : "Missing the tool name");
-        context._sink = _sink;
-        if (const meta = memberOf(params, "_meta"))
-            if (const token = memberOf(*meta, "progressToken"))
-                context._progressToken = *token;
         return tool;
+    }
+
+    // Tells the client of `request` how far its call has got, while the call answers it; null if it asked for no
+    // progress (`_meta.progressToken`)
+    private CallContext.TellProgress progressOf(Call call, ref const Message request)
+    {
+        JSONValue id = request.id;
+        JSONValue token;
+        if (const meta = memberOf(request.params, "_meta"))
+            if (const given = memberOf(*meta, "progressToken"))
+                token = *given;
+        if (token.isNull)
+            return null;
+        return (double done, double total, string message) {
+            import mcp.json_rpc : notificationText;
+
+            JSONValue params = ["progress": JSONValue(done)];
+            params["progressToken"] = token;
+            if (total > 0)
+                params["total"] = total;
+            if (message.length)
+                params["message"] = message;
+            const text = notificationText("notifications/progress", params);
+            call.whileAnswering({ _sink.send(text, id, false); });
+        };
     }
 
     // The arguments of a call: an object, empty if none were given
@@ -671,6 +515,7 @@ version (unittest)
     private McpSession testSession(Collector sink, void delegate(void delegate()) startCall = toDelegate(&inline),
         CallObserver observer = null, Alarms alarms = null, McpTasks tasks = null)
     {
+        import mcp.tool : ToolAnnotations;
         import std.functional : toDelegate;
         import std.json : parseJSON;
 
@@ -1475,27 +1320,4 @@ unittest
     assert(atomicLoad(waitSawCancel), "cancelled, and waited for");
     assert(collectException!RequestError(tasks.get(taskId, MonoTime.currTime)) !is null,
         "forgotten with the session: no client asks for it");
-}
-
-@("notedResult: the lines of the text besides its rows are the notes of the data; addNote adds one")
-unittest
-{
-    import std.algorithm.iteration : map;
-    import std.array : array;
-
-    auto result = notedResult("3 matches (the limit)", "\n#1 | a\n#2 | b", "\nOnly 5 records loaded\nMore: from=3",
-        JSONValue(["matches": 3]));
-    assert(result.text == "3 matches (the limit)\n#1 | a\n#2 | b\nOnly 5 records loaded\nMore: from=3");
-    assert(result.structured["notes"].array.map!(n => n.str).array == ["3 matches (the limit)", "Only 5 records loaded",
-        "More: from=3"]);
-    addNote(result, "Note: read anew");
-    assert(result.text[$ - 22 .. $] == "from=3\nNote: read anew" && result.structured["notes"].array.length == 4);
-    assert(result.structured["notes"][3].str == "Note: read anew" && result.structured["matches"].integer == 3);
-
-    auto plain = ToolResult("Log 1 closed"); // no data: nothing to note in
-    addNote(plain, "Note");
-    assert(plain.text == "Log 1 closed\nNote" && plain.structured.isNull);
-    auto bare = ToolResult("Summary", JSONValue(["log": 1]));
-    addNote(bare, "Note");
-    assert(bare.structured["notes"].array.map!(n => n.str).array == ["Note"]);
 }

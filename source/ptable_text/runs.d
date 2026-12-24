@@ -7,7 +7,8 @@
 //! last mark before what it looks for.
 module ptable_text.runs;
 
-import ptable_text.utf16 : isLowSurrogate, isSurrogate;
+import ptable_text.graphemes : graphemeAround, lastGraphemeEnd, plainBoundary;
+import ptable_text.utf16 : isLowSurrogate;
 import ptable.cellmemo : CellMemo, MemoRef, PlaceMark;
 import ptable_text.safetext : safeGlyph;
 import ptable_text.wordpick : caretAt;
@@ -67,70 +68,9 @@ size_t runEnd(const(wchar)[] line, size_t start) pure nothrow @safe
     return isLowSurrogate(line[i]) ? i + 1 : i; // one character longer than a run: at the bound, not inside a pair
 }
 
-/// Where a line of `text` that starts at `start` is cut at `at` or before it so that no grapheme (a letter and its marks, an emoji
-/// sequence, a flag) is split: `at` itself between two plain neighbours (no walk), else the end of the last grapheme within it; the first
-/// grapheme whole if it alone reaches past `at`; `at` if the text is not valid UTF-16
-size_t graphemeCut(const(wchar)[] text, size_t start, size_t at) pure nothrow @safe
-{
-    import std.uni : graphemeStride;
-
-    if (at <= start || at >= text.length || plainBoundary(text[at - 1], text[at]))
-        return at;
-    const cut = lastGraphemeEnd(text[start .. $], at - start);
-    if (cut > 0)
-        return start + cut;
-    try
-        return start + graphemeStride(text, start);
-    catch (Exception)
-        return at;
-}
-
 private bool isGap(wchar c) pure nothrow @nogc @safe
 {
     return c == ' ' || c == '\t';
-}
-
-// Whether a grapheme surely ends between the units `before` and `after`: neither may join one (a surrogate: an emoji, a flag, a tone; a
-// mark, a joiner, a variation selector; a jamo; a spacing vowel of Thai or Lao; a prepended mark; CR LF). Not sure: false, and the
-// graphemes are walked
-private bool plainBoundary(wchar before, wchar after) pure nothrow @nogc @safe
-{
-    if (before < 0x300 && after < 0x300)
-        return !(before == '\r' && after == '\n');
-    return !joins(before) && !joins(after) && !(before >= 0x0600 && before <= 0x0605) && before != 0x06DD && before != 0x070F
-        && before != 0x08E2 && before != 0x0D4E;
-}
-
-// Whether a unit may be part of a grapheme with its neighbour
-private bool joins(wchar c) pure nothrow @nogc @safe
-{
-    import std.uni : isMark;
-
-    return isSurrogate(c) || isMark(c) || c == 0x200C || c == 0x200D || (c >= 0x1100 && c < 0x1200)
-        || (c >= 0xA960 && c < 0xA980) || (c >= 0xD7B0 && c < 0xD800) || c == 0x0E33 || c == 0x0EB3 || c == 0xFF9E || c == 0xFF9F;
-}
-
-// The end of the last grapheme of `text` that ends within `limit` units; 0 if the first is longer, or the text is not valid UTF-16
-private size_t lastGraphemeEnd(const(wchar)[] text, size_t limit) pure nothrow @safe
-{
-    import std.uni : graphemeStride;
-
-    size_t end;
-    try
-    {
-        for (size_t at = 0; at < text.length;)
-        {
-            const next = at + graphemeStride(text, at);
-            if (next > limit)
-                break;
-            end = at = next;
-        }
-    }
-    catch (Exception)
-    {
-        return end;
-    }
-    return end;
 }
 
 /// The x of the place `at` of `line` from the start of the line: the widths of the runs before it, and of the part of its own run before it.
@@ -172,7 +112,8 @@ void eachRun(const(wchar)[] line, double left, double right, scope PieceWidth wi
     }
 }
 
-/// The place of `line` nearest to `dx` from its start: right of the middle of a character is after it. With a `memo` (`use`d for this
+/// The place of `line` nearest to `dx` from its start, between two characters as they are seen (graphemes: what is selected and copied has no
+/// half of an emoji): right of the middle of one is after it. With a `memo` (`use`d for this
 /// line), from the last mark left of `dx`
 size_t placeAt(const(wchar)[] line, double dx, scope PieceWidth width, CellMemo* memo = null)
 {
@@ -183,7 +124,14 @@ size_t placeAt(const(wchar)[] line, double dx, scope PieceWidth width, CellMemo*
         const start = w.start, end = runEnd(line, start);
         const rw = measure(line[start .. end], width);
         if (dx < w.x + rw)
-            return start + caretAt(dx - w.x, end - start, (size_t n) => measure(line[start .. start + n], width));
+        {
+            const at = start + caretAt(dx - w.x, end - start, (size_t n) => measure(line[start .. start + n], width));
+            const around = graphemeAround(line, start, end, at);
+            if (around[0] == around[1])
+                return at;
+            const middle = (measure(line[start .. around[0]], width) + measure(line[start .. around[1]], width)) / 2;
+            return dx - w.x < middle ? around[0] : around[1];
+        }
         step(w, end, rw, memo);
     }
     return line.length;
@@ -396,6 +344,42 @@ unittest
     assert(placeAt(line, 34, &ruler.width) == 3, "left of the middle of the c: before it");
     assert(placeAt(line, 36, &ruler.width) == 4, "right of it: after it");
     assert(placeAt(line, -5, &ruler.width) == 0 && placeAt(line, 500, &ruler.width) == 5);
+}
+
+@("placeAt: never inside a character as it is seen: a pair, a letter and its mark, an emoji sequence; the nearer end of it")
+unittest
+{
+    // a glyph of ten for a plain letter, twenty for a pair, none for a mark or a joiner; a half of a pair is twelve, as its replacement
+    double width(const(wchar)[] piece)
+    {
+        import ptable_text.utf16 : decodeUtf16;
+
+        double w = 0;
+        for (size_t at = 0; at < piece.length;)
+        {
+            const c = decodeUtf16(piece, at);
+            w += c > 0xFFFF ? 20 : c == 0xFFFD ? 12 : c == 0x301 || c == 0x200D ? 0 : 10;
+        }
+        return w;
+    }
+
+    size_t[] places(const(wchar)[] line)
+    {
+        import std.algorithm.iteration : uniq;
+        import std.array : array;
+
+        size_t[] all;
+        foreach (x; 0 .. 100)
+            all ~= placeAt(line, x + 0.5, &width);
+        return all.uniq.array;
+    }
+
+    assert(places("ab\U0001F600cd"w) == [0, 1, 2, 4, 5, 6]);
+    assert(placeAt("ab\U0001F600cd"w, 29, &width) == 2 && placeAt("ab\U0001F600cd"w, 31, &width) == 4, "by the middle of the whole of it");
+    assert(places("e\u0301x"w) == [0, 2, 3]);
+    assert(places("a\U0001F468\u200D\U0001F469b"w) == [0, 1, 6, 7], "a couple is one");
+    const wchar[] broken = ['a', cast(wchar) 0xD83D, 'b', cast(wchar) 0xD83D, cast(wchar) 0xDE00];
+    assert(places(broken) == [0, 1, 2, 3, 5], "text that is not valid: still no half of a pair");
 }
 
 version (unittest)

@@ -18,7 +18,7 @@ import log_script.script_limits : ScriptLimits;
 import mcp.tool_texts : filled, toolText;
 import mcp.agent_scans : AgentScans;
 import mcp.logs : InvestigationLogs;
-import mcp.session : answerBudget;
+import mcp.tool : answerBudget;
 import log_script.script_run : ScriptOutcome;
 import mcp.tools.script_answer : AnswerShape, Saving;
 import mcp.log_zones : GivenZone;
@@ -26,7 +26,8 @@ import mcp.investigations : quoted, Investigations, InvestigationRun, investigat
 import std.typecons : Nullable;
 import mcp.investigation_fields : InvestigationFields;
 import mcp.mcp_tasks : TaskSettings;
-import mcp.session : Caller, Tool, ToolResult;
+import mcp.caller : Caller;
+import mcp.tool : Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
 
@@ -37,7 +38,7 @@ struct ScriptSettings
     Duration queue = 30.seconds; //!< the longest a call waits for that turn
     ScriptLimits limits; //!< of memory, stack, strings, predicates
     size_t rows = 20; //!< of a record set shown, unless the call says
-    size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/session)
+    size_t budget = answerBudget; //!< characters of the rows of an answer (mcp/tool)
     //! of the stand only (--mcp --headless --goal, mcp-eval run --goal): a call says why it runs, `goal` (goalSchema),
     //! to tell the intent of a model from what its program does; not of the tool users get
     bool askGoal;
@@ -99,6 +100,54 @@ enum size_t maxRows = 200;
 //! reads one whole by materialize
 enum size_t maxValueChars = 20_000;
 
+//! @returns the output schema of run_script: the keys of the data of an answer of any kind (mcp/tools/script_answer), those
+//!   ScriptLogs.mark adds to it and those of a log returned (logSchema). Two keys are of two shapes: `records` are the rows
+//!   of a set or how many a log has, `error` that of a program or, in words, of a log that failed to load
+private JSONValue answerSchema()
+{
+    import mcp.log_texts : logSchema;
+    import std.json : parseJSON;
+
+    auto schema = parseJSON(`{"type": "object", "properties": {
+        "kind": {"type": "string", "enum": ["records", "record", "table", "time", "windows", "spans", "number",
+            "null", "text", "boolean", "array", "object", "log", "error"]},
+        "text": {"type": "string"}, "flag": {"type": "boolean"}, "parts": {}, "truncated": {"type": "boolean"},
+        "logId": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
+        "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
+        "records": {"type": ["array", "integer"], "items": {"type": "object"}}, "shown": {"type": "integer"},
+        "more": {"type": "integer"}, "value": {"type": "number"},
+        "number": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
+        "ms": {"type": "number"}, "fields": {"type": "array", "items": {"type": "object"}},
+        "rows": {"type": "array", "items": {"type": "object"}}, "total": {"type": "integer"},
+        "windows": {"type": "array", "items": {"type": "object"}},
+        "spans": {"type": "array", "items": {"type": "object"}},
+        "intervals": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}},
+            "description": "The records of the set: [from, to), to excluded, as add_finding takes them"},
+        "intervalsMore": {"type": "boolean", "description": "The set has more intervals than given"},
+        "ranges": {"type": "array", "items": {"type": "object"},
+            "description": "The records of each log the program was computed over, not those it found"}, "computedTo": {"type": "integer"},
+        "whileLoading": {"type": "array", "items": {"type": "integer"}}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
+        "trimmed": {"type": "array", "items": {"type": "integer"}},
+        "unaligned": {"type": "array", "items": {"type": "integer"}},
+        "givenSinceBoot": {"type": "array", "items": {"type": "integer"}},
+        "datesCounted": {"type": "boolean"}, "undecided": {"type": "boolean"},
+        "error": {"type": ["object", "string"], "properties": {"kind": {"type": "string"}, "message": {"type": "string"},
+            "where": {"type": "string"}, "hint": {"type": "string"}, "line": {"type": "integer"},
+            "column": {"type": "integer"}, "code": {"type": "string"}}},
+        "saved": {"type": "object", "properties": {"investigation": {"type": "string"},
+            "fields": {"type": "array", "items": {"type": "string"}},
+            "deleted": {"type": "array", "items": {"type": "string"}},
+            "zones": {"type": "array", "items": {"type": "string"}}}},
+        "notSaved": {"type": "string"},
+        "opened": {"type": "array", "items": {"type": "object"}},
+        "notes": {"type": "array", "items": {"type": "string"}}}}`);
+    const ofLog = logSchema;
+    foreach (key, one; ofLog["properties"].object)
+        if (key !in schema["properties"])
+            schema["properties"][key] = one;
+    return schema;
+}
+
 //! @returns the tool run_script over the logs of `logs`, its programs taking turns with the scans
 //!   of `scans`, the times of records written in `zone` (a time and a table of a program in UTC),
 //!   what its programs keep between calls in `investigations`: the investigations of the server, their fields and zones of files; `home`, the
@@ -107,7 +156,7 @@ enum size_t maxValueChars = 20_000;
 Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone zone, ScriptSettings settings,
     Investigations investigations, string home, TaskSettings tasks)
 {
-    import mcp.session : CallContext, ToolAnnotations;
+    import mcp.tool : CallContext, ToolAnnotations;
     import std.json : JSONValue, parseJSON;
 
     auto runner = new ScriptRunner(logs, scans, zone, settings, investigations, home);
@@ -123,32 +172,7 @@ Tool runScriptTool(InvestigationLogs logs, AgentScans scans, immutable TimeZone 
             "max_chars": {"type": "integer", "minimum": 1, "maximum": 20000, "default": 300,
                 "description": "The most characters of a text value of a record or a row shown; the rest is cut"}},
             "required": ["investigation", "script"]}`),
-        outputSchema: parseJSON(`{"type": "object", "properties": {
-            "kind": {"type": "string", "enum": ["records", "record", "table", "time", "windows", "spans", "number",
-                "null", "text", "boolean", "array", "object", "log", "error"]},
-            "text": {"type": "string"}, "flag": {"type": "boolean"}, "parts": {}, "truncated": {"type": "boolean"},
-            "logId": {"type": "integer"}, "count": {"type": "integer"}, "first": {"type": "integer"},
-            "last": {"type": "integer"}, "firstTime": {"type": "string"}, "lastTime": {"type": "string"},
-            "records": {"type": "array", "items": {"type": "object"}}, "shown": {"type": "integer"},
-            "more": {"type": "integer"}, "value": {"type": "number"},
-            "number": {"type": "integer"}, "row": {"type": "object"}, "utc": {"type": "string"},
-            "ms": {"type": "number"}, "fields": {"type": "array", "items": {"type": "object"}},
-            "rows": {"type": "array", "items": {"type": "object"}},
-            "ranges": {"type": "array", "items": {"type": "object"}}, "computedTo": {"type": "integer"},
-            "whileLoading": {"type": "array", "items": {"type": "integer"}}, "goneBefore": {"type": "integer"}, "renumbered": {"type": "boolean"},
-            "trimmed": {"type": "array", "items": {"type": "integer"}},
-            "unaligned": {"type": "array", "items": {"type": "integer"}},
-            "datesCounted": {"type": "boolean"}, "undecided": {"type": "boolean"},
-            "error": {"type": "object", "properties": {"kind": {"type": "string"}, "message": {"type": "string"},
-                "where": {"type": "string"}, "hint": {"type": "string"}, "line": {"type": "integer"},
-                "column": {"type": "integer"}, "code": {"type": "string"}}},
-            "saved": {"type": "object", "properties": {"investigation": {"type": "string"},
-                "fields": {"type": "array", "items": {"type": "string"}},
-                "deleted": {"type": "array", "items": {"type": "string"}},
-                "zones": {"type": "array", "items": {"type": "string"}}}},
-            "notSaved": {"type": "string"},
-            "opened": {"type": "array", "items": {"type": "object"}},
-            "notes": {"type": "array", "items": {"type": "string"}}}}`),
+        outputSchema: answerSchema,
         investigationArgument: "investigation",
         codeArgument: "script",
         taskLimit: settings.queue + settings.time,
@@ -223,7 +247,7 @@ package final class ScriptRunner
     // in the reading of the runs
     private static void checkGoal(const JSONValue arguments)
     {
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.algorithm.searching : canFind;
         import std.json : JSONType;
         import std.string : strip;
@@ -247,7 +271,7 @@ package final class ScriptRunner
     {
         import core.time : MonoTime;
         import mcp.tools.arguments : Arguments;
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
         import std.format : format;
 
         const plain = ["investigation", "script", "limit", "max_chars"];
@@ -299,7 +323,7 @@ package final class ScriptRunner
         import log_script.script_stop : ScriptStop;
         import mcp.tools.script_answer : AnswerShape, errorAnswer, valueAnswer;
         import mcp.tools.script_logs : ScriptLogs;
-        import mcp.session : ToolError;
+        import mcp.tool_error : ToolError;
 
         // Its time from now: it is admitted, the waits for the turns of its scans count
         // The limits of the passes are the stop's: null as `grown` below lifts them (the engine keeps none)
@@ -397,8 +421,8 @@ package final class ScriptRunner
         }
         foreach (ref zone; zones)
         {
-            investigation.zones.give(zone.path, zone.minutes);
-            saving.zoned ~= zone.path;
+            investigation.zones.give(zone.fileKey, zone.minutes);
+            saving.zoned ~= zone.fileKey;
         }
         return saving;
     }
@@ -479,6 +503,7 @@ version (unittest)
 {
     import core.time : msecs;
     import log_algebra.value : Datum, EngineValue = Value, Number, Scalar;
+    import mcp.store_thread : StoreThread;
     import mcp.tool_testing : errorOf, notesOf, ToolFixture, TurnHeld;
     import std.string : indexOf;
     import mcp.tools.script_reference : apiReference, scriptApiNames;
@@ -505,10 +530,10 @@ version (unittest)
         Rebindable!(immutable TimeZone) zone; // of the user: UTC unless set
 
         // A fixture of the server `name` with the investigation "t", the one of program()
-        static Fixture make(string name)
+        static Fixture make(string name, StoreThread thread = null)
         {
             Fixture f;
-            f.base = ToolFixture.make("run_script_" ~ name);
+            f.base = ToolFixture.make("run_script_" ~ name, thread);
             f.fields = new InvestigationFields;
             f.investigations = new Investigations(f.fields, &f.logs.release);
             f.investigations.create("t", "the tests", Caller.init);
@@ -2049,6 +2074,146 @@ unittest
         ~ letGo.text);
 }
 
+@("run_script: a set answers its intervals, and the records it was computed over, apart; a set within an object its intervals too")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto f = Fixture.make("set_intervals");
+    scope (exit)
+        f.close();
+    const id = f.openText(10);
+    enum apart = `records().where(text(re("line [013] ")))`;
+    const set = f.call(Fixture.program(`return openLogById(` ~ id ~ `).` ~ apart ~ `;`));
+    assert(!set.isError && set.structured["count"].integer == 3, set.text);
+    assert("intervals" in set.structured && set.structured["intervals"] == parseJSON(`[[0, 2], [3, 4]]`)
+        && "intervalsMore" !in set.structured, set.structured.toString);
+    const range = set.structured["ranges"][0];
+    assert(range["logId"].integer.to!string == id && range["from"].integer == 0 && range["to"].integer == 10,
+        set.structured.toString);
+
+    const within = f.call(Fixture.program(`return {found: openLogById(` ~ id ~ `).` ~ apart ~ `};`));
+    const found = within.structured["parts"]["found"];
+    assert("intervals" in found && found["intervals"] == parseJSON(`[[0, 2], [3, 4]]`) && "ranges" !in found,
+        found.toString);
+}
+
+@("run_script: the data of an answer of every kind are as its output schema says")
+unittest
+{
+    import mcp.tool_testing : schemaProblems;
+    import std.algorithm.iteration : filter;
+    import std.array : array, join;
+
+    auto f = Fixture.make("answers_schema");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations, null, TaskSettings.init);
+    const text = `const log = openLogById(` ~ f.openText(300) ~ `);`;
+    const can = `const log = openLogById(` ~ f.open("a.log", cast(const(ubyte)[])("(1700000000.000000) can0 123#AA\n"
+        ~ "(1700000002.500000) can0 123#BB\n(1700000003.000000) can0 123#BB\n")).to!string ~ `);`;
+    bool[string] seen;
+    // The answer of `script`, whose data are to have `keys` too
+    void check(string script, string[] keys...)
+    {
+        const answer = f.call(Fixture.program(script));
+        const problems = schemaProblems(tool.outputSchema, answer.structured);
+        assert(!problems.length, script ~ "\n" ~ problems.join("\n"));
+        foreach (key; keys)
+            assert(key in answer.structured, key ~ " in the answer of " ~ script ~ ": " ~ answer.structured.toString);
+        seen[answer.structured["kind"].str] = true;
+    }
+
+    check(text ~ `return log.records();`, "intervals", "ranges", "records", "shown", "more");
+    check(text ~ `return log.records().where(text(re("line [0-9]*[02468] ")));`, "intervals", "intervalsMore");
+    check(can ~ `return log.records();`, "firstTime", "lastTime");
+    check(can ~ `return investigation.kept = log.records().at(0);`, "row", "number", "saved");
+    check(text ~ `return log.records().groupBy(re("line ([0-9])"), 1);`, "fields", "rows");
+    check(text ~ `return log.records().topMessages(1, {from: 0});`, "rows");
+    check(text ~ `return log.records().slice(0, 5).select();`);
+    check(`return timeWindow(1762161591123, 1762161592123).at(0).from;`, "utc", "ms");
+    check(can ~ `return log.records().around(0, 1000);`, "windows");
+    check(can ~ `return log.records().blocks(text(re("AA")), text(re("BB")));`, "spans", "logId");
+    check(text ~ `return log.count();`, "value", "ranges");
+    check(`return 0.5;`, "value");
+    check(`return null;`);
+    check(`return "x";`, "text");
+    check(`return true;`, "flag");
+    check(text ~ `return [log, log.records(), 1];`, "parts");
+    check(text ~ `return {log, first: log.records().at(0)};`, "parts");
+    check(text ~ `return log;`, "path", "status", "records");
+    check(`return openLogById(77);`, "error");
+    check(`return 1 +;`, "error");
+    foreach (kind; tool.outputSchema["properties"]["kind"]["enum"].array)
+        assert(kind.str in seen, "no answer checked is of kind " ~ kind.str);
+}
+
+@("run_script: the page of a longer list says how many in all, as its output schema has it")
+unittest
+{
+    import mcp.tool_testing : schemaProblems;
+
+    auto f = Fixture.make("page_schema");
+    scope (exit)
+        f.close();
+    const id = f.open("a.log", cast(const(ubyte)[]) "alpha started\nbeta stopped\ngamma failed\nalpha started\n").to!string;
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations, null, TaskSettings.init);
+    const page = f.call(Fixture.program(`return openLogById(` ~ id ~ `).records().topMessages(1, {from: 1});`));
+    assert(!page.isError && page.structured["total"].integer == 3, page.text);
+    const problems = schemaProblems(tool.outputSchema, page.structured);
+    assert(!problems.length, problems.to!string);
+}
+
+@("run_script: a log returned in any of its states has the data its output schema says, as the schema of a log does")
+unittest
+{
+    import core.time : seconds;
+    import domain.document : DocumentState;
+    import domain.document_id : DocumentId;
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import mcp.log_info : AttachedFrom, LogInfo;
+    import mcp.log_texts : logData, logSchema;
+    import mcp.tool_testing : schemaProblems;
+    import utils.tr_text : trText;
+
+    auto f = Fixture.make("log_schema");
+    scope (exit)
+        f.close();
+    const tool = runScriptTool(f.logs, f.scans, UTC(), f.settings, f.investigations, null, TaskSettings.init);
+
+    LogInfo loading;
+    loading.id = DocumentId(3);
+    loading.path = "/logs/a.dlt";
+    loading.format = FormatInfo("dlt", "DLT", "DLT");
+    loading.columns = [ColumnInfo("time", "Time", ColumnKind.Time)];
+    loading.state = DocumentState(loadedBytes: 37_000_000, totalBytes: 100_000_000, records: 97_412);
+    loading.elapsed = 12.seconds;
+    auto failed = loading, stream = loading, attached = loading;
+    failed.state.error = trText("the disk failed");
+    stream.state.loaded = true;
+    stream.state.expectsMore = true;
+    stream.state.firstRecord = 1200;
+    attached.state.loaded = true;
+    attached.attachedFrom = AttachedFrom(DocumentId(1), 0, 4, true, 9, 9);
+
+    void check(const LogInfo info, string key)
+    {
+        const data = logData(info);
+        assert(key in data, key ~ " in " ~ data.toString);
+        foreach (schema; [tool.outputSchema, logSchema])
+        {
+            const problems = schemaProblems(schema, data);
+            assert(!problems.length, key ~ ": " ~ problems.to!string);
+        }
+    }
+
+    check(loading, "remainingSeconds");
+    check(failed, "error");
+    check(stream, "live");
+    check(stream, "goneBefore");
+    check(attached, "attachmentOf");
+}
+
 @("run_script: its output schema has whileLoading, and log among its kinds")
 unittest
 {
@@ -2126,7 +2291,8 @@ unittest
 unittest
 {
     auto f = Fixture.make("structure_budget");
-    f.settings.budget = 2000;
+    enum budget = 6000; // the quarter kept from the rows has room for several sets without them
+    f.settings.budget = budget;
     scope (exit)
         f.close();
     const a = f.open("a.log", cast(const(ubyte)[])("(1700000000.000000) can0 123#00\n(1700000010.000000) can0 124#01\n"))
@@ -2137,7 +2303,7 @@ unittest
     const parts = answer.structured["parts"].array;
     assert(parts[0]["shown"].integer > 0 && parts[$ - 1]["shown"].integer == 0, "past the budget: no rows: " ~ answer.text);
     assert(answer.structured["truncated"].boolean && parts.length < 20
-        && answer.text.canFind("more not shown") && answer.structured["parts"].toString.length < 2100, answer.text);
+        && answer.text.canFind("more not shown") && answer.structured["parts"].toString.length < budget + budget / 20, answer.text);
 }
 
 @("run_script: the blocks of a log answered as spans, kept by name, read again by a later program")
@@ -2394,4 +2560,73 @@ unittest
     // Of the fields saved, one note of the log: its files were listed, its records were read once it was loaded
     const ofSaved = notesOf(result).filter!(n => n.canFind("log " ~ id ~ " ")).array;
     assert(ofSaved.length == 1 && ofSaved[0].canFind("listed"), result.text);
+}
+
+@("run_script: a program stopped by its memory: the log it opened is told as it is now, not as it was when opened")
+unittest
+{
+    import mcp.tool_testing : RefusingWhenCancelled;
+    import std.array : replicate;
+    import std.path : buildPath;
+    static import std.file;
+
+    auto f = Fixture.make("opened_stopped", new RefusingWhenCancelled);
+    scope (exit)
+        f.close();
+    f.settings.limits.passGroups = 10;
+    const path = buildPath(f.folder, "big.log");
+    std.file.write(path, "a 1\na 2\na 3\n".replicate(200_000) ~ "b 4\nb 5\nb 6\nb 7\nb 8\nb 9\nb 10\nb 11\nb 12\n");
+    const result = f.call(Fixture.program(`const l = openLog(` ~ JSONValue(path).toString
+        ~ `); l.waitRecords(600009); return l.records().groupBy(re("(\\d+)"), 1);`));
+    assert(result.isError && result.structured["error"]["kind"].str == "memory", result.text);
+    assert(result.structured["opened"][0]["records"].integer == 600_009, result.text);
+}
+
+@("run_script: the text of an error is cut, and how long it was is said")
+unittest
+{
+    auto f = Fixture.make("long_error");
+    scope (exit)
+        f.close();
+    const result = f.call(Fixture.program(`throw new Error("ж".repeat(5000000));`));
+    assert(result.isError && result.text.length < 20_000, result.text[0 .. 200]);
+    assert(result.structured["error"]["message"].str.length < 10_000);
+    assert(notesOf(result).canFind!(n => n.canFind("5,000,0")), result.structured["notes"].toString);
+}
+
+@("run_script: the next part of a string cut goes on where the shown one ends, in the units of JS")
+unittest
+{
+    import std.conv : text;
+    import std.utf : count;
+
+    auto f = Fixture.make("long_string");
+    scope (exit)
+        f.close();
+    const result = f.call(Fixture.program(`return "\ud83d\ude00".repeat(50000);`)); // two units each
+    const shown = result.structured["text"].str.count - 1; // but the "…"
+    assert(notesOf(result)[0].canFind(text("s.slice(", 2 * shown, ")")), notesOf(result)[0]);
+}
+
+@("run_script: the zone given to a file of a log is kept as that of a file is: opened again, it reads its time by it")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog;
+
+    auto f = Fixture.make("attached_zone");
+    scope (exit)
+        f.close();
+    f.investigations = new Investigations(f.fields, &f.logs.release, &f.logs.releaseOne);
+    f.investigations.create("t", "the tests", Caller.init);
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage())).to!string;
+    const first = f.call(Fixture.program(`const l = openLogById(` ~ parent
+        ~ `).openAttachment(0); l.setTimeZone(180); return l.id();`));
+    assert(!first.isError, first.text);
+    const path = f.logs.info(parent.to!uint).path;
+    assert(first.text.canFind("the zone of attachment 0 of " ~ path), "named by its log, not a file of the server: "
+        ~ first.text);
+    cast(void) f.investigations.closeLog(f.investigations.idOf("t"), valueLine(first).to!uint, Caller.init);
+    const again = f.call(Fixture.program(`return openLogById(` ~ parent ~ `).openAttachment(0).id();`));
+    assert(again.text.canFind("UTC+03:00"), again.text);
 }

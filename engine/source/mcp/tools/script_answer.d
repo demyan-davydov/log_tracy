@@ -18,7 +18,7 @@ import mcp.logs : LogInfo;
 import mcp.tools.script_logs : LoadingRead, ScriptLogs;
 import mcp.tools.script_answer_kinds : leafAnswer;
 import mcp.tools.script_answer_structure : structureAnswer;
-import mcp.session : answerBudget, ToolResult;
+import mcp.tool : answerBudget, ToolResult;
 import std.datetime.timezone : TimeZone;
 
 //! The clock a run read the log `log` by (LogClock), read as its time column
@@ -55,11 +55,14 @@ ToolResult valueAnswer(const ScriptResult result, const ScriptLogs logs, scope C
         answer = ToolResult(text, JSONValue(["kind": "text", "text": text]));
         if (text != result.text)
         {
-            import mcp.session : addNote;
+            import mcp.tool : addNote;
             import std.format : format;
+            import std.utf : codeLength, toUTFindex;
 
             answer.structured["truncated"] = true;
-            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(shown));
+            // slice of JS counts UTF-16 units
+            addNote(answer, format!"Not all of the string is shown: return a later part of it, as s.slice(%s)"(
+                result.text[0 .. result.text.toUTFindex(shown)].codeLength!wchar));
         }
         break;
     case ScriptResult.Kind.flag:
@@ -147,7 +150,7 @@ struct Saving
 //! otherwise
 void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] whileLoading = null)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.format : format;
     import std.json : JSONType, JSONValue;
 
@@ -185,7 +188,7 @@ void noteSaving(ref ToolResult result, in Saving saving, const(LoadingRead)[] wh
 //! otherwise
 void noteRest(ref ToolResult result, string field)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.format : format;
     import std.json : JSONType;
 
@@ -229,29 +232,41 @@ ErrorPlace errorPlaceOf(const JSONValue result)
 }
 
 //! @returns the answer of `error` of the program `script`: an error of the call. Its column, of QuickJS in bytes, is
-//!   told and marked in characters of its line
+//!   told and marked in characters of its line. Its texts are cut (maxErrorChars): a program throws a text of any
+//!   length
 ToolResult errorAnswer(in ScriptError error, string script)
 {
+    import mcp.tool : addNote;
     import std.array : join;
     import std.format : format;
     import std.json : JSONValue;
+    import std.utf : count;
 
-    const line = lineOf(script, error.line);
-    const charColumn = line.isNull || error.column <= 0 ? 0 : characterColumn(line.get, error.column);
+    ScriptError shown = error;
+    string[] cut;
+    static foreach (field; ["message", "where", "hint"])
+    {
+        __traits(getMember, shown, field) = cutText(__traits(getMember, error, field), maxErrorChars);
+        if (__traits(getMember, shown, field).length != __traits(getMember, error, field).length)
+            cut ~= format!"The %s of the error is cut: it has %,d characters"(field,
+                __traits(getMember, error, field).count);
+    }
+    const line = lineOf(script, shown.line);
+    const charColumn = line.isNull || shown.column <= 0 ? 0 : characterColumn(line.get, shown.column);
     string[] at;
-    if (error.where.length)
-        at ~= format!"in `%s`"(error.where);
-    if (error.line > 0)
-        at ~= (at.length ? "" : "at ") ~ format!"line %s"(error.line)
+    if (shown.where.length)
+        at ~= format!"in `%s`"(shown.where);
+    if (shown.line > 0)
+        at ~= (at.length ? "" : "at ") ~ format!"line %s"(shown.line)
             ~ (charColumn > 0 ? format!", column %s"(charColumn) : "");
-    auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(error.kind)) ~ ": " ~ error.message;
-    JSONValue data = ["kind": error.kind.to!string, "message": error.message];
-    if (error.where.length)
-        data["where"] = error.where;
-    if (error.hint.length)
-        data["hint"] = error.hint;
-    if (error.line > 0)
-        data["line"] = error.line;
+    auto text = "Error " ~ (at.length ? at.join(", ") : format!"(%s)"(shown.kind)) ~ ": " ~ shown.message;
+    JSONValue data = ["kind": shown.kind.to!string, "message": shown.message];
+    if (shown.where.length)
+        data["where"] = shown.where;
+    if (shown.hint.length)
+        data["hint"] = shown.hint;
+    if (shown.line > 0)
+        data["line"] = shown.line;
     if (charColumn > 0)
         data["column"] = charColumn;
     if (!line.isNull && line.get.length)
@@ -267,16 +282,22 @@ ToolResult errorAnswer(in ScriptError error, string script)
             text ~= "\n  " ~ " ".replicate(caret) ~ "^";
         }
     }
-    if (error.hint.length)
-        text ~= "\nHint: " ~ error.hint;
+    if (shown.hint.length)
+        text ~= "\nHint: " ~ shown.hint;
     JSONValue answer = ["kind": JSONValue("error"), "error": data];
-    return ToolResult(text, answer, true);
+    auto result = ToolResult(text, answer, true);
+    foreach (note; cut)
+        addNote(result, note);
+    return result;
 }
 
 private:
 
 import std.conv : to;
 import std.typecons : Nullable;
+
+// The characters of a text of an error shown at most
+enum size_t maxErrorChars = 4000;
 
 // The characters of a line of the program shown around its column at most
 enum size_t codeChars = 120;
@@ -370,7 +391,7 @@ private string cutToJson(string text, size_t budget, out size_t shown)
 void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Caveats caveats, const ScriptLogs logs)
 {
     import mcp.log_texts : goneText, markGone;
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.algorithm.iteration : map;
     import std.array : array;
     import std.format : format;
@@ -396,6 +417,14 @@ void noteCaveats(ref ToolResult result, const imported!"log_algebra.caveats".Cav
         addNote(result, format!"Logs %-(%s, %) were related by time while their clocks are not aligned"(
             caveats.unaligned.map!(log => log.toInt)));
         result.structured["unaligned"] = caveats.unaligned.map!(log => JSONValue(cast(long) log.toInt)).array;
+    }
+    if (caveats.givenSinceBoot.length)
+    {
+        const one = caveats.givenSinceBoot.length == 1;
+        addNote(result, format!("Log%s %-(%s, %) %s a time since boot alone: the window given was taken as milliseconds since "
+            ~ "boot, a date finds nothing there")(one ? "" : "s", caveats.givenSinceBoot.map!(log => log.toInt),
+            one ? "has" : "have"));
+        result.structured["givenSinceBoot"] = caveats.givenSinceBoot.map!(log => JSONValue(cast(long) log.toInt)).array;
     }
     if (caveats.datesCounted)
     {
@@ -542,10 +571,10 @@ unittest
         logs.close();
     const apart = valueAnswer(setOf(logs, id, [0, 1, 3]), logs, clocksOf(logs), shape(1), stopNever);
     assert(apart.text.canFind("\nRecords: [0, 2), 3"), apart.text);
-    assert(apart.structured["ranges"].toString == "[[0,2],[3,4]]" && "rangesMore" !in apart.structured);
+    assert(apart.structured["intervals"].toString == "[[0,2],[3,4]]" && "intervalsMore" !in apart.structured);
     const whole = valueAnswer(setOf(logs, id, [1, 2, 3]), logs, clocksOf(logs), shape(1), stopNever);
     assert(!whole.text.canFind("Records:"), "one interval: #1 … #3 says it");
-    assert(whole.structured["ranges"].toString == "[[1,4]]");
+    assert(whole.structured["intervals"].toString == "[[1,4]]");
 }
 
 @("valueAnswer: an empty set; rows past the budget go to more")
@@ -626,6 +655,18 @@ unittest
     const two = valueAnswer(EngineValue(Datum(Scalar(Number(3))), caveats), logs, clocksOf(logs), shape, stopNever);
     assert(notesOf(two).length == 2 && two.text.canFind("Log " ~ id.to!string ~ ": Records before #0"), two.text);
     assert(two.structured["trimmed"].array.length == 2 && "goneBefore" !in two.structured.object);
+
+    caveats = Caveats.init;
+    caveats.givenSinceBoot = [DocumentId(1), DocumentId(2)];
+    const given = valueAnswer(EngineValue(Datum(Scalar(Number(0))), caveats), logs, clocksOf(logs), shape, stopNever);
+    assert(notesOf(given).length == 1 && given.text.canFind("Logs 1, 2 have a time since boot alone")
+        && !given.text.canFind("related"), given.text);
+    assert(given.structured["givenSinceBoot"].array.length == 2 && "unaligned" !in given.structured.object);
+    caveats.givenSinceBoot = [DocumentId(1)];
+    caveats.unaligned = [DocumentId(2), DocumentId(3)];
+    const both = valueAnswer(EngineValue(Datum(Scalar(Number(0))), caveats), logs, clocksOf(logs), shape, stopNever);
+    assert(notesOf(both).length == 2 && both.text.canFind("Log 1 has a time since boot alone")
+        && both.text.canFind("Logs 2, 3 were related"), both.text);
 }
 
 @("valueAnswer: rows stopped (the ring of a stream, a cancel) are the error, not a cut answer")
@@ -1172,6 +1213,25 @@ unittest
         && data["spans"][0]["durationMs"].floating == 3500 && data["spans"][0]["status"].str == "closed", data.toString);
     const orphan = valueAnswer(EngineValue(Datum(spans)), logs, clocksOf(logs), shape, stopNever);
     assert(orphan.text.canFind("\n#2 | no time | orphanClose | 0"), orphan.text);
+}
+
+@("valueAnswer: windows of a log whose time is since boot: from and to in milliseconds since boot")
+unittest
+{
+    import log_algebra.clock : LogClock;
+    import log_algebra.time_windows : TimeWindows;
+    import log_core.log_message : TimeKind;
+
+    auto f = ToolFixture.make("script_answer_windows_boot");
+    scope (exit)
+        f.close();
+    auto logs = new ScriptLogs(f.logs, InvestigationId(1), null);
+    const boot = LogReading(LogRef(DocumentId(1), 1), 10, LogClock(TimeKind.SinceBoot));
+    const answer = valueAnswer(EngineValue(Datum(TimeWindows.of([TimeWindows.upTo(500_000_000, 1_000_000_000)], [boot]))),
+        logs, clocksOf(logs), shape, stopNever);
+    assert(answer.text.startsWith("1 window of time [from, to), to excluded (ms since boot)")
+        && answer.text.canFind("\n500 ms … 1000 ms"), answer.text);
+    assert(answer.structured["windows"][0]["from"].floating == 500 && answer.structured["windows"][0]["to"].floating == 1000);
 }
 
 @("valueAnswer: spans of a log whose time is since boot: starts in milliseconds since boot")

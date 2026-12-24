@@ -83,7 +83,7 @@ final class LogSession
         import mcp.investigation_costs : InvestigationCosts;
 
         import mcp.call_journal : CallState, InvestigationStep;
-        import mcp.session : Tool;
+        import mcp.tool : Tool;
 
         // What a tool says of the investigation of run_script its calls are of
         private static struct InvestigationOfCalls

@@ -303,6 +303,15 @@ export function deleteSelection(state) {
     return { chips: removeChips(state.chips, range.from, range.to), pos: { gap: range.from } };
 }
 
+// The spaces at the edges of the text of a chip, which are significant, so the editor marks them:
+// [{ from, to }], `to` not included; none for a text without them, one range for a text of spaces only
+export function edgeSpaces(text) {
+    const start = text.length - text.trimStart().length;
+    if (start === text.length) return start ? [{ from: 0, to: start }] : [];
+    const end = text.trimEnd().length;
+    return [{ from: 0, to: start }, { from: end, to: text.length }].filter(({ from, to }) => from < to);
+}
+
 // The text of chip `i` from `from` to `to` replaced by `text` (a paste or a cut
 // inside the chip); the caret goes after the new text
 export function replaceInChip(state, i, from, to, text) {

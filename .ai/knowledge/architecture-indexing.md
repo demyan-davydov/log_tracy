@@ -69,8 +69,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `LogIndex.updateAnchor` lists or unlists a message only where an index covers it (the
   `scanned` of its `MatchStage`): the pass lists the rest by its snapshot of the anchors. A
   row it adds or takes out of the filtered main view moves the positions the search covers
-  with it. It tells the rows it changed (`AnchorRows`): in the answer of `setAnchor` when no
-  pass ran, by `AnchorApplied` (the script's `onAnchorApplied`) when it was pending, so the
+  with it. It tells the rows it changed (`AnchorRows`): in the answer of `LogDocument.setAnchor` when no
+  pass ran, by `AnchorApplied` when it was pending (both reach the tables by `ViewListener.anchorChanged`), so the
   tables edit their rows by what changed, not by counting rows that grow meanwhile. With
   anchors and no search the search stage still follows the load (`LogIndex.partOf`), not a
   filter alone, which would scan slower in parts: the search view
@@ -142,8 +142,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `!expectsMore && indexed`, no event yet: the interface will tell it when it shows it) when
   nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,
   complete is not. A DLT record whose length runs past the end of the data waits for its rest,
-  a corrupt length too: a damaged file hides the records after it until it grows past that
-  length. A stream (`log_core/stream_source`: `StreamSource`) is a
+  a corrupt length too unless the bytes prove it broken (`.ai/knowledge/formats.md`, `endBeforeWholeRecord`): one
+  not proved hides the records after it until the file grows past that length. A stream (`log_core/stream_source`: `StreamSource`) is a
   `Transport` (`log_core/transport`: blocking `read`, `link`, `stop`; it reconnects by itself,
   and `stop` must break every wait of it) read by a thread of the source into a spool file,
   which the reader maps as a growing file (`PolledSource`). The writing side is `SpoolWriter`
@@ -245,7 +245,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   bytes tell it, "Reopen as") a stream keeps its capture, which can't be had again:
   `Document.reopenedOver` gives a document over the same source (`log_core/shared_source`:
   closed by the last holder); Retry (the source lost) has the source anew, a new capture. A format
-  guessed before the first bytes, or by few lines (`Document.formatTentative`), is not remembered for the log; a
+  guessed before the first bytes, or by few lines (`KnownFormat.guess`), is not remembered for the log; a
   format chosen (by hand, or remembered) for a source with no byte yet is, but its variant is a
   guess till the first bytes tell it, each time the source is opened empty (`domain/first_bytes`). The
   mark "auto-detected" of a stream's list of formats comes from the bytes taken
@@ -282,22 +282,29 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   that `AppSession` sees the format change; it opens it in its tab (`reopen`; a stream keeps its
   capture, above; the script's `onDocumentReopened`). First bytes that confirm the format of a log
   chosen publish `FormatReplaced`; of a format whose creation reads the head
-  (`FormatInfo.readsHead`: pcap, its interfaces) they publish `ReopenWanted` with the same choice
+  (`FormatInfo.readsHead`: pcap, its interfaces; Vector ASC, the base of its numbers and its start) they publish `ReopenWanted` with the same choice
   instead, so the format is made by the head and its descriptions are read the usual way (a format
   swapped under a FIBEX still being read would lose the head when the FIBEX comes).
-  A format detected by few lines (plain or custom text: `registry.linesToTell`) stays a guess (`formatTentative`), and
+  A format detected by few lines (plain or custom text: `registry.linesToTell`) stays a guess (`KnownFormat.guess`), and
   `LogDocument` detects it again as lines come (`domain/format_recheck.FormatRecheck`, which waits for lines while the records are
   shown; `FirstBytes` waits by time before there are any): by enough of them for good, before that once a log shown as plain text went
   quiet. The same answer by enough lines publishes `FormatReplaced` (to be remembered), another one `BetterFormatFound`,
   which the holder may leave: the document goes on as it is, unlike after `ReopenWanted`. `AppSession.takeBetterFormat` opens
   the log anew in its tab, unless an anchor or another holder (`DocumentStore.holders`) has numbers of its records, it is
   sorted by time or being sorted (the order would be lost), the source is lost, it can't be opened or the path has another file by now (`Document.isSameLog`): nothing changes then.
-  No pass starts while the holder answers it. A guess left so (`Document.formatOutdone`) is no longer joined by an open that
-  detects the format, of the window or of an agent (`Document.isAsDetected`), and no guess is joined for a format remembered (`AppSession.documentReading`).
-  Custom text chosen stays chosen, but columns told by few lines are a guess too (`Document.columnsTentative`): detected again
+  No pass starts while the holder answers it. A guess left so (`KnownFormat.outdone`) is no longer joined by an open that
+  detects the format, of the window or of an agent (`FormatRequest.readBy`), and no guess is joined for a format remembered (the same rule).
+  Custom text chosen stays chosen, but columns told by few lines are a guess too (`KnownFormat.columnsGuess`): detected again
   likewise (the template only), the format remembered without the template till then.
   A guess makes the file forget the format it had, but is remembered with the anchors of a file, whose numbers are of its
-  records: from the first to the last of them (`AppSession.rememberedChoice`, `rememberFormat`: only a tab changes it).
+  records: from the first to the last of them (`AppSession.choiceToKeep`, `rememberFormat`: only a tab changes it).
+  How the format was told is one value with the choice (`domain/known_format.KnownFormat`, `Document.knownFormat`), which
+  answers what follows for the next open: what is sure of it (`sure`: remembered, and what Retry and a truncated file are
+  read by, so a guess is detected again, and kept only if no format is detected: `AppSession.reopen`), what to read by once
+  lines told better (`choiceAnew`), the origin of that choice (`originAnew`).
+  The descriptions (a FIBEX) are the user's, no part of a guess: they stay when the format is detected again or the same one
+  is picked, not in another one picked; `FormatRequest.pick(id, had)` carries them, so a document decoded without them isn't joined
+  (one whose format takes none, `FormatInfo.takesDescriptions`, is).
   `AppSession.reopenAs` (Reopen as of a tab): a format of the same records (`FormatChange.decoding`)
   is read anew into the same document (`reopen` over `DocumentStore.replace`, as Retry); other
   records are another document, in the place of the tab (`DocumentTabs.replace`: its place and
@@ -312,7 +319,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   (`ReopenResult`); the script moves the panel to it (`ui.md`, Document Panels).
   The user may pick a format (`AppSession.reopenAs`, `openFileAs(path, formatId)`, an empty id
   detects the format again, `openFile(path)` opens as it was last time: the factory
-  gets `ChoiceOrigin.picked` (`remembered` for the format of the last time, `given` for a finding's and a reopen's, `detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `Document.formatDetected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
+  gets `ChoiceOrigin.picked` (`remembered` for the format of the last time, `given` for a finding's and a reopen's, `detected` when the document a reopen replaces was detected, its first bytes telling the format or not; the variant they tell of a chosen one stays chosen; `KnownFormat.detected`), `LogDocument` takes the variant and encoding of `registry.choiceFor` and no
   other format stands in for one that can't read the file; a `FormatException` says why:
   `unrecognized` (detection) or `unreadable` (the format asked for), the failure of the system
   is any other exception; `OpenResult.failureJson` carries the `kind`). Opened anew but by
@@ -504,7 +511,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     operation. No progress and no operation of its own; a pass that grew it, or after which it is of no use, says so
     (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
     summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
-    (`time_search.timeOrderOf`, the menu of the order below), by the MCP tool run_script with its lease
+    (`time_search.TimeOrderReader`, the menu of the order below), by the MCP tool run_script with its lease
     (`InvestigationLogs.lease`), and by the File Info page, the time range of the log, `AppSession.timeRangeJson`,
     and whether its times go in order, both by `time_search.timeFactsOf` (`FactsBy`: what it reads) in one read of the
     records after the blocks (`TimeSearch.extent` with `inOrder`: exact while the summary covers the log; by the blocks
@@ -530,10 +537,15 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     are shown at once under the mutex (`ViewIndexes.exchange`), the old ones let go after it; the document tells
     `OrderReplaced` (a new `dataVersion` of both views, marked by its `reordering` (`ui/reordering`): the tables keep their place, `.ai/knowledge/ui.md`) if the rows moved (not for records in order already, nor back
     from them) and `OrderChangeEnded`, the state is `orderState` (JSON `ui/order_json`; the script hears the end
-    as `onOrderChangeEnded`). Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
+    as `onOrderChangeEnded`). Another order shown or asked, or another reason why none is offered, is `OrderStateChanged`,
+    whatever caused it: `LogDocument` compares them with what it told last at the end of every `dispatchEvents` and as a change
+    is asked or cancelled (`tellOrderState`, over `domain/shown_order.ShownOrder`). Its `shown` follows the index only once the
+    rows are told replaced (the index switches on its thread before the end of its pass is dispatched).
+    `time_search.TimeOrderReader` keeps what it read, so a log being written has only its new records read, those of a pass
+    still running too. Not for a stream (its ring trims), a format without a Time column (`noTimeColumn`),
     nor a log of no time (`noTimeRead`: the time summary tells it, `TimeOrder.noTime`, or a sort found none,
     `OrderChangeEnd.noTimes`, until it has more records), nor records the time summary tells go by time already
-    (`OrderUnavailable.alreadyByTime`; both by `time_search.timeOrderOf`: exact while the summary covers their full
+    (`OrderUnavailable.alreadyByTime`; both by `time_search.TimeOrderReader`: exact while the summary covers their full
     blocks, the records after them read; both items of the menu off; a sort asked still, from a menu opened before,
     ends at once, `inOrder` or `noTimes`, `OrderRequest.endedAtOnce`). A sort of
     records in order already ends `inOrder` (not shown: the order is the identity, nothing translated, the views stay
@@ -605,7 +617,9 @@ the one place. The tests make their archives with `utils/archive/samples`.
   a thread of its own into an `AnonFile` (in `sourceTempFolder()`), the reader maps it (see the Windows item below).
   Its state is `filling` till the thread is done (`ByteSource.State.filling`, `expected`: the
   size of the file), so the load of the index goes on till it ended and its progress is of the
-  whole file (`LogIndex`: `loadReached`, the pass keeps `loading` while the source fills); a file
+  whole file (`LogIndex`: `loadReached`, the pass keeps `loading` while the source fills). The filter
+  and the search asked meanwhile end with the load too, not with the pass that caught up
+  (`LogDocument.passFinished`, `applyPending`): a view told ready counts no more rows of a load; a file
   that couldn't be unpacked to its end ends with `State.failure`, which fails the load with it
   (the tab: "Failed to load the file" and why). Nothing else changes for a source that doesn't fill.
   The thread (`Unpacking`) is asked to stop where it unpacks and where it looks for the file in the

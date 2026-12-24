@@ -146,9 +146,7 @@ final class AccessLogDetector : FormatDetector
                 return;
             ++lines;
             if (parseLine(AccessLogFormat.Variant.Combined, line, parsed))
-                ++combined; // a combined line is a common one too
-            else if (parseLine(AccessLogFormat.Variant.Common, line, parsed))
-                ++common;
+                ++(parsed.hasAgent ? combined : common);
         });
         // Combined if most of the lines that fit have the referer and agent
         if (combined * 2 > combined + common)
@@ -179,9 +177,11 @@ private struct AccessLine
     ulong bytes;
     const(char)[] referer;
     const(char)[] agent;
+    bool hasAgent; // the referer and the agent are there, "-" too: a line of the combined log
 }
 
-//! client ident user [time] "request" status bytes ["referer" "agent"]
+//! client ident user [time] "request" status bytes ["referer" "agent"]. A combined log may hold lines without the
+//! last two (another virtual host, an agent cut by the limit of a line): they are read up to there
 private bool parseLine(AccessLogFormat.Variant variant, const(char)[] s, out AccessLine line) pure nothrow @nogc @safe
 {
     const(char)[] ident, bytes;
@@ -204,9 +204,15 @@ private bool parseLine(AccessLogFormat.Variant variant, const(char)[] s, out Acc
 
     if (variant == AccessLogFormat.Variant.Combined)
     {
-        if (!readChar(s, ' ') || !readQuoted(s, line.referer) || !readChar(s, ' ')
-            || !readQuoted(s, line.agent))
-            return false;
+        auto rest = s;
+        const(char)[] referer, agent;
+        if (readChar(rest, ' ') && readQuoted(rest, referer) && readChar(rest, ' ') && readQuoted(rest, agent))
+        {
+            line.referer = referer;
+            line.agent = agent;
+            line.hasAgent = true;
+            s = rest;
+        }
     }
     return s.length == 0 || s[0] == ' '; // fields after these are not read
 }
@@ -373,4 +379,20 @@ unittest
     foreach (other; ["Nov  3 14:22:01 host sshd[812]: a\n", "11-03 14:22:01.123  1  2 I T: a\n",
             "just some\ntext lines\n"])
         assert(detector.detect("x.log", bytes(other)).score == 0, other);
+}
+
+@("AccessLogFormat combined: a line with no referer and agent, or cut in them, keeps the fields before")
+unittest
+{
+    enum common = `h - - [10/Oct/2026:13:55:36 +0000] "GET / HTTP/1.1" 404 5`;
+    LogMessage!wchar msg;
+    foreach (line; [common, common ~ ` "http://a/" "Mozi`])
+    {
+        decodeLine(AccessLogFormat.Variant.Combined, line, msg);
+        assert(msg.timeKind == TimeKind.Absolute && msg.number(AccessLogField.Status) == 404, line);
+        assert(!msg.hasField(AccessLogField.Referer) && !msg.hasField(AccessLogField.Agent), line);
+    }
+    const mostly = common ~ "\n" ~ common ~ "\n" ~ combinedLine ~ "\n";
+    assert(new AccessLogDetector().detect("access.log", bytes(mostly)).variant == AccessLogFormat.Variant.Common,
+        "not combined for being read as one");
 }

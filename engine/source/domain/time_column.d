@@ -83,7 +83,7 @@ struct TimeColumn
 }
 
 //! @brief The id of the column a sort by time goes by: the first Time column of `columns` (the time summary and the
-//! order of the records read its times: domain/index/record_store, timeOrderOf); empty if there is none
+//! order of the records read its times: domain/index/record_store, domain/time_search.TimeOrderReader); empty if there is none
 string timeSortColumnId(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
 {
     import log_core.column_lookup : firstTimeColumn;

@@ -287,7 +287,9 @@ was removed with the move to 6.0.5.7.
   its edges, Cmd+Right isn't implemented (Cmd+Left is), and it starts selecting under a drag
   begun outside it: a container that must see keys/mouse first subscribes with
   `addEventListener(name, h, {capture: true})` and consumes with
-  `preventDefault` + `stopPropagation`. `Range.applyMark(name)` + `::mark(name)` tints a range.
+  `preventDefault` + `stopPropagation`. `Range.applyMark(name)` + `::mark(name)` tints a range,
+  `Range.clearMark(name)` takes it off (`platform.js clearMark`); an element has no call that takes off all of its marks. Typing over a selection sends
+  `input` twice: the selection deleted, then the letter (6.0.5.9, macOS, 2026-12-23).
 - Code is colored by Sciter's global `Tokenizer` (no behavior for it; the SDK's sample
   `samples.sciter/colorizer`): `new Tokenizer(element, "text/javascript")`, `nextToken()` gives the type
   ("name", "string", "number", "comment", "operator", brackets), `tokenValue` its text, `tokenRange`
@@ -384,6 +386,9 @@ was removed with the move to 6.0.5.7.
   `resources/` fill themselves in its body. `focus()` and a selection made there hold (measured
   on Go to Message: in the first frame). Only the poll of `archive-progress.htm`, which may
   close the dialog, waits for `ready`.
+- The `<title>` of a dialog becomes its caption once the document is loaded, over a `Window.this.caption` its script set
+  before (6.0.5.9, macOS, 2026-12-23: English titles in a Russian interface); a later change of `<title>` doesn't.
+  `platform.setDialogTitle` sets both.
 - A dialog's buttons take Enter and Escape by role, no `keydown` handler: `role="default-button"`
   is clicked on Enter (a focused button takes Enter itself; its handler checks it is enabled),
   `role="cancel-button"` on Escape (an open list of a select takes the first Escape). Their
@@ -601,6 +606,8 @@ was removed with the move to 6.0.5.7.
   - a column of `flow: row()` grows to its widest item, whatever its `max-width`: use a
     `flow: horizontal` row with a `width: *` part instead;
   - a `width: *` part still grows to its content unless it has `overflow-x: hidden`;
+  - `max-width: 100%` of a child with a margin sticks out by the margin, a padding of the parent doesn't help:
+    `max-width: calc(100% - <the margin>)` (6.0.5.9, macOS, 2026-12-23);
   - `max-width: 100%` of a padded child needs `box-sizing: border-box`, or the padding and
     the border stick out; `min(…)` and `calc(100% - …)` against a max-content parent don't
     work (unsupported, circular);
@@ -662,6 +669,10 @@ was removed with the move to 6.0.5.7.
   takes no width, padding or not; `inline-block` takes it but has no height (a background
   unseen) and with a height sits on the baseline, hanging below the text and growing the
   line: `height: 1.15em; vertical-align: top` lines it up with the text.
+- An `inline-block` whose content is changed by the script keeps its old size, and what follows it its old place, even
+  after its page was hidden and shown (6.0.5.8, the FIBEX line of File Info, 2026-12-23): a longer text runs over the
+  next block. Take it out, ask for the `state.box` of its parent, put it back (`layOutAgain` of `document-pane.js`).
+  Hiding and showing it is not enough: it keeps the old height while its width stays the same (at its `max-width`).
 - `overflow: hidden` clips at the content box, not the padding box: a padding doesn't make
   room for an absolute child sticking out (the buttons of a filter chip).
 - To diagnose a layout bug, compare `el.state.box("xywh","border","parent")` between a working

@@ -77,7 +77,7 @@ final class CustomTextFormat : TextFormat
         const line = firstLine(text);
         // A line that breaks the template has its columns up to there, the rest in the message
         if (!_template.split(line, fields) && !fields.started)
-            return decodeAsPlainText(msg, text); // the first lines of a file may go on with a record not in it
+            return decodeAsPlainText(msg, text); // a line of another time, or the first lines of a file, which go on with a record not in it
 
         msg.timeNs = fields.timeNs;
         msg.timeKind = fields.timeKind;
@@ -176,7 +176,7 @@ final class CustomTextDetector : TemplateDetector
 }
 
 // Whether the log is still written by the template: a file may be another log since. Half of the lines that start
-// a record, fewer than a guess asks for: the first lines of a log that grew are not all it was told by
+// a record by its time or level, fewer than a guess asks for: the first lines of a log that grew are not all it was told by
 private bool fits(const LineTemplate made, const(ubyte)[] head)
 {
     size_t lines, starts, whole;
@@ -185,7 +185,9 @@ private bool fits(const LineTemplate made, const(ubyte)[] head)
         if (blankRun(line) == line.length)
             return; // not counted by the guess either
         ++lines;
-        if (made.tellsStart && !made.startsRecord(line, fields))
+        // `started` is false for a line of another time: it starts a record, but the guess doesn't count it, and a template
+        // just guessed would be refused
+        if (made.tellsStart && !(made.startsRecord(line, fields) && fields.started))
             return;
         ++starts;
         whole += made.split(line, fields);
@@ -195,6 +197,8 @@ private bool fits(const LineTemplate made, const(ubyte)[] head)
 
 version (unittest)
 {
+    import std.conv : to;
+
     private enum string testTemplate = "{time:ymd} [{word:Thread}] {level} {word}: {rest}";
     private enum string testLog = "2026-10-24 07:56:46,123 [main] INFO net: up\n"
         ~ "2026-10-24 07:56:47,000 [io] ERROR disk: failed\r\n\tat a.b(c)\n\tat d.e(f)\r\n"
@@ -363,6 +367,20 @@ unittest
     assert(detector.createBy("", null) !is null, "a log of no bytes yet");
 }
 
+@("CustomTextDetector.createBy: the template guessed of a log is not refused by its lines of other times")
+unittest
+{
+    import std.array : replicate;
+
+    auto detector = new CustomTextDetector;
+    const head = cast(const(ubyte)[]) ("2026-10-24 07:56:46 INFO net: connected\n".replicate(40)
+        ~ "Oct 24, 2026 7:56:49 AM org.example.Server start\n".replicate(30)
+        ~ "24/Oct/2026:07:56:49 +0300 GET /index\n".replicate(30));
+    const guess = detector.detect("a.log", head);
+    assert(guess.lineTemplate == "{time:ymd} {level} {word}: {rest}", guess.lineTemplate);
+    assert(detector.createBy(guess.lineTemplate, head) !is null);
+}
+
 @("CustomTextFormat: the key of a layout is the start of the line up to the last column, however it ends")
 unittest
 {
@@ -377,4 +395,41 @@ unittest
     // What the text column after them begins with is their key too: one notation
     foreach (start; ["{time:ymd} ", "{level} ", "{time:ymd} {level} ", "{level} {time:clock} "])
         assert(keyOf(start ~ "{word} {rest}") == keyOf(start ~ "{rest}") ~ "{}", start);
+}
+
+@("CustomTextFormat: a date written otherwise than the template begins a record with no time, in the message whole")
+unittest
+{
+    auto format = formatBy(testTemplate);
+    foreach (line; [
+        "Oct 24, 2026 7:56:49 AM a.B c", "24.10.2026 07:56:49 x", "[2026-10-24 07:56:49] x", "10/24/2026 07:56:49 x",
+        "24/Oct/2026:07:56:49 +0300 x"
+    ])
+    {
+        const data = cast(const(ubyte)[]) (testLog ~ line ~ "\n\tgoes on\n");
+        size_t[8] offsets;
+        assert(format.scanRecords(data, 0, offsets[], true).count == 4, line);
+        LogMessage!wchar msg;
+        assert(format.decode(msg, format.recordAt(data, offsets[3])));
+        assert(msg.timeKind == TimeKind.None && !msg.hasField(0) && msg.payloadText == line.to!wstring ~ "\n\tgoes on"w, line);
+    }
+    // A time or a number alone, a date not at the start of the line, are of the message
+    foreach (line; ["07:56:49 x", "1645826414 x", "at 2026-10-24 07:56:49", "\t2026-10-24 07:56:49", "10 files", "Oct fest"])
+    {
+        size_t[8] offsets;
+        const data = cast(const(ubyte)[]) (testLog ~ line ~ "\n");
+        assert(format.scanRecords(data, 0, offsets[], true).count == 3, line);
+    }
+}
+
+@("CustomTextFormat: a time since a start, past 24 hours, begins a record with no time of day")
+unittest
+{
+    auto format = formatBy("{time:clock} {level} {rest}");
+    const data = cast(const(ubyte)[]) "23:59:59.900 INFO a\n24:00:01.000 INFO b\n\tgoes on\n125:00:01 INFO c\n24:00:1 d\n";
+    size_t[8] offsets;
+    assert(format.scanRecords(data, 0, offsets[], true).count == 3);
+    LogMessage!wchar msg;
+    assert(format.decode(msg, format.recordAt(data, offsets[1])));
+    assert(msg.timeKind == TimeKind.None && msg.payloadText == "24:00:01.000 INFO b\n\tgoes on"w);
 }

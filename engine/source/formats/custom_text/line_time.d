@@ -14,7 +14,7 @@ enum TimeStyle : ubyte
     dmy, //!< 24.10.2026 07:56:46; `/` and `-` too, one digit, a year of two, AM and PM
     mdy, //!< 10/24/2026 07:56:46 PM; as dmy, the month first
     yymd, //!< 26/10/24 07:56:46: a year of two digits first; `-` and `.` too
-    month, //!< Oct 24 07:56:46, a day of the week before it and a year after it or not
+    month, //!< Oct 24 07:56:46, a day of the week before it, a year after it (the name of a zone before that is passed over: "07:56:46 EEST 2026") or after the day ("Oct 24, 2026 07:56:46") or not
     dayMonth, //!< 24 Oct 2026 07:56:46 +0300; `-` and `/` too
     md, //!< 10-24 07:56:46: no year, the month first; `/` too
     dm, //!< 24/10 07:56:46: as md, the day first
@@ -55,7 +55,7 @@ struct TimeTail
 {
     bool zone; //!< " +0300", " UTC"
     bool halfDay; //!< " PM"
-    bool year; //!< TimeStyle.month: " 2026"
+    bool year; //!< TimeStyle.month: " 2026", " EEST 2026"
     //! A comma right after the seconds parts the time from the next cell of a table (",1407,INFO"): no fraction, as it is otherwise
     bool commaParts;
 
@@ -175,6 +175,67 @@ bool readTime(ref const(char)[] s, TimeStyle style, TimeTail tail, out long ns, 
 private bool ended(const(char)[] s) pure nothrow @nogc @safe
 {
     return s.length == 0 || !(isDigit(s[0]) || isLetter(s[0]) || s[0] == '_');
+}
+
+//! @returns true if `s` begins with a date and a time, of any style of TimeStyle with a date but yymd and epoch: they read
+//!   as too much else, as does a date of two numbers with the day first (it is taken past the 12th, when it can be no
+//!   other); "[" before them or not
+bool beginsWithDatedTime(const(char)[] s) pure nothrow @nogc @safe
+{
+    static immutable TimeStyle[] ofNumbers = [TimeStyle.ymd, TimeStyle.dmy, TimeStyle.dayMonth, TimeStyle.md, TimeStyle.clf];
+    static bool reads(const(char)[] left, TimeStyle style)
+    {
+        long ns;
+        TimeKind kind;
+        return readTime(left, style, TimeTail.any, ns, kind);
+    }
+
+    readChar(s, '[');
+    // Asked of every line that goes on with a record: most are told by the first signs
+    if (s.length < "10-24 07:56:46".length)
+        return false;
+    if (isLetter(s[0]))
+        return beginsWithThreeLetters(s) && reads(s, TimeStyle.month);
+    if (!mayBeginWithDate(s))
+        return false;
+    foreach (style; ofNumbers)
+        if (reads(s, style))
+            return true;
+    return false;
+}
+
+// Whether a date may be in the number at the start of `s`: a sign of dates after 1, 2 or 4 digits, or spaces and the name of a
+// month ("12 more" is told here: it would go through every style), or a compact date of 8
+private bool mayBeginWithDate(const(char)[] s) pure nothrow @nogc @safe
+{
+    size_t digits;
+    while (digits < s.length && isDigit(s[digits]))
+        ++digits;
+    if (digits == 8)
+        return true;
+    if ((digits != 1 && digits != 2 && digits != 4) || digits == s.length)
+        return false;
+    auto rest = s[digits .. $];
+    if (rest[0] == '-' || rest[0] == '/' || rest[0] == '.')
+        return true;
+    uint month;
+    return skipSpaces(rest) && beginsWithThreeLetters(rest) && readMonthName(rest, month);
+}
+
+// Whether the word at the start of `s` is as long as the names of months and of days of the week ("Oct", "Sat"): the
+// cheapest sign that it is none of them
+private bool beginsWithThreeLetters(const(char)[] s) pure nothrow @nogc @safe
+{
+    return s.length > 3 && isLetter(s[0]) && !isLetter(s[3]);
+}
+
+//! @returns true if `s` begins with a time since a start that is past a day ("24:00:01", "125:00:01"): no time of day
+bool beginsWithLongClock(const(char)[] s) pure nothrow @nogc @safe
+{
+    uint hours, minutes, seconds;
+    const before = s.length;
+    return readNumber(s, hours) && hours > 23 && before - s.length <= 4 && readChar(s, ':') && readDigits(s, 2, minutes)
+        && minutes < 60 && readChar(s, ':') && readDigits(s, 2, seconds) && seconds < 60 && ended(s);
 }
 
 // Three numbers and one sign between them; the year has four digits (at the end two do, and in front for yymd: of this
@@ -366,14 +427,18 @@ private bool readMonthTime(ref const(char)[] s, TimeTail tail, out long ns, out 
         }
     uint month, dayOf, year;
     long clock;
-    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf) || !skipSpaces(s) || !readClock(s, tail, clock))
+    if (!readMonthName(s, month) || !skipSpaces(s) || !readNumber(s, dayOf))
         return false;
-    kind = TimeKind.LocalNoYear;
-    auto rest = s;
-    if (tail.year && skipSpaces(rest) && rest.length >= 4)
+    readChar(s, ',');
+    if (!skipSpaces(s))
+        return false;
+    kind = readYear(s, year) && skipSpaces(s) ? TimeKind.Local : TimeKind.LocalNoYear;
+    if (!readClock(s, tail, clock))
+        return false;
+    if (kind == TimeKind.LocalNoYear && tail.year)
     {
-        const before = rest.length;
-        if (readNumber(rest, year) && before - rest.length == 4 && year >= 1970 && year < 2100 && ended(rest))
+        auto rest = s;
+        if (skipSpaces(rest) && (readYear(rest, year) || (skipZoneName(rest) && readYear(rest, year))))
         {
             s = rest;
             kind = TimeKind.Local;
@@ -384,6 +449,28 @@ private bool readMonthTime(ref const(char)[] s, TimeTail tail, out long ns, out 
         return false;
     ns = toEpochNs(written, month, dayOf, clock);
     return true;
+}
+
+// Four digits, a word of their own; `s` stays where it is without them
+private bool readYear(ref const(char)[] s, out uint year) pure nothrow @nogc @safe
+{
+    auto rest = s;
+    if (!readDigits(rest, 4, year) || year < 1970 || year >= 2100 || !ended(rest))
+        return false;
+    s = rest;
+    return true;
+}
+
+// "EEST ", as `date` writes it before the year: a name tells no hours, the time stays as written
+private bool skipZoneName(ref const(char)[] s) pure nothrow @nogc @safe
+{
+    size_t n;
+    while (n < s.length && s[n] >= 'A' && s[n] <= 'Z')
+        ++n;
+    if (n < 3 || n > 5)
+        return false;
+    s = s[n .. $];
+    return skipSpaces(s);
 }
 
 // The digits tell the unit: 10 are seconds (2001 to 2100), 13 ms, 16 us, 19 ns
@@ -412,6 +499,19 @@ private bool readEpoch(ref const(char)[] s, out long ns) pure nothrow @nogc @saf
         ns += fraction;
     }
     return true;
+}
+
+@("beginsWithDatedTime: a date of any order with a time; not a number, an address, a dump, a word")
+unittest
+{
+    foreach (line; ["2026-10-24 07:56:46 x", "[2026/10/24 07:56:46] x", "20261024T075646 x", "24.10.2026 07:56:46", "24.10.26 07:56:46",
+            "1/2/2026 7:56:46 PM", "Oct 24 07:56:46 x", "Sat Oct 24 07:56:46 EEST 2026", "Sat, Oct 24 07:56:46", "24 Oct 2026 07:56:46",
+            "4-Oct-2026 07:56:46", "10-24 07:56:46", "24/10 07:56:46", "24/Oct/2026:07:56:46 +0300"])
+        assert(beginsWithDatedTime(line), line);
+    foreach (line; ["Caused by: java.io.IOException", "0000 48 65 6c 6c 6f 20 77 6f", "192.168.10.20 dev eth0 07:56:46", "12 | 4711 | some name",
+            "12 more frames of the pool", "12 October 2026 07:56:46", "Saturday, Oct 24 07:56:46",
+            "October 24 07:56:46", "March on 07:56:46", "2026 07:56:46 what", "07:56:46 what else", "10-24", "Octave 07:56:46 what", ""])
+        assert(!beginsWithDatedTime(line), line);
 }
 
 @("readTime: every style, what follows the time left")
@@ -453,6 +553,10 @@ unittest
         check("10/24/2026 07:56:46 PM", mdy, at + day / 2, TimeKind.Local);
         check("Sat Oct 24 07:56:46 2026 x", month, at, TimeKind.Local, " x");
         check("Oct 24 07:56:46 host", month, toEpochNs(noYear, 10, 24, at % day), TimeKind.LocalNoYear, " host");
+        check("Oct 24, 2026 7:56:46 PM x", month, at + day / 2, TimeKind.Local, " x");
+        check("Oct 24 2026 07:56:46: x", month, at, TimeKind.Local, ": x");
+        check("Sat Oct 24 07:56:46 EEST 2026 x", month, at, TimeKind.Local, " x"); // the name of a zone tells no hours
+        check("Oct 24 07:56:46 HOST 26 x", month, toEpochNs(noYear, 10, 24, at % day), TimeKind.LocalNoYear, " HOST 26 x");
         check("24/10/2026 07:56:46", mdy, at, TimeKind.Local); // no month 24: this date is in the other order
         check("10.24.2026 07:56:46", dmy, at, TimeKind.Local);
         check("10/24/26 07:56:46]", mdy, at, TimeKind.Local, "]");

@@ -10,6 +10,7 @@ module domain.attachments;
 import domain.index.record_store : RecordHold;
 import domain.index.transfers : Transfer;
 import utils.file_type : FileType, fileTypeOf;
+import utils.utf : repairedUtf8;
 import std.string : strip;
 import log_core.log_format : TransferKind, TransferMessage;
 
@@ -17,7 +18,7 @@ import log_core.log_format : TransferKind, TransferMessage;
 enum AttachmentState : ubyte
 {
     sending, // its end has not come, but the log is still loading
-    complete, // every packet came in turn: the file is whole, its end come or not
+    complete, // every packet came in turn, its end or not (Transfer.complete); its bytes may be fewer than its size
     incomplete, // packets are missing (its end came, the log ended, a packet was lost): its start can be saved
     failed, // the writer said it can't send it
 }
@@ -26,12 +27,12 @@ enum AttachmentState : ubyte
 struct Attachment
 {
     size_t id; // in the catalog of its document
-    string name; // as the writer gave it (a path, maybe): empty if its start is not in the log
-    string date; // as the writer wrote it, without the spaces and line feeds around it
+    string name; // as the writer gave it (a path, maybe), in UTF-8 (repaired: utils/utf): empty if its start is not in the log
+    string date; // as the writer wrote it, in UTF-8 too, without the spaces and line feeds around it
     ulong size; // bytes, 0 if unknown
     uint packets; // 0 if unknown
     bool started; // its start is in the log: size and packets are known, 0 too
-    size_t received; // packets, in turn or not
+    size_t received; // packets, in turn or not; one that came again isn't counted (Transfer.received)
     size_t inTurn; // packets from the first one: what can be saved
     AttachmentState state;
     size_t record; // the record that opened it: its start, else its first packet or its error
@@ -104,8 +105,9 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in
     a.inTurn = t.inTurn;
     if (opening.kind == TransferKind.start || opening.kind == TransferKind.error)
     {
-        a.name = opening.name.idup;
-        a.date = opening.date.strip.idup;
+        // Bytes of the log: repaired before anything reads characters of them (std.uni and strip may throw)
+        a.name = repairedUtf8(opening.name.idup);
+        a.date = repairedUtf8(opening.date.idup).strip;
     }
     if (t.started)
     {
@@ -125,10 +127,9 @@ Attachment attachmentOf(size_t id, in Transfer t, in TransferMessage opening, in
         a.osError = t.osError;
     }
 
-    // Every packet in turn: whole without its end too (no packet can change it any more)
     if (t.failed)
         a.state = AttachmentState.failed;
-    else if (t.started && t.inTurn == t.packets)
+    else if (t.complete)
         a.state = AttachmentState.complete;
     else
         a.state = loading && !t.ended ? AttachmentState.sending : AttachmentState.incomplete;
@@ -147,6 +148,10 @@ interface AttachmentBytes
 
     //! Its size as its start told, 0 if unknown
     ulong size() const;
+
+    //! Every packet of the file is among them (Transfer.complete): else it is its start, cut at a packet missing or not
+    //! come yet
+    bool complete() const;
 
     //! @brief Writes its bytes: those of its packets, cut at its size when it is known. Throws
     //! TrTextException: the log was lost, a packet can't be read
@@ -168,14 +173,16 @@ final class HeldAttachment : AttachmentBytes
     private RecordHold _hold;
     private const(size_t)[] _offsets; // of its packets in turn
     private ulong _size; // 0 if unknown
+    private bool _complete;
     private Rebindable!(const TransferringFormat) _format;
 
     //! @param hold - of the log from the record that opened it: owned from now on
-    this(RecordHold hold, const(size_t)[] offsets, ulong size, const TransferringFormat format)
+    this(RecordHold hold, const(size_t)[] offsets, ulong size, bool complete, const TransferringFormat format)
     {
         _hold = hold;
         _offsets = offsets;
         _size = size;
+        _complete = complete;
         _format = format;
     }
 
@@ -187,6 +194,11 @@ final class HeldAttachment : AttachmentBytes
     ulong size() const
     {
         return _size;
+    }
+
+    bool complete() const
+    {
+        return _complete;
     }
 
     ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
@@ -222,7 +234,9 @@ ubyte[] readAttachment(AttachmentBytes file, size_t max, scope bool delegate() c
     scope (exit)
         file.close();
     ubyte[] bytes;
-    bytes.reserve(cast(size_t) min(max, file.size)); // one block: a picture is read whole
+    // One block: a picture is read whole. Not the size told alone: a damaged one is more than there is memory
+    enum ulong mostReserved = 16 << 20;
+    bytes.reserve(cast(size_t) min(max, file.size, mostReserved));
     file.write((const(ubyte)[] packet) {
         const room = max - bytes.length;
         bytes ~= packet.length > room ? packet[0 .. room] : packet;
@@ -262,6 +276,13 @@ ulong writeAttachment(scope TransferMessage delegate(size_t offset) packetAt, co
             break;
     }
     return written;
+}
+
+//! @returns the bytes a file of `written` bytes is shorter than its size in the log, `size`: 0 if none, or no size is
+//!   known (0). Its writer may tell more than its packets bring, though all of them came
+ulong missingBytesOf(ulong size, ulong written) pure nothrow @nogc @safe
+{
+    return size > written ? size - written : 0;
 }
 
 version (unittest)
@@ -332,6 +353,28 @@ unittest
     TransferMessage opening = startMessage();
     opening.date = " Mon Nov  3 10:19:51 2025\n";
     assert(attachmentOf(0, transfer(true, false, false, 1, 1), opening, TransferMessage.init, true).date == "Mon Nov  3 10:19:51 2025");
+}
+
+@("attachmentOf: a name and a date not in UTF-8 are repaired, before the type is told by the name")
+unittest
+{
+    import utils.utf : isUtf8;
+
+    // "протокол.TXT" in Windows-1251: std.uni.toLower throws at a capital after such bytes
+    TransferMessage opening = startMessage("\xEF\xF0\xEE\xF2\xEE\xEA\xEE\xEB.TXT".dup);
+    opening.date = " \xCF\xED 3\n";
+    const a = attachmentOf(0, transfer(true, false, false, 1, 1), opening, TransferMessage.init, true);
+    assert(isUtf8(a.name) && a.name.length > ".TXT".length && a.name[$ - 4 .. $] == ".TXT", a.name);
+    assert(a.type.extension == "txt", a.type.extension);
+    assert(isUtf8(a.date) && a.date[$ - 2 .. $] == " 3", a.date);
+}
+
+@("missingBytesOf: what a file is shorter than told; nothing of a size not known, or of one not shorter")
+unittest
+{
+    assert(missingBytesOf(12, 5) == 7 && missingBytesOf(5, 5) == 0);
+    assert(missingBytesOf(0, 5) == 0, "no size told");
+    assert(missingBytesOf(5, 6) == 0);
 }
 
 @("attachmentOf: a transfer failed by an error after its start has the codes of the error")
@@ -457,6 +500,7 @@ version (unittest)
     {
         bool closed;
         size_t written;
+        ulong told = 7; // what its start said of its size
 
         size_t packets() const
         {
@@ -465,7 +509,12 @@ version (unittest)
 
         ulong size() const
         {
-            return 7;
+            return told;
+        }
+
+        bool complete() const
+        {
+            return true;
         }
 
         ulong write(scope void delegate(const(ubyte)[] bytes) write, scope bool delegate() cancelled = null)
@@ -545,4 +594,12 @@ unittest
     const e = recordTransferOf(error, 9);
     assert(e.kind == TransferKind.error && !e.hasSerial && e.error == -400 && e.packets == 0, "a count is only of a packet");
     assert(recordTransferOf(TransferMessage.init, 5) == RecordTransfer.init, "no message of a transfer");
+}
+
+@("readAttachment: a size no memory holds, as a damaged start may tell, takes only what its packets bring")
+unittest
+{
+    auto file = new Packets;
+    file.told = 1UL << 62;
+    assert(readAttachment(file, size_t.max) == [1, 2, 3, 4, 5, 6, 7]);
 }

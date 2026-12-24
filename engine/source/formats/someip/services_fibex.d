@@ -10,19 +10,17 @@ module formats.someip.services_fibex;
 import formats.fibex_xml : attribute, fibexEntities, localName, numberOf, StopCheck, textOf;
 import formats.someip.services;
 import formats.someip.services_drafts;
+import std.algorithm : max;
 
 //! Reads the services of FIBEX files one after another: a type is found by its ID in any of them
 final class SomeipServicesReader
 {
-    private ServiceDraft[] _services;
-    private TypeDraft[string] _types;
-    private string[] _typeIds; // in the order read: the indices of the types
-    private CodingDraft[string] _codings;
+    private FileDrafts _all; // of the files read
 
     //! @brief Adds the services, types and codings of the FIBEX `text`
     //! @param stop - asked while it is read: true gives the read up
     //! @returns false if `stop` gave it up
-    //! @throws Exception if it isn't FIBEX
+    //! @throws Exception if it isn't FIBEX: nothing of it is added then
     bool read(string text, scope bool delegate() nothrow stop = null)
     {
         import dxml.parser : EntityType;
@@ -40,6 +38,7 @@ final class SomeipServicesReader
             else if (type == EntityType.elementStart)
                 open(d, entities);
         }
+        _all.add(d.file);
         return true;
     }
 
@@ -47,13 +46,8 @@ final class SomeipServicesReader
     immutable(SomeipServices) finish()
     {
         scope (exit)
-        {
-            _services = null;
-            _types = null;
-            _typeIds = null;
-            _codings = null;
-        }
-        return buildServices(_services, _types, _typeIds, _codings);
+            _all = FileDrafts.init;
+        return buildServices(_all.services, _all.types, _all.typeIds, _all.codings);
     }
 
     // An element started: a draft opened, or a text or an attribute of the one open taken
@@ -197,6 +191,11 @@ final class SomeipServicesReader
             if (holder !is null)
                 holder.arrayLengthField = numberOf(textOf(entities));
             break;
+        case "BIT-ALIGNMENT":
+            // Of the value, or of a dimension of it: either way what follows may be padded
+            if (holder !is null)
+                holder.bitAlignment = max(holder.bitAlignment, numberOf(textOf(entities)));
+            break;
         case "TYPE-FIELD-SIZE":
             if (holder !is null)
                 holder.typeField = numberOf(textOf(entities));
@@ -268,7 +267,7 @@ final class SomeipServicesReader
         {
         case "SERVICE-INTERFACE":
             if (d.inService)
-                _services ~= d.service;
+                d.file.services ~= d.service;
             d.inService = false;
             break;
         case "METHOD", "EVENT":
@@ -310,11 +309,8 @@ final class SomeipServicesReader
             d.inDimension = false;
             break;
         case "DATATYPE":
-            if (d.inType && d.typeId.length && d.typeId !in _types)
-            {
-                _types[d.typeId] = d.type;
-                _typeIds ~= d.typeId;
-            }
+            if (d.inType && d.typeId.length)
+                d.file.addType(d.typeId, d.type);
             d.inType = false;
             break;
         case "ENUM-ELEMENT":
@@ -324,7 +320,7 @@ final class SomeipServicesReader
             break;
         case "CODING":
             if (d.inCoding && d.codingId.length)
-                _codings.require(d.codingId, d.coding);
+                d.file.codings.require(d.codingId, d.coding);
             d.inCoding = false;
             break;
         default:
@@ -336,9 +332,36 @@ final class SomeipServicesReader
 
 private:
 
+// The drafts of a file, or of several: of two types or codings of one ID the first
+struct FileDrafts
+{
+    ServiceDraft[] services;
+    TypeDraft[string] types;
+    string[] typeIds; // in the order read: the indices of the types
+    CodingDraft[string] codings;
+
+    void addType(string id, ref TypeDraft type)
+    {
+        if (id in types)
+            return;
+        types[id] = type;
+        typeIds ~= id;
+    }
+
+    void add(ref FileDrafts next)
+    {
+        services ~= next.services;
+        foreach (id; next.typeIds)
+            addType(id, next.types[id]);
+        foreach (id, ref coding; next.codings)
+            codings.require(id, coding);
+    }
+}
+
 // What is being read: each element opens at most one draft of its kind
 struct Draft
 {
+    FileDrafts file; // what was read whole
     ServiceDraft service;
     MethodDraft method;
     FieldDraft field;

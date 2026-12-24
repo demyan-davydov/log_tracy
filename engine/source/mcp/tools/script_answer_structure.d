@@ -9,7 +9,7 @@ import mcp.log_texts : realText;
 import mcp.tools.script_answer : AnswerShape, ClockOf, cutText;
 import mcp.tools.script_answer_kinds : leafAnswer;
 import mcp.tools.script_logs : ScriptLogs;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import std.conv : to;
 
 // The characters of an answer of `budget` the rows of its sets may take: the rest is for the sets after them, told by
@@ -28,7 +28,7 @@ package ToolResult structureAnswer(const ScriptResult result, const ScriptLogs l
     in AnswerShape shape, ScriptStop stop)
 {
     import mcp.call_size : characters, jsonCharacters;
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.algorithm.comparison : max;
     import std.algorithm.searching : count;
     import std.array : replace;

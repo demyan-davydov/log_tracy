@@ -75,8 +75,7 @@ package Value spansCountMethod(Context context, ref JsSpans self, scope Value[] 
 package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] args)
 {
     import log_algebra.clock : minus;
-    import log_algebra.value : Moment;
-    import log_script.script_kinds : JsMoment;
+    import log_script.script_kinds : timeValue;
     import std.conv : to;
 
     return guarded(context, "at", (ref ScriptRun run) {
@@ -102,12 +101,8 @@ package Value spansAtMethod(Context context, ref JsSpans self, scope Value[] arg
             // axis, a Time; of a log whose time is since boot alone, milliseconds since boot (as
             // firstBootMs)
             const clock = run.host.logs.of(span.log, "at").reading.clock;
-            const start = clock.valueTime(span.time.start);
-            if (clock.bootTimeOnly)
-                found["startTime"] = context.make(start / 1e6);
-            else
-                found["startTime"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(start),
-                    self.spans.caveats)));
+            found["startTime"] = timeValue(context, run, clock.valueTime(span.time.start), clock.bootTimeOnly,
+                self.spans.caveats);
             found["durationMs"] = context.make(minus(span.time.end, span.time.start) / 1e6);
         }
         else
@@ -169,7 +164,9 @@ package Value atDepthMethod(Context context, ref JsSpans self, scope Value[] arg
         const min = position(args[0], op, "a depth", usage), max = position(args[1], op, "a depth", usage);
         if (min > max)
             throw badArgument(op, "the least depth is above the most", usage);
-        return spans(context, run, atDepth(self.spans, cast(uint) min, cast(uint) max));
+        // No block is as deep as uint.max: a bound past it is it
+        static uint bound(size_t depth) => depth < uint.max ? cast(uint) depth : uint.max;
+        return spans(context, run, atDepth(self.spans, bound(min), bound(max)));
     });
 }
 
@@ -475,6 +472,8 @@ unittest
     assert(spansOf(runOver(stores, blocks ~ `return s.orphans();`)) == [Interval(4, 4)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.overLimit();`)) == [Interval(0, 3)]);
     assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(1, 1);`)) == [Interval(1, 2)]);
+    assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(1, 2 ** 32);`)) == [Interval(1, 2)], "a bound past any depth");
+    assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(2 ** 32, 2 ** 32 + 1);`)) == []);
     assert(spansOf(runOver(stores, blocks ~ `return s.atDepth(0, 0).unclosed();`)) == [Interval(5, 5)]);
     foreach (code; [`s.unclosed(1)`, `s.orphans(1)`, `s.overLimit(1)`, `s.atDepth(0)`, `s.atDepth(1, 0)`,
             `s.atDepth(-1, 2)`])

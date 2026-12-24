@@ -5,7 +5,7 @@ module mcp.closed_names;
 
 import core.time : Duration;
 import mcp.investigation_id : InvestigationId;
-import mcp.session : Caller;
+import mcp.caller : Caller;
 import std.datetime.systime : SysTime;
 
 //! Why an investigation was closed

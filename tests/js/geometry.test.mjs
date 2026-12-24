@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pointInRect, wheelAtLimit } from "../../resources/geometry.js";
+import { pointInRect, scrollToShow, wheelAtLimit } from "../../resources/geometry.js";
 
 test("a point is in a rectangle by its left and top edges, not by the right and the bottom ones", () => {
     const rect = [10, 20, 30, 16];
@@ -26,4 +26,17 @@ test("wheel: a step past the end of the list is at its limit, one back from it o
 test("wheel: a list that doesn't scroll is at its limit both ways", () => {
     assert.equal(wheelAtLimit(0, 0, 120), true);
     assert.equal(wheelAtLimit(0, 0, -120), true);
+});
+
+test("a strip scrolled sideways: the item is brought in by its nearest edge, one in view moves nothing", () => {
+    const strip = { shown: 400, content: 1000 };
+    assert.equal(scrollToShow({ ...strip, scroll: 100, start: 200, end: 260 }), 100, "in view");
+    assert.equal(scrollToShow({ ...strip, scroll: 100, start: 40, end: 102 }), 40, "to the left of the view");
+    assert.equal(scrollToShow({ ...strip, scroll: 100, start: 480, end: 542 }), 142, "to the right of it");
+    assert.equal(scrollToShow({ ...strip, scroll: 0, start: 50, end: 700 }), 50, "wider than the view: its start");
+});
+
+test("a strip scrolled sideways: no scroll past its content, none at all if it all fits", () => {
+    assert.equal(scrollToShow({ scroll: 600, shown: 400, content: 700, start: 640, end: 700 }), 300, "tabs were closed");
+    assert.equal(scrollToShow({ scroll: 600, shown: 400, content: 380, start: 0, end: 60 }), 0, "it all fits");
 });

@@ -1,5 +1,5 @@
-//! IntervalSet: a set of numbers kept as disjoint intervals, adjacent ones joined, and the
-//! text of such a set (`[1200, 1211), 1300`: an interval [from, to), to excluded) both ways. Made for record numbers: what a
+//! IntervalSet: a set of numbers kept as disjoint intervals, adjacent ones joined; the same made of intervals that come
+//! in order, with no set (addJoined); and the text of such a set (`[1200, 1211), 1300`: an interval [from, to), to excluded) both ways. Made for record numbers: what a
 //! search finds or what is asked for comes in runs, and a run is written as one interval.
 module utils.interval_set;
 
@@ -315,6 +315,31 @@ struct IntervalSet
         catch (ConvOverflowException)
             throw new IntervalTextException(format!"the number %s is too large"(digits));
     }
+}
+
+//! @brief Adds `next` to `joined`, intervals ascending, disjoint and not adjacent: joined with the last one if it
+//! overlaps or touches it. Of intervals in the order of their first numbers it makes the fewest that hold them all, with no
+//! set of them (IntervalSet)
+//! @param next - begins no earlier than the last one added
+void addJoined(ref Interval[] joined, Interval next) pure nothrow @safe
+{
+    assert(joined.length == 0 || next.first >= joined[$ - 1].first, "in the order of their first numbers");
+    if (joined.length == 0 || (joined[$ - 1].last != size_t.max && next.first > joined[$ - 1].last + 1))
+        joined ~= next;
+    else if (next.last > joined[$ - 1].last)
+        joined[$ - 1].last = next.last;
+}
+
+@("addJoined: overlapping, nested and adjacent intervals become one, up to the last number too; one apart is kept apart")
+unittest
+{
+    Interval[] joined;
+    foreach (next; [Interval(1, 5), Interval(2, 3), Interval(4, 6), Interval(7, 7), Interval(9, 9)])
+        joined.addJoined(next);
+    assert(joined == [Interval(1, 7), Interval(9, 9)]);
+    foreach (next; [Interval(20, size_t.max), Interval(30, 40), Interval(size_t.max, size_t.max)])
+        joined.addJoined(next);
+    assert(joined == [Interval(1, 7), Interval(9, 9), Interval(20, size_t.max)]);
 }
 
 // The number after `last`, as text: past size_t at its end

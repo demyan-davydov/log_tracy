@@ -9,9 +9,9 @@ module log_script.script_times;
 import log_algebra.caveats : Caveated;
 import log_algebra.core_error : badArgument;
 import log_algebra.time_operations : Verdict;
-import log_algebra.value : Elapsed, Moment;
+import log_algebra.value : Elapsed;
 import log_script.script_api : flagOf, force, guarded, JsRecords, optionsOf, plain, plainNull, position, records, ScriptRun;
-import log_script.script_kinds : durationOf, JsMoment, JsWindows, momentOf, table, windows;
+import log_script.script_kinds : durationOf, JsWindows, momentOf, table, timeValue, windows;
 import log_script.script_spans : withinSpans;
 import quickjs_ng;
 
@@ -171,11 +171,10 @@ package Value windowsAtMethod(Context context, ref JsWindows self, scope Value[]
         if (index.isNull)
             return plainNull(context, run, self.windows.caveats);
         const k = index.get;
+        const sinceBoot = self.windows.value.sinceBoot;
         auto window = context.newObject();
-        window["from"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(all[k].first),
-            self.windows.caveats)));
-        window["to"] = run.classes.moment.wrap(context, JsMoment(Caveated!Moment(Moment(TimeWindows.endOf(all[k])),
-            self.windows.caveats)));
+        window["from"] = timeValue(context, run, all[k].first, sinceBoot, self.windows.caveats);
+        window["to"] = timeValue(context, run, TimeWindows.endOf(all[k]), sinceBoot, self.windows.caveats);
         return window;
     });
 }
@@ -202,6 +201,7 @@ package Value windowsSliceMethod(Context context, ref JsWindows self, scope Valu
 
 version (unittest)
 {
+    import log_algebra.value : Moment;
     import core.time : seconds;
     import domain.document_id : DocumentId;
     import domain.index.record_store : RecordStore;
@@ -341,6 +341,35 @@ unittest
     assert(numberOf(runOver(twoLogs, w ~ `return +w.at(-1).from === +w.at(w.count() - 1).from ? 1 : 0;`)) == 1,
         "below 0 from the end");
     refusedWithHint(twoLogs, w ~ `return w.at("a");`, "at");
+}
+
+@("windows.at: of a log of a time since boot alone from and to in milliseconds since boot, as a span has its start")
+unittest
+{
+    import domain.index.test_store : storeOf, TestSource;
+    import formats.dmesg : DmesgFormat;
+
+    auto boot = [DocumentId(1): storeOf(new TestSource("[    1.500000] usb 1-1: new device\n[    2.250000] eth0: link up\n"),
+        new DmesgFormat(DmesgFormat.Variant.Monotonic))];
+    foreach (w; [`around(500, 100)`, `gapRuns(5000).windows()`])
+        assert(numberOf(runOver(boot, `const r = openLogById(1).records(), w = r.` ~ w ~ `.at(0);
+            return typeof w.from === "number" && typeof w.to === "number"
+                && r.timeRangeBootMs(w.from, w.to).at(0).number === 0 ? 1 : 0;`)) == 1, w);
+    assert(numberOf(runOver(boot, `return openLogById(1).records().around(500, 100).at(0).from;`)) == 1000);
+}
+
+@("within: a window given laid on two logs of a time since boot: each marked on its own, not as related to the other")
+unittest
+{
+    import domain.index.test_store : storeOf, TestSource;
+    import formats.dmesg : DmesgFormat;
+
+    static auto boot() => storeOf(new TestSource("[    1.500000] usb 1-1: new device\n"),
+        new DmesgFormat(DmesgFormat.Variant.Monotonic));
+    const found = runOver([DocumentId(1): boot(), DocumentId(2): boot()], `const w = timeWindow(1000, 2000);
+        return openLogById(1).records().within(w).count() + openLogById(2).records().within(w).count();`);
+    assert(numberOf(found) == 2 && found.value.caveats.unaligned.length == 0
+        && found.value.caveats.givenSinceBoot == [DocumentId(1), DocumentId(2)]);
 }
 
 @("windows: the memory of their times counted in the values of the program")

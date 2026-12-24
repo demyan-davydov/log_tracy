@@ -11,7 +11,7 @@ import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
 enum OrderChangePhase : ubyte
 {
     none, //!< none asked: the views show the order asked for last (a pass of a change cancelled may still run: it
-          //!< ends with OrderChangeEnded(cancelled))
+          //!< ends with OrderChangeEnded(cancelled), or shown if it was past its last look at the cancel)
     waitsForPass, //!< it waits for the pass running to end: the filter, the search, the file read further, the time
                   //!< summary (OrderWait)
     runs, //!< its pass runs
@@ -47,11 +47,12 @@ struct OrderStep
 //! | state   | ask (another order)                       | cancel                    | the pass ends   | drop             |
 //! |---------|-------------------------------------------|---------------------------|-----------------|------------------|
 //! | none    | no pass: told (tell); a pass: pending     | -                         | -               | -             |
-//! | pending | the same                                  | none, or pending to shown | (tellPending)   | pending to shown |
-//! | told    | the same; back to shown in a sort: cancel | none (tell shown, or cancelOrderPass) | of the order: none | pending to shown |
+//! | pending | as none; back to shown in a sort: cancelOrderPass, pending | none, or pending to shown | (tellPending)   | pending to shown |
+//! | told    | as pending | none (tell shown, or cancelOrderPass) | of the order: none | pending to shown |
 //!
 //! A sort waits for the time summary as for any pass (LogIndex.wantOrder: the pass of the views builds it); asking back for the order shown
-//! while the pass of the order runs cancels it (cancelOrderPass), as cancel does.
+//! while the pass of the order runs cancels it (cancelOrderPass), as cancel does; but that order stays asked: shown by the
+//! pass at the last moment, the other one goes back, while after cancel it stays.
 struct OrderRequest
 {
     private enum State : ubyte
@@ -68,13 +69,20 @@ struct OrderRequest
     private size_t _inOrderUpTo = size_t.max; // the records a sort found in time order (inOrderIn), size_t.max if none did
 
     //! @brief The views are to show `order`; `shown` is what they show, `pass` the pass running
+    //! @returns tell it to the index, cancel the pass of the order that runs (the order shown is asked back), or nothing:
+    //!   it is asked already, or waits for the pass (tellPending)
     OrderStep ask(ViewOrder order, ViewOrder shown, PassNow pass) pure nothrow @nogc
     {
         if (order == asked(shown))
             return OrderStep.init;
-        if (pass == PassNow.order && order == shown)
-            return cancel(shown, pass); // back while the other order is built: it is of no use
         _asked = order;
+        if (pass == PassNow.order && order == shown)
+        {
+            // Back while the other order is built: it is of no use. The pass may be past its last look at the cancel
+            // and show it all the same: the order asked is told once it ended (tellPending)
+            _state = State.pending;
+            return OrderStep(OrderStep.Kind.cancelOrderPass);
+        }
         if (pass != PassNow.none)
         {
             _state = State.pending;
@@ -280,6 +288,25 @@ unittest
     request.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
     assert(request.ask(ViewOrder.file, ViewOrder.file, PassNow.order).kind == OrderStep.Kind.cancelOrderPass);
     assert(request.phase(ViewOrder.file, PassNow.order) == OrderChangePhase.none);
+}
+
+@("OrderRequest: asked back as the sort was about to be shown, the order asked for last is told once its pass ended")
+unittest
+{
+    OrderRequest late;
+    late.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    late.ask(ViewOrder.file, ViewOrder.file, PassNow.order);
+    late.passEnded(true, OrderChangeEnd.shown, 10); // the pass was past its last look at the cancel
+    const back = late.tellPending(ViewOrder.byTime);
+    assert(back.kind == OrderStep.Kind.tell && back.order == ViewOrder.file, "not left by time");
+    assert(late.asked(ViewOrder.byTime) == ViewOrder.file);
+
+    OrderRequest inTime;
+    inTime.ask(ViewOrder.byTime, ViewOrder.file, PassNow.none);
+    inTime.ask(ViewOrder.file, ViewOrder.file, PassNow.order);
+    inTime.passEnded(true, OrderChangeEnd.cancelled, 10);
+    inTime.tellPending(ViewOrder.file);
+    assert(inTime.idle && inTime.lastEnd == OrderChangeEnd.cancelled, "the usual end: nothing waits");
 }
 
 @("OrderRequest: dropped, a change told waits no more and the index is told the order shown")

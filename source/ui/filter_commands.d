@@ -35,12 +35,10 @@ final class DocumentFilters
     private TrText[RuleId] _problems; // why a rule isn't applied, by its id: found as it comes in
     private RuleMatcher _matcher; // compiled from _sets by rematch(); null: no rules
     private RuleIdGenerator _ruleIds; // the rules get their ids when they come in
-    private bool _marked; // the view was complete once (markShown): _shown is what it showed
-    private FilterSet[] _shown; // a copy of the sets, their rules with their ids, when the view was complete
-    // Who each set is, by its place in _sets and in _shown: a set removed since comes back, one still there keeps its
-    // name and its file (restoreShown)
-    private uint[] _setIds, _shownIds;
+    private uint[] _setIds; // who each set is, by its place in _sets
     private uint _lastSetId;
+    private ShownSets _shown; // what a cancel of a filter goes back to (restoreShown)
+    private Asked[] _asked; // the filters asked since, in order: which of them the view got to is told by its filter (markAsked)
 
     // The commands return their messages as TrText, the session puts them; what is made as text
     // here (the JSON of the panel, the name of a new set or rule) is put by the TextForUser
@@ -134,6 +132,8 @@ final class DocumentFilters
         rematch();
         if (filtersView(set))
             apply();
+        else
+            putShown(set);
         return noteOf(baseName(path), notes);
     }
 
@@ -146,6 +146,7 @@ final class DocumentFilters
         set.name = say(text, trText("New Filter")); // a name of the user's, in the language of now
         _sets = set ~ _sets;
         _setIds = ++_lastSetId ~ _setIds;
+        putShown(set);
         return TrText.init;
     }
 
@@ -154,8 +155,8 @@ final class DocumentFilters
     //! and named) or a filter file of Log Tracy. The set remembers the file.
     TrText exportSet(size_t set, string path)
     {
-        import std.file : write;
         import std.path : baseName;
+        import utils.whole_file : writeWhole;
 
         if (set >= _sets.length)
             return noSuchSet();
@@ -176,11 +177,15 @@ final class DocumentFilters
                 _sets[set].name = baseName(path); // a .dlf has no name of its own
             }
             else
-                write(path, filterFileJson(written, _formatId));
+            {
+                const text = filterFileJson(written, _formatId);
+                writeWhole(path, (scope write) { write(cast(const(ubyte)[]) text); });
+            }
         }
         catch (Exception e)
             return trText("Can't export the filter: {reason}", "reason", trTextOf(e));
         _sets[set].source = path;
+        alsoShown(set, (ref FilterSet shown) { shown.name = _sets[set].name; shown.source = path; });
         return noteOf(baseName(path), notes);
     }
 
@@ -203,7 +208,7 @@ final class DocumentFilters
     void restore(const(SavedFilter)[] filters)
     {
         // The view of a log just opened has no filter yet: a cancel of theirs goes back to it, the sets kept, off
-        const opened = !_marked;
+        const opened = !_shown.known;
         const filtering = take(filters);
         if (opened)
             markUnfiltered();
@@ -250,11 +255,14 @@ final class DocumentFilters
         const changed = filtersView(_sets[set]);
         foreach (ref r; _sets[set].rules)
             _problems.remove(r.id);
+        const id = _setIds[set];
         _sets = _sets.remove(set);
         _setIds = _setIds.remove(set);
         rematch();
         if (changed)
             apply();
+        else
+            eachShown((ref ShownSets shown) { shown.remove(id, (ref const FilterSet s) => filtering(s).length == 0); });
         return TrText.init;
     }
 
@@ -267,6 +275,8 @@ final class DocumentFilters
         rematch();
         if (filtersView(_sets[set], true))
             apply();
+        else
+            alsoShown(set, (ref FilterSet shown) { shown.enabled = enabled; });
         return TrText.init;
     }
 
@@ -279,7 +289,10 @@ final class DocumentFilters
         if (set >= _sets.length)
             return noSuchSet();
         if (name.strip.length)
+        {
             _sets[set].name = name.strip;
+            alsoShown(set, (ref FilterSet shown) { shown.name = name.strip; });
+        }
         return TrText.init;
     }
 
@@ -293,27 +306,88 @@ final class DocumentFilters
         rematch();
         if (_sets[set].enabled && filters(*target, true)) // markers don't change what is shown
             apply();
+        else
+            alsoShown(set, (ref FilterSet shown) { changeRule(shown, target.id, (ref r) { r.enabled = enabled; }); });
         return TrText.init;
     }
 
-    //! Remembers the sets as the view shows them: its filter is complete
+    //! Remembers the sets as the view shows them: they are what it shows, complete
     void markShown()
     {
-        takeShown(copyOfSets(_sets));
+        _shown = setsNow();
+        _asked = null;
     }
 
-    //! Remembers the sets as a view with no filter shows them: kept, off if they filter. For sets taken whose filter
-    //! is only asked for yet
+    //! Remembers the sets the complete view is filtered by: those of the time its filter `shown` (Document.viewFilter) was
+    //! asked, another may have been asked since.
+    //! @returns false, nothing done, if it was not asked here (a document taken with it)
+    bool markAsked(const(LogFilter!wchar) shown)
+    {
+        foreach_reverse (i, ref asked; _asked)
+            if (asked.filter is shown)
+            {
+                _shown = asked.sets;
+                _asked = _asked[i + 1 .. $];
+                return true;
+            }
+        return false;
+    }
+
+    private ShownSets setsNow() const
+    {
+        return ShownSets(true, copyOfSets(_sets), _setIds.dup);
+    }
+
+    // The sets a cancel goes back to, now or once a filter asked since is what the view shows
+    private void eachShown(scope void delegate(ref ShownSets shown) change)
+    {
+        change(_shown);
+        foreach (ref asked; _asked)
+            change(asked.sets);
+    }
+
+    // A set that filters nothing came on top
+    private void putShown(FilterSet set)
+    {
+        eachShown((ref ShownSets shown) { shown.put(set, _lastSetId); });
+    }
+
+    //! Remembers the sets as a view with no filter shows them: those that filter off, their rules with their boxes (switched on
+    //! again, a set filters as it did), the others as they are. For sets taken whose filter is only asked for yet
     void markUnfiltered()
     {
-        takeShown(viewFilter is null ? copyOfSets(_sets) : copyOfSetsOff(_sets));
+        markShown();
+        foreach (ref set; _shown.sets)
+            if (filtering(set).length)
+                set.enabled = false;
     }
 
-    private void takeShown(FilterSet[] shown)
+    //! A command changed the set `set` and filtered nothing anew: the view shows that already, so the sets a cancel goes back
+    //! to take it too (`change`, given their copy of the set). Not what would make them filter otherwise than the view they are
+    //! of: its filter may be another than the one asked since
+    private void alsoShown(size_t set, scope void delegate(ref FilterSet shown) change)
     {
-        _marked = true;
-        _shown = shown;
-        _shownIds = _setIds.dup;
+        import std.algorithm.searching : countUntil;
+
+        eachShown((ref ShownSets shown) {
+            const at = shown.ids.countUntil(_setIds[set]);
+            if (at < 0)
+                return;
+            auto changed = copyOfSets(shown.sets[at .. at + 1])[0];
+            change(changed);
+            if (filtering(changed) == filtering(shown.sets[at]))
+                shown.sets[at] = changed;
+        });
+    }
+
+    //! The rules of a set that filter the view. Not by _problems: those are of the rules as they are now
+    private const(FilterRule)[] filtering(ref const(FilterSet) set) const
+    {
+        import std.algorithm.iteration : filter;
+
+        if (!set.enabled)
+            return null;
+        return set.rules.filter!((ref r) => r.enabled && r.kind != RuleKind.Marker && ruleError(_columns, r).empty).array;
     }
 
     //! Whether the sets filter as they did when the view was complete (markShown): their boxes and their rules,
@@ -323,43 +397,30 @@ final class DocumentFilters
         import std.algorithm.comparison : equal;
 
         static bool same(ref const(FilterSet) a, ref const(FilterSet) b) => a.enabled == b.enabled && a.rules == b.rules;
-        return _marked && equal!same(_sets, _shown);
+        return _shown.known && equal!same(_sets, _shown.sets);
     }
 
-    //! Puts the sets back whole as they were when the view was complete (markShown): boxes, rules edited, sets
-    //! added or removed, so the panel says what the view shows; filters nothing. A set still there keeps the name and
-    //! the file it has now, which filter nothing (renamed, exported meanwhile: the user's, 2026-12-16). For a filter the user cancelled
+    //! Puts the sets back as the view shows them: as they were when it was complete (markShown), with what was changed
+    //! since that filters nothing (a marker, a name, a file: alsoShown); filters nothing. For a filter the user cancelled
     //! while it waited (Document.CancelOutcome.dropped), which never touched the view. Before the view was ever
     //! complete (sets taken and nothing marked, take) they stay: the cancel leaves them as they are
     void restoreShown()
     {
-        if (!_marked)
+        if (!_shown.known)
             return;
-        import std.algorithm.searching : countUntil;
-
-        auto sets = copyOfSets(_shown);
-        foreach (i, ref set; sets)
-        {
-            const now = _setIds.countUntil(_shownIds[i]);
-            if (now >= 0)
-            {
-                set.name = _sets[now].name;
-                set.source = _sets[now].source;
-            }
-        }
-        _sets = sets;
-        _setIds = _shownIds.dup;
+        _sets = copyOfSets(_shown.sets);
+        _setIds = _shown.ids.dup;
         _problems = null;
         foreach (ref set; _sets)
             findProblems(set);
         rematch();
     }
 
-    //! Puts the sets back as they were when the view was complete (restoreShown) and filters it anew: for a running
+    //! Puts the sets back (restoreShown) and filters the view anew: for a running
     //! filter the user cancelled (Document.CancelOutcome.stopped), which left the view incomplete
     TrText restoreShownAndFilter()
     {
-        if (!_marked)
+        if (!_shown.known)
             return TrText.init;
         restoreShown();
         apply();
@@ -387,7 +448,7 @@ final class DocumentFilters
     {
         if (set >= _sets.length)
             return noSuchSet();
-        return edit(set, json, (s, rule) { rule.id = _ruleIds.popId(); s.rules ~= rule; return s.rules.length - 1; });
+        return edit(set, json, RuleId.init);
     }
 
     //! @brief Replaces a rule of a set, as addRule takes it
@@ -395,7 +456,7 @@ final class DocumentFilters
     {
         if (set >= _sets.length || rule >= _sets[set].rules.length)
             return noSuchSet();
-        return edit(set, json, (s, r) { r.id = s.rules[rule].id; s.rules[rule] = r; return rule; });
+        return edit(set, json, _sets[set].rules[rule].id);
     }
 
     //! @brief Checks a rule for the editor, as addRule takes it
@@ -433,11 +494,14 @@ final class DocumentFilters
         if (set >= _sets.length || rule >= _sets[set].rules.length)
             return noSuchSet();
         const changed = _sets[set].enabled && filters(_sets[set].rules[rule]);
-        _problems.remove(_sets[set].rules[rule].id);
+        const id = _sets[set].rules[rule].id;
+        _problems.remove(id);
         _sets[set].rules = _sets[set].rules.remove(rule);
         rematch();
         if (changed)
             apply();
+        else
+            alsoShown(set, (ref FilterSet shown) { shown.rules = shown.rules.remove!(r => r.id == id); });
         return TrText.init;
     }
 
@@ -509,8 +573,8 @@ final class DocumentFilters
     //! column the log doesn't have (hasColumnOf) only keeps the rule from being applied.
     //! The conditions of the rows of the editor come with no start of a line: they are bound to the columns
     //! of the log here (bindToLog).
-    //! `change` puts the rule in the set and returns where it is.
-    private TrText edit(size_t set, string json, scope size_t delegate(FilterSet*, FilterRule) change)
+    //! The rule takes the place of the one of the id `known`, or comes last if that is invalid: a new one.
+    private TrText edit(size_t set, string json, RuleId known)
     {
         import std.json : parseJSON;
 
@@ -526,14 +590,33 @@ final class DocumentFilters
                 if (!error.empty && hasColumnOf(_columns, rule.conditions[i]))
                     return error;
         bindToLog(_columns, rule);
+        rule.id = known.isValid ? known : _ruleIds.popId();
 
-        auto target = &_sets[set];
-        const before = filtersView(*target);
-        findProblem(target.rules[change(target, rule)]);
+        void put(ref FilterSet target, FilterRule own)
+        {
+            if (known.isValid)
+                changeRule(target, known, (ref r) { r = own; });
+            else
+                target.rules ~= own;
+        }
+
+        const before = filtering(_sets[set]);
+        put(_sets[set], rule);
+        findProblem(rule);
         rematch();
-        if (before || filtersView(*target))
+        if (filtering(_sets[set]) != before) // a marker beside the rules that filter doesn't change what is shown
             apply();
+        else
+            alsoShown(set, (ref FilterSet shown) { put(shown, copyOf([rule])[0]); });
         return TrText.init;
+    }
+
+    //! Changes the rule `id` of a set, if it has it
+    private static void changeRule(ref FilterSet set, RuleId id, scope void delegate(ref FilterRule) change)
+    {
+        foreach (ref rule; set.rules)
+            if (rule.id == id)
+                change(rule);
     }
 
     //! @returns why the rule can't be applied to this log (see ruleError), empty if it can
@@ -616,7 +699,9 @@ final class DocumentFilters
     {
         if (asShown() && _dropWaiting())
             return;
-        _apply(viewFilter);
+        auto filter = viewFilter;
+        _asked ~= Asked(filter, setsNow());
+        _apply(filter);
     }
 }
 
@@ -629,17 +714,41 @@ private FilterSet[] copyOfSets(const(FilterSet)[] sets)
     return result;
 }
 
-// A copy of `sets` (copyOfSets) with every set and rule of it off: a view with no filter, of the same sets
-private FilterSet[] copyOfSetsOff(const(FilterSet)[] sets)
+// The filter sets as the view shows them: copies of their own, their rules with their ids, each set with who it is
+private struct ShownSets
 {
-    auto result = copyOfSets(sets);
-    foreach (ref set; result)
+    bool known; // the view was complete once: before that there is nothing to go back to
+    FilterSet[] sets;
+    uint[] ids; // by the place in `sets`
+
+    // A set that came on top
+    void put(FilterSet set, uint id)
     {
-        set.enabled = false;
-        foreach (ref rule; set.rules)
-            rule.enabled = false;
+        if (!known)
+            return;
+        sets = copyOfSets([set]) ~ sets;
+        ids = id ~ ids;
     }
-    return result;
+
+    // Removes the set `id` if `mayGo`
+    void remove(uint id, scope bool delegate(ref const FilterSet) mayGo)
+    {
+        import std.algorithm.mutation : remove;
+        import std.algorithm.searching : countUntil;
+
+        const at = ids.countUntil(id);
+        if (at < 0 || !mayGo(sets[at]))
+            return;
+        sets = sets.remove(at);
+        ids = ids.remove(at);
+    }
+}
+
+// A filter asked and the sets it was made of
+private struct Asked
+{
+    const(LogFilter!wchar) filter; // null: none
+    ShownSets sets;
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
@@ -718,6 +827,12 @@ version (unittest)
 
         return format(`{"name": "%s", "enabled": %s, "conditions": [{"column": "app", "check": "equals", "value": "%s"}]}`,
             name, enabled, appId);
+    }
+
+    //! appRule of a marker
+    private string markerRule(string name, string appId)
+    {
+        return coloredAppRule(name, appId)[0 .. $ - 1] ~ `, "kind": "marker"}`;
     }
 
     //! appRule with a color
@@ -830,14 +945,13 @@ unittest
     assert(fx.shows("APP2") && !fx.shows("APP3"), "the view shows what the boxes say");
 
 
-    // A set removed since comes back: the sets are those the view showed
+    // A set that filters, removed since, comes back to its place: the sets filter as the view did
     assert(fx.filters.newSet().empty);
-    assert(fx.filters.enableSet(1, false).empty);
     fx.filters.markShown();
-    assert(fx.filters.enableSet(1, true).empty);
-    assert(fx.filters.remove(0).empty);
+    assert(fx.filters.remove(1).empty);
     assert(fx.filters.restoreShownAndFilter().empty);
-    assert(fx.filters.sets.length == 2 && fx.filters.sets[0].enabled && !fx.filters.sets[1].enabled);
+    assert(fx.filters.sets.length == 2 && fx.filters.sets[0].rules.length == 0 && fx.filters.sets[1].rules.length == 2);
+    assert(fx.shows("APP2") && !fx.shows("APP3"));
 }
 
 @("DocumentFilters: restoreShown puts the sets whole as the complete view had them, rules edited too, and filters nothing")
@@ -856,7 +970,6 @@ unittest
     const ids = [fx.idOf(0, 0), fx.idOf(0, 1)];
     assert(fx.filters.enableRule(0, 1, false).empty);
     assert(fx.filters.updateRule(0, 0, appRule("Three", "APP3")).empty);
-    assert(fx.filters.newSet().empty);
     const applies = fx.applyCount;
     fx.filters.restoreShown();
     assert(fx.filters.saved() == shown, "the panel as the view shows it");
@@ -866,7 +979,7 @@ unittest
     assert(fx.shows("APP1") && fx.shows("APP2") && !fx.shows("APP3"), "the conditions of the rules as they were");
 }
 
-@("DocumentFilters: restoreShown keeps the names and the files the sets have now: they filter nothing")
+@("DocumentFilters: restoreShown keeps the names and the files the sets have now, and those removed that filtered nothing")
 unittest
 {
     import std.file : remove;
@@ -883,9 +996,74 @@ unittest
     assert(fx.filters.enableSet(1, false).empty);
     assert(fx.filters.remove(0).empty);
     fx.filters.restoreShown();
-    assert(fx.filters.sets.length == 2 && fx.filters.sets[1].enabled, "the set removed back, the box as shown");
-    assert(fx.filters.sets[1].name == "Renamed", "the rename stays");
-    assert(fx.filters.sets[1].source == path);
+    assert(fx.filters.sets.length == 1 && fx.filters.sets[0].enabled, "the empty set stays removed, the box as shown");
+    assert(fx.filters.sets[0].name == "Renamed", "the rename stays");
+    assert(fx.filters.sets[0].source == path);
+}
+
+@("DocumentFilters: what filters nothing is not undone by a cancel of a filter asked before it or after")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.restore(null); // a log just opened, with no filters
+    fx.filters.markShown();
+    assert(fx.filters.newSet().empty);
+    assert(fx.filters.addRule(0, markerRule("One", "APP1")).empty);
+    assert(fx.filters.addRule(0, markerRule("Two", "APP2")).empty);
+    const ids = [fx.idOf(0, 0), fx.idOf(0, 1)];
+    assert(fx.filters.addRule(0, appRule("Only", "APP1")).empty); // filters
+    // While it runs: a marker added, one edited, one removed, a set added, one renamed
+    assert(fx.filters.addRule(0, markerRule("Three", "APP3")).empty);
+    assert(fx.filters.updateRule(0, 0, markerRule("First", "APP1")).empty);
+    assert(fx.filters.enableRule(0, 1, false).empty);
+    assert(fx.filters.newSet().empty);
+    assert(fx.filters.renameSet(1, "Marks").empty);
+
+    fx.filters.restoreShownAndFilter();
+    assert(fx.filters.sets.length == 2 && fx.filters.sets[1].name == "Marks");
+    assert(fx.filters.sets[1].rules.map!(r => r.name).array == ["First", "Two", "Three"], "only the rule that filters goes");
+    assert([fx.idOf(1, 0), fx.idOf(1, 1)] == ids);
+    assert(!fx.filters.sets[1].rules[1].enabled, "switched off by the user");
+    assert(fx.applied is null);
+
+    assert(fx.filters.removeRule(1, 0).empty && fx.filters.remove(0).empty);
+    assert(fx.filters.addRule(0, appRule("Only", "APP1")).empty);
+    fx.filters.restoreShown();
+    assert(fx.filters.sets.length == 1 && fx.filters.sets[0].rules.map!(r => r.name).array == ["Two", "Three"],
+        "what was removed stays removed");
+}
+
+@("DocumentFilters: a change that filters nothing now but would change what the view shows is undone by a cancel")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.restore(null);
+    assert(fx.filters.newSet().empty && fx.filters.addRule(0, appRule("Only", "APP1")).empty);
+    fx.filters.markShown();
+    assert(fx.filters.enableRule(0, 0, false).empty); // filters: the view is built anew
+    assert(fx.filters.enableSet(0, false).empty); // nothing of it filters any more
+    assert(fx.filters.remove(0).empty);
+    fx.filters.restoreShownAndFilter();
+    assert(fx.filters.sets.length == 1 && fx.filters.sets[0].enabled && fx.filters.sets[0].rules[0].enabled);
+    assert(fx.shows("APP1") && !fx.shows("APP2"), "the boxes are what the view showed");
+}
+
+@("DocumentFilters: a cancel of the filters a log is opened with switches off the sets that filter alone, their rules keep their boxes")
+unittest
+{
+    auto made = new Fixture();
+    assert(made.filters.newSet().empty && made.filters.addRule(0, appRule("Only", "APP1")).empty);
+    assert(made.filters.addRule(0, appRule("Off", "APP2", false)).empty);
+    assert(made.filters.newSet().empty && made.filters.addRule(0, markerRule("Mark", "APP3")).empty);
+
+    auto fx = new Fixture();
+    fx.filters.restore(made.filters.saved);
+    fx.filters.restoreShownAndFilter();
+    assert(fx.applied is null, "the view as it was opened");
+    const sets = fx.filters.sets;
+    assert(sets[0].enabled && sets[0].rules[0].enabled, "markers don't change what is shown");
+    assert(!sets[1].enabled);
+    assert(sets[1].rules[0].enabled && !sets[1].rules[1].enabled, "switched on again, the set filters as it did");
 }
 
 @("DocumentFilters: sets back to the filter the complete view shows are told so (dropWaiting), its answer in place of the filter; a rule edited is another")
@@ -942,6 +1120,39 @@ unittest
     assert(fx.filters.sets.length == 0 && fx.applied is null);
     assert(!fx.filters.remove(0).empty, "no such set");
     assert(!fx.filters.enableRule(5, 0, true).empty);
+}
+
+version (Posix)
+@("DocumentFilters: an export that fails leaves the file there as it was")
+unittest
+{
+    import core.sys.posix.signal : SIG_IGN, signal;
+    import core.sys.posix.sys.resource : getrlimit, rlimit, RLIMIT_FSIZE, setrlimit;
+    import std.file : readText, remove, tempDir, write;
+    import std.path : buildPath;
+
+    enum SIGXFSZ = 25; // druntime has no name for it
+    auto fx = new Fixture();
+    assert(fx.filters.newSet().empty && fx.filters.addRule(0, appRule("One", "APP1")).empty);
+    foreach (name; ["filters_export_full.dlt.logfilter", "filters_export_full.dlf"])
+    {
+        const path = buildPath(tempDir(), name);
+        write(path, "the filters of before");
+        scope (exit)
+            remove(path);
+        rlimit before;
+        getrlimit(RLIMIT_FSIZE, &before);
+        rlimit full = before;
+        full.rlim_cur = 0; // not a byte more can be written, as on a full disk
+        auto handler = signal(SIGXFSZ, SIG_IGN);
+        setrlimit(RLIMIT_FSIZE, &full);
+        const message = fx.filters.exportSet(0, path);
+        setrlimit(RLIMIT_FSIZE, &before);
+        signal(SIGXFSZ, handler);
+        assert(!message.empty, "said");
+        assert(readText(path) == "the filters of before");
+        assert(fx.filters.sets[0].source.length == 0);
+    }
 }
 
 @("DocumentFilters: a set is renamed, its name trimmed; an empty name or one of spaces leaves the old one")

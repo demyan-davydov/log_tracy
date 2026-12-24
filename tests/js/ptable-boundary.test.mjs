@@ -26,7 +26,7 @@ test("the table's package imports only itself, std and core", () => {
 // the package ptable_text, which imports ptable and never the other way round. The names of the text must not occur in ptable's code.
 const textDir = folderOf("ptable_text");
 const textNames = ["LineSpan", "wrapLines", "firstLineWidth", "glyphWidth", "maxMeasuredChars", "TextMeasurer",
-    "FontMetrics", "ColumnStyle", "CellStyle", "Halign", "Valign", "alignedX", "alignOffset", "wordAt", "charAt",
+    "FontMetrics", "ColumnStyle", "CellStyle", "Halign", "Valign", "alignedX", "alignOffset", "wordAt",
     "caretAt", "wholeText", "TextSpot", "caretInText", "rectsInText", "unitInText"];
 const textName = new RegExp(`\\b(${textNames.join("|")})\\b`, "g");
 

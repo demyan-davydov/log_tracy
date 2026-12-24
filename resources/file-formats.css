@@ -53,4 +53,5 @@
 /* Programs and their dumps, the rest */
 .file-format.elf {}
 .file-format.core {}
+.file-format.sqlite {}
 .file-format.binary {}

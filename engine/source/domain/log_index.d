@@ -467,8 +467,8 @@ struct LogIndex
 
     //! @return true if a pass has something to do: the source has bytes not
     //! split into records, records held for the parts of a message that its
-    //! end lets out, an index doesn't cover what it is built over, or the time
-    //! summary doesn't cover the full blocks of the records
+    //! end lets out, a load no byte will end (only of a source that is filling it waits for the next ones), an
+    //! index doesn't cover what it is built over, or the time summary doesn't cover the full blocks of the records
     bool behind()
     {
         assert(!busy, "a pass is running");
@@ -488,8 +488,10 @@ struct LogIndex
         // message, and a record cut by the end of the data, are let out
         if (state.ended && !_store.full && (_store.holding || _store.scannedBytes < state.tail))
             return true;
-        // A source that was filling ended: its load, which went on till then, is over (or fails)
-        if (state.ended && !_loaded)
+        // The load isn't over, and no byte tells it: a source that was filling ended (its load, which went on till
+        // then, is over or fails), or the pass of an empty file was cancelled before it began. While it is filling
+        // the next bytes, or its end, bring a pass
+        if (!_loaded && !state.filling)
             return true;
         if (_view.behind(_views.recordsInOrder(_store.length)))
             return true;
@@ -712,14 +714,13 @@ struct LogIndex
             const t = (*catalog)[id];
             // Under the lock: a trim lets the head of the catalog go
             const offsets = catalog.inTurnOffsets(id);
-            const empty = t.started && t.ended && t.packets == 0; // a whole file of no bytes
-            if (offsets.length == 0 && !empty)
+            if (offsets.length == 0 && !t.complete) // complete with none: a file of no bytes
                 throw new TrTextException(trText("the log doesn't have the start of this file"));
             // Its records stay till it is read: the ring of a stream would cut them meanwhile
             auto hold = _store.hold(t.offset);
             if (!hold.held)
                 throw new TrTextException(trText("the start of this file is no longer in the log"));
-            return new HeldAttachment(hold, offsets, t.started ? t.size : 0, format);
+            return new HeldAttachment(hold, offsets, t.started ? t.size : 0, t.complete, format);
         }
     }
 
@@ -811,7 +812,7 @@ struct LogIndex
         assert(!_backgroundSlot.busy(), "indexes are being built");
 
         _anchors = anchors;
-        auto rows = AnchorRows(msgIndex, anchored);
+        auto rows = AnchorRows(msgIndex);
         if (msgIndex < _store.first)
             return rows; // gone with the head of the log: no row shows it
         if (msgIndex >= _views.recordsInOrder(_store.length))
@@ -1922,6 +1923,57 @@ version (unittest)
         }
     }
 
+    //! A file of no bytes, not ended (as a real one: it may grow). Another thread than its maker's, asking its state,
+    //! waits till it is opened (after 10 seconds by itself: a test that never opens it fails instead of hanging)
+    private final class HeldSource : ByteSource
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs, seconds;
+
+        private Thread _maker;
+        private shared bool _open, _held;
+
+        this()
+        {
+            _maker = Thread.getThis;
+        }
+
+        void open()
+        {
+            atomicStore(_open, true);
+        }
+
+        //! Waits till a thread waits for it to open
+        void waitHeld()
+        {
+            const deadline = MonoTime.currTime + 10.seconds;
+            while (!atomicLoad(_held) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+            assert(atomicLoad(_held), "no pass asked for its state");
+        }
+
+        override bool isStream() const pure nothrow @nogc => false;
+
+        override const(ubyte)[] data() const pure nothrow @nogc => null;
+
+        override State state() const nothrow @nogc
+        {
+            if (Thread.getThis !is _maker)
+            {
+                atomicStore(*cast(shared(bool)*) &_held, true);
+                const deadline = MonoTime.currTime + 10.seconds;
+                while (!atomicLoad(_open) && MonoTime.currTime < deadline)
+                    Thread.sleep(1.msecs);
+            }
+            return State(0, Flow.idle, Link.online);
+        }
+
+        override void close() nothrow @nogc
+        {
+        }
+    }
+
     //! GrowingSource that can be read into a buffer (ReadableSource, as a file is), and counts the reads
     private final class ReadingSource : GrowingSource, ReadableSource
     {
@@ -2485,20 +2537,20 @@ unittest
     size_t[] mainRows() { size_t[] r; foreach (i; 0 .. index._views.mainLength(100)) r ~= index._views.mainRecordAt(i); return r; }
     size_t[] searchRows() { size_t[] r; foreach (i; 0 .. index._views.searchLength) r ~= index._views.searchRecordAt(i); return r; }
 
-    assert(anchor(65, true) == AnchorRows(65, true, false, false), "past the filter: the pass lists it");
+    assert(anchor(65, true) == AnchorRows(65, false, false), "past the filter: the pass lists it");
     assert(mainRows == [0, 10, 20, 30, 40] && index._search.scanned == 3);
 
-    assert(anchor(15, true) == AnchorRows(15, true, true, true), "in both, searched");
+    assert(anchor(15, true) == AnchorRows(15, true, true), "in both, searched");
     assert(mainRows == [0, 10, 15, 20, 30, 40] && searchRows == [0, 10, 15, 20]);
     assert(index._search.scanned == 4, "the rows the search covered moved down");
 
-    assert(anchor(45, true) == AnchorRows(45, true, true, false), "past the search: the pass lists it");
+    assert(anchor(45, true) == AnchorRows(45, true, false), "past the search: the pass lists it");
     assert(index._search.scanned == 4);
 
-    assert(anchor(25, true) == AnchorRows(25, true, true, true), "the row the search takes next");
+    assert(anchor(25, true) == AnchorRows(25, true, true), "the row the search takes next");
     assert(searchRows == [0, 10, 15, 20, 25] && index._search.scanned == 5);
 
-    assert(anchor(15, false) == AnchorRows(15, false, true, true), "it matches neither");
+    assert(anchor(15, false) == AnchorRows(15, true, true), "it matches neither");
     assert(mainRows == [0, 10, 20, 25, 30, 40, 45] && searchRows == [0, 10, 20, 25]);
     assert(index._search.scanned == 4, "the rows the search covered moved up");
 
@@ -2587,6 +2639,28 @@ unittest
     assert(filter.lowestAsked >= covered, "asked again about the records it had covered");
     assert(index.mainViewItemsCount == lines / 2 && index.searchViewItemsCount == lines / 2);
     assert(index._view.scanned == lines && !index.behind);
+}
+
+@("LogIndex: an empty file whose first pass was cancelled before it began is loaded by the next one")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import formats.plain_text : PlainTextFormat;
+
+    auto source = new HeldSource();
+    auto events = new EventBusAsync();
+    auto index = LogIndex(source, new PlainTextFormat(), events);
+    scope (exit)
+        source.open();
+    source.waitHeld(); // its pass has asked nothing yet but the state of the source
+    index.cancelCurrentOperation();
+    source.open();
+    waitForOperation(index, () => true);
+    assert(endingOf(events).result == OperationFinished.Result.Cancelled && !index.loadReached);
+
+    assert(index.viewsBehind, "no byte to split, but its load is not over");
+    waitForOperation(index, () => index.runPass());
+    assert(index.loadReached && !index.viewsBehind, "over, and no pass after it");
 }
 
 @("LogIndex: a cancel or a lost file stops the blocks being scanned, not only the next ones")
@@ -2845,6 +2919,39 @@ unittest
     file.close();
     index.trim(data.length);
     assert(index.firstMessage == 6, "let go once closed: the last record stays");
+}
+
+@("LogIndex.openAttachment: a complete file of no bytes opens, without its end too; one its writer couldn't send doesn't")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+    import domain.attachments : AttachmentState;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.exception : assertThrown;
+    import utils.tr_text : TrTextException;
+
+    const data = VerboseArgs().str("FLST").u32(7).str("empty").u32(0).str("today").u32(0).u32(3).str("FLST").record()
+        ~ VerboseArgs().str("FLST").u32(8).str("refused").u32(0).str("today").u32(0).u32(3).str("FLST").record()
+        ~ VerboseArgs().str("FLER").i32(-400).i32(-5).u32(8).str("refused").u32(0).str("today").u32(0).str("FLER").record();
+    const path = buildPath(tempDir(), "log_index_open_empty_" ~ thisProcessID.to!string ~ ".dlt");
+    write(path, data);
+    scope (exit)
+        remove(path);
+
+    auto index = LogIndex(new FileSource(path), new DltFormat(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    assert(index.attachments[0].state == AttachmentState.complete);
+    auto file = index.openAttachment(0);
+    scope (exit)
+        file.close();
+    assert(file.write((const(ubyte)[] bytes) { assert(bytes.length == 0); }) == 0);
+    assert(index.attachments[1].state == AttachmentState.failed);
+    assertThrown!TrTextException(index.openAttachment(1));
 }
 
 @("LogIndex.openAttachment: a file opened is read after its index is gone")

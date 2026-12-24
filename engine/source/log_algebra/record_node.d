@@ -146,9 +146,11 @@ final class RecordNode
         return rebuilt(node, instead, 0);
     }
 
-    //! @returns the records of `node` numbered `from` and on: every record of a log (`all`) in a tree rebuilt is its
-    //!   records from `from`. A tree with no slice takes each record by that record alone, so each of its nodes
-    //!   reads those alone, a node built on twice too (unlike a range of the whole, which would compute it whole)
+    //! @returns the records of `node` numbered `from` and on: every record of a log (`all`) and the numbers of every
+    //!   set in a tree rebuilt are those from `from`. A tree with no slice takes each record by that record alone, so
+    //!   each of its nodes reads those alone, a node built on twice too (unlike a range of the whole, which would
+    //!   compute it whole). The numbers are cut too: a record before `from` left in a set would be in the result
+    //!   though what the tree takes away from it is not read there
     static RecordNode tailOf(const RecordNode node, ulong from)
     in (!node.sliced, "a slice moves with the records before it")
     {
@@ -173,7 +175,8 @@ final class RecordNode
             const(RecordNode)[] sources;
             foreach (source; n.sources)
                 sources ~= copy(source);
-            const numbers = n.numbers.isPart ? n.numbers.compacted : n.numbers;
+            const held = from > 0 ? n.numbers.cut(from, ulong.max) : n.numbers;
+            const numbers = held.isPart ? held.compacted : held;
             auto one = new RecordNode(n.kind, n.log, sources, n.predicate, n.caveats, n.frozen, numbers,
                 n.offset, n.count, n.backward, n.from, n.to);
             return made[n] = n.kind == NodeKind.all && from > 0 ? range(one, from, ulong.max) : one;
@@ -309,6 +312,14 @@ unittest
     assert(tailA is tail.sources[1].sources[0], "a rebuilt once");
     const from = tailA.sources[0];
     assert(from.kind == NodeKind.range && from.from == 7 && from.to == ulong.max && from.sources[0].kind == NodeKind.all);
+}
+
+@("RecordNode.tailOf: the numbers of a set in the tree before the number given are left out")
+unittest
+{
+    const kept = RecordNode.of(ComputedRecords(LogReading(log1, 10), RecordNumbers.of([1, 2, 7, 9])));
+    const tail = RecordNode.tailOf(RecordNode.subtract(kept, RecordNode.all(log1)), 7);
+    assert(tail.sources[0].numbers.array == [7, 9] && !tail.sources[0].numbers.isPart, "numbers of its own");
 }
 
 @("bytesOfTree: its nodes and the numbers of its sets, a node of many places once")

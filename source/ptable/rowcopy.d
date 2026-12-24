@@ -3,26 +3,14 @@
 //! text and what it shows (`shownOf`, the rule of the entry too): a part copies a part of what it shows, a whole cell its text.
 module ptable.rowcopy;
 
+version (unittest) import ptable.column : TableColumn;
 version (unittest) import ptable.testing : tabbed, tabbedUpTo;
 import ptable.column : CellTexts;
 import ptable.columnset : ColumnSet;
 import ptable.layout : Placements;
 import ptable.model;
 import ptable.rowranges : RowRange;
-import ptable.selection : CopyCell, CopyFormat, rangeText, TextRange;
-
-/// How many rows a copy of rows took of how many it was asked for (the rows of the ranges the model has, less the virtual ones
-/// passed before it stopped): fewer when the limit of the format stopped it
-struct CopiedRows
-{
-    size_t copied;
-    size_t asked;
-
-    bool cut() const
-    {
-        return copied < asked;
-    }
-}
+import ptable.selection : CopiedRows, CopiedText, CopyCell, CopyFormat, rangeText, TextRange;
 
 final class RowCopier
 {
@@ -75,7 +63,14 @@ final class RowCopier
     /// The text of a range of the selected text; a cell selected whole is its full text if `wholeCellsInFull`
     wstring ofRange(TextRange range, const(bool)[] wanted, ref const Placements p, bool wholeCellsInFull)
     {
-        return rangeText(range, (size_t row) => cellsOf(row, wanted, p), _format, _model.itemCount(), wholeCellsInFull);
+        CopiedRows copied;
+        return ofRange(range, wanted, p, wholeCellsInFull, copied);
+    }
+
+    /// The same, and how many rows it took of how many the range has (`copied`)
+    wstring ofRange(TextRange range, const(bool)[] wanted, ref const Placements p, bool wholeCellsInFull, out CopiedRows copied)
+    {
+        return rangeText(range, (size_t row) => cellsOf(row, wanted, p), _format, _model.itemCount(), wholeCellsInFull, copied);
     }
 
     /// The rows of `ranges` (sorted), joined as the format says, in their order: the rows the model has and that are real ones. The text
@@ -89,17 +84,13 @@ final class RowCopier
     /// The same, and how many rows it took of how many were asked (`copied`)
     wstring ofRows(const(RowRange)[] ranges, const(bool)[] wanted, ref const Placements p, bool wholeCellsInFull, out CopiedRows copied)
     {
-        import std.array : appender;
-
-        auto text = appender!wstring;
         const count = _model.itemCount();
-        size_t asked, virtuals;
+        size_t asked;
         foreach (range; ranges)
             if (range.first < count)
                 asked += (range.last < count ? range.last : count - 1) - range.first + 1;
-        scope (exit)
-            copied.asked = asked - virtuals;
-        foreach (range; ranges)
+        auto text = CopiedText(_format, asked);
+        rowsOfAll: foreach (range; ranges)
         {
             if (range.first >= count)
                 break;
@@ -108,27 +99,13 @@ final class RowCopier
             {
                 const cells = cellsOf(row, wanted, p);
                 if (cells is null)
-                {
-                    ++virtuals;
-                    continue;
-                }
-                const line = lineOf(cells, wholeCellsInFull);
-                const limit = _format.limit;
-                const added = (text.data.length ? _format.rows.length : 0) + line.length;
-                if (text.data.length + added > limit)
-                {
-                    if (text.data.length)
-                        return text.data;
-                    copied.copied = 1;
-                    return line[0 .. limit]; // a single row over the limit is cut, not dropped
-                }
-                if (text.data.length)
-                    text ~= _format.rows;
-                text ~= line;
-                ++copied.copied;
+                    text.skip(); // a virtual one
+                else if (!text.add(lineOf(cells, wholeCellsInFull)))
+                    break rowsOfAll;
             }
         }
-        return text.data;
+        copied = text.rows;
+        return text.text;
     }
 
     /// The cells of an item, joined as the format says: their full texts if `wholeCellsInFull`, else as they are shown
@@ -263,4 +240,35 @@ unittest
     assert(model.reads[2] == 1 && model.reads[3] == 1 && model.reads[4] == 1, "one read of the model for each");
     auto short_ = new RowCopier(model, columns, tabbedUpTo(4));
     assert(short_.ofRows([RowRange(2, 4)], null, p, true) == "d0 t"w, "a row longer than the limit is cut to it");
+}
+
+@("RowCopier: rows with no text take a line each in a copy, the first ones too")
+unittest
+{
+    import ptable.layout : ColumnLayout, placeColumns;
+
+    static final class Blank : NumbersModel
+    {
+        this() { super(4); }
+        override bool item(size_t index, ref RowData row, const(bool)[] wanted)
+        {
+            const ok = super.item(index, row, wanted);
+            row.cells = [CellData(index < 2 ? ""w : "a"w)];
+            return ok;
+        }
+
+        override TableColumn[] columns()
+        {
+            return super.columns()[0 .. 1];
+        }
+    }
+
+    auto columns = new ColumnSet(new ColumnLayout);
+    auto model = new Blank;
+    columns.refresh(model.columns());
+    const p = placeColumns(columns.columns, new ColumnLayout, 300);
+    CopiedRows copied;
+    assert(new RowCopier(model, columns, tabbed).ofRows([RowRange(0, 3)], null, p, true, copied) == "\n\na\na"w && copied == CopiedRows(4, 4));
+    assert(new RowCopier(model, columns, tabbedUpTo(2)).ofRows([RowRange(0, 3)], null, p, true, copied) == "\n"w && copied == CopiedRows(2, 4),
+        "the limit counts their ends of lines");
 }

@@ -1,6 +1,6 @@
 //! The main window: the bridge between the script (xcall and the global
-//! functions it calls back) and the AppSession, and the rows and columns of
-//! the log tables as Sciter values.
+//! functions it calls back) and the AppSession, the values of Sciter converted
+//! here. The log tables draw themselves (ui/log_table).
 module ui.main_window;
 
 import utils.date_order : dateOrderOf, systemDateOrder;
@@ -220,7 +220,7 @@ class MainWindow : SciterWindow
             answer(_session.mcpSettingsJson());
             return true;
         case "getMcpConnect":
-            // getMcpConnect(port, token) -> {stdio, http}
+            // getMcpConnect(port, token) -> the commands by client (ui/mcp_json connectJson)
             answer(_session.mcpConnectJson(param!int(0), param!string(1)));
             return true;
         case "checkMcpPort":
@@ -381,7 +381,7 @@ class MainWindow : SciterWindow
             answer(columnsJson(document.columns, document.formatInfo.id));
             return true;
         case "setAnchor":
-            // setAnchor(docId, messageIndex, value) -> {"refused", "max", "full", "pending", "rows"}: AppSession.setAnchor
+            // setAnchor(docId, messageIndex, value) -> {"refused", "stream", "max", "full", "pending"}: AppSession.setAnchor
             // The index as a double: an int ends at 2^31, a stream numbers past it. One that is no
             // number, or none (-1), is refused
             answer(_session.setAnchor(docParam(), param!double(1, -1), param!bool(2)));

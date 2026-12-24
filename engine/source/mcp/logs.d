@@ -16,7 +16,7 @@
 //! logs let go written here, the tabs shown there), said in the words of mcp/log_texts (pastText). The store's thread
 //! is the server's (mcp/store_access), shared with the tabs too; the work makes all three and gives them here, and
 //! the tabs know nothing of InvestigationLogs.
-//! That a log was read anew is said once (markSaid, in the words of mcp/log_texts).
+//! That a log was read anew is said once (renumberedSaid; the words are of mcp/log_texts).
 module mcp.logs;
 
 import core.time : Duration, MonoTime;
@@ -25,16 +25,18 @@ import domain.document : Document, DocumentState;
 import domain.document_id : DocumentId;
 import domain.document_store : DocumentHold, DocumentStore;
 import domain.index.record_store : RecordsLease;
+import domain.format_request : FormatRequest;
 import log_core.log_format : ChoiceOrigin, ColumnInfo, FormatChoice, FormatInfo;
 import mcp.app_state : AppState, SharedTab;
 import domain.attachment_kind : AttachmentKind;
 import mcp.attachment_files : AttachmentFiles;
 public import mcp.log_info : AttachedFrom, LogInfo, NoSuchLog, NotShared; // what the callers of InvestigationLogs get of it
 import mcp.attachment_files : attachedName;
-import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, renumberedNote, sendingText;
+import mcp.log_texts : attachedText, goesOn, noAttachmentText, pastText, sendingText;
 import mcp.id_history : IdHistory;
 import mcp.user_tabs : UserTabs;
-import mcp.session : ToolError, ToolResult;
+import mcp.tool : ToolResult;
+import mcp.tool_error : ToolError;
 import mcp.store_access : StoreAccess, StoreRefusal, StoreRefused;
 import mcp.store_thread : StoreThread;
 import mcp.investigation_id : InvestigationId;
@@ -84,7 +86,7 @@ final class InvestigationLogs
     // go) and by the tabs (shown)
     private IdHistory _history;
 
-    //! Told the logs of the server after each change, under its lock (to take a leaf lock
+    //! Told the logs of the server after each change, of the owners of one too, under its lock (to take a leaf lock
     //! only, SharedWork.held); null: none
     void delegate(const(HeldLog)[] logs) nothrow onChanged;
 
@@ -98,10 +100,23 @@ final class InvestigationLogs
         DocumentHold hold;
         string path;
         MonoTime openedAt;
-        uint generation; // of the document when the server last looked at it
-        FileStamp stamp; // of the file when it was opened
+        uint toldGeneration; // of the document as the answers told of it last (renumberedSaid): behind it, read anew since
+        FileStamp stamp; // of the file when it was opened, or found read anew
         InvestigationId[] owners; // the investigations that hold it: never empty while it is a log of the server
         AttachedFrom from; // of a file sent in a log: where it came from; its path is the file written, removed with it
+        uint stampedGeneration; // of the document `stamp` was taken for
+
+        this(DocumentHold hold, string path, MonoTime openedAt, uint generation, FileStamp stamp,
+            InvestigationId[] owners)
+        {
+            this.hold = hold;
+            this.path = path;
+            this.openedAt = openedAt;
+            toldGeneration = generation;
+            this.stamp = stamp;
+            this.owners = owners;
+            stampedGeneration = generation;
+        }
     }
 
     //! @param served - the store's thread of the server, the one `tabs` reads the window on
@@ -168,8 +183,8 @@ final class InvestigationLogs
         import utils.archive.archive_path : archiveMemberPath, diskFileOf;
         import utils.tr_text : english, trTextOf;
 
-        const choice = FormatChoice(formatId);
-        if (const at = takeStored(path, choice, owner, cancelled)) // read so already: read once
+        const request = FormatRequest.pick(formatId);
+        if (const at = takeStored(path, request, owner, cancelled)) // read so already: read once
             return infoOf(_logs[at - 1]);
         if (!exists(diskFileOf(path))) // of a file in an archive, the archive; a stream is no file
             throw new ToolError("no file " ~ path);
@@ -188,7 +203,7 @@ final class InvestigationLogs
             bool stored;
             try
             {
-                doc = _open(path, choice, choice.isSet ? ChoiceOrigin.picked : ChoiceOrigin.given); // given unset: detected
+                doc = _open(path, request.chosen, request.origin);
                 hold = _store.add(doc, path);
                 stored = true;
                 generation = _store.generation(hold.docId);
@@ -212,17 +227,20 @@ final class InvestigationLogs
     //!   `owner`: its
     //! bytes as far as they came in turn written to a file of the server (AttachmentFiles), opened as open opens a
     //! file, its format detected (`formatId` null) or picked. The same file of the same reading of the parent (its
-    //! generation) in the same format is one log: a later call, of this investigation or another, takes it; another
+    //! generation) in the same format is one log: a later call, of this investigation or another, takes it, unless more
+    //! of the file came since: that is another log, the one opened before stays as it was; another
     //! format is another log, as open opens a file in another format. The file goes with the log (release)
     //! @param owner - an investigation with a run going (Investigations.begin .. end): it is not let go meanwhile; not
     //!   checked here
     //! @param cancelled - stops the writing (nothing is left) and the waits for the store's thread
+    //! @param opensAnew - called before the file is written for a log of its own, not when a log opened before is taken;
+    //!   what it throws refuses the log; null: none
     //! @throws NoSuchLog if `parent` is no log of the server; StoreRefused if the store's thread didn't serve or the
     //!   call was cancelled (the writing too); ToolError if the file is not in it, is still sending, can't be read (its
     //!   start is not in the log), is an archive (told by its first bytes: it isn't written whole) or a log no format
     //!   reads, or the parent was read anew meanwhile
     LogInfo openAttachedLog(uint parent, size_t file, string formatId, InvestigationId owner,
-        scope bool delegate() cancelled = null)
+        scope bool delegate() cancelled = null, scope void delegate() opensAnew = null)
     {
         import domain.attachment_kind : AttachmentKind, attachmentKindHead;
         import domain.attachments : AttachmentState;
@@ -235,6 +253,7 @@ final class InvestigationLogs
             throw new ToolError("this server opens no attachments");
         Attachment a;
         uint generation;
+        string parentKey;
         {
             _lock.lock();
             scope (exit)
@@ -245,13 +264,13 @@ final class InvestigationLogs
             if (a.state == AttachmentState.sending)
                 throw new ToolError(sendingText(a, parent, goesOn(info)));
             generation = info.generation;
-            if (const at = attachedAt(DocumentId(parent), generation, file, formatId))
-            {
-                addOwner(_logs[at - 1], owner);
-                return infoOf(_logs[at - 1], null, cancelled);
-            }
+            parentKey = info.fileKey;
+            if (const at = attachedAt(DocumentId(parent), generation, a, formatId))
+                return takeAttached(_logs[at - 1], owner, cancelled);
         }
 
+        if (opensAnew !is null)
+            opensAnew();
         // Written with no lock held: a file may be large
         string[] refusals;
         LogInfo now;
@@ -316,11 +335,10 @@ final class InvestigationLogs
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        if (const at = attachedAt(DocumentId(parent), generation, file, formatId)) // another run opened it meanwhile
+        if (const at = attachedAt(DocumentId(parent), generation, a, formatId)) // another run opened it meanwhile
         {
             _files.remove(path);
-            addOwner(_logs[at - 1], owner);
-            return infoOf(_logs[at - 1], null, cancelled);
+            return takeAttached(_logs[at - 1], owner, cancelled);
         }
         LogInfo opened;
         try
@@ -343,7 +361,7 @@ final class InvestigationLogs
             if (entry.hold.docId == opened.id)
             {
                 entry.from = AttachedFrom(DocumentId(parent), generation, file, a.state == AttachmentState.complete,
-                    written, a.size, formatId.length ? formatId : null);
+                    written, a.size, formatId.length ? formatId : null, a.inTurn, parentKey);
                 opened.attachedFrom = entry.from;
             }
         tellChanged(); // named as a file of its log now
@@ -610,26 +628,18 @@ final class InvestigationLogs
         }
     }
 
-    //! @brief Adds to `result`, the answer of a tool of the log of `info`, what it says of a
-    //! log read anew (renumberedNote in its text, `renumbered` in its data) and remembers it
-    //! was said: a later answer doesn't say it again. Called once the answer is made: a call
-    //! that fails says nothing, and the next answer says it
-    void markSaid(ref ToolResult result, in LogInfo info)
+    //! An answer said that the log of `info` was read anew (log_texts.markRenumbered), if it was: a later one doesn't say
+    //! it again (LogInfo.renumbered)
+    void renumberedSaid(in LogInfo info)
     {
-        import mcp.session : addNote;
-        import std.json : JSONType;
-
         if (!info.renumbered)
             return;
         _lock.lock();
         scope (exit)
             _lock.unlock();
-        addNote(result, renumberedNote(info));
-        if (result.structured.type == JSONType.object)
-            result.structured["renumbered"] = true;
         foreach (ref entry; _logs)
-            if (entry.hold.docId == info.id && info.generation > entry.generation)
-                entry.generation = info.generation;
+            if (entry.hold.docId == info.id && info.generation > entry.toldGeneration)
+                entry.toldGeneration = info.generation;
     }
 
     //! @returns the tabs of the user, as the server reads them
@@ -638,15 +648,23 @@ final class InvestigationLogs
         return _tabs;
     }
 
-    // Under the lock: 1 + the index in _logs of the log of the file `file` of `parent` read as of `generation`, in
-    // the format `formatId` (null: detected); 0 if none
-    private size_t attachedAt(DocumentId parent, uint generation, size_t file, string formatId)
+    // Under the lock: 1 + the index in _logs of the log of the file `a` of `parent` read as of `generation`, in
+    // the format `formatId` (null: detected); 0 if none, or if more packets of the file came since it was written
+    private size_t attachedAt(DocumentId parent, uint generation, in Attachment a, string formatId)
     {
         foreach (i, ref entry; _logs)
             if (entry.from.isSet && entry.from.parent == parent && entry.from.generation == generation
-                && entry.from.file == file && entry.from.format == (formatId.length ? formatId : null))
+                && entry.from.file == a.id && entry.from.format == (formatId.length ? formatId : null)
+                && entry.from.inTurn >= a.inTurn)
                 return i + 1;
         return 0;
+    }
+
+    // Under the lock: the log `entry` of a file sent in a log (attachedAt) for `owner`, as it was opened
+    private LogInfo takeAttached(ref Entry entry, InvestigationId owner, scope bool delegate() cancelled)
+    {
+        addOwner(entry, owner);
+        return infoOf(entry, null, cancelled);
     }
 
     // The refusal of a file that is an archive
@@ -667,13 +685,16 @@ final class InvestigationLogs
         return list[file - first];
     }
 
-    // Under the lock: `owner` holds `entry`, told to onTaken (held already too)
+    // Under the lock: `owner` holds `entry`, told to onTaken (held already too), and to onChanged if it didn't
     private void addOwner(ref Entry entry, InvestigationId owner)
     {
         import std.algorithm.searching : canFind;
 
         if (!entry.owners.canFind(owner))
+        {
             entry.owners ~= owner;
+            tellChanged();
+        }
         tellTaken(owner, entry.hold.docId.toInt);
     }
 
@@ -684,12 +705,12 @@ final class InvestigationLogs
             onTaken(owner, id);
     }
 
-    // Under the lock: holds for `owner` the document the store has of the file `path` read as `choice` asks
-    // (FormatRequest.readBy of the window: detected, or picked by its id; not one whose lines told better columns), one that may be taken
+    // Under the lock: holds for `owner` the document the store has of the file `path` read as `request` asks
+    // (FormatRequest.readBy), one that may be taken
     // (DocumentState.mayBeTaken: not done for, its source not lost); a log of the server already
     // gets the owner. A stream is no file to open
     // @returns 1 + the index in _logs of the log taken; 0 if none is read so
-    private size_t takeStored(string path, FormatChoice choice, InvestigationId owner, scope bool delegate() cancelled)
+    private size_t takeStored(string path, FormatRequest request, InvestigationId owner, scope bool delegate() cancelled)
     {
         if (isStreamAddress(path))
             return 0;
@@ -697,8 +718,7 @@ final class InvestigationLogs
         _served.run({
             id = _store.findBySourcePath(path, (DocumentId found) {
                 auto doc = _store.doc(found);
-                return doc.state.mayBeTaken && (choice.isSet ? doc.formatChoice.id == choice.id && !doc.formatOutdone
-                    : doc.isAsDetected);
+                return doc.state.mayBeTaken && request.readBy(doc.knownFormat);
             });
         }, cancelled);
         if (!id.isValid)
@@ -871,7 +891,8 @@ final class InvestigationLogs
             _logs.map!(e => e.hold.docId.toInt)));
     }
 
-    // A snapshot of the log: its document read on the store's thread
+    // A snapshot of the log: its document read on the store's thread. One found read anew has the stamp of its file
+    // taken anew, kept in `entry`
     private LogInfo infoOf(ref Entry entry, scope void delegate(Document) alsoThere = null,
         scope bool delegate() cancelled = null)
     {
@@ -886,9 +907,14 @@ final class InvestigationLogs
             info.state = doc.state;
             info.generation = _store.generation(entry.hold.docId);
         }, cancelled);
+        if (info.generation != entry.stampedGeneration) // read anew: its numbers are of the file as it is now
+        {
+            entry.stamp = sourceStamp(entry.path);
+            entry.stampedGeneration = info.generation;
+        }
         info.stamp = entry.stamp;
         info.elapsed = _now() - entry.openedAt;
-        info.renumbered = info.generation != entry.generation;
+        info.renumbered = info.generation != entry.toldGeneration;
         info.owners = entry.owners.idup;
         info.attachedFrom = entry.from;
         return info;
@@ -955,7 +981,8 @@ version (unittest)
 
     private string errorOf(scope void delegate() call)
     {
-        import mcp.session : ToolError, ToolResult;
+        import mcp.tool : ToolResult;
+        import mcp.tool_error : ToolError;
         import std.exception : collectException;
 
         auto e = collectException!ToolError(call());
@@ -1355,7 +1382,7 @@ unittest
         rmdirRecurse(path.dirName);
 
     const text = logs.open(path, "text", investigationA);
-    assert(text.format.id == "text" && !store.doc(text.id).formatDetected);
+    assert(text.format.id == "text" && !store.doc(text.id).knownFormat.detected);
     const dlt = logs.open(path, "dlt", investigationA);
     assert(dlt.format.id == "dlt" && dlt.id != text.id, "picked as the window does: no other format stands in");
 
@@ -1394,12 +1421,12 @@ unittest
     const tab = store.add(shown, path);
     appendTo(path, line.replicate(40));
     const deadline = MonoTime.currTime + 5.seconds;
-    while (!shown.formatOutdone && MonoTime.currTime < deadline)
+    while (!shown.knownFormat.outdone && MonoTime.currTime < deadline)
     {
         store.dispatchEvents();
         Thread.sleep(5.msecs);
     }
-    assert(shown.formatOutdone && shown.formatChoice.id == "text");
+    assert(shown.knownFormat.outdone && shown.formatChoice.id == "text");
 
     const opened = logs.open(path, null, investigationA);
     assert(opened.id != tab.docId && opened.format.id == "custom-text");
@@ -1438,8 +1465,8 @@ unittest
     appendTo(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
     waitFor(() => store.doc(first.id).messageCount == 1);
     appendTo(path, line.replicate(40));
-    waitFor(() => store.doc(first.id).formatOutdone);
-    assert(store.doc(first.id).formatOutdone && !store.doc(first.id).formatChoice.lineTemplate.length);
+    waitFor(() => store.doc(first.id).knownFormat.outdone);
+    assert(store.doc(first.id).knownFormat.outdone && !store.doc(first.id).formatChoice.lineTemplate.length);
 
     const anew = logs.open(path, "custom-text", investigationA);
     assert(anew.id != first.id && store.doc(anew.id).formatChoice.lineTemplate.length);
@@ -1448,6 +1475,7 @@ unittest
 @("InvestigationLogs: a log read anew is said until an answer says it, with the generation of its document")
 unittest
 {
+    import mcp.log_texts : markRenumbered, renumberedNote;
     import std.json : JSONValue;
     import std.algorithm.searching : canFind;
     import std.file : rmdirRecurse;
@@ -1469,12 +1497,13 @@ unittest
     assert(anew.renumbered && anew.generation == opened.generation + 1);
     assert(logs.info(opened.id.toInt).renumbered, "not said yet: a failed call doesn't say it");
     auto answer = ToolResult("Answer", JSONValue(["log": 1]));
-    logs.markSaid(answer, anew);
+    markRenumbered(answer, anew);
+    logs.renumberedSaid(anew);
     assert(answer.text.canFind("Answer\nNote: log ") && answer.text.canFind("read anew") && answer.structured["renumbered"].boolean);
     assert(answer.structured["notes"].array.length == 1 && answer.structured["notes"][0].str.canFind("read anew"));
     assert(!logs.info(opened.id.toInt).renumbered, "said once");
     auto later = ToolResult("Later", JSONValue(["log": 1]));
-    logs.markSaid(later, logs.info(opened.id.toInt));
+    markRenumbered(later, logs.info(opened.id.toInt));
     assert(later.text == "Later" && "renumbered" !in later.structured.object);
 }
 
@@ -2210,6 +2239,105 @@ unittest
     assert(!exists(opened.path), "let go: its file removed");
 }
 
+@("InvestigationLogs.openAttachedLog: a file opened with packets missing is opened anew once more of them came")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
+
+    auto f = ToolFixture.make("open_attached_grown");
+    scope (exit)
+        f.close();
+    ubyte[] inner = buildDltMessage() ~ buildDltMessage() ~ buildDltMessage() ~ buildDltMessage();
+    const half = inner.length / 2;
+    ubyte[] data = buildDltMessage();
+    data ~= VerboseArgs().str("FLST").u32(1).str("inner.dlt").u32(cast(uint) inner.length).str("today").u32(2)
+        .u32(4096).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner[0 .. half]).str("FLDA").record();
+    const parent = f.openComplete("outer.dlt", data);
+    const first = f.logs.openAttachedLog(parent, 0, null, investigationA);
+    assert(!first.attachedFrom.whole && first.attachedFrom.bytes == half);
+    assert(f.logs.openAttachedLog(parent, 0, null, investigationA).id == first.id, "nothing more came: the same log");
+
+    ubyte[] rest = VerboseArgs().str("FLDA").u32(1).u32(2).raw(inner[half .. $]).str("FLDA").record();
+    rest ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+    f.grow(parent, rest, 2);
+    const again = f.logs.openAttachedLog(parent, 0, null, investigationB);
+    assert(again.id != first.id && again.attachedFrom.whole && again.attachedFrom.bytes == inner.length);
+    assert(f.logs.openAttachedLog(parent, 0, null, investigationA).id == again.id, "the whole one from now on");
+}
+
+@("InvestigationLogs.openAttachedLog: a file another run opened whole while this one wrote a part of it stays whole")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
+
+    auto f = ToolFixture.make("open_attached_raced");
+    scope (exit)
+        f.close();
+    ubyte[] inner = buildDltMessage() ~ buildDltMessage();
+    const half = inner.length / 2;
+    ubyte[] data = VerboseArgs().str("FLST").u32(1).str("inner.dlt").u32(cast(uint) inner.length).str("today").u32(2)
+        .u32(4096).str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner[0 .. half]).str("FLDA").record();
+    const parent = f.openComplete("outer.dlt", data);
+    uint whole; // the log the other run opened, 0 before
+    // The writing asks whether to stop, no lock held: the rest comes then
+    const taken = f.logs.openAttachedLog(parent, 0, null, investigationA, () {
+        if (whole == 0)
+        {
+            ubyte[] rest = VerboseArgs().str("FLDA").u32(1).u32(2).raw(inner[half .. $]).str("FLDA").record();
+            rest ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+            f.grow(parent, rest, 2);
+            whole = f.logs.openAttachedLog(parent, 0, null, investigationB).id.toInt;
+        }
+        return false;
+    });
+    assert(whole != 0 && taken.id.toInt == whole, "the one opened meanwhile");
+    assert(taken.attachedFrom.whole && f.logs.info(whole).attachedFrom.whole);
+}
+
+@("InvestigationLogs: a log read anew is stamped by its file as it is now: its numbers are of it")
+unittest
+{
+    import domain.log_document : LogDocument;
+    import mcp.tool_testing : ToolFixture;
+    import std.conv : to;
+    import utils.file_stamp : fileStamp;
+
+    auto f = ToolFixture.make("stamp_anew");
+    scope (exit)
+        f.close();
+    const id = f.openText(20).to!uint;
+    const path = f.logs.info(id).path;
+    const opened = f.logs.look(id).stamp;
+    appendTo(path, "one\ntwo\n");
+    assert(f.logs.look(id).stamp == opened, "not read anew yet");
+    destroy(f.store.replace(DocumentId(id), new LogDocument(path, FormatChoice.init)));
+    f.waitLoaded(id);
+    assert(f.logs.look(id).stamp == fileStamp(path));
+}
+
+@("InvestigationLogs.openAttachedLog: a file with fewer bytes than its start told is no whole one, though every packet came")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage, VerboseArgs;
+    import mcp.tool_testing : ToolFixture;
+
+    auto f = ToolFixture.make("open_attached_short");
+    scope (exit)
+        f.close();
+    const inner = buildDltMessage() ~ buildDltMessage();
+    const told = cast(uint) inner.length * 2;
+    ubyte[] data = VerboseArgs().str("FLST").u32(1).str("inner.dlt").u32(told).str("today").u32(1).u32(4096)
+        .str("FLST").record();
+    data ~= VerboseArgs().str("FLDA").u32(1).u32(1).raw(inner).str("FLDA").record();
+    data ~= VerboseArgs().str("FLFI").u32(1).str("FLFI").record();
+    const from = f.logs.openAttachedLog(f.open("outer.dlt", data), 0, null, investigationA).attachedFrom;
+    assert(from.complete && !from.whole && from.bytes == inner.length && from.size == told);
+}
+
 @("InvestigationLogs.openAttachedLog: refused for a file not in the log, without its start, an archive, no log; a log of no investigation")
 unittest
 {
@@ -2366,4 +2494,37 @@ unittest
     const why = errorOf({ f.logs.info(opened.id.toInt); });
     assert(why.canFind("(attachment 0 of log " ~ parent.to!string ~ ")") && why.canFind("openLogById("
         ~ parent.to!string ~ ").openAttachment(0)") && !why.canFind("by its path"), why);
+}
+
+@("InvestigationLogs: a log another investigation takes is told with its new owner, however it takes it; taken again, not told")
+unittest
+{
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.conv : to;
+
+    auto f = ToolFixture.make("owner_told");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    const inner = f.logs.openAttachedLog(parent, 0, null, investigationA).id.toInt;
+    const path = f.logs.info(parent).path;
+    size_t told;
+    const(InvestigationId)[][uint] owners; // by the id of the log, as told last
+    f.logs.onChanged = (const(HeldLog)[] logs) nothrow {
+        ++told;
+        foreach (log; logs)
+            owners[log.id] = log.owners;
+    };
+    f.logs.open(path, null, investigationA);
+    assert(told == 1 && owners[parent] == [f.owner, investigationA], "opened by its path: " ~ told.to!string);
+    f.logs.take(parent, investigationB);
+    assert(told == 2 && owners[parent] == [f.owner, investigationA, investigationB], "by its id: " ~ told.to!string);
+    f.logs.openAttachedLog(parent, 0, null, investigationB);
+    assert(told == 3 && owners[inner] == [investigationA, investigationB], "a file sent in it: " ~ told.to!string);
+
+    f.logs.open(path, null, investigationA);
+    f.logs.take(parent, investigationB);
+    f.logs.openAttachedLog(parent, 0, null, investigationB);
+    assert(told == 3, "held already: nothing changed");
 }

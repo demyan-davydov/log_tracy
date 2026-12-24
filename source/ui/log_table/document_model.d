@@ -8,7 +8,7 @@
 module ui.log_table.document_model;
 
 import domain.document_id : DocumentId;
-import domain.document : DocumentView;
+import domain.document : AnchorRows, DocumentView;
 import domain.document_item : DocumentItem;
 import log_core.log_format : ColumnInfo, ColumnKind, TransferKind;
 import log_core.log_level : LogLevel;
@@ -304,12 +304,15 @@ final class DocumentRows : RowSource!LogRow
         if (!_hearing)
         {
             _hearing = true;
-            _tracker.begin(view().firstPosition); // a table made after a trim begins where the view does
+            // A table made on a view that is there reads what it has, and begins where the view does (after a trim)
+            _tracker.begin(_session.viewVersion(_docId, _search), view().itemsCount(), view().firstPosition());
             ViewListener ears;
             ears.viewShown = &viewShown;
             ears.columnsChanged = &columnsChanged;
             ears.rulesChanged = &rulesChanged;
             ears.headTrimmed = &headTrimmed;
+            ears.anchorChanged = &anchorChanged;
+            ears.replaced = () { _tracker.restart(); };
             ears.reread = () { _reread = true; };
             _sessionHandle = _session.subscribeViews(_docId, ears);
         }
@@ -366,15 +369,17 @@ final class DocumentRows : RowSource!LogRow
         tell(ModelChange(ModelChange.Kind.columns));
     }
 
-    /// The row of the message `message` changed (an anchor was set or cleared on it). `moved`: it came into the view or left it, the rows
-    /// after it are other ones. A row that is in the view is read again where it stands; one that left it is not found, so from the
-    /// start of the view on
-    void messageChanged(size_t message, bool moved)
+    // An anchor was set or cleared: the row of its message changed. If it came into the view or left it, the rows
+    // after it are other ones. A row that is in the view is read again where it stands; one that left it is not found, so from the
+    // start of the view on
+    private void anchorChanged(in AnchorRows rows)
     {
+        const moved = _search ? rows.search : rows.main;
+        const rowsNow = moved ? _tracker.recount(view().itemsCount()) : 0;
         size_t row;
-        const found = rowOf(message, row);
+        const found = rowOf(rows.message, row);
         if (moved)
-            tell(ModelChange(ModelChange.Kind.count, found ? row : 0, count()));
+            tell(ModelChange(ModelChange.Kind.count, found ? row : 0, rowsNow));
         else if (found)
             tell(ModelChange(ModelChange.Kind.rows, row, row + 1));
     }
@@ -446,8 +451,8 @@ private bool documentRuleColor(AppSession session, DocumentId docId, RuleId rule
     return ruleColorOf(session.ruleColor(docId, rule), color);
 }
 
-/// The model of a view of a document (the main one, or the search results) for a log table, and the rows of the view: they are told
-/// what the model cannot know (an anchor changed some rows)
+/// The model of a view of a document (the main one, or the search results) for a log table, and the rows of the view: they answer
+/// what the model does not (which row shows a message)
 Tuple!(ColumnarModel!LogRow, "model", DocumentRows, "rows") documentTableModel(AppSession session, DocumentId docId, bool search,
     LogColumnLook delegate() look = null)
 {

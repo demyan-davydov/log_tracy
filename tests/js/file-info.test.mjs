@@ -118,7 +118,7 @@ test("a size that rounds up to 1024 of a unit is shown in the next one", () => {
 });
 
 // The FIBEX part: descriptions of documentInfo (source/ui/app_session.d, documentInfoJson)
-const none = { taken: "", folder: false, choice: "", read: "", reading: false, problem: "" };
+const none = { taken: "", folder: false, choice: "", leftOut: "", read: "", reading: false, problem: "" };
 const fibexRow = (descriptions) => fileSummary({ ...info, descriptions }, "ready").fibex;
 
 test("a log that takes no FIBEX has no FIBEX part", () => {
@@ -128,14 +128,14 @@ test("a log that takes no FIBEX has no FIBEX part", () => {
 
 test("the FIBEX part: none, nothing to unload", () => {
     assert.deepEqual(fibexRow(none), {
-        value: "None", descriptions: { kind: "", muted: true, none: true, note: "", error: false, hasPath: false, canUnload: false },
+        value: "None", descriptions: { kind: "", muted: true, none: true, notes: [], hasPath: false, canUnload: false },
     });
 });
 
 test("a FIBEX taken: its path and whether it is a file or a folder", () => {
     const file = fibexRow({ ...none, taken: "/fibex/ecu.xml", choice: "/fibex/ecu.xml" });
     assert.equal(file.value, "/fibex/ecu.xml");
-    assert.deepEqual(file.descriptions, { kind: "file", muted: false, none: false, note: "", error: false, hasPath: true, canUnload: true });
+    assert.deepEqual(file.descriptions, { kind: "file", muted: false, none: false, notes: [], hasPath: true, canUnload: true });
     const folder = fibexRow({ ...none, taken: "/fibex", folder: true, choice: "/fibex" });
     assert.equal(folder.descriptions.kind, "folder");
 });
@@ -143,29 +143,39 @@ test("a FIBEX taken: its path and whether it is a file or a folder", () => {
 test("a remembered FIBEX being read at the open: its path muted, reading", () => {
     const row = fibexRow({ ...none, choice: "/fibex/ecu.xml", read: "/fibex/ecu.xml", reading: true });
     assert.equal(row.value, "/fibex/ecu.xml");
-    assert.deepEqual(row.descriptions, { kind: "", muted: true, none: false, note: "Reading...", error: false, hasPath: true, canUnload: true });
+    assert.deepEqual(row.descriptions, { kind: "", muted: true, none: false, notes: [{ text: "Reading...", look: "" }], hasPath: true, canUnload: true });
 });
 
 test("another FIBEX being read: the one taken shown, the one read named", () => {
     const row = fibexRow({ ...none, taken: "/fibex/a.xml", choice: "/fibex/a.xml", read: "/fibex/b.xml", reading: true });
     assert.equal(row.value, "/fibex/a.xml");
-    assert.equal(row.descriptions.note, "Reading /fibex/b.xml...");
+    assert.deepEqual(row.descriptions.notes, [{ text: "Reading /fibex/b.xml...", look: "" }]);
     assert.equal(row.descriptions.kind, "file");
 });
 
 test("a remembered FIBEX that can't be read: its path muted, why in the error color", () => {
     const row = fibexRow({ ...none, choice: "/fibex/ecu.xml", read: "/fibex/ecu.xml", problem: "can't read it" });
     assert.equal(row.value, "/fibex/ecu.xml");
-    assert.deepEqual(row.descriptions, { kind: "", muted: true, none: false, note: "can't read it", error: true, hasPath: true, canUnload: true });
+    assert.deepEqual(row.descriptions, { kind: "", muted: true, none: false, notes: [{ text: "can't read it", look: "error" }], hasPath: true, canUnload: true });
 });
 
 test("a FIBEX loaded that can't be read: the one before stays, why under it", () => {
     const taken = fibexRow({ ...none, taken: "/fibex/a.xml", choice: "/fibex/a.xml", read: "/fibex/b.xml", problem: "not FIBEX" });
     assert.equal(taken.value, "/fibex/a.xml");
-    assert.deepEqual(taken.descriptions, { kind: "file", muted: false, none: false, note: "not FIBEX", error: true, hasPath: true, canUnload: true });
+    assert.deepEqual(taken.descriptions, { kind: "file", muted: false, none: false, notes: [{ text: "not FIBEX", look: "error" }], hasPath: true, canUnload: true });
     const without = fibexRow({ ...none, read: "/fibex/b.xml", problem: "not FIBEX" });
     assert.equal(without.value, "None");
     assert.equal(without.descriptions.canUnload, true, "Unload drops the note too");
+});
+
+test("a FIBEX folder taken without some of its files: which were left out, under it, no failure; still told beside another read", () => {
+    const partly = { ...none, taken: "/fibex", folder: true, choice: "/fibex", leftOut: "1 of 3 files left out" };
+    const left = { text: "1 of 3 files left out", look: "incomplete" };
+    const row = fibexRow(partly);
+    assert.equal(row.value, "/fibex");
+    assert.deepEqual(row.descriptions, { kind: "folder", muted: false, none: false, notes: [left], hasPath: true, canUnload: true });
+    assert.deepEqual(fibexRow({ ...partly, read: "/b.xml", reading: true }).descriptions.notes, [left, { text: "Reading /b.xml...", look: "" }]);
+    assert.deepEqual(fibexRow({ ...partly, read: "/b.xml", problem: "not FIBEX" }).descriptions.notes, [left, { text: "not FIBEX", look: "error" }]);
 });
 
 test("a duration: its largest unit and at most the two after it, a unit of zero left out", () => {

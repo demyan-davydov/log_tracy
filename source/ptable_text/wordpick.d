@@ -1,8 +1,9 @@
-//! Where a point or a click falls in a text: the caret nearest to a point, the character under it, the word a double click selects, the whole
+//! Where a point or a click falls in a text: the caret nearest to a point, the word a double click selects, the whole
 //! text of a triple click. Pure: the widths come in as delegates. Reads characters by ptable_text/utf16 (a broken one is
 //! U+FFFD, the rule of utils/utf).
 module ptable_text.wordpick;
 
+import ptable_text.graphemes : graphemeAt;
 import ptable_text.utf16 : decodeUtf16, isLowSurrogate, isPairAt;
 import ptable.selection : Part;
 import std.algorithm.comparison : max, min;
@@ -18,25 +19,6 @@ size_t caretAt(double dx, size_t length, scope double delegate(size_t) width)
     {
         const middle = (low + high) / 2;
         if (dx < (width(middle) + width(middle + 1)) / 2)
-            high = middle;
-        else
-            low = middle + 1;
-    }
-    return low;
-}
-
-/// The character (its first unit) under the point `dx` dips from the start of a text of `length`
-/// units: the last one that starts at or before it. `width(k)` is the width of the first k units
-/// (growing). Left of the text it is 0, right of it `length`.
-size_t charAt(double dx, size_t length, scope double delegate(size_t) width)
-{
-    if (length == 0 || dx < 0)
-        return 0;
-    size_t low = 0, high = length;
-    while (low < high)
-    {
-        const middle = (low + high) / 2;
-        if (width(middle + 1) > dx)
             high = middle;
         else
             low = middle + 1;
@@ -67,20 +49,40 @@ private dchar charOf(const(wchar)[] text, size_t[2] span) pure nothrow @nogc @sa
     return decodeUtf16(text, at);
 }
 
-/// The word at `offset` a double click selects ([from, to)): the character alone if it is not part
-/// of a word; none for an empty text
+// Whether the character is of the one before it, whatever that is: a mark over a letter, a vowel sign, a variation selector, a joiner
+private bool isContinuation(dchar c) pure nothrow @safe
+{
+    import std.uni : isMark;
+
+    return isMark(c) || c == 0x200C || c == 0x200D;
+}
+
+// [start, end) of the character with the unit `i` or, if that is a continuation, of the one it is of (itself at the start of the text)
+private size_t[2] baseSpan(const(wchar)[] text, size_t i) pure nothrow @safe
+{
+    auto span = charSpan(text, i);
+    while (span[0] > 0 && isContinuation(charOf(text, span)))
+        span = charSpan(text, span[0] - 1);
+    return span;
+}
+
+/// The word at `offset` a double click selects ([from, to)): its letters with their marks; if the character there is not part of a word, that
+/// character alone, as it is seen (`graphemeAt`: an emoji of several parts whole); none for an empty text
 Part wordAt(const(wchar)[] text, long offset) pure nothrow @safe
 {
     if (text.length == 0)
         return Part.init;
-    const at = cast(size_t) max(0L, min(offset, cast(long) text.length - 1));
-    const here = charSpan(text, at);
+    const unit = cast(size_t) max(0L, min(offset, cast(long) text.length - 1));
+    const here = baseSpan(text, unit);
     if (!isWordChar(charOf(text, here)))
-        return Part(true, here[0], here[1]);
+    {
+        const alone = graphemeAt(text, unit);
+        return Part(true, alone[0], alone[1]);
+    }
     size_t from = here[0], to = here[1];
     while (from > 0)
     {
-        const before = charSpan(text, from - 1);
+        const before = baseSpan(text, from - 1);
         if (!isWordChar(charOf(text, before)))
             break;
         from = before[0];
@@ -88,7 +90,8 @@ Part wordAt(const(wchar)[] text, long offset) pure nothrow @safe
     while (to < text.length)
     {
         const after = charSpan(text, to);
-        if (!isWordChar(charOf(text, after)))
+        const c = charOf(text, after);
+        if (!isContinuation(c) && !isWordChar(c))
             break;
         to = after[1];
     }
@@ -115,19 +118,6 @@ unittest
     assert(caretAt(5, 0, ten) == 0);
 }
 
-@("charAt: the last unit starting at or before the point")
-unittest
-{
-    double delegate(size_t) ten = delegate double(size_t k) => k * 10.0;
-    assert(charAt(0, 5, ten) == 0);
-    assert(charAt(9, 5, ten) == 0);
-    assert(charAt(10, 5, ten) == 1);
-    assert(charAt(34, 5, ten) == 3);
-    assert(charAt(500, 5, ten) == 5, "right of the text: past its end");
-    assert(charAt(-5, 5, ten) == 0);
-    assert(charAt(5, 0, ten) == 0);
-}
-
 @("wordAt: the word under the character, a lone character for a non-word, none for no text")
 unittest
 {
@@ -137,6 +127,22 @@ unittest
     assert(wordAt("a😀b"w, 2) == Part(true, 1, 3), "a surrogate pair is not cut");
     assert(!wordAt(""w, 0).any);
     assert(wordAt("abc"w, 99) == Part(true, 0, 3), "past the end is the last character");
+}
+
+@("wordAt: the marks over the letters and the joiners between them are of the word, whichever unit is asked; a lone character comes with its marks")
+unittest
+{
+    foreach (at; 0 .. 6)
+        assert(wordAt("cafe\u0301s ok"w, at) == Part(true, 0, 6), "an accent of its own");
+    foreach (at; 0 .. 6)
+        assert(wordAt("\u0939\u093F\u0928\u094D\u0926\u0940 ok"w, at) == Part(true, 0, 6), "the vowel signs of Hindi");
+    assert(wordAt("\u0645\u06CC\u200C\u062E a"w, 0) == Part(true, 0, 4), "a joiner in a Persian word");
+    assert(wordAt("a\u2764\uFE0Fb"w, 1) == Part(true, 1, 3) && wordAt("a\u2764\uFE0Fb"w, 2) == Part(true, 1, 3), "a heart and its selector");
+    assert(wordAt("a\u2764\uFE0Fb"w, 3) == Part(true, 3, 4), "the selector is of the heart, not of the word after it");
+    foreach (character; ["\U0001F468\u200D\U0001F469"w, "\U0001F44D\U0001F3FD"w, "\U0001F1F7\U0001F1FA"w])
+        foreach (i; 0 .. character.length)
+            assert(wordAt("ok "w ~ character ~ "ok"w, 3 + i) == Part(true, 3, 3 + character.length), "an emoji of several parts, whole");
+    assert(wordAt("\u0301a"w, 0) == Part(true, 0, 1) && wordAt("\u0301a"w, 1) == Part(true, 1, 2), "a mark over nothing");
 }
 
 @("wholeText")

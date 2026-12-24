@@ -1,6 +1,7 @@
 //! fixedDecimal: a floating point number as text with 8 digits after the point, as "%.8f" of the C
 //! library writes it, without the library: that of macOS takes a lock of the whole process for every
-//! number, so threads that decode records with numbers in them waited for each other.
+//! number, so threads that decode records with numbers in them waited for each other. withPoint: what that library
+//! does write, with a point in any locale.
 module utils.fixed_decimal;
 
 //! The length of a buffer that takes any number: -double.max has 309 digits before the point
@@ -19,7 +20,7 @@ const(char)[] fixedDecimal(double value, return ref char[fixedDecimalLength] buf
     if (!(magnitude < 0x1p63)) // whole numbers no record has but by mistake, infinity, nan
     {
         const n = snprintf(buffer.ptr, buffer.length, "%.8f", value);
-        return n > 0 && n < buffer.length ? buffer[0 .. n] : null;
+        return n > 0 && n < buffer.length ? withPoint(buffer[0 .. n]) : null;
     }
     auto whole = cast(ulong) magnitude;
     ulong digits; // the 8 after the point
@@ -58,6 +59,41 @@ const(char)[] fixedDecimal(double value, return ref char[fixedDecimalLength] buf
     if (signbit(value))
         buffer[--at] = '-';
     return buffer[at .. end];
+}
+
+//! @brief A number written by snprintf with a point: it writes the sign of the locale of the process there, which the
+//! toolkit of the window may have set to the user's: a comma, or several bytes
+//! @param number - changed in place
+//! @returns the part of `number` that holds the text now: shorter if the sign was of several bytes
+char[] withPoint(return scope char[] number) pure nothrow @nogc @safe
+{
+    static bool isPlain(char c)
+    {
+        return c < 0x80 && c != ',';
+    }
+
+    foreach (i, c; number)
+    {
+        if (isPlain(c))
+            continue;
+        size_t end = i + 1;
+        while (end < number.length && !isPlain(number[end]))
+            ++end;
+        number[i] = '.';
+        foreach (at; end .. number.length)
+            number[i + 1 + at - end] = number[at];
+        return number[0 .. number.length - (end - i - 1)];
+    }
+    return number;
+}
+
+@("withPoint: a comma and a sign of several bytes are a point, the rest stays")
+unittest
+{
+    assert(withPoint("-1,5".dup) == "-1.5");
+    assert(withPoint("1\u066B25e+30".dup) == "1.25e+30");
+    foreach (same; ["1.5", "-12", "inf", "nan", "1e+30", ""])
+        assert(withPoint(same.dup) == same);
 }
 
 @("fixedDecimal: 8 digits after the point, rounded to nearest, a tie to even")

@@ -5,11 +5,11 @@
 //! the output schema.
 module mcp.tools.tab_tools;
 
-import mcp.log_texts : grouped, logData, logSchema, summaryText;
+import mcp.log_texts : grouped, logData, logSchema, markRenumbered, summaryText;
 import mcp.logs : InvestigationLogs;
 import mcp.tool_texts : toolText;
 import mcp.user_tabs : UserTabs, TabInfo;
-import mcp.session : Tool, ToolResult;
+import mcp.tool : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
 
@@ -21,7 +21,7 @@ private enum size_t intervalsListed = 20; // of the records selected in a tab
 Tool[] tabTools(InvestigationLogs logs)
 {
     import mcp.tools.arguments : Arguments;
-    import mcp.session : CallContext, ToolAnnotations;
+    import mcp.tool : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
     Tool listTabs = {
@@ -45,7 +45,8 @@ Tool[] tabTools(InvestigationLogs logs)
             foreach (ref tab; shared_)
             {
                 auto one = ToolResult(tabText(tab), tabData(tab));
-                logs.markSaid(one, tab.info);
+                markRenumbered(one, tab.info);
+                logs.renumberedSaid(tab.info);
                 texts ~= one.text;
                 tabs ~= one.structured;
             }
@@ -164,7 +165,7 @@ private JSONValue tabData(const ref TabInfo tab)
 
 version (unittest)
 {
-    import mcp.session : CallContext;
+    import mcp.tool : CallContext;
 
     private ToolResult call(Tool[] tools, string name, string arguments = `{}`)
     {

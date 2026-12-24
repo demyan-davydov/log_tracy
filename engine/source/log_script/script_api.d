@@ -155,6 +155,7 @@ package struct ScriptRun
 package struct JsRecords
 {
     const(RecordNode) node;
+    private Rebindable!(const RecordNode) last; // the set of its last record, null until it is asked for (lastOf)
 }
 
 //! A column named: col(id)
@@ -625,7 +626,7 @@ private Value setToJsonMethod(Context context, ref JsRecords self, scope Value[]
         const first = recordAt(run, self.node, 0, "toJSON");
         if (first.value.isNull)
             return written;
-        const last = recordAt(run, RecordNode.sliceByCount(self.node, 0, 1, true), 0, "toJSON");
+        const last = recordAt(run, lastOf(run, self), 0, "toJSON");
         written["first"] = plain(context, run, first.value.get.record, first.caveats);
         written["last"] = plain(context, run, last.value.get.record, last.caveats);
         return written;
@@ -641,9 +642,20 @@ private Value setFirstProperty(Context context, ref JsRecords self)
 
 private Value setLastProperty(Context context, ref JsRecords self)
 {
-    enum backward = true; // the last record: a slice of one from the end
-    return guarded(context, "last", (ref ScriptRun run) => firstNumberOf(context, run,
-        RecordNode.sliceByCount(self.node, 0, 1, backward), "last"));
+    return guarded(context, "last", (ref ScriptRun run) => firstNumberOf(context, run, lastOf(run, self), "last"));
+}
+
+// The set of the last record of `self`, made once: the run keeps what it knows of each node asked about, and a loop to
+// set.last asks at each of its steps
+package const(RecordNode) lastOf(ref ScriptRun run, ref JsRecords self)
+{
+    if (self.last.get is null)
+    {
+        enum backward = true; // a slice of one from the end
+        holdNodes(run, 1);
+        self.last = RecordNode.sliceByCount(self.node, 0, 1, backward);
+    }
+    return self.last;
 }
 
 // The number of the first record of `node`, null if it has none
@@ -689,8 +701,11 @@ private Value inMethod(Context context, ref JsColumn self, scope Value[] args)
         // each value read where it is, none kept in an array of D: the collector of D would move or free a value of
         // JS behind its runtime's back (a crash of the server, docs/experiments/2026-12-18-mcp-assist.md)
         Predicate[] each;
+        const count = listed ? cast(size_t) args[0].length : args.length;
+        if (count > run.limits.predicateNodes) // before each is copied
+            throw predicateTooLarge("in");
         if (listed)
-            foreach (k; 0 .. cast(size_t) args[0].length)
+            foreach (k; 0 .. count)
             {
                 auto v = args[0][k];
                 each ~= Predicate.condition(self.id, Check.Equals, valueOf(run, v, "in"), ignoreCase);
@@ -814,6 +829,18 @@ package void hold(ref ScriptRun run, size_t bytes)
     if (run.tally.bytes > run.limits.valueBytes)
         run.faults.latch(ScriptError(ScriptErrorKind.memory, "the values of the program took too much memory", null,
             "narrow the sets: filter before, keep fewer of them"));
+}
+
+//! What a node of the tree of a set takes till the run ends: itself, its sources and its entries in the tables of the
+//! run (NodeUses, TreeCache). Rough, as measured: docs/experiments/2026-12-23-node-memory.md
+package enum size_t nodeBytes = 1024;
+
+// Counts `nodes` new ones the run keeps to its end, as hold does. Of a tree added to run.uses, those NodeUses.addTree
+// says are new; of a slice asked of a value but not added (at(-k), last: the value isn't built on twice for it), 1
+package void holdNodes(ref ScriptRun run, size_t nodes)
+{
+    if (nodes)
+        hold(run, nodes * nodeBytes);
 }
 
 // The clock the log `log` is read by now: a set keeps none
@@ -955,8 +982,7 @@ package Value records(ref Context context, ref ScriptRun run, const RecordNode n
     if (node.depth > run.limits.setDepth + (run.queries.any ? KeptQueries.steps : 0))
         throw badArgument("records", "the set is built of too many steps",
             "fix it into a set on the way: s = s.snapshot()");
-    hold(run, __traits(classInstanceSize, RecordNode));
-    run.uses.count(node);
+    holdNodes(run, run.uses.addTree(node));
     return run.classes.records.wrap(context, JsRecords(node));
 }
 
@@ -971,10 +997,15 @@ package Value records(ref Context context, ref ScriptRun run, Caveated!ComputedR
 package Value predicate(ref Context context, ref ScriptRun run, JsPredicate p, string op)
 {
     if (p.nodes > run.limits.predicateNodes || p.depth > run.limits.predicateDepth)
-        throw badArgument(op, "the predicate is too large",
-            "join fewer conditions: one regular expression can take alternatives");
+        throw predicateTooLarge(op);
     hold(run, Predicate.sizeof);
     return run.classes.predicate.wrap(context, p);
+}
+
+private Exception predicateTooLarge(string op)
+{
+    return badArgument(op, "the predicate is too large",
+        "join fewer conditions: one regular expression can take alternatives");
 }
 
 private Value joined(alias join)(ref Context context, ref ScriptRun run, ref JsPredicate self, scope Value[] args,
@@ -1017,7 +1048,9 @@ private ModelValue valueOf(ref ScriptRun run, ref Value v, string op)
         const number = v.to!double;
         if (number >= -(2.0 ^^ 53) && number <= 2.0 ^^ 53 && number == cast(long) number)
             return ModelValue((cast(long) number).to!string, true, cast(long) number);
-        return ModelValue(number.to!string);
+        // As JS writes it: the shortest text that reads back as it. to!string of a double keeps 6 digits: 123491.7
+        // was 123492, and found other records without an error
+        return ModelValue(textOf(run, v, op));
     }
     throw badArgument(op, "a value of a condition is a string or a number");
 }
@@ -1259,6 +1292,56 @@ unittest
     assert(recordsOf(runOnDlt(`return openLogById(1).records().where(col("timestamp").ge(2250));`)) == [2]);
     assert(numberOf(runOnDlt(`const r = openLogById(1).records();
         return r.where(col("timestamp").le(r.at(1).values.timestamp)).count();`)) == 1);
+}
+
+@("eq, between: a number with a fraction in a condition is taken as it is, not cut to 6 digits: the time of a record finds it")
+unittest
+{
+    // 123.4567 s since the start of the ECU and on, a record each 0.7 ms
+    uint[] ticks;
+    foreach (i; 0 .. 100)
+        ticks ~= 1_234_567 + i * 7;
+    enum of = "const c = col('timestamp'), s = openLogById(1).records(), v = s.at(50).values.timestamp; return s.where(";
+    foreach (asked; [`c.eq(v)`, `c.in([v])`])
+        assert(recordsOf(runOnDlt(of ~ asked ~ ");", ticks)) == [50], asked);
+    assert(numberOf(runOnDlt(of ~ "c.ge(v)).count();", ticks)) == 50);
+    assert(numberOf(runOnDlt(of ~ "c.between(s.firstBootMs(), s.lastBootMs())).count();", ticks)) == 100);
+    assert(recordsOf(run(`return openLogById(1).records().where(col("tag").eq(0.1));`)) == [], "a text, as JS writes it");
+    assert(errorOf(run(`return openLogById(1).records().where(col("pid").ge(NaN));`)).kind == ScriptErrorKind.badArgument);
+}
+
+@("in: more values than a predicate may have are refused before they are read")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 1 << 20; // the values read would be 40 MB
+    const error = errorOf(run(`return col("tag").in(new Array(10000).fill("x".repeat(4096)));`, limits));
+    assert(error.kind == ScriptErrorKind.badArgument && error.where == "in" && error.message.canFind("too large"),
+        error.message);
+}
+
+@("holdNodes: a set of many intervals weighs its nodes; set.last asked over and over weighs nothing more, at(-k) does")
+unittest
+{
+    ScriptLimits limits;
+    limits.valueBytes = 4 << 20;
+    enum pairs = `const l = openLogById(1), p = []; for (let i = 0; i < 1000; ++i) p.push([2 * i, 2 * i + 1]); `;
+    assert(numberOf(run(pairs ~ `return l.recordsAt(p).count();`, limits)) > 0);
+    assert(errorOf(run(pairs ~ `for (let k = 0; k < 100; ++k) l.recordsAt(p); return 1;`, limits)).kind
+        == ScriptErrorKind.memory);
+    enum set = `const s = openLogById(1).records(); let n = 0; for (let i = 0; i < 20000; ++i) n += `;
+    assert(numberOf(run(set ~ `s.last; return n;`, limits)) == 60_000);
+    assert(numberOf(run(set ~ `s.at(-1).number; return n;`, limits)) == 60_000);
+    assert(errorOf(run(set ~ `s.at(-2).number; return n;`, limits)).kind == ScriptErrorKind.memory);
+}
+
+@("re: a regular expression too large for the engine is a wrong argument, which a program may catch")
+unittest
+{
+    enum large = `openLogById(1).records().where(text(re("(\\w+\\s){1,5000}"))).count()`;
+    const error = errorOf(run(`return ` ~ large ~ `;`));
+    assert(error.kind == ScriptErrorKind.badArgument && error.hint.canFind("repeat"), error.message ~ "; " ~ error.hint);
+    assert(numberOf(run(`try { ` ~ large ~ `; } catch (e) { return 7; } return 1;`)) == 7);
 }
 
 @("in, toArray: no value of a program is left in the memory of D, whose collector would free it after its runtime")

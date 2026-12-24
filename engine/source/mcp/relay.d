@@ -9,10 +9,12 @@
 //! ends the session. A stateless request (revision 2026-07-28, its version in `_meta`) has no session: it goes apart,
 //! its headers saying its version, method and tool or task (mcp/request_meta.statelessHeaders); the client's cancel of it, or the end of the input, closes its
 //! connection; a window gone or restarted (its token changed) is looked for anew and the request sent there, the
-//! relay going on (docs/stories/mcp-stateless.md).
+//! relay going on (docs/stories/mcp-stateless.md). A message that can't be read, or is larger than the window takes, the
+//! relay refuses itself.
 module mcp.relay;
 
 import mcp.endpoint_file : Endpoint;
+import mcp.http_path : mcpPath;
 import std.stdio : File;
 
 //! @brief Relays the lines of `input` to the window of `endpoint` and its messages to
@@ -92,16 +94,26 @@ private final class Relay
     void take(const(char)[] line)
     {
         import core.thread : Thread;
-        import mcp.json_rpc : MessageException, MessageKind, errorText, parseMessage;
+        import mcp.json_rpc : ErrorCode, MessageException, MessageKind, errorText, parseMessage;
         import std.json : JSONType;
 
         import mcp.request_meta : isStateless;
+        import std.format : format;
+        import utils.http_message : HttpLimits;
 
         Message message;
         try
             message = parseMessage(line);
         catch (MessageException e)
             return write(errorText(e.id, e.code, e.msg)); // as the window would answer
+        // The window, whose server reads by the same limits (HttpLimits.init: mcp/server gives no others), would
+        // close the connection before it read it all: that looks as if it were gone
+        if (line.length > HttpLimits.init.content)
+        {
+            const why = format!"the message is too large: %s bytes, at most %s"(line.length, HttpLimits.init.content);
+            return message.kind == MessageKind.request ? write(errorText(message.id, ErrorCode.invalidRequest, why))
+                : say(why);
+        }
         const stateless = message.kind == MessageKind.request && isStateless(message.params);
         synchronized (_lock)
         {
@@ -154,7 +166,7 @@ private final class Relay
                 session = _session;
             }
             if (session !is null)
-                httpCall(_window.endpoint.port, "DELETE", "/mcp", headers(session), null);
+                httpCall(_window.endpoint.port, "DELETE", mcpPath, headers(session), null);
         }
         catch (Exception e)
             say("the session can't be ended: " ~ e.msg);
@@ -205,7 +217,7 @@ private final class Relay
         bool answered; // by an event
         const port = _window.endpoint.port;
         try
-            response = httpCall(port, "POST", "/mcp", headers(session), text, (const(char)[] data) {
+            response = httpCall(port, "POST", mcpPath, headers(session), text, (const(char)[] data) {
                 answered = answered || isAnswer(data);
                 write(data);
             });
@@ -265,7 +277,7 @@ private final class Relay
             string why; // the window wasn't reached, or refused the token
             try
             {
-                response = httpCall(endpoint.port, "POST", "/mcp", statelessHeaders(message, endpoint), text,
+                response = httpCall(endpoint.port, "POST", mcpPath, statelessHeaders(message, endpoint), text,
                     (const(char)[] data) {
                         answered = answered || isAnswer(data);
                         write(data);
@@ -307,10 +319,10 @@ private final class Relay
     // Whether the message `text` of the window answers a request
     private static bool isAnswer(const(char)[] text)
     {
-        import mcp.json_rpc : MessageException, MessageKind, parseMessage;
+        import mcp.json_rpc : anyDepth, MessageException, MessageKind, parseMessage;
 
         try
-            return parseMessage(text).kind == MessageKind.response;
+            return parseMessage(text, anyDepth).kind == MessageKind.response;
         catch (MessageException)
             return false;
     }
@@ -327,7 +339,11 @@ private final class Relay
             const json = parseJSON(content);
             if (const error = "error" in json)
                 if (error.type == JSONType.object && "message" in *error && "code" in *error)
-                    return errorText(id, cast(ErrorCode) (*error)["code"].integer, (*error)["message"].str);
+                {
+                    const data = "data" in *error;
+                    return errorText(id, cast(ErrorCode) (*error)["code"].integer, (*error)["message"].str,
+                        data ? *data : JSONValue(null));
+                }
         }
         catch (Exception)
         {
@@ -943,4 +959,61 @@ unittest
     assert(atomicLoad(f.code) < 0, "the relay goes on");
     f.input.writeEnd.close();
     assert(f.waitEnd() == 0);
+}
+
+@("relay: what the error of the window tells besides its message comes with it: the versions the server speaks")
+unittest
+{
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        reply.respond(400, [["Content-Type", "application/json"]], `{"jsonrpc": "2.0", "id": 1, "error": {"code": -32022,`
+            ~ ` "message": "Unsupported protocol version", "data": {"supported": ["2026-07-28"]}}}`);
+    });
+    f.send(`{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {`
+        ~ `"io.modelcontextprotocol/protocolVersion": "2027-01-01", "io.modelcontextprotocol/clientCapabilities": {}}}}`);
+    const error = parseJSON(f.receive());
+    assert(error["error"]["data"]["supported"][0].str == "2026-07-28", error.toString);
+    assert(f.finish() == 0);
+}
+
+@("relay: a message the window wouldn't take for its size, or can't be read, is refused by the relay, which goes on")
+unittest
+{
+    import std.array : replicate;
+
+    auto f = Fixture.make(toDelegate(&plainWindow));
+    f.send(initialize);
+    f.receive();
+    const large = `"params": {"a": "` ~ "x".replicate(5_000_000) ~ `"}}`;
+    f.send(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", ` ~ large);
+    const refused = parseJSON(f.receive());
+    assert(refused["id"].integer == 1 && refused["error"]["message"].str.canFind("too large"), refused.toString);
+    f.send(`{"jsonrpc": "2.0", "method": "notifications/x", ` ~ large);
+    f.send(`{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"a": 100000000000000000000}}`);
+    assert(parseJSON(f.receive())["id"].integer == 2);
+    f.send(`{"jsonrpc": "2.0", "id": 3, "method": "ping"}`);
+    const pong = parseJSON(f.receive());
+    assert(pong["id"].integer == 3 && "result" in pong, pong.toString);
+    assert(f.finish() == 0);
+    assert(f.log.any!(l => l.canFind("too large")), "of the notification: to the log");
+}
+
+@("relay: an answer that comes as an event is one however deep it nests: no error is written after it")
+unittest
+{
+    import std.array : replicate;
+
+    auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
+        if (!request.content.canFind(`"tools/call"`))
+            return plainWindow(request, reply, seen);
+        reply.startEvents(null);
+        reply.event(`{"jsonrpc": "2.0", "id": 1, "result": {"a": ` ~ "[".replicate(300) ~ "]".replicate(300) ~ `}}`);
+    });
+    f.send(initialize);
+    f.receive();
+    f.send(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "x"}}`);
+    assert(f.receive().canFind(`"result"`));
+    f.send(`{"jsonrpc": "2.0", "id": 2, "method": "ping"}`);
+    const next = f.receive();
+    assert(parseJSON(next)["id"].integer == 2, next);
+    assert(f.finish() == 0);
 }

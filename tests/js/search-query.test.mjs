@@ -98,3 +98,14 @@ test("formatQuery, parseQuery: chips joined with the previous one by '&'", () =>
     assert.equal(parseQuery(`${queryPrefix} "a" &`), null, "nothing after '&'");
     assert.equal(parseQuery(`${queryPrefix} & "a"`), null, "nothing before '&'");
 });
+
+test("a regex that ends in a lone backslash is read back as it was", () => {
+    for (const text of ["\\", "a\\", "a\\\\\\", "a/\\", "a\\\\"])
+        for (const matchCase of [false, true]) {
+            const chips = [makeChip(text, { isRegex: true, matchCase }), makeChip("b", { withPrevious: true }),
+                makeChip("/", { isRegex: true })];
+            assert.deepEqual(parseQuery(formatQuery(chips)), chips, formatQuery(chips));
+        }
+    assert.equal(formatQuery([makeChip("a\\", { isRegex: true })]), `${queryPrefix} /a/\\i`);
+    assert.equal(parseQuery(`${queryPrefix} "a"\\i`), null, "of a regex only");
+});

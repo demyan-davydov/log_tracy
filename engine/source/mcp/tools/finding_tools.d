@@ -13,7 +13,9 @@ import mcp.investigations : Investigations, investigationNameSchema, quoted;
 import mcp.logs : InvestigationLogs;
 import mcp.tools.record_range : rangesData, recordsText;
 import mcp.tool_texts : toolText;
-import mcp.session : ClientInfo, clientText, notedResult, Tool, ToolError, ToolResult;
+import mcp.caller : ClientInfo, clientText;
+import mcp.tool : notedResult, Tool, ToolResult;
+import mcp.tool_error : ToolError;
 import mcp.time_text : wallTimeText;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
@@ -23,7 +25,7 @@ import utils.interval_set : Interval;
 Tool[] findingTools(InvestigationLogs logs, Investigations investigations, Findings findings,
     InvestigationResults results)
 {
-    import mcp.session : CallContext, ToolAnnotations;
+    import mcp.tool : CallContext, ToolAnnotations;
     import std.json : parseJSON;
 
     Tool add = {
@@ -104,7 +106,8 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     import std.datetime.systime : Clock;
 
     import mcp.tools.arguments : Arguments;
-    import mcp.log_texts : goneText, loadStatus, markGone;
+    import mcp.log_texts : goneText, loadStatus, markGone, markRenumbered;
+    import std.algorithm.comparison : among;
     import std.format : format;
     import std.json : JSONType;
     import utils.interval_set : IntervalSet, IntervalTextException;
@@ -116,7 +119,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
     if (investigation.length)
         cast(void) investigations.idOf(investigation); // one there is: its name as the model knows it
     IntervalSet records;
-    if (args.has("records") && arguments["records"].type == JSONType.integer)
+    if (args.has("records") && among(arguments["records"].type, JSONType.integer, JSONType.uinteger, JSONType.float_))
         records.add(cast(size_t) args.integer("records", 0, long.max));
     else
     {
@@ -159,7 +162,8 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
         "records": rangesData(finding.records), "count": JSONValue(cast(long) finding.count)]));
     if (goneAsked)
         markGone(result, left);
-    logs.markSaid(result, info); // the numbers may be of an earlier reading of the log
+    markRenumbered(result, info); // the numbers may be of an earlier reading of the log
+    logs.renumberedSaid(info);
     return result;
 }
 
@@ -167,7 +171,7 @@ private ToolResult addFinding(InvestigationLogs logs, Findings findings, Investi
 private ToolResult listFindings(InvestigationLogs logs, Findings findings, const JSONValue arguments)
 {
     import mcp.tools.arguments : Arguments;
-    import mcp.session : answerBudget;
+    import mcp.tool : answerBudget;
     import std.format : format;
 
     auto args = Arguments(arguments, ["id", "logId", "after"]);
@@ -267,7 +271,8 @@ private string findingRecordsText(in Finding f)
 
 version (unittest)
 {
-    import mcp.session : CallContext, Caller;
+    import mcp.caller : Caller;
+    import mcp.tool : CallContext;
     import mcp.tool_testing : ToolFixture, errorOf;
     import std.json : parseJSON;
 
@@ -375,7 +380,7 @@ unittest
 @("list_findings: all or of a log, a closed log said, the rest after the budget")
 unittest
 {
-    import mcp.session : answerBudget;
+    import mcp.tool : answerBudget;
     import std.algorithm.searching : canFind;
     import std.conv : to;
 
@@ -412,7 +417,7 @@ unittest
 @("list_findings: the client that added each finding and when")
 unittest
 {
-    import mcp.session : Caller, ClientInfo;
+    import mcp.caller : Caller, ClientInfo;
     import std.algorithm.searching : canFind;
 
     auto x = Fixture.make("findings_client");
@@ -643,6 +648,21 @@ private const(char)[] intervalText(const(char)[] text)
         at = close + 1;
     }
     return read;
+}
+
+@("add_finding: a record number written 13.0 is read as 13, as every integer argument")
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto x = Fixture.make("add_real");
+    scope (exit)
+        x.f.close();
+    const id = x.f.openText(20);
+    const added = x.call("add_finding", `{"logId": ` ~ id ~ `, "records": 13.0, "comment": "c"}`);
+    assert(added.text.canFind("13") && !added.text.canFind("13.0"), added.text);
+    const refused = errorOf({ x.call("add_finding", `{"logId": ` ~ id ~ `, "records": 13.5, "comment": "c"}`); });
+    assert(refused.canFind(`"records"`), refused);
 }
 
 @("add_finding: records in quotes of their own, as a model writes a string of a string, are read without them")

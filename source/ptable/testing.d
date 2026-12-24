@@ -1,5 +1,6 @@
 //! What the tests of the package share: a column of boxes with fixed sizes (`BoxColumn`), so a test of a unit does not make its own,
-//! the format of a copy, and models whose rows are grouped by day (`DatedModel`, `TwoHeadsModel`). Only in a unit test build.
+//! the format of a copy, models whose rows are grouped by day (`DatedModel`, `TwoHeadsModel`), and one of wrapped texts, rows of different heights that hang
+//! on the widths of the columns (`LinesModel`, `LinesColumn`). Only in a unit test build.
 module ptable.testing;
 
 version (unittest)
@@ -89,6 +90,60 @@ version (unittest)
         override void rects(ref const CellInput cell, Rect area, Rect view, size_t from, size_t to, scope void delegate(Rect) emit)
         {
             emit(Rect(area.x + pad + from * glyph, area.y, (to - from) * glyph, area.h));
+        }
+    }
+
+    /// A flex column of boxes that breaks its text into lines: a cell is as high as its lines, which the width left by the other columns
+    /// gives, so the rows seen set the heights of the rows
+    final class LinesColumn : BoxColumn
+    {
+        this(ColumnDef def)
+        {
+            super(def);
+        }
+
+        override CellLayout layout(ref const CellInput cell, double width, ref Arena arena)
+        {
+            import std.algorithm.comparison : max;
+            import std.math : ceil;
+
+            CellLayout done;
+            const length = cell.data !is null ? cell.data.text.length : 0;
+            done.height = 16 * max(1.0, ceil((length * glyph + 2 * pad) / max(1.0, width)));
+            return done;
+        }
+    }
+
+    /// Rows of a name as long as `names` says and a text broken into lines (`LinesColumn`) as long as `texts` says, both by the number of
+    /// the row (its id): the names on the screen set the width left to the texts, as the names of a log do
+    final class LinesModel : NumbersModel
+    {
+        const(size_t)[] names, texts; /// the lengths by the number of the row; a number past them: 1
+
+        this(const(size_t)[] names, const(size_t)[] texts)
+        {
+            super(texts.length);
+            this.names = names;
+            this.texts = texts;
+        }
+
+        override TableColumn[] columns()
+        {
+            auto columns = withBoxes([ColumnDef("n", "N"), ColumnDef("text", "Text", 24, true)]);
+            columns[1] = new LinesColumn(columns[1].def);
+            return columns;
+        }
+
+        override bool item(size_t index, ref RowData row, const(bool)[] wanted)
+        {
+            import std.array : replicate;
+
+            const ok = super.item(index, row, wanted);
+            if (!ok)
+                return false;
+            const n = cast(size_t) row.id;
+            row.cells = [CellData("n"w.replicate(n < names.length ? names[n] : 1)), CellData("x"w.replicate(n < texts.length ? texts[n] : 1))];
+            return true;
         }
     }
 

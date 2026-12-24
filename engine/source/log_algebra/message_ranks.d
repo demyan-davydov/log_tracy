@@ -3,7 +3,8 @@
 //! (RankedMessage), in the
 //! order of the rank, so that a page past the first is read without counting the set again. A ranking is of one set
 //! (its reading but its clock: log_ref.sameRecords, and the digest of its numbers: RecordNumbers.digest, which
-//! holds none of them), of the columns of its sender and of its order (the least first or not). Its weight is 12 bytes
+//! holds none of them), decoded by one format (LogSource.decoding: descriptions taken since give other texts), of the
+//! columns of its sender and of its order (the least first or not). Its weight is 12 bytes
 //! a message (RankedMessage: a count, a first record, the bytes of its key); past the budget of the rankings the one
 //! asked for longest ago goes first.
 module log_algebra.message_ranks;
@@ -28,6 +29,7 @@ final class MessageRankings
     {
         LogReading reading;
         NumbersDigest numbers; // of its set: its numbers not held
+        uint decoding; // of the log it was counted by, which may be a later one than when the set was found
         immutable(string)[] per;
         bool least;
         immutable(RankedMessage)[] ranked;
@@ -46,14 +48,15 @@ final class MessageRankings
         _budget = budget;
     }
 
-    //! @returns true and in `ranked` the ranking of the messages of `set` apart for each value of the columns `per`,
-    //!   the least frequent first if `least`, if one is kept
-    bool find(const ComputedRecords set, const(string)[] per, bool least, out immutable(RankedMessage)[] ranked)
+    //! @returns true and in `ranked` the ranking of the messages of `set`, its log decoded by `decoding` (LogSource.decoding),
+    //!   apart for each value of the columns `per`, the least frequent first if `least`, if one is kept
+    bool find(const ComputedRecords set, uint decoding, const(string)[] per, bool least,
+        out immutable(RankedMessage)[] ranked)
     {
         const digest = set.numbers.digest; // outside the lock: one go over the numbers
         synchronized (this)
         {
-            const at = indexOf(set.reading, digest, per, least);
+            const at = indexOf(set.reading, digest, decoding, per, least);
             if (at == size_t.max)
                 return false;
             _entries[at].asked = ++_clock;
@@ -62,9 +65,10 @@ final class MessageRankings
         }
     }
 
-    //! @brief Keeps `ranked`, the ranking of `set` by `per` and `least`, in place of one kept of them; past the budget
-    //!   the rankings asked for longest ago go; one heavier than the budget alone is not kept
-    void keep(const ComputedRecords set, immutable(string)[] per, bool least, immutable(RankedMessage)[] ranked)
+    //! @brief Keeps `ranked`, the ranking of `set` by `decoding`, `per` and `least`, in place of one kept of them; past
+    //!   the budget the rankings asked for longest ago go; one heavier than the budget alone is not kept
+    void keep(const ComputedRecords set, uint decoding, immutable(string)[] per, bool least,
+        immutable(RankedMessage)[] ranked)
     {
         import std.algorithm.mutation : remove;
 
@@ -72,7 +76,7 @@ final class MessageRankings
         const digest = set.numbers.digest; // outside the lock: one go over the numbers
         synchronized (this)
         {
-            const at = indexOf(set.reading, digest, per, least);
+            const at = indexOf(set.reading, digest, decoding, per, least);
             if (at != size_t.max)
             {
                 _bytes -= _entries[at].bytes;
@@ -89,7 +93,7 @@ final class MessageRankings
                 _bytes -= _entries[oldest].bytes;
                 _entries = _entries.remove(oldest);
             }
-            _entries ~= Entry(set.reading, digest, per, least, ranked, bytes, ++_clock);
+            _entries ~= Entry(set.reading, digest, decoding, per, least, ranked, bytes, ++_clock);
             _bytes += bytes;
         }
     }
@@ -101,12 +105,14 @@ final class MessageRankings
             return _entries.length;
     }
 
-    // The place of the ranking of the set of `reading` and `digest` by `per` and `least` among the entries; size_t.max
-    // if none. Under the lock
-    private size_t indexOf(in LogReading reading, in NumbersDigest digest, const(string)[] per, bool least) const
+    // The place of the ranking of the set of `reading` and `digest` by `decoding`, `per` and `least` among the entries;
+    // size_t.max if none. Under the lock
+    private size_t indexOf(in LogReading reading, in NumbersDigest digest, uint decoding, const(string)[] per,
+        bool least) const
     {
         foreach (i, ref e; _entries)
-            if (e.least == least && e.per == per && e.numbers == digest && sameRecords(e.reading, reading))
+            if (e.least == least && e.per == per && e.decoding == decoding && e.numbers == digest
+                && sameRecords(e.reading, reading))
                 return i;
         return size_t.max;
     }
@@ -138,18 +144,21 @@ unittest
 {
     auto ranks = new MessageRankings(1 << 20);
     immutable(RankedMessage)[] found;
-    assert(!ranks.find(setOf([1, 2, 5]), null, false, found), "none kept");
-    ranks.keep(setOf([1, 2, 5]), ["app"], false, rankingOf(3));
-    assert(ranks.find(setOf([5, 2, 1]), ["app"], false, found) && found == rankingOf(3) && ranks.length == 1);
+    assert(!ranks.find(setOf([1, 2, 5]), decoding: 0, null, false, found), "none kept");
+    ranks.keep(setOf([1, 2, 5]), decoding: 0, ["app"], false, rankingOf(3));
+    assert(ranks.find(setOf([5, 2, 1]), decoding: 0, ["app"], false, found) && found == rankingOf(3) && ranks.length == 1);
     auto clocked = setOf([1, 2, 5]);
     clocked.reading.clock.offset = 3_600_000_000_000;
-    assert(ranks.find(clocked, ["app"], false, found), "a set keeps no clock: the same messages by any");
-    assert(!ranks.find(setOf([1, 2]), ["app"], false, found), "other records");
-    assert(!ranks.find(setOf([1, 2, 5], 101), ["app"], false, found), "a later reading: the log grew");
-    assert(!ranks.find(setOf([1, 2, 5]), ["ecu"], false, found) && !ranks.find(setOf([1, 2, 5]), null, false, found));
-    assert(!ranks.find(setOf([1, 2, 5]), ["app"], true, found), "the least first: another order");
-    ranks.keep(setOf([1, 2, 5]), ["app"], false, rankingOf(2));
-    assert(ranks.find(setOf([1, 2, 5]), ["app"], false, found) && found.length == 2 && ranks.length == 1, "kept anew");
+    assert(ranks.find(clocked, decoding: 0, ["app"], false, found), "a set keeps no clock: the same messages by any");
+    assert(!ranks.find(setOf([1, 2]), decoding: 0, ["app"], false, found), "other records");
+    assert(!ranks.find(setOf([1, 2, 5], 101), decoding: 0, ["app"], false, found), "a later reading: the log grew");
+    assert(!ranks.find(setOf([1, 2, 5]), decoding: 0, ["ecu"], false, found)
+        && !ranks.find(setOf([1, 2, 5]), decoding: 0, null, false, found));
+    assert(!ranks.find(setOf([1, 2, 5]), decoding: 0, ["app"], true, found), "the least first: another order");
+    assert(!ranks.find(setOf([1, 2, 5]), decoding: 1, ["app"], false, found), "decoded by another format since");
+    ranks.keep(setOf([1, 2, 5]), decoding: 0, ["app"], false, rankingOf(2));
+    assert(ranks.find(setOf([1, 2, 5]), decoding: 0, ["app"], false, found) && found.length == 2 && ranks.length == 1,
+        "kept anew");
 }
 
 @("MessageRankings: past its budget the ranking asked for longest ago goes; one heavier than the budget alone not kept")
@@ -158,12 +167,13 @@ unittest
     const one = MessageRankings.Entry.sizeof + 100 * RankedMessage.sizeof;
     auto ranks = new MessageRankings(2 * one + one / 2);
     immutable(RankedMessage)[] found;
-    ranks.keep(setOf([1, 2, 3]), null, false, rankingOf(100));
-    ranks.keep(setOf([4, 5, 6]), null, false, rankingOf(100));
-    assert(ranks.find(setOf([1, 2, 3]), null, false, found), "the first asked for since");
-    ranks.keep(setOf([7, 8, 9]), null, false, rankingOf(100));
-    assert(ranks.length == 2 && ranks.find(setOf([1, 2, 3]), null, false, found)
-        && !ranks.find(setOf([4, 5, 6]), null, false, found) && ranks.find(setOf([7, 8, 9]), null, false, found));
-    ranks.keep(setOf([1]), null, false, rankingOf(1000));
-    assert(!ranks.find(setOf([1]), null, false, found) && ranks.length == 2, "heavier than the budget");
+    ranks.keep(setOf([1, 2, 3]), decoding: 0, null, false, rankingOf(100));
+    ranks.keep(setOf([4, 5, 6]), decoding: 0, null, false, rankingOf(100));
+    assert(ranks.find(setOf([1, 2, 3]), decoding: 0, null, false, found), "the first asked for since");
+    ranks.keep(setOf([7, 8, 9]), decoding: 0, null, false, rankingOf(100));
+    assert(ranks.length == 2 && ranks.find(setOf([1, 2, 3]), decoding: 0, null, false, found)
+        && !ranks.find(setOf([4, 5, 6]), decoding: 0, null, false, found)
+        && ranks.find(setOf([7, 8, 9]), decoding: 0, null, false, found));
+    ranks.keep(setOf([1]), decoding: 0, null, false, rankingOf(1000));
+    assert(!ranks.find(setOf([1]), decoding: 0, null, false, found) && ranks.length == 2, "heavier than the budget");
 }

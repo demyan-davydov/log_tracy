@@ -348,9 +348,17 @@ bool isPacketBlock(uint type) pure nothrow @nogc
 enum Found : ubyte
 {
     record, // a record whole, `length` long
-    skipped, // a block that is no record, `length` long
+    skipped, // a block that is no record (of pcap: zeros), `length` long
     cut, // the data ends before it does
     broken, // its length is impossible
+}
+
+bool isZero(const(ubyte)[] bytes) pure nothrow @nogc
+{
+    foreach (b; bytes)
+        if (b)
+            return false;
+    return true;
 }
 
 Found recordOrBlock(ref const CaptureSettings settings, const(ubyte)[] data, size_t at, out size_t length) pure nothrow @nogc
@@ -363,6 +371,9 @@ Found recordOrBlock(ref const CaptureSettings settings, const(ubyte)[] data, siz
         if (captured > maxRecordSize)
             return Found.broken;
         length = pcapRecordHeaderSize + captured;
+        // Zeros where the file was not written: no packet is empty on the wire too
+        if (captured == 0 && isZero(data[at .. at + pcapRecordHeaderSize]))
+            return Found.skipped;
         return data.length - at < length ? Found.cut : Found.record;
     }
     BlockHead b;
@@ -378,18 +389,27 @@ Found recordOrBlock(ref const CaptureSettings settings, const(ubyte)[] data, siz
     return isPacketBlock(b.type) ? Found.record : Found.skipped;
 }
 
-//! @returns the time of `ticks` of 10^-exponent (2^-exponent) of a second in nanoseconds
-long ticksToNs(ulong ticks, bool binary, uint exponent) pure nothrow @nogc
+//! The time of `ticks` of 10^-exponent (2^-exponent) of a second in nanoseconds
+//! @param overflow - set if they don't fit
+long ticksToNs(ulong ticks, bool binary, uint exponent, ref bool overflow) pure nothrow @nogc
 {
+    import core.checkedint : mulu;
+
+    long checked(ulong ns)
+    {
+        overflow |= ns > long.max;
+        return cast(long) ns;
+    }
+
     if (!binary)
     {
         ulong scale = 1;
         foreach (_; 0 .. exponent <= 9 ? 9 - exponent : exponent - 9)
             scale *= 10;
-        return cast(long)(exponent <= 9 ? ticks * scale : ticks / scale);
+        return checked(exponent <= 9 ? mulu(ticks, scale, overflow) : ticks / scale);
     }
     if (exponent == 0)
-        return cast(long)(ticks * 1_000_000_000);
+        return checked(mulu(ticks, 1_000_000_000UL, overflow));
     const seconds = ticks >> exponent;
     ulong fraction = ticks & ((1UL << exponent) - 1);
     uint shift = exponent;
@@ -398,7 +418,7 @@ long ticksToNs(ulong ticks, bool binary, uint exponent) pure nothrow @nogc
         fraction >>= shift - 34;
         shift = 34;
     }
-    return cast(long)(seconds * 1_000_000_000 + ((fraction * 1_000_000_000) >> shift));
+    return checked(mulu(seconds, 1_000_000_000UL, overflow) + ((fraction * 1_000_000_000) >> shift));
 }
 
 public:
@@ -644,9 +664,9 @@ bool readFrame(ref const CaptureSettings settings, const(ubyte)[] record, out Ca
     }
     import core.checkedint : adds, muls;
 
-    // An offset too large for nanoseconds (a broken option) gives no time rather than a wrong one
+    // Ticks or an offset too large for nanoseconds (a broken block or option) give no time rather than a wrong one
     bool overflow;
-    frame.timeNs = adds(ticksToNs(raw.ticks, raw.binaryResolution, raw.exponent),
+    frame.timeNs = adds(ticksToNs(raw.ticks, raw.binaryResolution, raw.exponent, overflow),
         muls(raw.offsetSeconds, 1_000_000_000L, overflow), overflow);
     frame.hasTime = !overflow;
     return true;
@@ -1087,5 +1107,27 @@ unittest
             assert(rawFrameAt(s, data, offsets[0], whole, table));
             assert(frame == whole.frame && link == whole.link && frame == frameA);
         }
+    }
+}
+
+@("scanCapture: zeros in a pcap (a file not written to its end) are no records")
+unittest
+{
+    const data = pcapHeader() ~ pcapRecord(frameA, 1, 0) ~ new ubyte[160] ~ pcapRecord(frameB, 2, 0) ~ new ubyte[40];
+    const s = settingsOfHead(data);
+    size_t next;
+    assert(scanAll(s, data, true, next) == [24, 45 + 160] && next == data.length);
+    assert(captureRecordAt(s, data, 45).length == 0);
+}
+
+@("readFrame: a time of pcapng that does not fit in nanoseconds is none")
+unittest
+{
+    foreach (resolution; [0, 3, 0x80, 0x81]) // seconds, milliseconds, 2^0, 2^-1
+    {
+        const s = settingsOfHead(sectionHeader() ~ interfaceDescription(1, resolution));
+        CapturedFrame f;
+        assert(readFrame(s, enhancedPacket(frameA, ulong.max / 2), f));
+        assert(!f.hasTime && f.frame == frameA);
     }
 }

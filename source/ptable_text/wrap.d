@@ -6,7 +6,8 @@ module ptable_text.wrap;
 import ptable_text.utf16 : decodeUtf16, isPairAt, unitsOf;
 import ptable.ports : FontId;
 import ptable_text.measurer : TextMeasurer;
-import ptable_text.runs : PieceWidth, graphemeCut, lineWidth, runEnd, drawnGlyph;
+import ptable_text.graphemes : graphemeCut;
+import ptable_text.runs : PieceWidth, lineWidth, runEnd, drawnGlyph;
 
 /// A line of a wrapped text: [start, end) in UTF-16 units
 struct LineSpan

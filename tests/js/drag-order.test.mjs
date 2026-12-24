@@ -13,6 +13,22 @@ test("the dragged item stays within the list", () => {
     assert.equal(clampShift(spans, 1, 5), 5);
 });
 
+test("in a list scrolled within a view the dragged item stays in what is seen of it", () => {
+    assert.equal(clampShift(spans, 1, 50, { start: 5, end: 45 }), 15, "not past the right edge of the view");
+    assert.equal(clampShift(spans, 1, -50, { start: 5, end: 45 }), -5, "nor past the left one");
+    assert.equal(clampShift(spans, 1, 50, { start: 0, end: 200 }), 30, "a view wider than the list: within the list");
+});
+
+test("an item cut by the edge of the view isn't moved by it: it goes no further out, comes in as it is pulled", () => {
+    const cutLeft = { start: 25, end: 60 }, cutRight = { start: 0, end: 15 };
+    assert.equal(clampShift(spans, 1, -5, cutLeft), 0);
+    assert.equal(clampShift(spans, 1, 1, cutLeft), 1);
+    assert.equal(clampShift(spans, 1, 5, cutRight), 0);
+    assert.equal(clampShift(spans, 1, -1, cutRight), -1);
+    assert.equal(dragTarget(spans, 1, clampShift(spans, 1, 4, cutLeft)).to, 1, "a small move keeps its place");
+    assert.equal(dragTarget(spans, 1, clampShift(spans, 1, -4, cutRight)).to, 1);
+});
+
 test("an item stays in place until its edge passes the middle of a neighbour", () => {
     assert.deepEqual(dragTarget(spans, 1, 14), { to: 1, shifts: [0, 0, 0] });
     assert.deepEqual(dragTarget(spans, 1, -4), { to: 1, shifts: [0, 0, 0] });

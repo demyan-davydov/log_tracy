@@ -293,14 +293,26 @@ body > header {
     padding-bottom: 0;
 }
 
+/* The "+" stays at the left, the tabs after it */
+#tab-strip {
+    flow: horizontal;
+    width: *;
+    margin-top: 2dip;
+    padding: 0 4dip;
+}
+
+/* Tabs cut to stubs that still have no room are scrolled here, by the wheel and to the active one (tabs.js), with no
+   scrollbar: the window itself never grows wider for them. A dip higher than the strip, over the border of the header:
+   the tabs cover it, and what is out of this box is cut */
 #tabs-container {
     position: relative; /* for #tab-drop-marker */
     flow: horizontal;
-    height: 30dip;
-    margin-top: 2dip;
-    padding: 0 4dip;
+    width: *;
+    height: 31dip;
+    margin-bottom: -1dip;
     white-space: nowrap;
-    overflow: visible;
+    overflow-x: hidden-scroll;
+    overflow-y: hidden;
 }
 
 /* It takes the focus of a press on a tab (press-focus.js): no frame for it */
@@ -352,7 +364,6 @@ body > header {
     min-width: 44dip;
     height: 30dip;
     padding: 0 6dip 0 10dip;
-    margin-bottom: -1dip;
     border-bottom: none;
     border-radius: 7dip 7dip 0 0;
     background: transparent;
@@ -365,7 +376,7 @@ body > header {
 }
 
 /* Also hidden at the start of the strip, next to a hovered tab and to a dragged one */
-#btn-add-tab + .tab > .tab-sep,
+.tab:first-child > .tab-sep,
 .tab:hover > .tab-sep,
 .tab:hover + .tab > .tab-sep,
 .tab.dragging > .tab-sep,
@@ -508,10 +519,10 @@ body > header {
     transition: background-color linear 120ms;
 }
 
-/* The full name of a cut tab name, and the title of a stream's mark, are not shown while a tab
+/* The full name of a cut tab name, the title of a stream's mark and that of the "+" are not shown while a tab
    is held, see TabTooltip in tabs.js */
-#tabs-container popup[role=overflow-tooltip],
-#tabs-container popup[role=tooltip] {
+#tab-strip popup[role=overflow-tooltip],
+#tab-strip popup[role=tooltip] {
     prototype: TabTooltip;
 }
 
@@ -1687,7 +1698,7 @@ input[type=text].filter-name-edit {
 }
 
 /* The FIBEX: what decodes the log (muted: remembered, not decoded by), whether it
-   is a file or a folder, a note under the line (a read going on, why one failed) */
+   is a file or a folder, notes under the line (a read going on, why one failed, the files of a folder left out) */
 .file-info .descriptions-path.muted,
 .file-info .descriptions-kind,
 .file-info .descriptions-note {
@@ -1695,6 +1706,7 @@ input[type=text].filter-name-edit {
 }
 
 .file-info .descriptions-kind {
+    display: inline-block; /* the margin of an inline span is dropped */
     margin-left: 4pt;
     white-space: nowrap;
 }
@@ -1710,8 +1722,13 @@ input[type=text].filter-name-edit {
     color: var(--log-error);
 }
 
-/* The "·" before the format and the FIBEX: the same margin on both sides (an inline-block: the margin of
-   an inline span is dropped) */
+/* The FIBEX works, but not whole: no failure */
+.file-info .descriptions-note.incomplete {
+    color: var(--file-incomplete);
+}
+
+/* The "·" before the format: the same margin on both sides (an inline-block: the margin of an inline span is
+   dropped). That before the FIBEX stands otherwise, with the same gaps: .descriptions-line > .fact-sep */
 .file-info .fact-sep {
     display: inline-block;
     margin: 0 4dip;
@@ -1727,18 +1744,35 @@ input[type=text].filter-name-edit {
 }
 
 /* The FIBEX: its button (the look of every button, as that of the format) and what decodes the log on one
-   grey ground, a plate that goes on to the right of the button. The text is an inline-block: a padding of an
-   inline span is dropped at its end, "None" had none at its right */
+   grey ground, a plate that goes on to the right of the button. The text is a block beside the button: a long
+   path wraps there. Sciter doesn't lay the line out again for another path: document-pane.js asks for it.
+   At its left is the room of its "·", 11dip: the "·" itself (3dip) and the margins of .fact-sep (4dip on each
+   side); the widest plate leaves it too, or its right edge is cut */
 .file-info .descriptions-line {
+    position: relative;
     display: inline-block;
-    max-width: 100%;
+    margin-left: 11dip;
+    flow: horizontal;
+    max-width: calc(100% - 11dip);
     vertical-align: middle;
     border-radius: 4dip;
     background: var(--bg-plate);
 }
 
+/* The "·" of the FIBEX, in the room at the left of the plate: a piece of the line of its own, it would stay alone
+   at the end of the line when a long path takes the plate to the next one */
+.file-info .descriptions-line > .fact-sep {
+    display: block;
+    position: absolute;
+    left: -7dip; /* the "·" and the margin after it */
+    top: 50%;
+    margin: -8dip 0 0 0; /* half of its height: vertical-align doesn't centre it */
+}
+
 .file-info .descriptions-value {
-    display: inline-block;
+    display: block;
+    width: *;
+    max-width: max-content;
     vertical-align: middle;
     padding: 0 8dip 0 6dip;
 }

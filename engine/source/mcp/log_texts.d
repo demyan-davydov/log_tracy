@@ -2,10 +2,10 @@
 //! logSchema): what it is, its format, how far it loaded, its columns; one line of it for a log inside a structure
 //! (logLine); a file sent in another log named as such (attachedText), with where it came from as data
 //! (attachedData). And what every tool says of a log besides its own answer: how far it has loaded (loadStatus), that
-//! it was read anew (renumberedNote: InvestigationLogs.markSaid says it once), that records asked for are gone (markGone);
+//! it was read anew (markRenumbered: once, InvestigationLogs.renumberedSaid), that records asked for are gone (markGone);
 //! why a file sent in a log still sending is not opened yet (sendingText, in the words of a program: only a program
 //! opens one), and why a log has no file asked for, none so far while it loads (noAttachmentText); why an id is no log or tab any more, from what happened to it last (pastText, of mcp/id_history: the
-//! texts of NoSuchLog that InvestigationLogs and UserTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, bytesText). The answers of programs
+//! texts of NoSuchLog that InvestigationLogs and UserTabs give past that are their own). Also the texts of numbers and sizes the answers share (realText, decimalText, bytesText). The answers of programs
 //! (mcp/tools/script_answer), list_tabs (mcp/tools/tab_tools), list_investigations (mcp/tools/investigation_tools), the findings (mcp/tools/finding_tools) and
 //! InvestigationLogs (mcp/logs) say them; it knows none of them.
 module mcp.log_texts;
@@ -14,17 +14,20 @@ import domain.attachments : Attachment;
 import mcp.attachment_files : attachedName;
 import mcp.id_history : IdEvent;
 import mcp.log_info : AttachedFrom, LogInfo;
-import mcp.session : ToolResult;
+import mcp.tool : ToolResult;
 import std.json : JSONValue;
 
 //! @returns how a log that is a file sent in another is named: `attachment 4 of log 3`, and how much of it there is if
-//!   not all: `, incomplete: bytes [0, 6) of 9`
+//!   not all: `, incomplete: bytes [0, 6) of 9` with packets missing; `, shorter than told: 6 of 9 bytes` when all came
+//!   (log.attachments() calls it complete)
 string attachedText(in AttachedFrom from) pure
 {
     import std.format : format;
 
     auto text = format!"attachment %s of log %s"(from.file, from.parent.toInt);
-    if (!from.whole)
+    if (from.complete && !from.whole)
+        text ~= format!", shorter than told: %s of %s bytes"(from.bytes, from.size);
+    else if (!from.complete)
         text ~= from.size ? format!", incomplete: bytes [0, %s) of %s"(from.bytes, from.size)
             : format!", incomplete: bytes [0, %s)"(from.bytes);
     return text;
@@ -84,12 +87,27 @@ string goneText(size_t first)
 //! the answer is of those left
 void markGone(ref ToolResult result, size_t first)
 {
-    import mcp.session : addNote;
+    import mcp.tool : addNote;
     import std.json : JSONType;
 
     addNote(result, goneText(first));
     if (result.structured.type == JSONType.object)
         result.structured["goneBefore"] = cast(long) first;
+}
+
+//! @brief Says in `result`, the answer of a tool of the log of `info`, that the log was read anew if no answer said so yet
+//! (renumberedNote, `renumbered` in its data). Called once the answer is made, with InvestigationLogs.renumberedSaid
+//! after it: a call that fails says nothing, and the next answer says it
+void markRenumbered(ref ToolResult result, in LogInfo info)
+{
+    import mcp.tool : addNote;
+    import std.json : JSONType;
+
+    if (!info.renumbered)
+        return;
+    addNote(result, renumberedNote(info));
+    if (result.structured.type == JSONType.object)
+        result.structured["renumbered"] = true;
 }
 
 //! @returns true for a stream that goes on: what came is loaded (DocumentState.loaded, its first
@@ -140,6 +158,21 @@ string secondsText(double seconds)
         return format!"%.1f s"(seconds);
     const whole = cast(long) round(seconds);
     return whole < 60 ? format!"%s s"(whole) : format!"%s min %s s"(whole / 60, whole % 60);
+}
+
+//! @returns `units` of 1/`perUnit` (a power of ten) as a decimal, every digit of it, without trailing zeros: 1500000 of
+//!   1/1e6 is 1.5. By whole numbers: a double loses the last digits
+string decimalText(long units, long perUnit)
+{
+    import std.format : format;
+    import std.string : stripRight;
+
+    const magnitude = units < 0 ? 0UL - units : ulong(units); // of long.min too
+    size_t digits;
+    for (long p = perUnit; p > 1; p /= 10)
+        ++digits;
+    auto fraction = format!"%0*d"(digits, magnitude % perUnit).stripRight("0");
+    return format!"%s%s"(units < 0 ? "-" : "", magnitude / perUnit) ~ (fraction.length ? "." ~ fraction : "");
 }
 
 //! @returns why the file `a` of the log `log`, still sending while the log loads, isn't opened yet: how much of it came,
@@ -312,14 +345,17 @@ package string grouped(ulong n)
 //! @returns the shortest text of `x` that reads back as it
 string realText(double x)
 {
-    import std.conv : to;
+    import std.conv : ConvException, to;
     import std.format : format;
 
     foreach (precision; 1 .. 18)
     {
         const text = format!"%.*g"(precision, x);
-        if (text.to!double == x)
-            return text;
+        try
+            if (text.to!double == x)
+                return text;
+        catch (ConvException)
+            continue; // rounded past the largest double: 2e+308 of 1.797e+308
     }
     return format!"%.17g"(x);
 }
@@ -439,6 +475,8 @@ unittest
 {
     assert(realText(2.5) == "2.5" && realText(0.1) == "0.1" && realText(-3) == "-3");
     assert(realText(174_884.86010742188) == "174884.86010742188");
+    // Its first digits alone round past the largest double, which to!double refuses to read
+    assert(realText(double.max) == "1.7976931348623157e+308" && realText(-double.max) == "-1.7976931348623157e+308");
 }
 
 @("logLine: a log that is a file sent in another is named so, and how much of it there is")
@@ -453,7 +491,11 @@ unittest
     info.attachedFrom = AttachedFrom(DocumentId(3), 1, 4, true, 9, 9);
     assert(logLine(info).canFind("log 7: attachment 4 of log 3, format"), logLine(info));
     assert(logLineData(info)["attachmentOf"]["logId"].integer == 3);
-    info.attachedFrom.whole = false;
+    info.attachedFrom.bytes = 6; // of 9 told, though every packet came: its list calls it complete
+    const shorter = attachedText(info.attachedFrom);
+    assert(shorter == "attachment 4 of log 3, shorter than told: 6 of 9 bytes", shorter);
+    assert(!attachedData(info.attachedFrom)["whole"].boolean);
+    info.attachedFrom.complete = false;
     info.attachedFrom.bytes = 6;
     const sized = attachedText(info.attachedFrom);
     assert(sized.canFind("attachment 4 of log 3") && sized.canFind("incomplete") && sized.canFind("[0, 6)")
@@ -545,7 +587,7 @@ unittest
     const ofFile = pastText(3, closed, true);
     assert(ofFile.canFind("log 3") && ofFile.canFind("close_log") && ofFile.canFind(`"boot"`) && ofFile.canFind("path")
         && !ofFile.canFind("openAttachment"), ofFile);
-    closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, whole: true);
+    closed.from = AttachedFrom(parent: DocumentId(2), generation: 1, file: 0, complete: true);
     const attached = pastText(3, closed, true);
     assert(attached.canFind("log 3") && attached.canFind("close_log") && attached.canFind(`"boot"`)
         && attached.canFind("attachment 0 of log 2") && attached.canFind("openLogById(2).openAttachment(0)"), attached);
@@ -572,4 +614,13 @@ unittest
     const stream = sendingText(a, 3, true);
     assert(stream.canFind("attachment 2 of log 3") && stream.canFind("3 packets") && stream.canFind("log.waitRecords(42)")
         && !stream.canFind("log.waitLoaded()"), stream);
+}
+
+@("decimalText: every digit, below zero too, no trailing zeros")
+unittest
+{
+    assert(decimalText(20_000, 10_000) == "2" && decimalText(0, 10_000) == "0" && decimalText(7, 1) == "7");
+    assert(decimalText(123_456_789, 10_000) == "12345.6789" && decimalText(10_050, 10_000) == "1.005");
+    assert(decimalText(-15_000, 10_000) == "-1.5" && decimalText(-5_000, 10_000) == "-0.5");
+    assert(decimalText(long.min, 10_000) == "-922337203685477.5808");
 }

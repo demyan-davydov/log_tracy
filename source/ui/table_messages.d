@@ -6,6 +6,7 @@
 module ui.table_messages;
 
 import ptable.ports : Rect;
+import ptable.selection : CopiedRows;
 import ptable.tablehit : HitKind, TableHit;
 import ptable.table : PointerAction, PointerMessage, PointerTarget, TargetKind;
 import std.json : JSONValue;
@@ -67,10 +68,11 @@ string pointerJson(size_t table, in PointerMessage event, string column, const(u
     return v.toString;
 }
 
-/// A copy of rows stopped at the limit of the copy: how many rows of how many went to the clipboard
-string copyCutJson(size_t table, size_t copied, size_t total)
+/// A copy, of rows or of the text selected, stopped at the limit of the copy: how many rows of how many went to the clipboard, and
+/// whether only the beginning of the first one did (`part`)
+string copyCutJson(size_t table, const CopiedRows rows)
 {
-    JSONValue cut = ["table": JSONValue(table), "copied": JSONValue(copied), "total": JSONValue(total)];
+    JSONValue cut = ["table": JSONValue(table), "copied": JSONValue(rows.copied), "total": JSONValue(rows.asked), "part": JSONValue(rows.part)];
     return cut.toString;
 }
 
@@ -147,11 +149,12 @@ unittest
     assert("hint" !in parseOf(pointerJson(3, enter, "time", null, false, &area)));
 }
 
-@("copyCutJson: how many rows went to the clipboard of how many")
+@("copyCutJson: how many rows went to the clipboard of how many, or a part of one")
 unittest
 {
-    const json = parseOf(copyCutJson(3, 120, 5000));
-    assert(json["table"].integer == 3 && json["copied"].integer == 120 && json["total"].integer == 5000);
+    const json = parseOf(copyCutJson(3, CopiedRows(120, 5000)));
+    assert(json["table"].integer == 3 && json["copied"].integer == 120 && json["total"].integer == 5000 && !json["part"].boolean);
+    assert(parseOf(copyCutJson(3, CopiedRows(1, 1, true)))["part"].boolean);
 }
 
 @("currentRowJson: the row and its message, null when there is none")

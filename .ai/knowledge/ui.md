@@ -108,9 +108,10 @@ of the past), else who called last or why it was closed. The page hears the pres
   of the item); the call that closed it in the color of a thing done, those after it
   (refused) grey but for the one that set its result ("concludes"), the calls of each time it was made apart, a line between them (`mcp-page-model.journalGroups` and its `marks`, by what the backend says each
   call did to its investigation: `investigationStep`). A finding leads where `ui/finding_jump.findingJump` says
-  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab of its file read in its format, else
+  (`AppSession.mcpFindingsJson`, `goToMcpFinding`): the tab that still shows the reading its numbers are of (the document
+  and its generation), though the file grew since; else the tab of its file read in its format, else
   the file opened in that format, else nowhere and why (another format, the file changed or
-  gone: grey, a notice on a click). A finding of a stream leads only to the tab of its document
+  gone: grey, a notice on a click; gone: with its tab open too). A finding of a stream leads only to the tab of its document
   in the same generation (`streamJump`), never to a new connection; grey too once the ring cut
   all its records; with some left only those are shown (`recordsLeft`). Each range is one link (`recordLinks`, rule 71) whose
   jump selects the range: `record`..`last` (`goToMcpFinding` gives the document alone). A jump waits in `script.js` (`pendingJump`) until its
@@ -129,7 +130,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   (`pickedRecordsOf`; sorted by time, the records don't rise with the rows: `DocumentView.recordRunsOf` tells the runs, sorted
   and joined then), of the table the user chose a row in last (`LogTables.chosen`), else of both joined
   (`selectedRecords`); so many intervals at most (`AppSession.sharedSelection`, `McpSelection.hasMore`): only
-  the rows of those are walked. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
+  the rows of those are walked. The data of the page and of the MCP section of Settings are written as JSON by `ui/mcp_json` (its shapes
+  are told there; the page gets no token), the answer of a jump to a finding by `AppSession.goToMcpFinding`. `McpSelection` (`ui/mcp_control`) is the window's own copy of the core's
   `SharedSelection`, turned into it by `ui/mcp_window` as `McpTab` into `SharedTab`.
   Its parts: the filters, `FilterPanel` (`filter-panel.js`, the sets and their rules one list wrapped into columns on the Filters page,
   `.filter-page`; the tab's mark: `active` of `DocumentFilters.toJson`, decided by the
@@ -160,7 +162,11 @@ of the past), else who called last or why it was closed. The page hears the pres
   Message goes; `host.moved` moves it in `panes` of `script.js` and updates the MCP Server page),
   then `reopened()` and `refreshTabs()`, which finds it in place; its page and layout stay.
 - The tab strip (rendering, pressing, dragging, tooltips) is `resources/tabs.js`; what a tab
-  does is decided by `script.js`.
+  does is decided by `script.js`. The tabs share the room of the window down to stubs, then `#tabs-container` scrolls
+  sideways with no scrollbar, by the wheel and to the active tab (`TabStrip.bringActiveIn`, `geometry.scrollToShow`:
+  when it changed, and called by `script.js` when a file or the New Tab active already is opened again),
+  at the end of a press, not under it; not at all while a tab is dragged, which stays in what is seen (`clampShift`).
+  The "+" beside it stays.
 - The focus a panel asks for when shown goes through its host (`host.focus(take)`): given at
   once, or, when a press on a tab showed it, when the press ends (`resources/press-focus.js`,
   `TabStrip` host `released()`; a press lost outside the window is dropped by the next one
@@ -246,7 +252,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   `reordering` (`ui/reordering`: `Reorder.sameRows`, or `tailMerged` of records merged into a sorted log as it grew, with the first
   position replaced; `ReadyView`/`SearchResultsView`, each view of that version: `reorderedVersion` of the context; `@ForTablesOnly` of
   `ui/view_state_json`: not in the JSON of the script), carried by `ViewVersion`;
-  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for the version right after the one heard, of as many rows or more from the same
+  several shown before the tables are told (a modal dialog lets only the events through) are told as one (`UntoldView`,
+  `ViewVersion.steps`);
+  `ViewChangeTracker` tells `ModelChange.Kind.reordered` only for a version reordered from the one heard, of as many rows or more from the same
   first (more: records that waited for a batch come with the order of the file; `tailMerged` is told as `ModelChange.Kind.tailReplaced` with `first` the first row replaced:
   `Table.replaceTail` keeps the window where it was, a scroll under way goes on, and all that is picked if none of it is at
   that row or below, else the current row alone; a table that captures the mouse, a press or a drag, holds the merges of
@@ -257,6 +265,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   for a pick of the user's: the other table would follow), and puts the row the user saw first
   (`firstSeenAnchor`: seen whole, else its top seen, else the first) where it stood; following the end goes on. The rest of the
   selection is let go (docs/backlog.md).
+- A table made on a view that is there starts from the version it shows (`AppSession.viewVersion`, `ViewChangeTracker.begin`) and hears
+  only what comes after. A document opened anew in its place has versions of its own: `ViewListener.replaced` makes its tables take
+  the next view for another list.
 - Text is selected across cells and rows by the table (`ptable`), not by Sciter: a plain drag selects text, a plain click selects the row,
   Shift/Cmd work on rows (rule 29). Positions are (row, cell, caret).
 - Drawing a row is hot: see `.ai/rules/ui.md`; the table keeps no content of a row from one frame to the next.
@@ -299,9 +310,9 @@ of the past), else who called last or why it was closed. The page hears the pres
   the order to come `sorting` from the moment it is asked, waiting too (nothing is drawn for it), while the rows keep theirs. Each `LogTable`, the main and the
   search table alike, hears it itself (`ViewListener.orderChanged`, its own subscription) and starts from
   `AppSession.lastOrderShown`; a tell replaces the whole set (no mark left on a column of another format). The session reads
-  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, a change asked or
-  cancelled, its end, `OrderReplaced`, `TimeSummaryChanged`, `OperationFinished`, `SourceLost`, `ContentGrown` only while the
-  records went by time or had no time: `alreadyByTime`, `noTimeRead`) and tells it after the views of the round (`takeScriptCalls`), so a reorder comes after the rows.
+  `Document.orderState` once in a round whose `DocumentUi.orderChanged` was set (a document opened in its tab, then
+  `OrderStateChanged` alone: the document says so itself, no other event is guessed from) and tells it after the views of the
+  round (`takeScriptCalls`), so a reorder comes after the rows. `OrderShown.changing` is all it tells of a change under way.
 
 ## Menu
 
@@ -416,14 +427,14 @@ of the past), else who called last or why it was closed. The page hears the pres
   or the id of a file, never none (`selectionAfter` goes back to the Summary, `selectionByKey` goes through the
   Summary then the files). The panel shows the Summary or the file by `style.display` and moves the keys from a
   part that hides to the list. The Summary: `file-info.js` (`fileSummary`, three lines: the path; the size,
-  the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it, a read going on or why one failed;
+  the format and, of a DLT log or a packet capture (`takesDescriptions`), the FIBEX: what decodes it and, as notes under it, the files of its folder left out, a read going on or why one failed;
   the format and the FIBEX are `<button type="menu">`s with a list each: the formats to reopen in,
   Load file... / Load folder... / Unload, kept in place by `renderFormat` / `renderDescriptions` and
   their lists made anew only when they change; the last line is the time range of the log:
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
   column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration, then "times in order" or "times out of order" (`inOrder` of the answer, absent while the time summary doesn't tell it);
   no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
-  is shown, also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
+  is shown (not on a collapsed panel: filled when expanded), also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate
   of the class `formatClass`, a look of a type of its own in `file-formats.css`): read on show, on a language change, on reopen, and by `onAttachmentsChanged`

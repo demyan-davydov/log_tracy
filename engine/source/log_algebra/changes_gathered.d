@@ -196,8 +196,7 @@ struct Gathered
     Program[] programs;
     Message[] messages;
     ProgramTemplate[] programTemplates; // made by join
-    bool timed; // a record of the set has a time: firstNs, lastNs and Program.quiet hold
-    long firstNs, lastNs; // the time of the first record of the set with one, the most time of them
+    long firstNs, lastNs; // the time of the first record of the set with one, the most time of them; 0 without times
     size_t[] walkedOf; // of each program, its records walked so far
 
     // Tallies, before the walk, a record of the program `program` (a place in programs), of the message `message` (a

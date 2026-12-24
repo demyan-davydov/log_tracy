@@ -203,7 +203,7 @@ class McpPortUnavailable : Exception
 
 version (unittest)
 {
-    import mcp.session : Caller;
+    import mcp.caller : Caller;
     import core.time : msecs, seconds;
 
     // A server over a store with no documents, its agent scans finished when the test ends

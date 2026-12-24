@@ -155,7 +155,7 @@ package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] arg
 {
     import std.algorithm.sorting : sort;
     import std.format : format;
-    import utils.interval_set : Interval;
+    import utils.interval_set : addJoined, Interval;
 
     return guarded(context, "recordsAt", (ref ScriptRun run) {
         enum usage = "log.recordsAt(tab(7).selected()), log.recordsAt([[10, 20], [30, 31]]): the records "
@@ -185,10 +185,7 @@ package Value recordsAtMethod(Context context, ref JsLog self, scope Value[] arg
         intervals.sort!((a, b) => a.first < b.first);
         Interval[] joined; // overlapping and adjacent ones as one
         foreach (interval; intervals)
-            if (joined.length && interval.first <= joined[$ - 1].last + 1)
-                joined[$ - 1].last = interval.last > joined[$ - 1].last ? interval.last : joined[$ - 1].last;
-            else
-                joined ~= interval;
+            joined.addJoined(interval);
         const whole = RecordNode.all(LogRef(self.id, 0));
         const(RecordNode) united(const(Interval)[] some) // halves joined in turn: a tree as deep as log2 of them
         {

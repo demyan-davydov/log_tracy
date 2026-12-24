@@ -8,7 +8,7 @@
 //! fails them; a new class is seen only once the methods test lists it, a signature changed not at all.
 module mcp.tools.script_reference;
 
-import mcp.session : Tool;
+import mcp.tool : Tool;
 import mcp.tool_texts : toolText;
 
 // A name of the API with its text: `aliases` are names that have no text of their own, found in this one (`TimeLike`
@@ -120,7 +120,8 @@ private size_t entryOf(string name) pure @safe
 //!   (ScriptSettings.limits)
 Tool describeScriptApiTool(size_t tableRows)
 {
-    import mcp.session : CallContext, ToolAnnotations, ToolError, ToolResult;
+    import mcp.tool : CallContext, ToolAnnotations, ToolResult;
+    import mcp.tool_error : ToolError;
     import mcp.tools.arguments : Arguments;
     import std.array : join;
     import std.json : JSONValue, parseJSON;
@@ -134,7 +135,7 @@ Tool describeScriptApiTool(size_t tableRows)
     names["description"] = "The functions and objects to describe";
     auto schema = parseJSON(`{"type": "object", "required": ["names"]}`);
     schema["properties"] = JSONValue(["names": names]);
-    // Only a text: a client given data shows the model the data alone (mcp/session, notedResult), and there are no data
+    // Only a text: a client given data shows the model the data alone (mcp/tool, notedResult), and there are no data
     Tool describe = {
         name: "describe_script_api", title: "Describe the API of programs",
         description: toolText!"describe_script_api",
@@ -209,7 +210,8 @@ unittest
 @("describe_script_api: a text only, no data; names required, an empty list refused with the names")
 unittest
 {
-    import mcp.session : CallContext, ToolError;
+    import mcp.tool : CallContext;
+    import mcp.tool_error : ToolError;
     import std.algorithm.searching : canFind;
     import std.exception : collectException;
     import std.json : JSONValue, parseJSON;

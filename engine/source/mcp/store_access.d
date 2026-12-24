@@ -6,7 +6,7 @@
 //! (mcp/logs) and the tabs (mcp/user_tabs) of a server, made apart from both. Thread-safe.
 module mcp.store_access;
 
-import mcp.session : ToolError;
+import mcp.tool_error : ToolError;
 import mcp.store_thread : StoreThread, StoreUnavailable;
 
 //! Why the store's thread didn't serve a call of the server (StoreRefused)

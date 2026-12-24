@@ -29,7 +29,7 @@
 module formats.custom_text.line_template;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, isSoftSign, trimmed, wordLength;
-import formats.custom_text.line_time : canHaveKind, readTime, TimeStyle, TimeTail, usualKind;
+import formats.custom_text.line_time : beginsWithDatedTime, beginsWithLongClock, canHaveKind, readTime, TimeStyle, TimeTail, usualKind;
 import log_core.log_format : lineStartOf;
 import log_core.log_level : LogLevel;
 import log_core.log_message : LogMessage, TimeKind, timeKindName;
@@ -68,7 +68,8 @@ struct LineFields
     long timeNs;
     TimeKind timeKind; // None: the template has no time, or the line breaks it before
     LogLevel level; // None: as timeKind
-    bool started; // the line starts a record (LineTemplate.startsRecord): always, if the template can't tell
+    bool started; // the rules up to the start of a record are read (always, if the template can't tell the start); false
+                  // for a line of another time too, which starts a record (LineTemplate.startsRecord)
     const(char)[] rest; // of a line not written so: from the first rule it breaks
 }
 
@@ -97,13 +98,20 @@ struct LineTemplate
     }
 
     //! @brief Splits the start of a line only, up to its time (up to its level without one): cheap, asked
-    //! of every line of a log. Every line does if the template can't tell (tellsStart)
-    //! @param into - what is read up to there: the time with it, if the template has one
+    //! of every line of a log. Every line does if the template can't tell (tellsStart). A line that has another time
+    //! where the template has its own does too, or it would vanish in the record before: a date written otherwise
+    //! (of another library, of a layout changed since), hours past 23 of a time since a start
+    //! @param into - what is read up to there: the time with it, if the template has one; nothing of a line of another time
     //! @returns false if the line doesn't start a record: a continuation of the one before
     bool startsRecord(const(char)[] line, ref LineFields into) const pure nothrow @nogc
     in (isSet)
     {
-        return read(line, rules[0 .. _startLength], into);
+        if (read(line, rules[0 .. _startLength], into))
+            return true;
+        if (into.started || !_startLength || !beginsWithOtherTime(into.rest, rules[_startLength - 1]))
+            return false;
+        into = LineFields.init;
+        return true;
     }
 
     //! @returns false for LineTemplate.init, which splits nothing
@@ -243,6 +251,13 @@ struct LineTemplate
         into.started = true;
         return true;
     }
+}
+
+// Whether `s` begins with a time that `last`, the rule a record starts by, doesn't read
+private bool beginsWithOtherTime(const(char)[] s, in Rule last) pure nothrow @nogc @safe
+{
+    return last.kind == RuleKind.time
+        && (beginsWithDatedTime(s) || (last.style == TimeStyle.clock && beginsWithLongClock(s)));
 }
 
 //! @returns true if `kind` is a text column: one of LineFields.fields
