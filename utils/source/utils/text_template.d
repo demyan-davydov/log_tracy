@@ -30,7 +30,8 @@ wstring templateText(scope const(wchar)[] text) pure nothrow @safe
 //! @brief Gives `sink` the code units of the template of `text`, in order: what templateText
 //! writes, without building it; and `place(start, end)` the slice `text[start .. end]` of each
 //! value, just before the `#` that replaces it: a run of digits, a hex word (with its `0x`), the
-//! letters of a colour (not its `#`, a unit of the text), a run of base64 (with its `=`)
+//! letters of a colour (not its `#`, a unit of the text), a run of base64 (with its `=`).
+//! A `sink` that returns a bool stops it by false: the rest of the text is not read
 void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
 {
     size_t i = 0;
@@ -39,7 +40,7 @@ void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
     {
         if (!isWordUnit(text[i]))
         {
-            sink(text[i++]);
+            mixin(put!("text[i++]", "return;"));
             continue;
         }
         if (i >= notBase64Until)
@@ -48,7 +49,7 @@ void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
             if (isBase64(text[i .. i + run]))
             {
                 place(i, i + run);
-                sink('#');
+                mixin(put!("'#'", "return;"));
                 i += run;
                 continue;
             }
@@ -57,7 +58,8 @@ void templateUnits(alias sink, alias place = noPlace)(scope const(wchar)[] text)
         size_t end = i;
         while (end < text.length && isWordUnit(text[end]))
             ++end;
-        templateOfWord!(sink, place)(text[i .. end], i, i > 0 && text[i - 1] == '#');
+        if (!templateOfWord!(sink, place)(text[i .. end], i, i > 0 && text[i - 1] == '#'))
+            return;
         i = end;
     }
 }
@@ -67,29 +69,36 @@ private void noPlace(size_t, size_t) pure nothrow @nogc @safe
 {
 }
 
-// The template of one word, `at` in its text; `afterHash`: a `#` is before it
-private void templateOfWord(alias sink, alias place)(scope const(wchar)[] word, size_t at, bool afterHash)
+// The code that gives `unit` to `sink` and does `stop` when the sink says so (one that returns nothing never does).
+// Mixed in, no function: one more template between a lambda and its call has the closure of the lambda allocated by the GC
+private enum put(string unit, string stop) = "static if (is(typeof(sink(wchar.init)) == bool)) { if (!sink(" ~ unit
+    ~ ")) " ~ stop ~ " } else sink(" ~ unit ~ ");";
+
+// The template of one word, `at` in its text; `afterHash`: a `#` is before it. @returns whether to go on
+private bool templateOfWord(alias sink, alias place)(scope const(wchar)[] word, size_t at, bool afterHash)
 {
     if (isHexValue(word, afterHash))
     {
         place(at, at + word.length);
-        return sink('#');
+        mixin(put!("'#'", "return false;"));
+        return true;
     }
     size_t k = 0;
     while (k < word.length)
     {
         if (!isDigit(word[k]))
         {
-            sink(word[k++]);
+            mixin(put!("word[k++]", "return false;"));
             continue;
         }
         size_t end = k;
         while (end < word.length && isDigit(word[end]))
             ++end;
         place(at + k, at + end);
-        sink('#');
+        mixin(put!("'#'", "return false;"));
         k = end;
     }
+    return true;
 }
 
 // true for a word that is a hex value: hex digits only, with a digit among them, `0x` before them, 8 of them or more,
@@ -301,4 +310,13 @@ unittest
     assert(placesOf("key M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU= end"w)
         == ["M0f154drk2GRqKwTfbSNtsMStaq3NxN59y298+y3TUU=", "#"], "a run of base64 whole");
     assert(placesOf("no values here"w) == [], "no place");
+}
+
+@("templateUnits: a sink that returns false stops it, inside a word too")
+unittest
+{
+    wchar[] units;
+    size_t places;
+    templateUnits!((wchar unit) { units ~= unit; return units.length < 4; }, (size_t start, size_t end) { ++places; })("xy12zz34 5"w);
+    assert(units == "xy#z"w && places == 1);
 }

@@ -2,7 +2,7 @@
 //! a filter and a search with the given query over it, each a few rounds.
 //!
 //! ldc2 -O3 -release -enable-inlining -i -preview=in -preview=dip1000 -preview=dtorfields -Isource -Iengine/source -Iutils/source \
-//!     scripts/utils/bench_index.d -of=/tmp/bench_index && /tmp/bench_index <log> [query] [text|regex] [ic|cs]
+//!     scripts/utils/bench_index.d -of=/tmp/bench_index && /tmp/bench_index <log> [query] [text|regex|like] [ic|cs]
 //! (the query is a text that ignores case by default)
 //!
 //! Options:
@@ -41,6 +41,7 @@ import core.thread : Thread;
 import core.time : msecs, MonoTime;
 import std.algorithm : map, sort, sum;
 import std.array : array;
+import std.conv : to;
 import std.getopt : getopt;
 import std.stdio : writefln;
 
@@ -49,7 +50,7 @@ import domain.document : Document, OperationFinished;
 import domain.log_index : LogIndex;
 import formats.registry : detectFormat;
 import log_core.byte_source : FileSource;
-import log_core.search_filter : SearchChip, SearchFilter;
+import log_core.search_filter : ChipKind, SearchChip, SearchFilter;
 import utils.event_bus.event_bus_async : EventBusAsync;
 
 void main(string[] args)
@@ -65,7 +66,7 @@ void main(string[] args)
 
     const path = args[1];
     const text = args.length > 2 ? args[2] : "error";
-    const isRegex = args.length > 3 && args[3] == "regex";
+    const kind = args.length > 3 ? args[3].to!ChipKind : ChipKind.text;
     const ignoreCase = !(args.length > 4 && args[4] == "cs");
 
     if (threads > 0)
@@ -197,9 +198,9 @@ void main(string[] args)
         }
     }
 
-    auto chips = [SearchChip(text, isRegex, ignoreCase)];
+    auto chips = [SearchChip(text, kind, ignoreCase)];
     foreach (more; moreRegexes)
-        chips ~= SearchChip(more, true, true);
+        chips ~= SearchChip(more, ChipKind.regex, true);
     auto filter = SearchFilter.fromChips(chips);
     double[] times;
 
@@ -249,8 +250,8 @@ void main(string[] args)
 
     if (viewFilter.length)
     {
-        const viewRegex = false, viewIgnoresCase = true;
-        buildFilter(SearchFilter.fromChips([SearchChip(viewFilter, viewRegex, viewIgnoresCase)]));
+        const viewIgnoresCase = true;
+        buildFilter(SearchFilter.fromChips([SearchChip(viewFilter, ChipKind.text, viewIgnoresCase)]));
         writefln("view filter %s: %s shown", viewFilter, index.mainViewItemsCount);
     }
 

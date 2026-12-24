@@ -615,6 +615,8 @@ was removed with the move to 6.0.5.7.
   - a `width: max-content` element counts a child with a `max-width` as that max-width, not
     its text: a cap on the name made every chip as wide as the cap. `max-width: max-content`
     on the name (with `width: *`) makes the chip's max-content its text;
+    An editable text (`behavior: edit`) so sized, with `overflow-x: hidden`, is cut at the cap of its parent and
+    scrolls after the caret (6.0.5.7, scapp, 2026-12-24; the like chip of `search-editor.css`);
   - a column of `flow: row()` grows to its widest item, whatever its `max-width`: use a
     `flow: horizontal` row with a `width: *` part instead;
   - a `width: *` part still grows to its content unless it has `overflow-x: hidden`;
@@ -677,6 +679,9 @@ was removed with the move to 6.0.5.7.
 - A grey of a theme color is `morph(var(--x), saturation:0%)`:
   `filter: saturate(0)` on the element did nothing (the samples of the SDK write a filter's
   argument in percent, `saturate(50%)`).
+- `getBoundingClientRect` of an inline span is 8dip wide whatever its text, a block's is right (6.0.5.7, scapp, 2026-12-24).
+  A hint shown by a class on such a span was seen about a second late in the app, perhaps painted only in that box:
+  the hints of the search editor are blocks.
 - An empty element as a space in a line of text (the gaps of the Index): `display: inline`
   takes no width, padding or not; `inline-block` takes it but has no height (a background
   unseen) and with a height sits on the baseline, hanging below the text and growing the

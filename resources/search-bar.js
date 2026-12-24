@@ -3,6 +3,7 @@
 // mark of a query not searched yet and the message of the last run.
 
 import { SearchEditor } from "search-editor.js";
+import { makeChip } from "search-query.js";
 import * as backend from "backend.js";
 import { keptSearch, noSearch, rerunSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
 
@@ -19,6 +20,7 @@ export class SearchBar {
         this.search = noSearch;
         this.editor = new SearchEditor(root.$(".chip-search"), {
             checkRegex: (pattern, matchCase) => backend.checkRegex(pattern, matchCase),
+            likeValues: text => backend.likeValues(text),
             onEdited: () => this.updatePending(),
             onCommit: () => this.run(),
             history: () => backend.searchHistory(this.docId),
@@ -39,6 +41,13 @@ export class SearchBar {
         const editor = this.editor;
         this.show(runSearch(this.search, editor.searchChips(), () => editor.searchChipColors(),
             () => editor.firstError(), chips => backend.startChipSearch(this.docId, chips)));
+    }
+
+    // Searches the messages like one, of the text `text` (backend.likeText): the query is replaced, an undo step brings
+    // it back
+    findLike(text) {
+        this.editor.replaceQuery([makeChip(text, { kind: "like" })]);
+        this.run();
     }
 
     // The document was opened anew over the same log (its first bytes told another format):

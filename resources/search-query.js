@@ -8,19 +8,28 @@
 // The start of a query in the clipboard: a text without it is pasted as text
 export const queryPrefix = "log-tracy-search:";
 
+// The kinds of a chip, how its text is looked for: "text" as it is, "regex" a regular expression, "like" the
+// messages like it but for their numbers (ChipKind of log_core/search_filter); the case of a like chip always counts,
+// it has no flag
 // @returns a chip; a new one is text and ignores case. `withPrevious` (joined with
 // the chip before it: AND) is there only when true.
-export function makeChip(text, { isRegex = false, matchCase = false, withPrevious = false } = {}) {
-    return withPrevious ? { text, isRegex, matchCase, withPrevious } : { text, isRegex, matchCase };
+export function makeChip(text, { kind = "text", matchCase = false, withPrevious = false } = {}) {
+    return withPrevious ? { text, kind, matchCase, withPrevious } : { text, kind, matchCase };
 }
+
+// The word before the text of a like chip in the text form: like "Retry 3 of 5"
+const likeWord = "like";
+
+const quoted = text => `"${text.replace(/[\\"]/g, c => "\\" + c)}"`;
 
 // A text in quotes escapes '"' and '\'; a regex between slashes escapes a bare '/'
 // and keeps its own escapes as they are. A lone '\' at the end of a regex (it is being typed: no
 // regex yet) goes after the closing slash, which it would escape: `/a/\`.
 function formatChip(chip) {
+    if (chip.kind === "like") return `${likeWord} ${quoted(chip.text)}`;
     let body;
     let end = "";
-    if (chip.isRegex) {
+    if (chip.kind === "regex") {
         body = "";
         for (let i = 0; i < chip.text.length; i++) {
             const c = chip.text[i];
@@ -33,7 +42,7 @@ function formatChip(chip) {
         }
         body = `/${body}/${end}`;
     } else {
-        body = `"${chip.text.replace(/[\\"]/g, c => "\\" + c)}"`;
+        body = quoted(chip.text);
     }
     return chip.matchCase ? body : body + "i";
 }
@@ -48,6 +57,12 @@ export function formatQuery(chips) {
 
 // Reads the chip at `pos`. @returns {chip, end} or null
 function parseChip(text, pos) {
+    const isLike = text.startsWith(likeWord, pos);
+    if (isLike) {
+        pos += likeWord.length;
+        while (text[pos] === " ") pos++;
+        if (text[pos] !== '"') return null;
+    }
     const open = text[pos];
     if (open !== '"' && open !== "/") return null;
     const isRegex = open === "/";
@@ -72,9 +87,10 @@ function parseChip(text, pos) {
         body += "\\";
         i++;
     }
+    if (isLike) return { chip: makeChip(body, { kind: "like" }), end: i };
     const matchCase = text[i] !== "i";
     if (!matchCase) i++;
-    return { chip: makeChip(body, { isRegex, matchCase }), end: i };
+    return { chip: makeChip(body, { kind: isRegex ? "regex" : "text", matchCase }), end: i };
 }
 
 // @returns the chips of a text form, or null if `text` is not a query
@@ -109,10 +125,11 @@ export const pasteLimit = 64;
 // Plain text pasted into the search editor (not a query): one line, at most
 // pasteLimit characters and an ellipsis after them if it was longer. Into a
 // regex chip it isn't cut: long patterns are real, and a piece of a log pasted
-// into a regex shows itself anyway, as an invalid one mostly.
-export function pastedText(text, { isRegex = false } = {}) {
+// into a regex shows itself anyway, as an invalid one mostly. Nor into a like
+// chip: it is a whole message, cut it would find none.
+export function pastedText(text, { kind = "text" } = {}) {
     const line = text.replace(/\r\n|\r|\n/g, " ");
-    if (isRegex) return line;
+    if (kind !== "text") return line;
     const chars = [...line]; // by characters: a surrogate pair is never cut in two
     return chars.length > pasteLimit ? chars.slice(0, pasteLimit).join("") + "…" : line;
 }

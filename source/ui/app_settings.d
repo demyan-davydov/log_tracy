@@ -15,7 +15,7 @@ import std.string : chompPrefix;
 
 import log_core.log_format : ColumnInfo, FormatChoice, FormatInfo;
 import log_core.column_layout : ColumnState;
-import log_core.search_filter : SearchChip;
+import log_core.search_filter : ChipKind, SearchChip;
 public import ui.recent_files; // the recent list is a part of the settings
 
 // One overload set with the copies of the recent list
@@ -990,12 +990,12 @@ unittest
 
     AppSettings settings;
     settings.recentFiles = [RecentFile(testPath("/a.dlt"), FormatChoice.init, 0, null,
-        [[SearchChip("x|y", true, true), SearchChip(" ")], [SearchChip("z")]])];
+        [[SearchChip("x|y", ChipKind.regex, true), SearchChip(" ")], [SearchChip("z")]])];
     saveSettings(settings, path);
     assert(loadSettings(path).recentFiles == settings.recentFiles);
 
     std.file.write(path, `{"recentFiles": [{"path": "/a.dlt", "searches": [5, [{"text": 1}],
-        [{"text": "ok", "isRegex": false, "matchCase": true}], [], "x"]}]}`);
+        [{"text": "ok", "kind": "text", "matchCase": true}], [], "x"]}]}`);
     assert(loadSettings(path).recentFiles[0].searches == [[SearchChip("ok")]]);
 }
 

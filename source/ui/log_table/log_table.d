@@ -439,7 +439,7 @@ unittest
         assert(false, "the log did not come to the state awaited");
     }
 
-    assert(opened.session.startChipSearch(opened.id, `[{"text": "kept", "isRegex": false, "matchCase": false}]`) == "");
+    assert(opened.session.startChipSearch(opened.id, `[{"text": "kept", "kind": "text", "matchCase": false}]`) == "");
     pump(() => doc.searchView.itemsCount == 100);
     auto log = new LogTable(TableSource(opened.session, opened.id, true, new ColumnHost), defaultLogLook(), new FakeMeasurer);
     scope (exit) log.dispose();
@@ -503,7 +503,7 @@ unittest
     ModelChange[] heardMain, heardSearch;
     main.subscribe((const ModelChange c) { heardMain ~= c; });
     search.subscribe((const ModelChange c) { heardSearch ~= c; });
-    assert(opened.session.startChipSearch(opened.id, `[{"text": "words", "isRegex": false, "matchCase": false}]`) == "");
+    assert(opened.session.startChipSearch(opened.id, `[{"text": "words", "kind": "text", "matchCase": false}]`) == "");
     import std.algorithm.searching : canFind;
 
     // The count grows on the worker's thread, the views are told of at a dispatch: wait for the news itself, not only for the count
@@ -547,8 +547,8 @@ unittest
     auto opened = openTestLog("log_tracy_log_table_chip_colors.log", 5);
     scope (exit) opened.close();
     // "a line of the log with some words in it": "line" at 2, "words" at 28
-    assert(opened.session.startChipSearch(opened.id, `[{"text": "line", "isRegex": false, "matchCase": false, "color": 5},
-        {"text": "words", "isRegex": false, "matchCase": false, "color": 2}]`) == "");
+    assert(opened.session.startChipSearch(opened.id, `[{"text": "line", "kind": "text", "matchCase": false, "color": 5},
+        {"text": "words", "kind": "text", "matchCase": false, "color": 2}]`) == "");
     foreach (attempt; 0 .. 500)
     {
         opened.session.dispatchEvents();

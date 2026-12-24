@@ -162,6 +162,15 @@
   Each group has a match color (`resources/match-colors.*`), a chip alone being one; a chip keeps its color while the query
   is edited, until it is joined with chips at its left or taken apart from them (`assignColors`). It goes to the backend with
   the chip (`"color"` in the JSON of `startChipSearch`, `queryFromJson`), not as the chip's place in the query.
+- The kind of a chip (`ChipKind`: text, regex, like) is a name in the JSON of the chips (`"kind"`); a query kept in the
+  settings before it says `"isRegex"`, still read (`ui/search_chips`, `kindOf`). A like chip holds the text of a message
+  and finds the payloads of the same template (`utils/like_text` over `utils/text_template`), white space folded, case told
+  apart. The template of a payload is compared as it is made, up to the first unit that differs, so it costs no more than a
+  text chip (`docs/stories/like-chip.md`); no join takes it (`SearchFilter._unjoined`). It holds the text, not the number of
+  a message: a query outlives the log it was asked in (the history, the clipboard). `AppSession.likeTextOf` gives the text
+  of a message in one line, `likeValuesJson` the places of its values, which the editor shades.
+- A function of the search is a word that Tab makes a chip of its kind (`functionKinds` of `search-editing.js`,
+  `functionTyped`, `takeFunction`); its hint is a `.function-hint` of `SearchEditor.render`.
 - What a chip finds is colored by its chip's color: `AppSession.searchColors` (kept per search by `SearchColors` in
   `DocumentUi`) maps `MatchRange.chip` to it for the search the document runs, so the matches of an old search keep their
   colors until the new search starts; the color is the `extra` of a match fragment (`DocumentColumns.matchesOf`).

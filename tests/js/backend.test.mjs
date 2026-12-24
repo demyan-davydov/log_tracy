@@ -26,11 +26,11 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.removeRecentFile("/a.log"), true),
         { call: ["removeRecentFile", "/a.log"], value: true });
     assert.deepEqual(callOf(() => backend.showInFolder("/a.log"), ""), { call: ["showInFolder", "/a.log"], value: "" });
-    const query = [{ text: "a", isRegex: false, matchCase: true }];
+    const query = [{ text: "a", kind: "text", matchCase: true }];
     assert.deepEqual(callOf(() => backend.removeSearch(3, query), true),
         { call: ["removeSearch", 3, JSON.stringify(query)], value: true });
     assert.equal(callOf(() => backend.removeSearch(3, query), false).value, false);
-    const kept = [{ text: "a", isRegex: false, matchCase: true, color: 3 }];
+    const kept = [{ text: "a", kind: "text", matchCase: true, color: 3 }];
     assert.deepEqual(callOf(() => backend.cancelSearchView(3), JSON.stringify(kept)),
         { call: ["cancelSearchView", 3], value: kept });
     assert.equal(callOf(() => backend.cancelSearchView(3), "").value, null, "nothing dropped");
@@ -46,6 +46,9 @@ test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), `[{"path": "/a.log"}]`).value, [{ path: "/a.log" }]);
     assert.deepEqual(callOf(() => backend.filters(3), `{"sets": []}`).value, { sets: [] });
     assert.deepEqual(callOf(() => backend.searchHistory(3), `[[]]`).value, [[]]);
+    assert.deepEqual(callOf(() => backend.likeValues("a 1"), `[{"from":2,"to":3}]`),
+        { call: ["getLikeValues", "a 1"], value: [{ from: 2, to: 3 }] });
+    assert.deepEqual(callOf(() => backend.likeText(3, 7), "a 1"), { call: ["getLikeText", 3, 7], value: "a 1" });
     assert.deepEqual(callOf(() => backend.documentInfo(3), `{"records": 5}`),
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
     assert.deepEqual(callOf(() => backend.timeRange(3), `{"ms": 5}`),

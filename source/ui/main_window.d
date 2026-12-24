@@ -464,6 +464,15 @@ class MainWindow : SciterWindow
             // checkRegex(pattern, matchCase) -> error message, "" for a valid regex
             answer(_session.checkRegex(param!string(0), param!bool(1)));
             return true;
+        case "getLikeValues":
+            // getLikeValues(text) -> [{"from", "to"}] of the values in the text of a like chip
+            answer(_session.likeValuesJson(param!string(0)));
+            return true;
+        case "getLikeText":
+            // getLikeText(docId, messageIndex) -> the text of the message for a like chip, "" if none.
+            // The index as a double, as of setAnchor
+            answer(_session.likeTextOf(docParam(), param!double(1, -1)));
+            return true;
 
         // ── Filters: the commands return a message for the user (an error, or
         // what was lost), "" if none ─────────────────────────────────────────

@@ -92,14 +92,37 @@ export function closeEmpty(state) {
     return !isGap(pos) && state.chips[pos.chip].text === "" ? moveTo(state, { gap: pos.chip }) : state;
 }
 
-// A property of chip `i` (isRegex, matchCase) switched. The chip edited is left,
+// A switch of chip `i`: "regex" (its kind, a regex or a text) or "matchCase". The chip edited is left,
 // so that its regex is checked at once; an empty one has nothing to check and
 // stays, else it would be removed.
-export function toggleChip(state, i, property) {
+export function toggleChip(state, i, name) {
     const chips = [...state.chips];
-    chips[i] = { ...chips[i], [property]: !chips[i][property] };
+    chips[i] = name === "regex" ? { ...chips[i], kind: chips[i].kind === "regex" ? "text" : "regex" }
+        : { ...chips[i], matchCase: !chips[i].matchCase };
     const leaves = !isGap(state.pos) && state.pos.chip === i && chips[i].text !== "";
     return moveTo({ chips, pos: state.pos }, leaves ? { gap: i + 1 } : state.pos);
+}
+
+// The words that name a function: a chip of that word alone can be taken as one (Tab), a chip of the kind here
+// whose text is what the function is given. The hint of each is in the markup of the editor (search-editor.js).
+const functionKinds = new Map([["like", "like"]]);
+
+// @returns the word of a function if it is all the text of the text chip the caret is in, else null
+export function functionTyped(state) {
+    if (isGap(state.pos)) return null;
+    const { kind, text } = state.chips[state.pos.chip];
+    return kind === "text" && functionKinds.has(text) ? text : null;
+}
+
+// The chip of a function word (functionTyped) made the chip of that function, empty, the caret in it.
+// @returns the new state, or null if no function is typed
+export function takeFunction(state) {
+    const word = functionTyped(state);
+    if (word === null) return null;
+    const i = state.pos.chip;
+    const chips = [...state.chips];
+    chips[i] = { ...chips[i], text: "", kind: functionKinds.get(word), matchCase: false };
+    return { chips, pos: { chip: i, offset: 0 } };
 }
 
 // The caret keys: "left", "right", "wordLeft", "wordRight", "home", "end".
@@ -191,7 +214,7 @@ export function searchChips(chips) {
 // @returns true if the chips make the same query: an empty chip, which lives only
 // while it is edited, is no change
 export function sameQuery(a, b) {
-    const key = chips => JSON.stringify(searchChips(chips).map(c => [c.text, c.isRegex, c.matchCase, !!c.withPrevious]));
+    const key = chips => JSON.stringify(searchChips(chips).map(c => [c.text, c.kind, c.matchCase, !!c.withPrevious]));
     return key(a) === key(b);
 }
 

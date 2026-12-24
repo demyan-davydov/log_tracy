@@ -9,7 +9,7 @@ import formats.registry : DetectedFormat, formatInfo;
 import log_core.filter_file : ruleFromJson, rulesToJson;
 import log_core.log_format : FormatChoice, FormatInfo;
 import log_core.rule_filter : FilterRule;
-import log_core.search_filter : SearchChip;
+import log_core.search_filter : ChipKind, SearchChip;
 import log_core.text_encoding : encodingByName, encodingName, TextEncoding;
 import ui.search_chips : chipsFromJson, chipsToJson;
 
@@ -923,7 +923,7 @@ unittest
 @("withSearch: the latest query on top, a repeated one moved up, searchHistoryMax at most; kept when the file is opened again")
 unittest
 {
-    const a = [SearchChip("a")], b = [SearchChip("b", true, true)], c = [SearchChip("a"), SearchChip("c")];
+    const a = [SearchChip("a")], b = [SearchChip("b", ChipKind.regex, true)], c = [SearchChip("a"), SearchChip("c")];
     auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"))];
     list = withSearch(list, testPath("/a.log"), a);
     list = withSearch(list, testPath("/a.log"), b);
@@ -935,7 +935,7 @@ unittest
 
     list = withSearch(list, testPath("/a.log"), a);
     assert(savedSearches(list, testPath("/a.log")) == [a, c, b], "a repeated query moves up");
-    assert(withSearch(list, testPath("/a.log"), [SearchChip("b", true, false)])[1].searches.length == 4,
+    assert(withSearch(list, testPath("/a.log"), [SearchChip("b", ChipKind.regex, false)])[1].searches.length == 4,
         "another case is another query");
 
     assert(withSearch(list, testPath("/a.log"), a) == list, "the latest query again changes nothing");
@@ -955,7 +955,7 @@ unittest
 @("withoutSearch: only that query of that file is removed, in place; anything else changes nothing")
 unittest
 {
-    const a = [SearchChip("a")], b = [SearchChip("b", true, true)], c = [SearchChip("a"), SearchChip("c")];
+    const a = [SearchChip("a")], b = [SearchChip("b", ChipKind.regex, true)], c = [SearchChip("a"), SearchChip("c")];
     auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"))];
     foreach (query; [a, b, c])
     {
@@ -968,7 +968,7 @@ unittest
     assert(savedSearches(removed, testPath("/b.log")) == [c, b, a], "another file keeps it");
     assert(savedSearches(list, testPath("/a.log")) == [c, b, a], "the list given isn't changed");
 
-    assert(withoutSearch(list, testPath("/a.log"), [SearchChip("b", true, false)]) == list,
+    assert(withoutSearch(list, testPath("/a.log"), [SearchChip("b", ChipKind.regex, false)]) == list,
         "another case is another query");
     assert(withoutSearch(list, testPath("/a.log"), [SearchChip("c")]) == list, "a part of a query isn't it");
     assert(withoutSearch(list, testPath("/c.log"), a) == list, "a file not in the list");

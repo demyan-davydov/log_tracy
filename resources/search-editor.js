@@ -15,7 +15,7 @@ import { translateTree } from "i18n/dom.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
     sameQuery, assignColors, historyIndex, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, deleteSelection, insertChips,
-    contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
+    functionTyped, takeFunction, contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
     backspaceInChip, edgeSpaces,
 } from "search-editing.js";
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
@@ -33,6 +33,7 @@ let editorCount = 0; // gives each editor its id: its context menu carries it
 export class SearchEditor {
     // @param root - the editor element (focusable: tabindex="0")
     // @param checkRegex(pattern, matchCase) -> error message, "" for a valid regex
+    // @param likeValues(text) -> [{from, to}] of the values in the text of a like chip (they may be others in a message found)
     // @param onEdited() - the chips changed
     // @param onCommit() - Enter: run the search
     // @param history() -> the queries searched in the document, the latest first
@@ -40,9 +41,10 @@ export class SearchEditor {
     // @param removeHistory(query) -> whether a query of history() was removed from the document's history
     // @param frame - the element drawn as the field around the editor, the editor itself by default: it
     //   gets .focused with the editor (Sciter restyles no :has() or :focus-within on a change inside)
-    constructor(root, { checkRegex, onEdited, onCommit, history, historyButton, removeHistory, frame }) {
+    constructor(root, { checkRegex, likeValues, onEdited, onCommit, history, historyButton, removeHistory, frame }) {
         this.root = root;
         this.checkRegexBy = checkRegex;
+        this.likeValuesBy = likeValues;
         this.onEdited = onEdited;
         this.onCommit = onCommit;
         this.historyOf = history ?? (() => []);
@@ -75,6 +77,20 @@ export class SearchEditor {
         this.state = { chips: assignColors(chips.map(c => ({ ...c })), matchColorCount), pos: { gap: chips.length } };
         this.entryText = null;
         this.render();
+    }
+
+    // Shows another query, asked for elsewhere (the menu of a row), in place of the one edited: an undo step.
+    // The focus stays where it is
+    replaceQuery(chips) {
+        this.closeHistory({ refocus: false });
+        const state = this.syncedState();
+        if (!sameQuery(state.chips, chips)) this.history.record(closeEmpty(state));
+        this.history.breakMerge();
+        this.state = { chips: assignColors(chips, matchColorCount), pos: { gap: chips.length } };
+        this.entryText = null;
+        this.textAnchor = null;
+        this.render();
+        this.onEdited?.();
     }
 
     // The chips the search runs with (their colors are no part of the query)
@@ -124,7 +140,7 @@ export class SearchEditor {
     // ---- state and rendering ----
 
     regexError(chip) {
-        if (!chip.isRegex || chip.text === "") return "";
+        if (chip.kind !== "regex" || chip.text === "") return "";
         const key = `${chip.matchCase ? 1 : 0}\0${chip.text}`;
         if (!this.regexErrors.has(key)) this.regexErrors.set(key, this.checkRegexBy(chip.text, chip.matchCase));
         return this.regexErrors.get(key);
@@ -181,9 +197,12 @@ export class SearchEditor {
             else root.append(<span class="gap" data-gap={i}></span>);
             if (i === chips.length) break;
             const chip = chips[i];
+            // a chip of a function has its word in the place of the switches: neither means anything for it
             root.append(<span class={`chip ${matchColorClass(chip.color ?? i)}`} data-chip={i}>
-                <span class="chip-toggle flag-mark chip-regex" data-tr-title="Regular expression">.*</span>
-                <span class="chip-toggle flag-mark chip-case" data-tr-title="Match case">Aa</span>
+                {chip.kind === "like" ? <span class="chip-function flag-mark" data-tr-title="Messages like this one, whatever the numbers">like</span> : [
+                    <span class="chip-toggle flag-mark chip-regex" data-tr-title="Regular expression">.*</span>,
+                    <span class="chip-toggle flag-mark chip-case" data-tr-title="Match case">Aa</span>,
+                ]}
                 <span class="chip-text"></span>
             </span>);
             root.lastElementChild.$(".chip-text").value = chip.text;
@@ -191,7 +210,10 @@ export class SearchEditor {
         if (chips.length === 0)
             root.append(<span class="placeholder" data-tr="Search in payload" />);
         else
-            root.append(<span class="join-hint"><span class="join-hint-text" data-tr="& — and" /></span>);
+            root.append(<span class="chips-hint">
+                <span class="hint-text join-hint" data-tr="& — and" />
+                <span class="hint-text function-hint" data-function="like" data-tr="Tab — find similar" />
+            </span>);
         translateTree(root); // marked: a language change translates them in place, the editor kept
         this.markState();
     }
@@ -203,7 +225,8 @@ export class SearchEditor {
         this.root.$$(".chip").forEach((el, i) => {
             const chip = chips[i];
             const edited = pos.gap === undefined && pos.chip === i;
-            el.classList.toggle("regex", chip.isRegex);
+            el.classList.toggle("regex", chip.kind === "regex");
+            el.classList.toggle("like", chip.kind === "like");
             el.classList.toggle("matchcase", chip.matchCase);
             el.classList.toggle("active", edited);
             const error = edited ? "" : this.regexError(chip);
@@ -211,7 +234,7 @@ export class SearchEditor {
             // the error of a regex, no tooltip otherwise (null would read "null")
             if (error) el.setAttribute("title", error);
             else el.removeAttribute("title");
-            markEdgeSpaces(el.$(".chip-text"), chip.text);
+            this.markText(el.$(".chip-text"), chip);
         });
         const range = selection(this.state);
         // text stays selected only in the chip edited: leaving it (for a gap, another
@@ -219,6 +242,7 @@ export class SearchEditor {
         this.root.$$(".chip-text").forEach((edit, i) => {
             if (pos.gap === undefined && pos.chip === i) return;
             if (edit.edit.selectionStart !== edit.edit.selectionEnd) edit.edit.selectRange();
+            if (edit.scrollLeft) edit.scrollLeft = 0; // the start of a text cut (a like chip) is what tells it
         });
         this.root.$$(".chip").forEach((el, i) =>
             el.classList.toggle("selected", !!range && i >= range.from && i < range.to));
@@ -228,10 +252,32 @@ export class SearchEditor {
         // on an "&" the sign itself is lit: a blink would hide it
         const blinking = caretShown && !chips[pos.gap]?.withPrevious;
         this.blinkCaret(blinking ? gaps[pos.gap] : null);
-        // the hint of "&", while the caret is after the last chip
-        this.root.$(".join-hint")?.classList.toggle("shown", caretShown && pos.gap === chips.length);
+        this.markHint(focused, caretShown);
         this.root.classList.toggle("focused", focused);
         this.frame.classList.toggle("focused", focused);
+    }
+
+    // The hint after the last chip: of the function whose word is typed in a chip (Tab takes it; the word is bold),
+    // wherever that chip is, or of "&" while the caret is after the last chip
+    // @param focused - the keys are the editor's: without them Tab takes nothing
+    // @param caretShown - the caret is in a gap
+    markHint(focused, caretShown) {
+        const { chips, pos } = this.state;
+        const word = focused ? functionTyped(this.state) : null;
+        this.root.$$(".chip").forEach((el, i) => el.classList.toggle("function-word", word !== null && i === pos.chip));
+        for (const hint of this.root.$$(".function-hint"))
+            hint.classList.toggle("shown", hint.getAttribute("data-function") === word);
+        this.root.$(".join-hint")?.classList.toggle("shown", caretShown && pos.gap === chips.length);
+    }
+
+    // Marks what in the text of a chip is not plain text: the spaces at its edges, which count, or, of a like chip (whose
+    // spaces don't), the values that may be others in a message found
+    markText(edit, chip) {
+        const isLike = chip.kind === "like";
+        platform.clearMark(edit, "edge-space");
+        platform.clearMark(edit, "value");
+        const ranges = isLike ? this.likeValuesBy(chip.text) : edgeSpaces(chip.text);
+        platform.markRanges(edit, ranges.map(range => ({ mark: isLike ? "value" : "edge-space", ...range })));
     }
 
     // The caret in a gap blinks by a timer of the element (Element.timer), which shows
@@ -355,7 +401,8 @@ export class SearchEditor {
         chips[i] = { ...chips[i], text: edit.value };
         if (!sameQuery(this.state.chips, chips)) this.history.recordText(closeEmpty(this.state), i, was, edit.value);
         this.state = { chips, pos: { chip: i, offset: edit.edit.selectionStart } };
-        markEdgeSpaces(edit, edit.value);
+        this.markText(edit, chips[i]);
+        this.markHint(true, false); // the caret is in the chip
         this.onEdited?.();
     }
 
@@ -389,6 +436,12 @@ export class SearchEditor {
                 return true;
             case "Home": key = "home"; break;
             case "End": key = "end"; break;
+            case "Tab":
+                // the word of a function typed: Tab takes it as one, else it moves the focus as anywhere
+                if (evt.shiftKey || evt.altKey || evt.ctrlKey || evt.metaKey || !functionTyped(this.state)) return false;
+                this.go(takeFunction(this.state));
+                this.entryText = ""; // what Esc brings back: the chip is a new one
+                return true;
             case "Enter":
                 this.closeChip();
                 this.onCommit?.();
@@ -547,10 +600,11 @@ export class SearchEditor {
             <div class="history-item" data-query={i}>
                 <div class="history-chips">
                     {assignColors(query, matchColorCount).flatMap(chip => {
-                        const shown = <span class={`history-chip ${matchColorClass(chip.color)}`}>
-                            {chip.isRegex ? <span class="history-flag flag-mark">.*</span> : ""}
+                        const shown = <span class={`history-chip ${chip.kind} ${matchColorClass(chip.color)}`}>
+                            {chip.kind === "like" ? <span class="history-flag flag-mark">like</span> : ""}
+                            {chip.kind === "regex" ? <span class="history-flag flag-mark">.*</span> : ""}
                             {chip.matchCase ? <span class="history-flag flag-mark">Aa</span> : ""}
-                            <span class={chip.isRegex ? "history-text regex" : "history-text"}>{chip.text}</span>
+                            <span class={`history-text ${chip.kind}`}>{chip.text}</span>
                         </span>;
                         return chip.withPrevious ? [<span class="history-and">{"&"}</span>, shown] : [shown];
                     })}
@@ -899,10 +953,10 @@ export class SearchEditor {
     pressToggle(evt) {
         const toggle = evt.target.closest?.(".chip-toggle");
         if (!toggle) return false;
-        const property = toggle.classList.contains("chip-regex") ? "isRegex" : "matchCase";
+        const name = toggle.classList.contains("chip-regex") ? "regex" : "matchCase";
         this.state = this.syncedState(); // the caret of the chip edited, should the focus leave its edit
         this.endDrag();
-        this.drag = { toggle: { chip: this.chipIndexOf(toggle), property, box: toggle.getBoundingClientRect() } };
+        this.drag = { toggle: { chip: this.chipIndexOf(toggle), name, box: toggle.getBoundingClientRect() } };
         this.captureDrag();
         return true;
     }
@@ -934,8 +988,8 @@ export class SearchEditor {
         const drag = this.drag;
         this.endDrag();
         if (drag?.toggle) {
-            const { chip, property, box } = drag.toggle;
-            if (isOver(box, evt)) this.toggle(chip, property);
+            const { chip, name, box } = drag.toggle;
+            if (isOver(box, evt)) this.toggle(chip, name);
             // no click: back to the chip edited if the press took the focus from its edit
             else if (this.root.state.focus && this.state.pos.gap === undefined) this.placeFocus();
             return;
@@ -987,8 +1041,8 @@ export class SearchEditor {
         return chips.length;
     }
 
-    toggle(i, property) {
-        if (i >= 0) this.go(toggleChip(this.syncedState(), i, property));
+    toggle(i, name) {
+        if (i >= 0) this.go(toggleChip(this.syncedState(), i, name));
     }
 
     // Tab moves the focus by itself: the caret of the editor goes after it, into a
@@ -1051,10 +1105,4 @@ function insideWindow(evt) {
     const box = document.documentElement.getBoundingClientRect();
     return evt.clientX >= box.left && evt.clientX < box.right
         && evt.clientY >= box.top && evt.clientY < box.bottom;
-}
-
-// Marks the spaces at the edges of a chip so they can be seen, those marked before no longer
-function markEdgeSpaces(edit, text) {
-    platform.clearMark(edit, "edge-space");
-    platform.markRanges(edit, edgeSpaces(text).map(range => ({ mark: "edge-space", ...range })));
 }

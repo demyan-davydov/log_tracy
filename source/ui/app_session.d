@@ -1387,6 +1387,37 @@ final class AppSession
         return log_core.search_filter.checkRegex(pattern, !matchCase);
     }
 
+    /// The places in the text of a like chip of the values that may be others in a message like it, as JSON (`likeValuesToJson`)
+    string likeValuesJson(string text)
+    {
+        import ui.search_chips : likeValuesToJson;
+
+        return likeValuesToJson(text).toString;
+    }
+
+    /// The text of a message for a like chip that finds the ones like it: its payload in one line. Empty for a payload of nothing
+    /// but white space, and for a message no view of the document shows (gone with the head of a stream's log)
+    string likeTextOf(DocumentId docId, double messageIndex)
+    {
+        import utils.like_text : lineOf;
+        import utils.utf : utf8Of;
+
+        // A number of the script: whole, of a message there can be (a NaN is none of these)
+        if (!(messageIndex >= 0 && messageIndex <= uint.max && messageIndex == cast(size_t) messageIndex))
+            return null;
+        auto doc = _documents.doc(docId);
+        // The results may list a message the filter hides: by its anchor
+        foreach (view; [doc.mainView, doc.searchView])
+        {
+            size_t position;
+            DocumentItem item;
+            if (view.positionOf(cast(size_t) messageIndex, position) && view.fetchItem(position, item)
+                && item.realIndex == cast(size_t) messageIndex)
+                return utf8Of(lineOf(item.message().payloadText));
+        }
+        return null;
+    }
+
     /// The formats a log can be opened as by hand, in the order of detection: [{id, name,
     /// shortName}] (the names are the formats' own, not translated)
     string formatsJson() const
@@ -1732,7 +1763,7 @@ final class AppSession
     /// of the document. Returns: whether it was there
     bool removeSearch(DocumentId docId, string chipsJson)
     {
-        import log_core.search_filter : SearchChip;
+        import log_core.search_filter : ChipKind, SearchChip;
         import ui.search_chips : chipsFromJson;
 
         auto path = sourcePathOf(docId);
@@ -4068,7 +4099,7 @@ unittest
     settings.recentFiles = [file];
     auto f = Fixture.make(settings);
     const path = testPath("/logs/a.log");
-    import log_core.search_filter : SearchChip;
+    import log_core.search_filter : ChipKind, SearchChip;
     auto held = new FakeDocument;
     held.shownState.loaded = true;
     held.applySearchFilter(SearchFilter.fromChips([SearchChip("x")])); // what the tab closed before searched
@@ -4506,7 +4537,7 @@ unittest
     assert(!counts["filtered"].boolean && !counts["searched"].boolean);
 
     doc.counts.filtered = true;
-    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "a", "kind": "text", "matchCase": false}]`) == "");
     counts = parseJSON(f.session.viewCountsJson(id));
     assert(counts["filtered"].boolean && counts["searched"].boolean);
 
@@ -5439,12 +5470,12 @@ unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
-    const chips = `[{"text": "error", "isRegex": false, "matchCase": false}]`;
+    const chips = `[{"text": "error", "kind": "text", "matchCase": false}]`;
     assert(f.session.startChipSearch(id, chips) == "");
     assert(f.docOf(testPath("/logs/a.log")).searches.length == 1);
     assert(parseJSON(f.session.searchHistoryJson(id)).array.length == 1);
 
-    assert(f.session.startChipSearch(id, `[{"text": "(", "isRegex": true, "matchCase": true}]`).length,
+    assert(f.session.startChipSearch(id, `[{"text": "(", "kind": "regex", "matchCase": true}]`).length,
         "an invalid regex is an error");
     assert(f.docOf(testPath("/logs/a.log")).searches.length == 1, "and searches nothing");
 }
@@ -5454,13 +5485,13 @@ unittest
 {
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
-    const error = `[{"text": "error", "isRegex": false, "matchCase": false}]`;
-    const warn = `[{"text": "warn", "isRegex": true, "matchCase": true}]`;
+    const error = `[{"text": "error", "kind": "text", "matchCase": false}]`;
+    const warn = `[{"text": "warn", "kind": "regex", "matchCase": true}]`;
     f.session.startChipSearch(id, error);
     f.session.startChipSearch(id, warn);
     f.session.saveSettings(`{}`);
 
-    assert(!f.session.removeSearch(id, `[{"text": "warn", "isRegex": true, "matchCase": false}]`),
+    assert(!f.session.removeSearch(id, `[{"text": "warn", "kind": "regex", "matchCase": false}]`),
         "another case is another query");
     assert(!f.session.removeSearch(id, `{"text": "warn"}`), "not chips");
     assert(!f.session.removeSearch(DocumentId.init, warn), "no document");
@@ -5521,7 +5552,7 @@ unittest
     f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
     foreach (i; 0 .. recentFilesMax + 2)
         f.session.openFile(testPath("/logs/") ~ i.to!string ~ ".log");
-    assert(f.session.startChipSearch(id, `[{"text": "late", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "late", "kind": "text", "matchCase": false}]`) == "");
     f.session.filterCommand(id, (DocumentFilters filters) => filters.newSet());
     assert(parseJSON(f.session.recentFilesJson()).array.length == recentFilesMax);
 
@@ -5550,7 +5581,7 @@ unittest
     doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
     doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
     f.session.dispatchEvents();
-    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "a", "kind": "text", "matchCase": true, "color": 3}]`) == "");
     auto search = doc.current;
 
     void filterAsked()
@@ -5576,7 +5607,7 @@ unittest
     assert(doc.searches.length == 2, "its results are still shown");
 
     doc.searchWaits = true; // for the pass before it to stop
-    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "b", "kind": "text", "matchCase": true, "color": 3}]`) == "");
     auto asked = doc.searches[$ - 1];
     filterAsked();
     doc.cancelled = Document.CancelOutcome.stopped;
@@ -5685,12 +5716,12 @@ unittest
     doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
     doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
     f.session.dispatchEvents();
-    assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": true, "color": 3}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "a", "kind": "text", "matchCase": true, "color": 3}]`) == "");
     auto shown = doc.current;
     // Two asked while the sort runs: the second takes the place of the first, which never showed
     doc.searchWaits = true;
-    assert(f.session.startChipSearch(id, `[{"text": "b", "isRegex": false, "matchCase": false}]`) == "");
-    assert(f.session.startChipSearch(id, `[{"text": "c", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "b", "kind": "text", "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "c", "kind": "text", "matchCase": false}]`) == "");
     assert(doc.current is shown);
     doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
     f.session.dispatchEvents();
@@ -5708,7 +5739,7 @@ unittest
     // Another one asked while a sort runs, dropped: the view says again that the one before was cancelled
     doc.bus.publish(OperationFinished(Document.Operation.BuildSearchIndex, OperationFinished.Result.Cancelled));
     f.session.dispatchEvents();
-    assert(f.session.startChipSearch(id, `[{"text": "d", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(id, `[{"text": "d", "kind": "text", "matchCase": false}]`) == "");
     doc.bus.publish(OperationWaits(Document.Operation.BuildSearchIndex));
     f.session.dispatchEvents();
     doc.cancelled = Document.CancelOutcome.dropped;
@@ -5909,7 +5940,7 @@ unittest
 
     waitForStatus(session, "onMainViewChanged", "ready");
     assert(session.doc(id).setAnchor(1, true), "listed in the results by its anchor only");
-    enum timeout = `[{"text": "timeout", "isRegex": false, "matchCase": false}]`;
+    enum timeout = `[{"text": "timeout", "kind": "text", "matchCase": false}]`;
     assert(session.startChipSearch(id, timeout) == "");
     waitForStatus(session, "onSearchViewChanged", "ready");
 
@@ -5940,6 +5971,40 @@ unittest
     assert(reached == "searchCancelled", "the search always ended before the cancel");
     assert(main.fetchItem(0, item) && !item.found);
     assert(session.matchesOf(id, item, buffer[]).length == 0, "the cancelled search shows nothing");
+}
+
+@("AppSession: the text of a message for a like chip, which finds the messages like it")
+unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import domain.log_document : LogDocument;
+
+    const path = buildPath(tempDir(), "log_tracy_session_like.log");
+    write(path, "retry  3 of 5\nnothing\nretry 41 of 50\nretry 1 of 5 done\n");
+    scope (exit) remove(path);
+
+    auto session = new AppSession(AppSettings.init, new DocumentStore(),
+        (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin),
+        (in AppSettings s) {});
+    scope (exit) session.closeAll();
+    const id = session.openFile(path).docId;
+    waitForStatus(session, "onMainViewChanged", "ready");
+
+    const text = session.likeTextOf(id, 0);
+    assert(text == "retry 3 of 5", text);
+    foreach (none; [-1, 0.5, 4, double.nan, double.infinity])
+        assert(session.likeTextOf(id, none).length == 0, "no such message");
+
+    assert(session.startChipSearch(id, `[{"text": "` ~ text ~ `", "kind": "like", "matchCase": false}]`) == "");
+    waitForStatus(session, "onSearchViewChanged", "ready");
+    auto results = session.doc(id).searchView;
+    DocumentItem item;
+    MatchBuffer buffer;
+    assert(results.itemsCount == 2 && results.fetchItem(1, item) && item.realIndex == 2);
+    assert(session.matchesOf(id, item, buffer[]) == [MatchRange(6, 8, 0), MatchRange(12, 14, 0)]);
+    const kept = parseJSON(session.searchHistoryJson(id))[0][0];
+    assert(kept["kind"].str == "like" && kept["text"].str == text, "in the history as it was asked");
 }
 
 @("AppSession: the recent list remembers the format the document was opened with")
@@ -6579,7 +6644,7 @@ unittest
 
     const first = opened();
     onlyTheLog("open");
-    enum chips = `[{"text": "two", "isRegex": false, "matchCase": false}]`;
+    enum chips = `[{"text": "two", "kind": "text", "matchCase": false}]`;
     assert(f.session.startChipSearch(first, chips) == "");
     const history = f.session.searchHistoryJson(first);
     assert(parseJSON(history).array.length == 1, "the history of the tab open: " ~ history);
@@ -6613,7 +6678,7 @@ unittest
     void openAndClose(string path)
     {
         const id = f.session.openFile(path).docId;
-        assert(f.session.startChipSearch(id, `[{"text": "a", "isRegex": false, "matchCase": false}]`) == "");
+        assert(f.session.startChipSearch(id, `[{"text": "a", "kind": "text", "matchCase": false}]`) == "");
         f.session.closeTab(cast(int) id.toInt());
     }
 
@@ -6750,14 +6815,14 @@ unittest
 @("AppSession: the tabs shared with the AI clients: their order, the one shown, filters, search, the records selected")
 unittest
 {
-    import log_core.search_filter : SearchChip;
+    import log_core.search_filter : ChipKind, SearchChip;
 
     auto f = Fixture.make();
     auto mcp = new FakeMcp;
     f.session.setMcpControl(mcp, true);
     const a = f.session.openFile("/logs/a.log").docId;
     const b = f.session.openFile("/logs/b.log").docId;
-    assert(f.session.startChipSearch(b, `[{"text": "err", "isRegex": false, "matchCase": false}]`) == "");
+    assert(f.session.startChipSearch(b, `[{"text": "err", "kind": "text", "matchCase": false}]`) == "");
     assert(f.session.filterCommand(a, (DocumentFilters filters) => filters.newSet()) == "");
     size_t[2][] asked;
     f.session.setRowsSelected((int docId, size_t max) {
@@ -6770,11 +6835,11 @@ unittest
     const listed = mcp.tabsShared.tabs(0);
     assert(asked.length == 0 && listed.length == 2 && listed[1].path == "/logs/b.log" && listed[1].active,
         "without the records selected: the tables aren't asked");
-    assert(listed[1].search == [SearchChip("err", false, true)] && listed[1].selection.count == 0);
+    assert(listed[1].search == [SearchChip("err", ChipKind.text, true)] && listed[1].selection.count == 0);
 
     const tabs = mcp.tabsShared.tabs(20);
     assert(tabs.length == 2 && tabs[0].id == a.toInt && tabs[0].path == "/logs/a.log" && !tabs[0].active);
-    assert(tabs[1].active && tabs[1].search == [SearchChip("err", false, true)], "the search of the tab");
+    assert(tabs[1].active && tabs[1].search == [SearchChip("err", ChipKind.text, true)], "the search of the tab");
     assert(tabs[0].search.length == 0 && tabs[0].selection.intervals.length == 0 && tabs[0].selection.count == 0);
     assert(tabs[0].filters.length == 1 && tabs[0].filters[0].name == "New Filter" && tabs[1].filters.length == 0,
         "the filter sets of each tab");

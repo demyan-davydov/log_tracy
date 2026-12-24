@@ -315,6 +315,7 @@ modules stay: without them an agent makes its own.
     the row context menu offers "Copy" while text is selected (with its key: Cmd+C), "Copy
     Cell" and "Copy Row" (a
     right click on a row not picked picks it, on one picked keeps the rows; the text stays).
+    Apart from the copies it offers "Find Similar" (rule 79).
     Selected text is painted over the match colors, and a cell whose text is
     selected is all in the main ink (a level, an auxiliary value): their own colors are pale on the
     selection; a Fatal keeps the white of its badge. The selected rows of a table without the
@@ -377,6 +378,16 @@ modules stay: without them an agent makes its own.
     where the field has no room): the
     key is not the expected one, so rule 9a doesn't forbid it. A space typed between chips
     starts an empty chip.
+79. **A word typed in a chip is a text until Tab takes it as a function.** While a chip holds exactly the
+    word of a function (`like`), the word is bold and a pale hint in the place of that of "&" names
+    the key and what it does ("Tab — find similar"), both at once as the word is typed; Tab makes the chip an
+    empty one of the function with the caret in it, one undo step. Enter goes on searching the word as a text, and with no hint Tab moves the focus as anywhere.
+    Other functions of the search come in the same way. The chip has the word at its left in the place of
+    the switches `.*` and `Aa`, and is as wide as its text, up to a cap (the rest is cut to the eye only).
+    A `like` chip finds the messages of the same text but for their numbers (hex and base64 too); in the
+    chip these are shaded, in the rows found they are what is highlighted. "Find Similar" of the row
+    context menu replaces the query by such a chip of that message and searches at once, on the Search
+    page, the keys staying with the table; undo in the search field brings the query back.
 
 ## Filters
 

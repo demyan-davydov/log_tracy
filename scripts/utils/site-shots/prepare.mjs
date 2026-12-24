@@ -23,7 +23,7 @@ function run(args) {
 run(["scripts/utils/site-shots/make-demo-log.mjs", resolve(root, "build/demo/headunit-media.dlt")]);
 run(["scripts/build.mjs", "gen-log", resolve(out, "cluster-kernel.log"), "--format", "text", "--size", "2M"]);
 
-const chip = (text, more = {}) => ({ text, isRegex: false, matchCase: false, ...more });
+const chip = (text, more = {}) => ({ text, kind: "text", matchCase: false, ...more });
 const main = {
     bottomPanelCollapsed: false, dateOrder: "system", language: "en", theme: "light",
     monospacePayload: true, singleLineRows: false, tableFontSize: 105, searchPanelHeight: "343dip",
