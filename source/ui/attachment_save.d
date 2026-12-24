@@ -1,7 +1,8 @@
 //! The save of a file sent in a log (AttachmentBytes, opened by its document) into a file of the
 //! user, in the background (ui/attachment_job): the window stays live while a big file is written, it
-//! can be followed and cancelled. Its bytes go to "<path>.part", which takes the place of `path` once
-//! they are all there: a file saved over stays as it was if the save fails or is cancelled. The UI
+//! can be followed and cancelled. It is written whole or not at all (utils/whole_file): a file saved over
+//! stays as it was if the save fails or is cancelled, a link stays and the file it leads to is written, a read-only
+//! file is refused, and no other file of the user is touched. The UI
 //! thread starts it, reads its progress, cancels it and joins it. Free of Sciter.
 module ui.attachment_save;
 
@@ -10,7 +11,6 @@ import ui.attachment_job : AttachmentJob;
 import utils.tr_text : trText;
 
 import core.atomic : atomicLoad, atomicOp;
-import std.stdio : File;
 
 //! A save running or ended. Started by the constructor; join() once it ended (ended()), or
 //! after cancel()
@@ -38,7 +38,7 @@ final class AttachmentSave
         this.path = path;
         _packets = file.packets;
         _job = AttachmentJob(null);
-        _job.start(file, &write);
+        _job.start(file, &save);
     }
 
     //! Read on any thread while it runs
@@ -83,47 +83,34 @@ final class AttachmentSave
         return _missingBytes;
     }
 
-    //! The work of the job: the bytes to "<path>.part", then in the place of `path`; nothing is left of
-    //! them unless they all got there, whatever ends it (a cancel, a failure, an Error)
-    private bool write(AttachmentBytes file, scope bool delegate() cancelled)
+    //! The work of the job: the bytes to `path`, whole or not at all, whatever ends it (a cancel, a failure, an Error)
+    private bool save(AttachmentBytes file, scope bool delegate() cancelled)
     {
-        import std.file : rename;
+        import utils.whole_file : writeWhole;
 
-        const part = path ~ ".part";
-        File written;
-        bool done;
-        scope (exit)
-            if (!done)
-                removePart(written, part);
-        written = File(part, "wb");
-        const length = file.write((const(ubyte)[] bytes) {
-            written.rawWrite(bytes);
-            atomicOp!"+="(_written, 1);
-        }, cancelled);
-        if (cancelled())
+        ulong length;
+        try
+            writeWhole(path, (scope toFile) {
+                length = file.write((const(ubyte)[] packet) {
+                    toFile(packet);
+                    atomicOp!"+="(_written, 1);
+                }, cancelled);
+                if (cancelled())
+                    throw new Cancelled;
+            });
+        catch (Cancelled)
             return false;
-        written.close();
-        rename(part, path);
-        done = true;
         _missingBytes = file.complete ? missingBytesOf(file.size, length) : 0;
         return true;
     }
+}
 
-    //! What was written goes: the file closed, its ".part" removed
-    private static void removePart(ref File file, string part) nothrow
+// Stops the writing of a file (writeWhole) for a cancel
+private final class Cancelled : Exception
+{
+    this()
     {
-        import std.file : exists, remove;
-
-        try
-        {
-            if (file.isOpen)
-                file.close();
-            if (exists(part))
-                remove(part);
-        }
-        catch (Exception)
-        {
-        }
+        super("cancelled");
     }
 }
 
@@ -144,6 +131,18 @@ version (unittest)
         const dir = buildPath(tempDir(), "attachment_save_" ~ name ~ "_" ~ thisProcessID.to!string);
         mkdirRecurse(dir);
         return dir;
+    }
+
+    // The names of the files in `dir`, sorted
+    private string[] filesOf(string dir)
+    {
+        import std.algorithm.iteration : map;
+        import std.algorithm.sorting : sort;
+        import std.array : array;
+        import std.file : dirEntries, SpanMode;
+        import std.path : baseName;
+
+        return dirEntries(dir, SpanMode.shallow).map!(e => baseName(e.name)).array.sort.release;
     }
 
     //! Waits for `save` to end, 5 s at most
@@ -170,8 +169,25 @@ unittest
     assert(!save.outcome.failed && !save.outcome.cancelled);
     assert(save.progress == AttachmentSave.Progress(3, 3));
     assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5]);
-    assert(!exists(path ~ ".part"));
+    assert(filesOf(dir) == ["a.bin"], "nothing else is left");
     assert(atomicLoad(bytes.closed), "its hold of the log goes");
+}
+
+@("AttachmentSave: a file of the user named <path>.part is neither written nor removed")
+unittest
+{
+    const dir = testDir("theirs");
+    scope (exit)
+        rmdirRecurse(dir);
+    const path = buildPath(dir, "a.bin");
+    write(path ~ ".part", "theirs");
+    auto failing = new FakeBytes;
+    atomicStore(failing.failMidway, true);
+    waitEnd(new AttachmentSave(path, failing));
+    assert(exists(path ~ ".part") && cast(const(char)[]) read(path ~ ".part") == "theirs", "kept through a failure");
+    waitEnd(new AttachmentSave(path, new FakeBytes));
+    assert(exists(path ~ ".part") && cast(const(char)[]) read(path ~ ".part") == "theirs", "and a save");
+    assert(filesOf(dir) == ["a.bin", "a.bin.part"]);
 }
 
 @("AttachmentSave: its progress while it runs, in packets")
@@ -204,7 +220,7 @@ unittest
     save.cancel(); // the gate stays shut: the cancel alone ends it
     waitEnd(save);
     assert(save.outcome.cancelled && !save.outcome.failed);
-    assert(cast(const(char)[]) read(path) == "old" && !exists(path ~ ".part"));
+    assert(cast(const(char)[]) read(path) == "old" && filesOf(dir) == ["a.bin"]);
     assert(atomicLoad(bytes.closed));
 }
 
@@ -227,7 +243,7 @@ unittest
     enum reason = "the log is no longer available";
     // Something stands before the reason: that the file wasn't saved
     assert(why.endsWith(reason) && why.length > reason.length, "that the file wasn't saved, and why: " ~ why);
-    assert(!exists(path) && !exists(path ~ ".part"));
+    assert(filesOf(dir).length == 0, "nothing is left");
 
     auto nowhere = new AttachmentSave(buildPath(dir, "no", "such", "b.bin"), new FakeBytes);
     waitEnd(nowhere);
@@ -255,7 +271,7 @@ unittest
     // Something stands before the reason: that the file wasn't saved
     assert(reason.canFind("internal error") && why.endsWith(reason) && why.length > reason.length
         && !why.canFind("a bug"), why);
-    assert(!exists(path) && !exists(path ~ ".part"));
+    assert(filesOf(dir).length == 0, "nothing is left");
     assert(atomicLoad(bytes.closed), "its hold of the log goes");
 }
 

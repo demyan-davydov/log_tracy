@@ -248,6 +248,7 @@ final class InvestigationLogs
         import std.file : FileException;
         import std.format : format;
         import utils.tr_text : TrTextException;
+        import utils.whole_file : WriteRefused;
 
         if (_files is null)
             throw new ToolError("this server opens no attachments");
@@ -319,6 +320,8 @@ final class InvestigationLogs
         }
         catch (IsArchive)
             throw archiveRefused(file, parent, AttachmentKind(a, head));
+        catch (WriteRefused e) // before the reading's: it is a text for the user too
+            throw new ToolError(format!"attachment %s of log %s can't be written to a file: %s"(file, parent, e.msg));
         catch (TrTextException e)
             throw new ToolError(format!"attachment %s of log %s can't be read: %s"(file, parent, e.msg));
         catch (FileException e)
@@ -2451,6 +2454,31 @@ unittest
 
     f.logs.closeAll();
     assert(!exists(f.attachments), "the folder of the server goes with it");
+}
+
+version (Posix)
+@("InvestigationLogs.openAttachedLog: a file that can't be written says so, not that the file of the log can't be read")
+unittest
+{
+    import core.sys.posix.unistd : geteuid;
+    import formats.dlt.testing_utils : buildDltMessage;
+    import mcp.tool_testing : nestedLog, ToolFixture;
+    import std.algorithm.searching : canFind;
+    import std.conv : octal;
+    import std.file : setAttributes;
+
+    if (geteuid() == 0)
+        return; // writes any folder
+    auto f = ToolFixture.make("open_attached_unwritten");
+    scope (exit)
+        f.close();
+    const parent = f.open("outer.dlt", nestedLog(buildDltMessage()));
+    f.logs.openAttachedLog(parent, 0, null, investigationA); // makes the folder of the server
+    setAttributes(f.attachments, octal!500);
+    scope (exit)
+        setAttributes(f.attachments, octal!700);
+    const refused = errorOf({ f.logs.openAttachedLog(parent, 0, "text", investigationA); });
+    assert(refused.canFind("can't be written to a file: ") && !refused.canFind("can't be read"), refused);
 }
 
 @("InvestigationLogs.openAttachedLog: another format of the file is another log, as openLog opens a file in another format")

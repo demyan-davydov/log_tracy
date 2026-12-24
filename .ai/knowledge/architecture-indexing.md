@@ -424,7 +424,8 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     A pass publishes `AttachmentsChanged` when the catalog or its loaded state changed; the session
     writes a file of the bytes in the background (`AppSession.startSaveAttachment`,
     `ui/attachment_saves`: one save at a time, what the script is told; `ui/attachment_save`: an
-    `AttachmentJob`, beside the file, then in its place), cancelled and joined only when
+    `AttachmentJob`, by `utils/whole_file`: beside the file, then in its place; a link stays and its file is written, a
+    read-only one is refused, `WriteRefused` tells why by the path asked for), cancelled and joined only when
     the application ends; it reads the text of a file in the background too (`AppSession.startAttachmentText`,
     `ui/attachment_text_reads`: one read a document, a new one, the tab closing or the log opened anew
     gives the one before up; `ui/attachment_text_read`: an `AttachmentJob` reads and decodes it into

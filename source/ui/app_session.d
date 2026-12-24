@@ -490,7 +490,7 @@ final class AppSession
     {
         if (_settingsChanged)
             saveSettings("{}");
-        _saves.stop(); // no ".part" is left behind
+        _saves.stop(); // no file half written is left behind
         _textReads.stop();
         _archives.stop();
         closeAll();
@@ -5223,8 +5223,9 @@ version (unittest)
 @("AppSession: an attachment is saved in the background where the script says; its end is told")
 unittest
 {
-    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, read, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : walkLength;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments");
     mkdirRecurse(dir);
@@ -5240,14 +5241,16 @@ unittest
     const told = parseJSON(calls[$ - 1].json);
     assert(told["id"].integer == 3 && told["path"].str == path);
     assert(told["error"].str == "" && !told["cancelled"].boolean);
-    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5] && !exists(path ~ ".part"));
+    assert(cast(const(ubyte)[]) read(path) == [1, 2, 3, 4, 5]);
+    assert(dirEntries(dir, SpanMode.shallow).walkLength == 1, "nothing else is left");
 }
 
 @("AppSession: a file that can't be opened is refused at once; a failure is told at the end; one save at a time")
 unittest
 {
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : empty;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_failed");
     mkdirRecurse(dir);
@@ -5260,7 +5263,7 @@ unittest
     doc.refuse = true;
     const refused = f.session.startSaveAttachment(id, 0, buildPath(dir, "a.bin"));
     assert(refused.canFind("no such file in the log"), "why: " ~ refused);
-    assert(!exists(buildPath(dir, "a.bin")) && !exists(buildPath(dir, "a.bin.part")), "no file for a file refused");
+    assert(dirEntries(dir, SpanMode.shallow).empty, "no file for a file refused");
 
     doc.refuse = false;
     doc.failMidway = true;
@@ -5270,7 +5273,7 @@ unittest
     const calls = saveCalls(f.session);
     const told = parseJSON(calls[$ - 1].json);
     assert(told["id"].integer == 0 && told["error"].str.canFind("the log is no longer available"), told.toString);
-    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "the second one isn't saved");
+    assert(dirEntries(dir, SpanMode.shallow).empty, "the second one isn't saved, nothing is left of the first");
     const closed = f.session.startSaveAttachment(DocumentId.init, 0, buildPath(dir, "c.bin"));
     assert(closed.canFind("not open"), closed);
 }
@@ -5303,8 +5306,9 @@ unittest
 {
     import core.atomic : atomicStore;
     import std.algorithm : canFind;
-    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : empty;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_cancel");
     mkdirRecurse(dir);
@@ -5326,15 +5330,16 @@ unittest
     f.session.cancelAttachmentSave(); // the gate stays shut: the cancel alone ends it
     const told = parseJSON(saveCalls(f.session)[$ - 1].json);
     assert(told["cancelled"].boolean && told["error"].str == "");
-    assert(!exists(path) && !exists(path ~ ".part"));
+    assert(dirEntries(dir, SpanMode.shallow).empty, "nothing is left");
 }
 
 @("AppSession: a save goes on after its document is opened anew or its tab closes; the end of the application stops it")
 unittest
 {
     import core.atomic : atomicStore;
-    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir;
+    import std.file : dirEntries, SpanMode, mkdirRecurse, read, rmdirRecurse, tempDir;
     import std.path : buildPath;
+    import std.range : walkLength;
 
     const dir = buildPath(tempDir(), "dlt_session_attachments_reopen");
     mkdirRecurse(dir);
@@ -5362,7 +5367,7 @@ unittest
     assert(g.session.startSaveAttachment(other, 0, buildPath(dir, "b.bin")) == "");
     otherDoc.opened.waitAtGate();
     g.session.finish(); // the gate stays shut: the cancel of the end ends it
-    assert(!exists(buildPath(dir, "b.bin")) && !exists(buildPath(dir, "b.bin.part")), "cancelled, nothing left");
+    assert(dirEntries(dir, SpanMode.shallow).walkLength == 1, "cancelled, nothing left but the one saved");
 }
 
 @("AppSession: each session has its own formats detected, not one of every session")

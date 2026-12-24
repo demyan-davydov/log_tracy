@@ -89,7 +89,8 @@ final class AttachmentFiles
     //! stop: nothing is left then), in the folder of the server under a name of its own: `<n>-<its name>`
     //! (fileNameOf); the root made the user's alone first (ownRoot)
     //! @returns its path
-    //! Throws what `fill` throws, FileException / ErrnoException if it can't be written or the root is not the user's
+    //! Throws what `fill` throws, WriteRefused (utils/whole_file) if it can't be written, FileException / ErrnoException if
+    //! its folder can't be made or the root is not the user's
     string write(in Attachment a, scope void delegate(scope void delegate(const(ubyte)[] bytes) write) fill)
     {
         import core.atomic : atomicFetchAdd;

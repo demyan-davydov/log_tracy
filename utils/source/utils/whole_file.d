@@ -1,5 +1,5 @@
 //! writeWhole: writes a file whole or not at all. Its bytes go to a file of its own next to
-//! it ("<path>.<random>.part", made new: no file there is written over or followed as a
+//! it ("<name>.<random>.part", a long name cut: partNameOf; made new: no file there is written over or followed as a
 //! link), which takes the place of the file once they are all there: a file written over
 //! stays as it was if the writing fails, and a writing refused before its first byte leaves
 //! nothing behind. Written over, a file keeps its mode (and its group, if the user may give it),
@@ -8,14 +8,50 @@
 //! secret in it: the token of a server), whatever mode the file had.
 module utils.whole_file;
 
+import utils.tr_text : TrText, TrTextException;
+
+//! The file can't be written: "<path asked for>: <why, of the system>". A type of its own, not to be taken for what stopped
+//! `fill`
+class WriteRefused : TrTextException
+{
+    this(TrText text, string file = __FILE__, size_t line = __LINE__) @safe
+    {
+        super(text, file, line);
+    }
+}
+
 //! @brief Writes the file `path` with the bytes `fill` gives, whole or not at all; a file
-//! there is replaced (of a link, the one it leads to), unless it is read-only. The ".part" file is made at the first bytes (or once `fill` is done,
-//! for a file of none): if `fill` throws before them, nothing is made. Throws what `fill`
-//! throws, and FileException / ErrnoException if the file can't be written
+//! there is replaced (of a link, the one it leads to), unless it is read-only (Windows refuses it at the end only). The
+//! ".part" file is made at the first bytes (or once `fill` is done, for a file of none): if `fill` throws before them,
+//! nothing is made. Whatever stops it midway, an Error of `fill` too, the file there stays as it was and nothing of what
+//! was written is left
 //! @param fill - gives the bytes in order to `write`; may throw to stop
+//! @throws what `fill` throws; WriteRefused if the file can't be written
 void writeWhole(string path, scope void delegate(scope void delegate(const(ubyte)[] bytes) write) fill)
 {
-    writeWholeAs(fileOfLink(path), fill, false);
+    string file;
+    told(path, () { file = fileOfLink(path); });
+    writeWholeAs(path, file, fill, false);
+}
+
+// Runs `step`, a call of the system for the file asked for as `path`: refused, it is told by that path and why, not by
+// the file beside it, which nobody asked for
+private void told(string path, scope void delegate() step)
+{
+    import std.exception : ErrnoException;
+    import std.file : FileException;
+    import utils.tr_text : plainText;
+
+    string why;
+    // The system's words alone are not public in Phobos: out of a message of its own with no name in it
+    try
+        step();
+    catch (ErrnoException e)
+        why = path ~ ": " ~ new ErrnoException(null, e.errno).msg[" (".length .. $ - ")".length];
+    catch (FileException e)
+        why = e.errno == 0 ? e.msg : path ~ new FileException("", e.errno).msg; // ": <why>"
+    if (why !is null)
+        throw new WriteRefused(plainText(why));
 }
 
 // The file `path` leads to if it is a link, one not made yet too; else `path`
@@ -47,11 +83,13 @@ private string fileOfLink(string path)
         return path;
 }
 
-// writeWhole, its file the owner's only if `ownerOnly`
-private void writeWholeAs(string path, scope void delegate(scope void delegate(const(ubyte)[] bytes) write) fill,
-    bool ownerOnly)
+// writeWhole of the file `path` (no link followed), its file the owner's only if `ownerOnly`
+// @param asked - the path its caller gave: an error names it
+private void writeWholeAs(string asked, string path,
+    scope void delegate(scope void delegate(const(ubyte)[] bytes) write) fill, bool ownerOnly)
 {
-    import std.file : exists, remove, rename;
+    import std.file : rename;
+    import std.path : baseName, buildPath, dirName;
     import std.stdio : File;
     import utils.secure_random : secureRandomId;
 
@@ -68,11 +106,11 @@ private void writeWholeAs(string path, scope void delegate(scope void delegate(c
         const keepsMode = !ownerOnly && stat(path.toStringz, &old) == 0;
         // A rename asks only the folder: a file the user may not write would be replaced
         if (keepsMode && access(path.toStringz, W_OK) != 0)
-            throw new ErrnoException("can't write " ~ path);
+            told(asked, () { throw new ErrnoException(null); });
     }
 
     // A name nobody else has: a file of the user named "<path>.part" is none of its business
-    const part = path ~ "." ~ secureRandomId()[0 .. 12] ~ ".part";
+    const part = buildPath(dirName(path), partNameOf(baseName(path), secureRandomId()[0 .. 12]));
     File file;
     bool made; // the .part file is made: only then it removes it
     void make()
@@ -85,7 +123,7 @@ private void writeWholeAs(string path, scope void delegate(scope void delegate(c
             // the owner's till it has it
             const fd = open(part.toStringz, O_WRONLY | O_CREAT | O_EXCL, ownerOnly || keepsMode ? octal!600 : octal!666);
             if (fd < 0)
-                throw new ErrnoException("can't make " ~ part);
+                throw new ErrnoException(null);
             made = true;
             file.fdopen(fd, "wb");
         }
@@ -96,39 +134,71 @@ private void writeWholeAs(string path, scope void delegate(scope void delegate(c
         }
     }
 
-    try
-    {
-        fill((const(ubyte)[] bytes) {
+    bool done;
+    // Whatever stops it, an Error of `fill` too
+    scope (exit)
+        if (!done)
+            removePart(file, made ? part : null);
+    fill((const(ubyte)[] bytes) {
+        told(asked, () {
             if (!made)
                 make();
             file.rawWrite(bytes);
         });
-        if (!made)
-            make();
-        version (Posix)
-            if (keepsMode)
-            {
-                // The group first: a change of it may drop bits of the mode. As far as they can be given: a group the user
-                // isn't in is not theirs to give, some disks of a network take no mode, and the bytes are what was asked
-                cast(void) fchown(file.fileno, cast(uid_t) -1, old.st_gid);
-                cast(void) fchmod(file.fileno, old.st_mode & octal!777);
-            }
+    });
+    if (!made)
+        told(asked, &make);
+    version (Posix)
+        if (keepsMode)
+        {
+            // The group first: a change of it may drop bits of the mode. As far as they can be given: a group the user
+            // isn't in is not theirs to give, some disks of a network take no mode, and the bytes are what was asked
+            cast(void) fchown(file.fileno, cast(uid_t) -1, old.st_gid);
+            cast(void) fchmod(file.fileno, old.st_mode & octal!777);
+        }
+    told(asked, () {
         file.close();
         rename(part, path);
-    }
-    catch (Exception e)
+    });
+    done = true;
+}
+
+// The name of the file beside a file `name` its bytes go to first. A long one is cut by as many letters as are added: the
+// name is never longer than one that fits, whether the system counts bytes or letters
+private string partNameOf(string name, string random) pure nothrow @safe
+{
+    const added = "." ~ random ~ ".part";
+    enum size_t short_ = 100; // bytes: with what is added it fits any system, and has more letters than are cut
+    if (name.length > short_)
+        foreach (_; 0 .. added.length)
+        {
+            while (name.length > 1 && (name[$ - 1] & 0xC0) == 0x80) // the bytes of a letter after its first
+                name = name[0 .. $ - 1];
+            name = name[0 .. $ - 1];
+        }
+    return name ~ added;
+}
+
+// Closes `file` if it is open and removes the file `part` it made (null: it made none), as far as it can
+private void removePart(ref imported!"std.stdio".File file, string part) nothrow
+{
+    import std.file : exists, remove;
+
+    try
     {
-        try
-        {
-            if (file.isOpen)
-                file.close();
-            if (made && exists(part))
-                remove(part);
-        }
-        catch (Exception)
-        {
-        }
-        throw e;
+        if (file.isOpen)
+            file.close();
+    }
+    catch (Exception)
+    {
+    }
+    try
+    {
+        if (part !is null && exists(part))
+            remove(part);
+    }
+    catch (Exception)
+    {
     }
 }
 
@@ -136,7 +206,7 @@ private void writeWholeAs(string path, scope void delegate(scope void delegate(c
 //! of another mode too. Windows: as writeWhole (the folder's access rules apply)
 void writeWholeOwnerOnly(string path, scope void delegate(scope void delegate(const(ubyte)[] bytes) write) fill)
 {
-    writeWholeAs(path, fill, true);
+    writeWholeAs(path, path, fill, true);
 }
 
 version (unittest)
@@ -215,6 +285,86 @@ unittest
         thrown = e.msg == "stopped";
     assert(thrown && (cast(const(ubyte)[]) read(path)) == cast(const(ubyte)[]) "old" && filesOf(folder) == ["a.bin"],
         "stopped midway: the old file stays");
+}
+
+@("writeWhole: fill stopped by an Error leaves nothing of what it wrote")
+unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : buildPath;
+
+    const folder = testFolder("error");
+    scope (exit)
+        rmdirRecurse(folder);
+    bool thrown;
+    try
+        writeWhole(buildPath(folder, "a.bin"), (scope write) { write([1, 2]); throw new Error("a bug"); });
+    catch (Error e)
+        thrown = e.msg == "a bug";
+    assert(thrown && filesOf(folder).length == 0);
+}
+
+@("writeWhole: a file of the longest name a system takes is written, whatever its letters")
+unittest
+{
+    import std.array : replicate;
+    import std.file : exists, rmdirRecurse;
+    import std.path : buildPath;
+
+    const folder = testFolder("long");
+    scope (exit)
+        rmdirRecurse(folder);
+    foreach (name; ["a".replicate(251) ~ ".bin", "я".replicate(120) ~ ".bin"]) // 255 and 244 bytes
+    {
+        const path = buildPath(folder, name);
+        writeWhole(path, (scope write) { write([1]); });
+        assert(exists(path) && filesOf(folder).length == 1, name);
+        rmdirRecurse(folder);
+        testFolder("long");
+    }
+}
+
+@("partNameOf: no longer than a long name, in bytes and in letters; a short one whole in it")
+unittest
+{
+    import std.algorithm.searching : startsWith;
+    import std.array : replicate;
+    import std.utf : count, validate;
+
+    assert(partNameOf("a.bin", "0123456789ab") == "a.bin.0123456789ab.part");
+    foreach (name; ["a".replicate(255), "я".replicate(127), "日".replicate(85), "\xFF".replicate(200)])
+    {
+        const part = partNameOf(name, "0123456789ab");
+        assert(part.length <= name.length && name.startsWith(part[0 .. $ - 18]));
+        if (name[0] == 0xFF)
+            continue; // a name of no UTF-8 is cut all the same
+        validate(part);
+        assert(count(part) <= count(name));
+    }
+}
+
+@("writeWhole: a file that can't be written is told by the path asked for and why, not by the file beside it")
+unittest
+{
+    import std.algorithm.searching : canFind, startsWith;
+    import std.file : mkdir, rmdirRecurse;
+    import std.path : buildPath;
+
+    const folder = testFolder("refused");
+    scope (exit)
+        rmdirRecurse(folder);
+    const nowhere = buildPath(folder, "no", "a.bin"), taken = buildPath(folder, "taken");
+    mkdir(taken); // a folder stands in its place
+    foreach (path; [nowhere, taken])
+    {
+        string told;
+        try
+            writeWhole(path, (scope write) { write([1]); });
+        catch (WriteRefused e)
+            told = e.msg;
+        assert(told.startsWith(path ~ ": ") && told.length > path.length + 2 && !told.canFind(".part"), told);
+    }
+    assert(filesOf(folder) == ["taken"]);
 }
 
 @("writeWhole: a file of the user named <path>.part is neither written nor removed")
