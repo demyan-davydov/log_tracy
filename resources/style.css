@@ -229,6 +229,12 @@ header {
     cursor: default;
 }
 
+/* The file the keys are on; under the mouse it is lit as the others: the hover goes after */
+.recent-file:focus {
+    background: var(--bg-item-selected);
+    outline: none;
+}
+
 .recent-file:hover {
     background: var(--bg-tab-hover);
 }

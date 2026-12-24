@@ -433,6 +433,11 @@ modules stay: without them an agent makes its own.
     the same on every system. An open file has no Remove and no Open as (its tab has it); a file not
     found has Show in Folder and Open as disabled. No "Clear all recent". Remove has no confirmation
     and no undo for now.
+38a. **The recent files work from the keyboard.** Each file takes the focus itself (a Tab stop), and the one with the
+    focus is the one selected, in the pale accent of the other lists; under the mouse it is lit as any other file (the
+    user's, 2026-12-24). The first file has the focus when the start screen is entered, a file that has just failed to
+    open once it did. Up and Down move the focus, Enter opens the file as a click does (one scrolled out of sight is
+    shown first, the next Enter opens it); Down enters the list when a press beside the files took the focus.
 
 ## Settings
 

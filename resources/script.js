@@ -11,6 +11,7 @@ import {
 } from "window-state.js";
 import { lastUsedText } from "recent-time.js";
 import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
+import { pressedKey } from "pressed-key.js";
 import { openAsListItems } from "open-as-menu.js";
 import { OrderWatch, orderEndMessage, orderEndNoticeMs, orderMenuItems } from "time-sort.js";
 import { DocumentPane } from "document-pane.js";
@@ -197,7 +198,7 @@ function renderPlaceholder() {
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
             : <div class="recent-file-badge empty"></div>;
-        const item = <div class="recent-file" path={path} title={path}>
+        const item = <div class="recent-file" path={path} title={path} tabindex="0">
             {badge}
             <div class="recent-file-text">
                 <div class="recent-file-head">
@@ -229,10 +230,13 @@ function renderPlaceholder() {
 // Where the recent files stand after a rendering, `rendered` being the one before (null: the screen
 // is entered): from the first one on entering and on "+", else where they were; a file that has just
 // failed to open is brought into view, it may be anywhere in the list
+// @returns the row of that file, null if none has just failed
 function placeRecentFiles(rendered) {
     const filesPane = $("#placeholder-scroll");
     if (rendered?.rewinds !== win.recentsRewinds) filesPane.scrollTo(0, 0);
-    if (win.failure && rendered?.failure !== win.failure) filesPane.$(".recent-file.failed")?.scrollIntoView();
+    const failed = win.failure && rendered?.failure !== win.failure ? filesPane.$(".recent-file.failed") : null;
+    failed?.scrollIntoView();
+    return failed;
 }
 
 // Why `path` failed to open now ("system", "unrecognized", "unreadable"), undefined if it didn't
@@ -620,6 +624,30 @@ function setupEvents() {
     document.on("click", ".recent-file", (evt, item) => {
         if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
     });
+    // The file with the focus: Enter opens it (one scrolled out of sight is shown first, the next Enter opens it), Up
+    // and Down give the focus to the one beside. Its menu open has the keys
+    document.on("keydown", ".recent-file", (evt, item) => {
+        if (item.$(".recent-file-menu:owns-popup")) return false;
+        const key = pressedKey(evt);
+        if (key === "Enter") {
+            const view = filesPane.getBoundingClientRect(), row = item.getBoundingClientRect();
+            const middle = (row.top + row.bottom) / 2;
+            if (middle > view.top && middle < view.bottom) openFile(item.getAttribute("path"));
+            else item.scrollIntoView();
+        }
+        else if (key === "ArrowDown") focusRecentFile(item.nextElementSibling);
+        else if (key === "ArrowUp") focusRecentFile(item.previousElementSibling);
+        else return false;
+        return true;
+    });
+    // Down with the focus on none of them (a press beside them took it) enters the list
+    document.on("keydown", evt => {
+        const focused = document.$(":focus");
+        if (shownPane || win.startView !== "files" || pressedKey(evt) !== "ArrowDown"
+            || focused && !focused.matches("#empty-placeholder, #placeholder-scroll")) return false;
+        focusStartView();
+        return true;
+    });
     document.on("click", ".recent-file-menu li[command]", (evt, li) => {
         if (li.hasAttribute("disabled")) return;
         recentFileCommand(li.getAttribute("command"), li.closest(".recent-file").getAttribute("path"), li);
@@ -853,10 +881,24 @@ function refreshTabs() {
 // Gives the keys to the view of the start screen shown, the recent files or the MCP Server page, so they never stay
 // in a table hidden. Nothing if a document is on
 // screen: it may have come since this was asked (pressFocus waits for the end of a press)
-function focusStartView() {
+// `failed`: the row of the file that has just failed to open, it gets them; none: the first one seen
+function focusStartView(failed = null) {
     if (shownPane) return;
-    if (win.startView === "files") $("#placeholder-scroll").state.focus = true;
-    else mcpPage.takeKeys();
+    if (win.startView !== "files") mcpPage.takeKeys();
+    else {
+        // The first file seen whole: Sciter scrolls to what gets the focus, the list stays where it is
+        const filesPane = $("#placeholder-scroll");
+        const top = filesPane.getBoundingClientRect().top;
+        const seen = filesPane.$$(".recent-file").find(row => row.getBoundingClientRect().top >= top);
+        (failed ?? seen ?? filesPane).state.focus = true;
+    }
+}
+
+// Gives the focus to the recent file `row` and shows it; nothing past the ends of the list (none, or its header)
+function focusRecentFile(row) {
+    if (!row?.classList.contains("recent-file")) return;
+    row.state.focus = true;
+    row.scrollIntoView();
 }
 
 // refreshTabs() once the event being handled is done, one for any number of
@@ -967,11 +1009,11 @@ function showDocument() {
     }
     // Only while they are seen: a list hidden is not scrolled. Else once their view is chosen
     const files = win.startView === "files";
-    if (files) placeRecentFiles(renderedPlaceholder);
-    // Keys don't go to a hidden panel but to the recent files, to scroll them, or to the list of the MCP Server
+    const failed = files ? placeRecentFiles(renderedPlaceholder) : null;
+    // Keys don't go to a hidden panel but to the recent files, or to the list of the MCP Server
     // page; when the press on a tab that shows them ends
     if (renderedPlaceholder?.mode !== mode || renderedPlaceholder.version !== win.placeholderVersion
-        || renderedPlaceholder.view !== win.startView) pressFocus.request(focusStartView);
+        || renderedPlaceholder.view !== win.startView) pressFocus.request(() => focusStartView(failed));
     const placed = files ? { rewinds: win.recentsRewinds, failure: win.failure }
         : { rewinds: renderedPlaceholder?.rewinds, failure: renderedPlaceholder?.failure };
     renderedPlaceholder = { mode, view: win.startView, version: win.placeholderVersion, ...placed };
