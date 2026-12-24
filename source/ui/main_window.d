@@ -11,7 +11,7 @@ import sciter.types : HELEMENT, RECT, SCITER_CREATE_WINDOW_FLAGS, SCITER_RT_OPTI
 
 import domain.document_id : DocumentId;
 import ui.app_menu : MenuItem, MenuPlatform;
-import ui.main_menu_loader : retitleAppMenu;
+import ui.main_menu_loader : refreshAppMenu;
 import ui.row_cells : tableZone;
 import utils.file_url : pathOfFileUrl;
 import utils.tr_text : TrText;
@@ -182,9 +182,9 @@ class MainWindow : SciterWindow
             // saveAppState(appStateJson): the window closes
             _session.saveOnClose(param!string(0));
             return true;
-        case "windowFrameChanged":
-            // windowFrameChanged(): the user moved or resized the window
-            _session.windowFrameChanged();
+        case "settingsChanged":
+            // settingsChanged(): what the script keeps of the settings changed (the window moved, a size zoomed)
+            _session.settingsChanged();
             return true;
         case "getMenu":
             answer(_session.menuJson());
@@ -193,7 +193,13 @@ class MainWindow : SciterWindow
             // setBottomPanelShown(shown): the bottom panel of the documents is shown or
             // collapsed; the native menu retitles its item (the script redraws its menu)
             _session.setBottomPanelShown(param!bool(0));
-            retitleAppMenu(this);
+            refreshAppMenu(this);
+            return true;
+        case "setDocumentShown":
+            // setDocumentShown(shown): a document is on the screen; the commands of a document
+            // are enabled by it (the script redraws its menu)
+            _session.setDocumentShown(param!bool(0));
+            refreshAppMenu(this);
             return true;
         case "getLanguages":
             answer(_session.languagesJson());
@@ -206,7 +212,7 @@ class MainWindow : SciterWindow
             // native menu retitled); answers the catalog it takes, null: none
             if (const text = _session.useLanguage(param!string(0)))
                 answer(text);
-            retitleAppMenu(this);
+            refreshAppMenu(this);
             return true;
         case "getColumnSettings":
             answer(_session.columnSettingsJson());

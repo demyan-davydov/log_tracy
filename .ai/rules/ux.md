@@ -725,3 +725,13 @@ modules stay: without them an agent makes its own.
     marks the Index, a sort by time the Time column; records that go by time already (the two checks
     of rule 77) mark both; a change asked or going on draws no mark on the column of the order to come,
     the rows shown keep theirs (user, 2026-12-17).
+
+## Zoom of the Tables
+
+80. **The text of the tables zooms as in a browser** (user, 2026-12-24). Cmd (Ctrl elsewhere) with
+    plus, minus and zero, anywhere on the page of a document, and with the wheel over a log table
+    (the fingers of a trackpad don't zoom); the menu has the three commands. It is a quick way to
+    change the one size of Settings, for every file alike, not a size of a file; zero returns to 100%.
+    While it changes, the size is told by a plate in the middle of the whole window that goes by
+    itself, and at once when the page is left; the mouse goes through it. Without a document nothing zooms, and the commands of
+    a document are disabled in the menu (Find, Go to Message, the bottom panel too).

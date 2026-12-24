@@ -9,10 +9,10 @@ import { commandOfKey, shortcutsOf } from "menu-shortcuts.js";
 
 function itemOf(item) {
     if (item.separator) return <hr />;
-    return <li command={item.command}>
-        {item.label}
-        {item.shortcut ? <span class="accesskey">{item.shortcut.text}</span> : []}
-    </li>;
+    const key = item.shortcut ? <span class="accesskey">{item.shortcut.text}</span> : [];
+    return item.disabled
+        ? <li command={item.command} disabled>{item.label}{key}</li>
+        : <li command={item.command}>{item.label}{key}</li>;
 }
 
 // The menu shown: { items, run, shortcuts, button }; null until shown
@@ -23,7 +23,7 @@ const closeMenu = button => { for (const menu of button.$$("menu:popup")) menu.s
 // Shows `items`, a flat list (commands and separators: a submenu isn't drawn),
 // as the list of the menu button in `host` (its <button>, from the markup,
 // out of the Tab order) and handles it: a press on the button opens the list
-// or closes it, a click on an item or its shortcut calls run(command). Shown again
+// or closes it, a click on an item or its shortcut calls run(command), but not of a disabled one. Shown again
 // (another language, another label), it replaces the list shown before; the
 // handlers are set once and take the menu shown now. The button takes no
 // focus: the keys stay where they were
@@ -49,7 +49,9 @@ function toggleMenu(button) {
 
 // The handlers of the menu button, of the menu shown at the time of an event
 function handleMainMenu(button) {
-    button.on("click", "li[command]", (evt, item) => shown.run(item.getAttribute("command")));
+    button.on("click", "li[command]", (evt, item) => {
+        if (!item.hasAttribute("disabled")) shown.run(item.getAttribute("command"));
+    });
     // a press on the button opens the list or closes it; a press on the list
     // is the list's (the click on an item still comes and runs it). Handled:
     // the focus stays where it was

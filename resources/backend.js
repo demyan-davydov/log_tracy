@@ -23,9 +23,9 @@ export const settings = () => parsed(xcall("getSettings"), null);
 // The window closes: the settings are written with the state of the script,
 // the text getAppState() gives (the backend asks for the same text itself)
 export const saveAppState = appStateJson => xcall("saveAppState", appStateJson);
-// The user moved or resized the window: the settings are written soon, with
-// the frame of getAppState()
-export const windowFrameChanged = () => xcall("windowFrameChanged");
+// What the script keeps of the settings changed (the window moved or resized, the size of the text zoomed): they are
+// written from the next idle round, with the state of the script
+export const settingsChanged = () => xcall("settingsChanged");
 // The menu of the window: { drawn: whether the script draws it (Windows, Linux;
 // macOS: the native menu), platform: "mac" | "windows" | "linux", the interface
 // of which platform, menus: [item] }. An item { command, label, shortcut? },
@@ -37,6 +37,9 @@ export const menu = () => parsed(xcall("getMenu"), { drawn: false, platform: "ma
 // labels its command by it (the native menu of macOS is retitled; menu() gives
 // the new labels)
 export const setBottomPanelShown = shown => xcall("setBottomPanelShown", shown);
+// A document is on the screen (true), or the start screen or the New Tab (false, as at the start). The commands of a
+// document in the menu can be chosen only with one: menu() gives them disabled otherwise
+export const setDocumentShown = shown => xcall("setDocumentShown", shown);
 // The languages there are translations to: [{ locale, name }] (english, the
 // source, is none of them)
 export const languages = () => parsed(xcall("getLanguages"), []);

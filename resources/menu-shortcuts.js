@@ -12,13 +12,13 @@ export function commandOfKey(shortcuts, evt) {
 }
 
 // The shortcuts the script handles in `bar` (backend.menu().menus): those of its
-// commands at any depth, but not those the OS handles itself (Alt+F4)
+// commands at any depth, but not of a disabled one, nor those the OS handles itself (Alt+F4)
 export function shortcutsOf(bar) {
     const shortcuts = [];
     const collect = items => {
         for (const item of items) {
             if (item.items) collect(item.items);
-            else if (item.shortcut && !item.shortcut.bySystem) {
+            else if (item.shortcut && !item.shortcut.bySystem && !item.disabled) {
                 const { code, ctrl, shift, alt } = item.shortcut;
                 shortcuts.push({ command: item.command, code, ctrl, shift, alt });
             }
@@ -43,4 +43,9 @@ export function shortcutTextOf(menus, command) {
 // items of the context menus, which the window's menu doesn't hold
 export function primaryShortcutText(key, mac) {
     return mac ? `⌘${key}` : `Ctrl+${key}`;
+}
+
+// Whether the primary modifier (Cmd if `mac`, else Ctrl) is down in `evt`
+export function primaryDown(evt, mac) {
+    return !!(mac ? evt.metaKey : evt.ctrlKey);
 }

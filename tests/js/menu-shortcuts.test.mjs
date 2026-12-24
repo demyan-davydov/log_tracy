@@ -48,6 +48,13 @@ test("the shortcuts of a menu: of its commands at any depth, not those the OS ha
     assert.deepEqual(shortcutsOf([]), []);
 });
 
+test("a disabled command has no key: the press is left to others; its text is still shown", () => {
+    const bar = [{ command: "view.zoomIn", label: "Zoom In", disabled: true,
+        shortcut: { text: "Ctrl++", code: "Equal", ctrl: true, shift: false, alt: false, bySystem: false } }];
+    assert.deepEqual(shortcutsOf(bar), []);
+    assert.equal(shortcutTextOf(bar, "view.zoomIn"), "Ctrl++");
+});
+
 test("the text of the shortcut of a command, at any depth; null without one", () => {
     const menus = [{ label: "File", items: [
         { command: "none", label: "None" },

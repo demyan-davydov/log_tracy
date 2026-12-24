@@ -317,8 +317,26 @@ of the past), else who called last or why it was closed. The page hears the pres
   `OrderStateChanged` alone: the document says so itself, no other event is guessed from) and tells it after the views of the
   round (`takeScriptCalls`), so a reorder comes after the rows. `OrderShown.changing` is all it tells of a change under way.
 
+## Zoom of the Tables
+
+- There is one size, the font size of the Settings (`tableFontSize` of `script.js`, saved with the state of the
+  script): the zoom is a quick way to change it, so every document follows.
+- The input is all in `script.js` (`setupZoomInput`, `zoomTables`): the keys the menu doesn't run
+  itself, the wheel on the document, before the table scrolls by it, only over a log table
+  (`wheelZooms`; the fingers of a trackpad don't zoom). The steps and what a key asks are `zoom.js` (pure), the plate
+  `zoom-badge.js`: the mouse goes through it (`hit-margin`, `.ai/knowledge/sciter.md`). The native menu of
+  macOS sends its commands while a dialog is open too, and they zoom: left so (`docs/backlog.md`).
+- The size is written once it settles: when the plate goes, the script says the settings changed
+  (`backend.settingsChanged`), if the size did (`zoomSettling`), so a turning wheel writes no file.
+- What is shown changes in one place, `setShownPane` of `script.js`: the plate goes. The menu enables
+  its commands of a document or not by `tellDocumentShown`, at the end of `showDocument`, once what
+  is shown is settled.
+
 ## Menu
 
+- A command of the document on the screen is disabled while there is none (`MenuState.documentShown`,
+  told by `AppSession.setDocumentShown`; `appMenu` lists those commands): `MenuItem.disabled`, which the
+  drawn menu greys and gives no key, and the native one answers in `validateMenuItem:`.
 - The main menu is described once in the Sciter-free `ui/app_menu` (`appMenu`; commands reach
   the script as `onMenuCommand(id)` on every platform). `ui/main_menu_loader` builds the native
   macOS menu from it; on Windows and Linux the script gets it as JSON (`windowMenuJson`,
@@ -344,7 +362,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   `resources/update-check.js` makes of it: the latest is installed, a newer one with a link to the
   page of its tag (made of the tag, not of the answer's URL), or a failure.
 - A label that follows the state of the window is given by `MenuState` (`appMenu(platform, tr,
-  state)`, kept by `AppSession`): the native item is retitled (`retitleAppMenu`), the list of the
+  state)`, kept by `AppSession`): the native item is retitled (`refreshAppMenu`), the list of the
   button drawn again from `backend.menu()`.
 - `UI_PLATFORM=windows|linux` shows the interface of that platform on macOS too, to try it: the
   menu and the styles of `ui-platform`, not the OS (Cmd or Ctrl, the native menu stay).
@@ -458,11 +476,13 @@ of the past), else who called last or why it was closed. The page hears the pres
   while the page has no text of the file and its read runs past `textReadDelay`, by a timer, not a CSS animation;
   Copy takes the text from the element, `copyRefusal`), or a note ("Binary file"). The width of the list is the
   same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
+- Zoom of the tables: `zoom.js` (the sizes, the keys, the wheel), `zoom-badge.js` (the plate); the slider of Settings
+  takes its range from `zoom.js` (`fontSizeRange`)
 - Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a column title: the full name of a short one (`hint` of `getColumns`), or the order of the date stuck over it
   (`hint` of the event: `Table.stuckHead`, `ui.row_cells.datePattern` beside `putTime`; no tip on the dates between rows):
   `column-tip.js` (when it shows and hides, pure), shown by
-  `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, the window losing the focus
+  `LogTableView.makeTip` through `onPointer` (`hintsOf`); it hides on a wheel, a pan, a key, a context menu, a zoom (`logTableDismissTips`), the window losing the focus
 - The order of the dates of the log tables (Settings, Table: system / ymd / dmy / mdy): the names in `utils/date_order`
   (which asks the OS for its order) and `date-order.js` (the choices of the window); the script tells D by
   `logTableDateOrder`, `LogTables` keeps it for the tables there are and the next ones, a table makes its columns again;

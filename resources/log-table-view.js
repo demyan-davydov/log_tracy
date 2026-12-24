@@ -26,6 +26,11 @@ const headerPoints = 10;
 // The font size of the tables in % of the normal one (Settings), as script.js keeps it
 const fontPercent = () => globalThis.logTableFontSize ?? 100;
 
+// Hides the tips of the titles of every table
+export function logTableDismissTips() {
+    for (const view of views.values()) view.tip.dismiss();
+}
+
 // The names of the CSS variables of the least widths of the columns, asked of D once
 let minWidthNames = null;
 
@@ -178,7 +183,8 @@ export class LogTableView {
 
     // The tip of a short title: the full name of its column (`hint` of the columns of the document, not translated), under the title
     // as its continuation (popup.column-tip in table.css). It hides when the title may move from under it: a wheel or the fingers
-    // scroll the columns, a key is pressed, a menu opens, the window loses the focus, the table goes.
+    // scroll the columns, a key is pressed, a menu opens, the size of the text is zoomed, the window loses the focus, the
+    // table goes.
     makeTip() {
         let close = null;
         const tip = new ColumnTip({
@@ -269,7 +275,7 @@ export class LogTableView {
 }
 
 // A window in the background shows no tip
-onWindowDeactivated(() => { for (const view of views.values()) view.tip.dismiss(); });
+onWindowDeactivated(logTableDismissTips);
 
 // A table tells the row the user selected (JSON: table, row, id of the message, delayed); the panel follows it in the other table
 globalThis.logTableRowChosen = json => {

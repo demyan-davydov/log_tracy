@@ -2579,3 +2579,38 @@ button.toggle-switch > .knob {
 }
 
 button.toggle-switch:checked > .knob { margin-left: 16dip; }
+
+/* The zoom of the tables while it changes (zoom-badge.js), in the middle of the window, over everything: inverted as a
+   notice. Of one size, so centred by its margins */
+.zoom-badge {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 4.4em;
+    height: 1.8em;
+    margin: -0.9em 0 0 -2.2em;
+    z-index: 30; /* over the menu button and a dragged tab too */
+    flow: vertical;
+    font-size: var(--font-title);
+    background-color: var(--bg-notice);
+    color: var(--text-notice);
+    border-radius: 6dip;
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
+    transition: opacity linear 300ms; /* fadeMs of zoom-badge.js */
+}
+
+.zoom-badge > .zoom-badge-text {
+    margin: * 0;
+    text-align: center;
+}
+
+.zoom-badge.fading {
+    opacity: 0;
+}
+
+/* The mouse goes through the plate to the page: the area each catches it in is shrunk by half of the plate from every
+   side, to nothing (.ai/knowledge/sciter.md, hit-margin) */
+.zoom-badge,
+.zoom-badge > .zoom-badge-text {
+    hit-margin: -0.9em -2.2em;
+}

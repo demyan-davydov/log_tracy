@@ -130,6 +130,8 @@ private enum string[] builtIn = [
     "log-table-gesture.js",
     "log-table-view.js",
     "menu-gate.js",
+    "zoom.js",
+    "zoom-badge.js",
     "modal-processing.js",
     "table.css",
     "tabs.js",

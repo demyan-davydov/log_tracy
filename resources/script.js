@@ -1,6 +1,6 @@
 import { $ } from "@sciter";
 import { dateOrderSetting } from "date-order.js";
-import { logTableLookChanged, logTableShownDocument } from "log-table-view.js";
+import { logTableDismissTips, logTableLookChanged, logTableShownDocument } from "log-table-view.js";
 import { plusShown, failureNote, unlistedFailure } from "new-tab.js";
 import { wheelAtLimit } from "geometry.js";
 import { lastStream } from "stream-form.js";
@@ -27,12 +27,14 @@ import { menuOpensByMouse, watchMenuInput } from "menu-gate.js";
 import { applyTheme } from "theme.js";
 import { effectiveTheme, themeSetting } from "theme-choice.js";
 import { showMainMenu } from "main-menu.js";
-import { shortcutTextOf } from "menu-shortcuts.js";
+import { commandOfKey, shortcutsOf, shortcutTextOf } from "menu-shortcuts.js";
 import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
 import { requestedLocale } from "i18n/languages.js";
-import { showNotice } from "notice.js";
+import { hideNotice, showNotice } from "notice.js";
+import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, zoomSettling, zoomTurns } from "zoom.js";
+import { hideZoomBadge, showZoomBadge } from "zoom-badge.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
 import { liveJumps } from "go-to-message.js";
@@ -75,7 +77,7 @@ platform.onWindowCloseRequest(() => {
 
 // The frame is written once the user is done with it: a Quit that can't ask
 // the script any more (the Dock, logging out) or a crash keeps it
-platform.onWindowFrameChanged(() => backend.windowFrameChanged());
+platform.onWindowFrameChanged(() => backend.settingsChanged());
 
 function initApp() {
     let settings = null;
@@ -128,6 +130,12 @@ function restoreSplitters(settings) {
 function bottomPanelChanged(shown) {
     backend.setBottomPanelShown(shown);
     mcpPage.shownChanged(); // a page hidden by a collapsed panel keeps its size: told, not seen
+    redrawMainMenu();
+}
+
+// What the menu says or lets choose changed: the list drawn by the script is drawn again once the event is done (the
+// native menu of macOS is changed by the backend)
+function redrawMainMenu() {
     if (windowMenu.drawn) document.post(() => setupMainMenu());
 }
 
@@ -485,6 +493,45 @@ function setMonospacePayload(on) {
 }
 
 
+// The settings are written once the plate of the zoom is gone, not at each step, and only for a size changed
+const zoomSaving = zoomSettling(() => backend.settingsChanged());
+
+// Changes the size of the text of the tables, the one of the Settings, as `asked`: a step "in" or "out", or "reset"
+// to the normal one; nothing without a document. The plate says the size even when it stays (an end of the range)
+function zoomTables(asked) {
+    if (!shownPane) return;
+    const size = zoomedSize(tableFontSize, asked);
+    zoomSaving.note(tableFontSize, size);
+    if (size !== tableFontSize) setTableFontSize(size);
+    // what stands by a place of a table that moves
+    logTableDismissTips();
+    hideNotice();
+    showZoomBadge(size, zoomSaving.settle);
+}
+
+// The zoom by the keys and the wheel, with Cmd on macOS and Ctrl elsewhere
+function setupZoomInput() {
+    document.on("keydown", evt => {
+        // The menu drawn by the script runs its own keys. On macOS a press with Cmd is never found here (commandOfKey
+        // knows no Cmd): the native menu takes its keys before the script, the rest come here
+        if (commandOfKey(shortcutsOf(windowMenu.menus), evt)) return false;
+        const asked = zoomOfKey(evt, platform.isMac());
+        if (!asked || !shownPane) return false;
+        zoomTables(asked);
+        return true;
+    });
+    // On the document, to take it before the table scrolls by it; elsewhere the wheel
+    // does what it does without the zoom (wheelZooms). The wheel up, away from the user, is in
+    const turns = zoomTurns(wheelZoomWay);
+    document.on("^wheel", evt => {
+        if (!shownPane || !wheelZooms(evt, platform.isMac())) return false;
+        const direction = turns.add(-evt.deltaY);
+        if (direction) zoomTables(direction);
+        evt.preventDefault();
+        return true;
+    });
+}
+
 // The Settings dialog, on its `section` (Appearance by default); Save applies
 // all its sections at once
 function openSettingsAction(section = "appearance") {
@@ -585,6 +632,15 @@ globalThis.onMenuCommand = function (id) {
         case "navigation.goToMessage":
             goToMessageAction();
             break;
+        case "view.zoomIn":
+            zoomTables("in");
+            break;
+        case "view.zoomOut":
+            zoomTables("out");
+            break;
+        case "view.zoomReset":
+            zoomTables("reset");
+            break;
         case "view.bottomPanel":
             if (shownPane) shownPane.toggleBottomPanel();
             break;
@@ -595,6 +651,7 @@ globalThis.onMenuCommand = function (id) {
 
 function setupEvents() {
     platform.onMediaChange(followSystemTheme);
+    setupZoomInput();
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
     document.on("click", "#start-views > button", (evt, button) => {
@@ -857,8 +914,7 @@ function refreshTabs() {
         if (mcpPage.wasIn(pane.mcpSlot())) mcpPage.renew($("#placeholder-mcp"));
         if (pane === shownPane) {
             splitters = pane.hide(); // the next panel looks the same
-            shownPane = null;
-            logTableShownDocument(null);
+            setShownPane(null);
         }
         pane.destroy();
         panes.delete(docId);
@@ -937,6 +993,26 @@ let shownPane = null;
 // panels look the same (see DocumentPane.show)
 let splitters = { rows: defaultRows, rowsState: null };
 
+// Another page from now on: the panel `pane`, null for the placeholder. The one place that changes what is shown; the
+// menu learns of it from tellDocumentShown, at the end of showDocument
+function setShownPane(pane) {
+    shownPane = pane;
+    logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
+    hideZoomBadge(); // it was said of the page left
+}
+
+let toldDocumentShown = false; // what the backend heard last (setDocumentShown)
+
+// The menu offers the commands of a document while one is on the screen: told once what is shown is settled, not on
+// the way from a tab closed to the next one
+function tellDocumentShown() {
+    const shown = shownPane !== null;
+    if (shown === toldDocumentShown) return;
+    toldDocumentShown = shown;
+    backend.setDocumentShown(shown);
+    redrawMainMenu();
+}
+
 // Where the MCP Server page is: in the panel shown `pane`, or on the start screen (null)
 function mcpSlot(pane) {
     return pane ? pane.mcpSlot() : $("#placeholder-mcp");
@@ -970,8 +1046,7 @@ function showDocument() {
     if (pane !== shownPane && shownPane) splitters = shownPane.hide();
     $("#document-panes").style.display = pane ? "" : "none";
     if (pane !== shownPane) {
-        shownPane = pane;
-        logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
+        setShownPane(pane);
         if (pendingJump && pane?.docId !== pendingJump.docId) pendingJump = null; // the user went elsewhere
         mcpPage.placeIn(mcpSlot(pane)); // before show(): it may open the page
         mcpPage.update(); // where the findings lead depends on the tabs
@@ -980,6 +1055,7 @@ function showDocument() {
         mcpPage.placeIn(mcpSlot(pane)); // the first time, or back from the start screen, if made anew there (refreshTabs); else nothing
         if (pane) pane.refresh();
     }
+    tellDocumentShown();
     mcpPage.shownChanged(); // the view of the start screen may be another one now
     if (pane) {
         renderedPlaceholder = null;
