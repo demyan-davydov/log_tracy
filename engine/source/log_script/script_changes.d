@@ -1,12 +1,12 @@
 //! set.changes({per, top}) of a program: what changes in a set over its course (log_algebra/changes), as
-//! a plain object of rows an answer writes: started, stopped, changed of the messages; silent, paused, restarted of
+//! a plain object of rows an answer writes: started, stopped, changed of the messages; restarted of
 //! the apps (the values of `per`, under values of each row: row.values.app). Its record numbers are plain numbers
-//! where twenty leads stay short (first, last, appFirst, appLast, at of changed; last of silent too, as first and last
-//! of every row), records where a program reads on from them (resumedAt, lastOfOld, firstOfNew).
+//! where twenty leads stay short (first, last, appFirst, appLast, at of changed), records where a program reads on
+//! from them (lastOfOld, firstOfNew).
 module log_script.script_changes;
 
 import log_algebra.caveats : Caveated, Caveats;
-import log_algebra.changes : Beside, Changes, ChangedRow, NewsRow, PausedRow, RestartedRow, SilentRow;
+import log_algebra.changes : Beside, Changes, ChangedRow, NewsRow, RestartedRow;
 import log_algebra.core_error : badArgument;
 import log_algebra.computed_records : ComputedRecords;
 import log_algebra.table : Cell, NoValue;
@@ -21,7 +21,7 @@ package Value changesMethod(Context context, ref JsRecords self, scope Value[] a
 
     return guarded(context, "changes", (ref ScriptRun run) {
         enum op = "changes", usage = `set.changes(): what started, stopped, changed of the messages `
-            ~ `of each app (log.appColumn()); silent, paused, restarted of the apps; {per: ["ecu", "app"]}: apart for `
+            ~ `of each app (log.appColumn()); restarted of the apps; {per: ["ecu", "app"]}: apart for `
             ~ `each value of these columns, {per: null}: the whole log as one app; {top: 5}`;
         if (args.length > 1)
             throw badArgument(op, "it takes {per, top} alone", usage);
@@ -181,21 +181,8 @@ Value written(ref Context context, ref ScriptRun run, const Caveated!Changes fou
         nearby(row, r.beside);
         return row;
     })(c.changed);
-    o["silent"] = array!((ref const SilentRow r) {
-        auto row = item(r.who);
-        row["count"] = number(r.count);
-        row["silentForMs"] = number(round(r.silentForNs / 1e6));
-        row["last"] = number(r.last); // a number, as last of every row (a record until 2026-12-20)
-        return row;
-    })(c.silent);
-    o["paused"] = array!((ref const PausedRow r) {
-        auto row = item(r.who);
-        row["count"] = number(r.count);
-        row["pausedForMs"] = number(round(r.pausedForNs / 1e6));
-        row["usualGapMs"] = number(round(r.usualGapNs / 1e6));
-        row["resumedAt"] = record(r.resumedAt);
-        return row;
-    })(c.paused);
+    // c.silent and c.paused are not told: with them the agents of mcp-eval named a silence of the background and missed the
+    // problem, 11 found of 26 against 19 without (docs/experiments/2026-12-24-after-reviews.md; the way back is there)
     o["restarted"] = array!((ref const RestartedRow r) {
         auto row = item(r.who);
         row["pid"] = cell(r.pid);
@@ -375,8 +362,7 @@ unittest
 
     enum r = `const r = openLogById(1).records(); `;
     const log = quietLog(), withYear = log.replace("11-03 14:22", "2026-11-03 14:22");
-    foreach (what; [`r.changes({per: "tag"}).silent.length`, `r.changes({per: "tag"}).paused.length`,
-        `r.changes({per: "tag"}).restarted.length`])
+    foreach (what; [`r.histogram(1000).length`, `r.changes({per: "tag"}).restarted.length`])
     {
         const expected = numberOf(runOverNews(r ~ `return ` ~ what ~ `;`, log));
         assert(expected > 0, what ~ ": something to tell");
@@ -422,16 +408,14 @@ unittest
         == 1, "the old call says the new one");
 }
 
-@("changes: over a log, a program silent before the end, one paused, one of a new pid, by per and the pid")
+@("changes: over a log, a program of a new pid, by per and the pid; one silent or paused is not told")
 unittest
 {
     import log_script.script_run : numberOf;
 
     enum ch = `const ch = openLogById(1).records().changes({per: "tag"}); `;
-    assert(numberOf(runOverNews(ch ~ `const s = ch.silent; return s.length === 1 && s[0].values.tag === "Cam" && typeof s[0].last === "number" ? 1 : 0;`,
-        quietLog())) == 1);
-    assert(numberOf(runOverNews(ch ~ `return ch.paused.length === 1 && ch.paused[0].values.tag === "Wifi" `
-        ~ `&& ch.paused[0].resumedAt.number === 1402 ? 1 : 0;`, quietLog())) == 1);
+    // left out of the answer, not of the engine: they drew an agent off the problem (the comment of `written`)
+    assert(numberOf(runOverNews(ch ~ `return "silent" in ch || "paused" in ch ? 1 : 0;`, quietLog())) == 0);
     assert(numberOf(runOverNews(ch ~ `const r = ch.restarted; return r.length === 1 && r[0].values.tag === "Audio" `
         ~ `&& r[0].wasPid === 1234 && r[0].pid === 5678 && r[0].firstOfNew.number === 1003 ? 1 : 0;`, quietLog())) == 1);
 }
@@ -464,7 +448,7 @@ unittest
         burstLog())) == 1);
 }
 
-@("changes: per null, the whole set is one program: a burst is changed, no program is silent or restarted")
+@("changes: per null, the whole set is one program: a burst is changed, no program is restarted")
 unittest
 {
     import log_script.script_run : numberOf;
@@ -472,8 +456,8 @@ unittest
     enum ch = `const ch = openLogById(1).records().changes({per: null}); `;
     assert(numberOf(runOverNews(ch ~ `return ch.changed.some(r => r.template.includes("rpm low")) ? 1 : 0;`,
         burstLog())) == 1);
-    // of a log where by tag one is silent, one paused and one restarted
-    assert(numberOf(runOverNews(ch ~ `return ch.silent.length + ch.paused.length + ch.restarted.length;`,
+    // of a log where by tag one is restarted
+    assert(numberOf(runOverNews(ch ~ `return ch.restarted.length;`,
         quietLog())) == 0);
     assert(numberOf(runOverNews(ch ~ `return ch.count;`, burstLog())) == 2000);
     assert(numberOf(runOverNews(ch ~ `return [...ch.started, ...ch.stopped, ...ch.changed].some(r => "values" in r) ? 0 : 1;`,
@@ -487,7 +471,7 @@ unittest
     import log_script.script_run : numberOf;
 
     enum same = `const r = openLogById(1).records(), given = r.changes({per: "tag"}); `
-        ~ `const all = c => JSON.stringify([c.per, c.started, c.stopped, c.changed, c.silent, c.paused, c.restarted]); `
+        ~ `const all = c => JSON.stringify([c.per, c.started, c.stopped, c.changed, c.restarted]); `
         ~ `const alike = (a, b) => all(a) === all(b); `;
     foreach (log; [newsLog(), quietLog()])
         foreach (call; [`r.changes()`, `r.changes({top: 10})`, `r.changes({per: openLogById(1).appColumn()})`])
@@ -516,7 +500,7 @@ unittest
         ~ `return parseInt(r.nearby.before.at(-1)) <= r.at && parseInt(r.nearby.after[0]) > r.at ? 1 : 0;`, burstLog())) == 1);
 }
 
-@("changes: of a log without times (logcat brief), all but silent and paused, which are of times")
+@("changes: of a log without times (logcat brief), as of one with them")
 unittest
 {
     import log_script.script_run : numberOf;
@@ -528,8 +512,7 @@ unittest
         const pid = i < 300 ? 1234 : 5678;
         log ~= i > 300 && i % 3 == 0 ? format!"W/Net( %s): request %s timed out\n"(pid, i) : format!"I/Net( %s): poll %s\n"(pid, i);
     }
-    foreach (what; [`c.started[0].template.includes("timed out")`, `c.restarted[0].firstOfNew.number === 300`,
-            `c.silent.length + c.paused.length === 0`])
+    foreach (what; [`c.started[0].template.includes("timed out")`, `c.restarted[0].firstOfNew.number === 300`])
         assert(numberOf(runOverNews(`const c = openLogById(1).records().changes(); return ` ~ what ~ ` ? 1 : 0;`, log)) == 1,
             what);
 }

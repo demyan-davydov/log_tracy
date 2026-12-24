@@ -390,8 +390,9 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `script_changes`: `set.changes({per, top})` (the global `changes(set, …)`, its form until 2026-12-22, is a
   refusal that names the method; `per` is `log.appColumn()` by default, the column a format marks
   `ColumnInfo.isApp`, and null for the whole set as one app), one call of `log_algebra/changes` (what
-  started, stopped, changed of the messages, silent, paused, restarted of the apps (the values of `per` under
-  `row.values`; `nearby` of the strongest rows, the texts of the records beside the change): three passes, the
+  started, stopped, changed of the messages, restarted of the apps; silent and paused, which the engine works out
+  too, are left out of the answer: they drew agents off the problem, `docs/experiments/2026-12-24-after-reviews.md`)
+  (the values of `per` under `row.values`; `nearby` of the strongest rows, the texts of the records beside the change): three passes, the
   groups by template, program and level and by program and process (`LogSource.group`), the times
   (`timesOf`), judged by pure rules), its rows plain objects of JS; it was JS of `script_library` until
   2026-12-19, which keeps the forms of JS (`familiarForms`) alone: a table and a record set as arrays

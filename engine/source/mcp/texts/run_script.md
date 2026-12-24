@@ -2,7 +2,7 @@ Run a JavaScript program over logs, for one answer.
 
 Sets of records are queried SQL-like, but this is not SQL; a loop over records is slow and takes 1000 at most. You MUST call describe_script_api before your first program and use only the calls it declares:
 - Log: its records, loading, time zones, files inside
-- RecordSet: what started, stopped, changed or went silent; filter, group, count, rare messages, histogram; a request with no answer, gaps in a periodic message, an open with no close, what is around a record
+- RecordSet: what started, stopped or changed; filter, group, count, rare messages, histogram; a request with no answer, gaps in a periodic message, an open with no close, what is around a record
 - Table, Record, Spans, Windows: what these give
 
 A program is a function body ending with `return`: sets, records, times, tables, values, arrays or objects of these. Synchronous. Return a set, not its array (its count, first records, intervals for add_finding).
