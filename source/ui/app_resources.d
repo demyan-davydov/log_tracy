@@ -105,6 +105,7 @@ private enum string[] builtIn = [
     "search-editing.js",
     "search-editor.css",
     "search-editor.js",
+    "search-history-list.js",
     "search-query.js",
     "date-order.js",
     "settings-sections.js",

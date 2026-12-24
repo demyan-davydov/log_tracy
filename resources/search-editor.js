@@ -3,8 +3,8 @@
 // (behavior: edit), so the caret, the selection and the word moves inside a chip
 // are the text field's own; the caret between chips is drawn here. What the keys
 // do is decided by the pure functions of search-editing.js, this module only
-// binds them to the DOM. It shows the search history too, the list under the
-// field to take a query from.
+// binds them to the DOM. The search history under the field, a list to take a
+// query from, is search-history-list.js.
 // Story: docs/stories/advanced-search.md.
 
 import * as platform from "platform.js";
@@ -15,21 +15,17 @@ import { primaryShortcutText } from "menu-shortcuts.js";
 import { translateTree } from "i18n/dom.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
-    sameQuery, assignColors, historyIndex, historyStart, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, deleteSelection, insertChips,
+    sameQuery, assignColors, selection, extendCaret, selectChipsFrom, selectTo, selectAll, selectedChips, deleteSelection, insertChips,
     functionTyped, takeFunction, contextMenuItems, replaceInChip, selectChip, selectChipLeftOf, takeApart, closeEmpty, toggleChip,
     backspaceInChip, edgeSpaces,
 } from "search-editing.js";
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
 import { EditHistory, typingIn } from "edit-history.js";
 import { matchColorCount, matchColorClass } from "match-colors.js";
+import { SearchHistoryList } from "search-history-list.js";
 
 const isMac = platform.isMac;
 
-// How long a query removed from the history takes to fold up (its transition in search-editor.css)
-const historyFoldMs = 200;
-// How long the history takes no click after its queries moved under the pointer (one pinned or removed): the second
-// press of a double click. Not shorter than historyFoldMs, so the list isn't drawn again while a query folds
-const secondPressMs = 300;
 // How long the caret in a gap is shown, then hidden (about as a text field's caret blinks)
 const caretBlinkMs = 500;
 let editorCount = 0; // gives each editor its id: its context menu carries it
@@ -53,15 +49,7 @@ export class SearchEditor {
         this.likeValuesBy = likeValues;
         this.onEdited = onEdited;
         this.onCommit = onCommit;
-        this.historyOf = history;
-        this.historyButton = historyButton ?? null;
-        this.setQueryPinned = setQueryPinned;
-        this.removeFromHistory = removeHistory ?? (() => false);
         this.frame = frame ?? root;
-        // {element, queries, pinnedCount, current, busyUntil} while the history is shown: the whole list,
-        // the first pinnedCount queries the pinned ones, the others those searched in the document (as in the names
-        // of the methods); it takes no click till busyUntil
-        this.historyPopup = null;
         this.caretBlink = null; // {gap, hidden} of the caret blinking (blinkCaret)
         this.state = { chips: [], pos: { gap: 0 } };
         this.history = new EditHistory(); // the undo steps of the chips shown
@@ -72,7 +60,15 @@ export class SearchEditor {
         // a press: {anchor} selects from a gap, {chip, left} from inside a chip, {toggle} is on a switch of a chip
         this.drag = null;
         this.bind();
-        this.bindHistoryButton();
+        this.historyList = new SearchHistoryList(historyButton, {
+            frame: this.frame,
+            queries: history,
+            setPinned: setQueryPinned,
+            remove: removeHistory,
+            // an undo step; it isn't searched until Enter
+            onTake: query => this.go({ chips: query.map(chip => makeChip(chip.text, chip)), pos: { gap: query.length } }),
+            focusEditor: () => this.placeFocus(),
+        });
         this.render();
     }
 
@@ -82,7 +78,7 @@ export class SearchEditor {
     // Shows other chips (another document), the caret after the last one
     // @param history - the undo steps of those chips (EditHistory), a new one if not given
     setChips(chips, history = null) {
-        this.closeHistory({ refocus: false }); // it holds the queries of the document shown before
+        this.historyList.close({ refocus: false }); // it holds the queries of the document shown before
         this.history = history ?? new EditHistory();
         this.state = { chips: assignColors(chips.map(c => ({ ...c })), matchColorCount), pos: { gap: chips.length } };
         this.entryText = null;
@@ -92,7 +88,7 @@ export class SearchEditor {
     // Shows another query, asked for elsewhere (the menu of a row), in place of the one edited: an undo step.
     // The focus stays where it is
     replaceQuery(chips) {
-        this.closeHistory({ refocus: false });
+        this.historyList.close({ refocus: false });
         const state = this.syncedState();
         if (!sameQuery(state.chips, chips)) this.history.record(closeEmpty(state));
         this.history.breakMerge();
@@ -141,7 +137,7 @@ export class SearchEditor {
     destroy() {
         this.destroyed = true; // what is still posted (focusout, chip sync) does nothing
         this.caretBlink = null; // its step stops
-        this.closeHistory({ refocus: false });
+        this.historyList.close({ refocus: false });
         this.endDrag();
         for (const handler of Object.values(this.documentHandlers)) document.off(handler);
         document.off(this.contextMenuClick);
@@ -418,8 +414,8 @@ export class SearchEditor {
 
     onKeyDown(evt) {
         this.contextPressed = false;
-        if (this.historyPopup) {
-            const handled = this.onHistoryKey(evt);
+        if (this.historyList.isOpen) {
+            const handled = this.historyList.onKey(evt);
             if (handled !== null) return handled;
         }
         const inGap = this.state.pos.gap !== undefined;
@@ -442,7 +438,7 @@ export class SearchEditor {
             case "ArrowRight": key = line ? (inGap ? "end" : "wordRight") : mod ? "wordRight" : "right"; break;
             case "ArrowDown":
                 if (evt.shiftKey || evt.altKey || evt.ctrlKey || evt.metaKey) return false;
-                this.openHistory();
+                this.historyList.open();
                 return true;
             case "Home": key = "home"; break;
             case "End": key = "end"; break;
@@ -555,239 +551,6 @@ export class SearchEditor {
         this.placeFocus();
     }
 
-    // ---- the search history: the whole list, the queries pinned and those searched in the file. The history of
-    // the document, or of the file, is the second part only ----
-
-    // The history popup is owned by its button, as Sciter's own samples do it:
-    // the button knows whether its popup is shown (state.ownspopup), the events
-    // of the popup (clicks on its items, its dismissal) come up to the button.
-    bindHistoryButton() {
-        const button = this.historyButton;
-        if (!button) return;
-        // the popup is a child of its owner, as in the samples; filled on each show
-        button.append(<popup class="search-history"></popup>);
-        this.historyElement = button.lastElementChild;
-        // a press on the list stops at the list: the button below sees only
-        // presses on itself (the click on an item still comes and takes it)
-        this.historyElement.on("mousedown", () => true);
-        // a press on the button shows the list, or hides it
-        button.on("mousedown", () => {
-            if (button.state.ownspopup) this.closeHistory();
-            else this.openHistory();
-            return true; // the focus stays in the editor
-        });
-        // the "×" of an item removes its query, the pin pins or unpins it, a click elsewhere on it takes it;
-        // a click without a target (Sciter, see recent-file-menu.js) does nothing
-        button.on("click", ".history-item", (evt, item) => {
-            const i = parseInt(item.getAttribute("data-query"));
-            if (!evt.target || Date.now() < (this.historyPopup?.busyUntil ?? 0)) return true;
-            if (evt.target.closest(".history-remove")) this.removeHistory(i);
-            else if (evt.target.closest(".history-pin")) this.pinHistory(i);
-            else this.takeHistory(i);
-            return true;
-        });
-        // a move comes many times a second: only one onto another item marks it, and
-        // without scrolling (the item under the mouse is in view)
-        button.on("mousemove", ".history-item", (evt, item) => {
-            const i = parseInt(item.getAttribute("data-query"));
-            if (i !== this.historyPopup?.current) this.markHistory(i, { scroll: false });
-        });
-        // Sciter hides the popup by itself on a press outside it or when the
-        // application loses the focus (a tooltip of the button comes here too:
-        // the history is gone only if the button owns no popup any more)
-        button.on("popupdismissed", () => {
-            if (!button.state.ownspopup) this.historyPopup = null;
-        });
-    }
-
-    // Shows under the editor the queries pinned for the logs of the kind and, below them, those searched in the
-    // document: the arrows go through them all, Enter or a click takes one, Esc closes the list
-    openHistory() {
-        const button = this.historyButton;
-        if (!button) return true;
-        if (this.historyPopup || button.state.ownspopup) return this.closeHistory();
-        this.placeFocus();
-        // under the field, as wide as it
-        const [x, y, width, height] = this.frame.state.box("xywh", "border", "window");
-        const element = this.historyElement;
-        const shown = this.fillHistory(element, this.historyOf());
-        element.style.width = `${width}px`;
-        button.popup(element, { popupAt: 7, x, y: y + height }); // returns a PopupWindow, not the element
-        // after popup(): a tooltip of the button dismissed by it lets go of the list told before (popupdismissed)
-        this.historyPopup = shown;
-        this.fitHistory(element);
-        // no scroll: the pinned ones and the latest query are at the top of their parts
-        this.markHistory(historyStart(shown.pinnedCount, shown.queries.length), { scroll: false });
-        return true;
-    }
-
-    // Puts the queries into the list, in place of those it has. Each part scrolls by itself: the pinned ones stay in
-    // view over a long history. fitHistory is the caller's, once the list is shown
-    // @returns what historyPopup is to be, no query marked
-    fillHistory(element, { pinned, searched, canPin }) {
-        const queries = [...pinned, ...searched];
-        const items = queries.map((query, i) => this.historyItem(query, i, { pinned: i < pinned.length, canPin }));
-        element.innerHTML = "";
-        element.append(<div class="history-part history-pinned"></div>);
-        element.append(<div class="history-part history-searched"></div>);
-        const [top, bottom] = element.children;
-        items.forEach((item, i) => (i < pinned.length ? top : bottom).append(item));
-        this.showHistoryParts(element);
-        return { element, queries, pinnedCount: pinned.length, current: -1, busyUntil: 0 };
-    }
-
-    // The i-th item of the list. A pinned query has its pin only: unpinned it is in the history, where it has a "×".
-    // No pin where it would do nothing (canPin)
-    historyItem(query, i, { pinned, canPin }) {
-        const pin = pinned
-            ? <span class="history-act history-pin pinned icon-pin" title={tr("Unpin")}></span>
-            : <span class="history-act history-pin icon-pin" title={tr("Pin for the logs of this kind")}></span>;
-        return <div class="history-item" data-query={i}>
-            <div class="history-chips">
-                {assignColors(query, matchColorCount).flatMap(chip => {
-                    const shown = <span class={`history-chip ${chip.kind} ${matchColorClass(chip.color)}`}>
-                        {chip.kind === "like" ? <span class="history-flag flag-mark">like</span> : ""}
-                        {chip.kind === "regex" ? <span class="history-flag flag-mark">.*</span> : ""}
-                        {chip.matchCase ? <span class="history-flag flag-mark">Aa</span> : ""}
-                        <span class={`history-text ${chip.kind}`}>{chip.text}</span>
-                    </span>;
-                    return chip.withPrevious ? [<span class="history-and">{"&"}</span>, shown] : [shown];
-                })}
-            </div>
-            {pinned ? "" : <span class="history-act history-remove icon-close"></span>}
-            {canPin ? pin : ""}
-        </div>;
-    }
-
-    // Shows the parts of the list that have items, a line between the two, or that there are none
-    showHistoryParts(element) {
-        const [top, bottom] = element.children;
-        const pinned = !!top.$(".history-item");
-        const searched = !!bottom.$(".history-item, .history-gone");
-        element.classList.toggle("parted", pinned && searched);
-        if (!pinned && !searched) bottom.append(<div class="history-empty">{tr("No searches in this file yet")}</div>);
-    }
-
-    // Tells the styles what only measuring the list tells: whether a part of it scrolls (its scrollbar takes room
-    // beside the buttons), and which like chips have less room than their cap. Called once the list is shown, and
-    // after each change of its items
-    fitHistory(element) {
-        element.classList.remove("scrolled"); // measured without that room
-        element.classList.toggle("scrolled", [...element.children].some(part => part.scrollHeight > part.clientHeight));
-        const widthOf = el => el.getBoundingClientRect().width;
-        for (const chip of element.$$(".history-chip.like")) {
-            chip.classList.remove("narrow");
-            chip.classList.toggle("narrow", widthOf(chip) > widthOf(chip.parentElement));
-        }
-    }
-
-    // @param refocus - give the focus back to the editor (not when it went elsewhere)
-    closeHistory({ refocus = true } = {}) {
-        const popup = this.historyPopup;
-        this.historyPopup = null;
-        if (!popup) return true;
-        popup.element.state.popup = false;
-        if (refocus) this.placeFocus();
-        return true;
-    }
-
-    // Marks the i-th item: only the item marked before and this one change
-    // @param scroll - bring it into view (the arrows; not the mouse, which is over it)
-    markHistory(i, { scroll = true } = {}) {
-        const popup = this.historyPopup;
-        if (!popup || i < 0) return;
-        popup.current = i;
-        popup.element.$(".history-item.current")?.classList.remove("current");
-        const item = popup.element.$(`.history-item[data-query="${i}"]`);
-        if (!item) return;
-        item.classList.add("current");
-        if (scroll) item.scrollIntoView();
-    }
-
-    // Pins the i-th query for the logs of the kind, or unpins it: it moves to the other part, the list stays open and
-    // the mark goes with it. The backend tells the lists after it. They are drawn once the click is over (a list
-    // drawn again inside its own click is suspected of losing the next ones, .ai/knowledge/sciter.md), each part
-    // scrolled as it was.
-    pinHistory(i) {
-        const popup = this.historyPopup;
-        const query = popup?.queries[i];
-        if (!query) return;
-        const isPinned = i < popup.pinnedCount;
-        const lists = this.setQueryPinned(query, !isPinned);
-        popup.busyUntil = Date.now() + secondPressMs;
-        setTimeout(() => {
-            if (this.historyPopup !== popup) return; // closed meanwhile
-            const scrolled = [...popup.element.children].map(part => part.scrollTop);
-            this.historyPopup = this.fillHistory(popup.element, lists);
-            this.historyPopup.busyUntil = popup.busyUntil;
-            this.fitHistory(popup.element);
-            [...popup.element.children].forEach((part, k) => part.scrollTo(0, scrolled[k]));
-            this.markHistory(this.historyPopup.queries.findIndex(q => sameQuery(q, query)));
-        }, 0);
-    }
-
-    // Removes the i-th query of the list shown, one of those searched (a pinned one is only unpinned), from the history
-    // of the document, no confirmation: its item folds up and goes, the mark stays at its place.
-    // Nothing changes if the backend kept the query.
-    removeHistory(i) {
-        const popup = this.historyPopup;
-        const query = popup?.queries[i];
-        if (!query || i < popup.pinnedCount || !this.removeFromHistory(query)) return;
-        popup.busyUntil = Date.now() + secondPressMs;
-        popup.queries.splice(i, 1);
-        const items = popup.element.$$(".history-item");
-        const gone = items[i];
-        // out of the items at once: the others are numbered again, the arrows skip it
-        gone.classList.remove("history-item", "current");
-        gone.classList.add("history-gone");
-        items.splice(i, 1);
-        items.forEach((item, k) => item.setAttribute("data-query", k));
-        // from its own height to none (a transition needs a height to start from)
-        gone.style.height = `${gone.state.box("height", "inner")}px`;
-        requestAnimationFrame(() => {
-            gone.style.height = "0px";
-            gone.classList.add("folded");
-        });
-        setTimeout(() => {
-            if (this.historyPopup !== popup) return; // closed meanwhile, its items go as it is filled again
-            gone.remove();
-            this.showHistoryParts(popup.element);
-            this.fitHistory(popup.element);
-        }, historyFoldMs);
-        popup.current = -1;
-        this.markHistory(Math.min(i, popup.queries.length - 1));
-    }
-
-    // The query taken from the history replaces the whole query: an undo step;
-    // it isn't searched until Enter
-    takeHistory(i) {
-        const query = this.historyPopup?.queries[i];
-        // the query first: closing the list comes from an event of the list itself
-        if (query) this.go({ chips: query.map(chip => makeChip(chip.text, chip)), pos: { gap: query.length } });
-        this.closeHistory();
-    }
-
-    // A key while the history is shown.
-    // @returns true if handled, null for a key the editor handles as usual
-    onHistoryKey(evt) {
-        const popup = this.historyPopup;
-        switch (pressedKey(evt)) {
-            case "ArrowDown":
-            case "ArrowUp":
-                this.markHistory(historyIndex(popup.current, popup.queries.length,
-                    evt.code === "ArrowDown" ? "down" : "up"));
-                return true;
-            case "Enter":
-                if (popup.current >= 0) this.takeHistory(popup.current);
-                else this.closeHistory();
-                return true;
-            case "Escape":
-                return this.closeHistory();
-        }
-        this.closeHistory(); // any other key closes the list and edits the query as usual
-        return null;
-    }
-
     // Cmd/Ctrl+A: inside a chip its text first, then every chip
     selectAllKey() {
         const synced = this.syncedState();
@@ -816,7 +579,7 @@ export class SearchEditor {
             const press = this.pressSelection;
             this.pressSelection = null;
             if (!menuOpensByMouse()) return true; // the Menu key, Shift+F10: no menu (menu-gate.js)
-            this.closeHistory({ refocus: false });
+            this.historyList.close({ refocus: false });
             // the chip's edit may have moved its caret on the press: its selection comes back
             if (press && this.state.pos.chip === press.chip) {
                 const edit = this.chipEdit(press.chip);
@@ -1144,7 +907,7 @@ export class SearchEditor {
         if (this.root.state.focus || this.root.$(":focus")) return;
         this.contextPressed = false;
         // the list itself may have the focus (a click on it)
-        if (this.historyPopup) this.closeHistory({ refocus: false }); // the focus stays where it went
+        this.historyList.close({ refocus: false }); // the focus stays where it went
         // Its panel was hidden (another tab shown): the user hasn't left the
         // chip, it goes on being edited when the panel is shown again
         if (!this.displayed()) {

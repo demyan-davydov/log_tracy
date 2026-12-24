@@ -367,7 +367,7 @@ popup.search-history .history-item .history-pin.pinned:active {
     fill: var(--chip-toggle-on-text);
 }
 
-/* A query removed folds up (historyFoldMs of search-editor.js), then goes */
+/* A query removed folds up (historyFoldMs of search-history-list.js), then goes */
 popup.search-history .history-gone {
     overflow: hidden;
     transition: height cubic-out 200ms, padding-top cubic-out 200ms, padding-bottom cubic-out 200ms,
@@ -397,7 +397,7 @@ popup.search-history .history-chip.like {
 }
 
 /* ...and no wider than the room there is, as the others: Sciter has no min(100%, 45em), so the script tells which
-   (fitHistory of search-editor.js) */
+   (SearchHistoryList.fit) */
 popup.search-history .history-chip.like.narrow {
     max-width: 100%;
 }

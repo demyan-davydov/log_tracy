@@ -551,7 +551,7 @@ was removed with the move to 6.0.5.7.
   work (rows, text layouts), not the commands.
 - A transition of `height` works on an inline style: set the element's own height in px, then
   `0px` in the next requestAnimationFrame, and it folds (the removed item of the search history,
-  `SearchEditor.removeHistory`; checked by the user, 2026-11-21).
+  `SearchHistoryList.remove`; checked by the user, 2026-11-21).
 - A transition doesn't delay `visibility` (`transition-delay` or a duration: it switches at
   once); keep an element shown for a while by an `animation` of `@keyframes` with `visibility:
   visible` in both, set on the hidden state (the sliding tab of a filter chip, till 2026-12-14). In `transform`,
@@ -626,7 +626,7 @@ was removed with the move to 6.0.5.7.
     the border stick out; `calc(100% - …)` against a max-content parent doesn't
     work (circular). `min(…)` isn't supported, whatever the parent: `max-width: min(100%, 45em)` is no cap at all
     (6.0.5.7 and 6.0.5.9, scapp, 2026-12-25). A cap in em that also shrinks with the room: the script measures, a class puts
-    `max-width: 100%` (`fitHistory`);
+    `max-width: 100%` (`SearchHistoryList.fit`);
   - a child's `min-width` is left out of the parent's max-content: two buttons with
     `min-width: 16dip` around 11dip glyphs cut every name by 10dip. Give them a `width`.
   - a block of text in a `width: max-content; max-width: 100%` parent keeps the width of its
