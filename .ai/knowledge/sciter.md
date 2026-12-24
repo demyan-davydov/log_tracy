@@ -389,6 +389,8 @@ was removed with the move to 6.0.5.7.
 - The `<title>` of a dialog becomes its caption once the document is loaded, over a `Window.this.caption` its script set
   before (6.0.5.9, macOS, 2026-12-23: English titles in a Russian interface); a later change of `<title>` doesn't.
   `platform.setDialogTitle` sets both.
+- The Enter of the numeric keypad is a key of its own: `evt.code` is "NumpadEnter" (6.0.5.9, macOS, measured). A handler of
+  `keydown` compares `pressedKey(evt)` (`resources/pressed-key.js`), which gives "Enter" for both; a `default-button` and a focused button take both themselves.
 - A dialog's buttons take Enter and Escape by role, no `keydown` handler: `role="default-button"`
   is clicked on Enter (a focused button takes Enter itself; its handler checks it is enabled),
   `role="cancel-button"` on Escape (an open list of a select takes the first Escape). Their

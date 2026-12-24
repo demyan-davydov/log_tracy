@@ -58,6 +58,7 @@
         import { translateTree } from "i18n/dom.js";
         import { liveJumps, messageIndexOf, rangeText } from "go-to-message.js";
         import { groupDigits } from "file-info.js";
+        import { pressedKey } from "pressed-key.js";
 
         const params = platform.dialogParameters() || {};
         // The messages from `first` to `end` (not including): those before went with the head of a stream's log.
@@ -107,7 +108,7 @@
         document.on("input", "#index", () => typed());
         // Enter while OK is off (the default button does nothing then): said why, by the red of the range
         document.on("keydown", "#index", evt => {
-            if (evt.code !== "Enter" || !$("#btn-ok").state.disabled) return false;
+            if (pressedKey(evt) !== "Enter" || !$("#btn-ok").state.disabled) return false;
             accept();
             return true;
         });

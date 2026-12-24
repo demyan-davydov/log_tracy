@@ -12,6 +12,7 @@ import { editRule, filterFilesToLoad, filterExportDialog } from "pane-commands.j
 import { contrastText } from "rule-colors.js";
 import { currentCatalog, tr } from "i18n/i18n.js";
 import { fileFilter } from "file-types.js";
+import { pressedKey } from "pressed-key.js";
 
 // What a rule does: the tooltip of its row, its mark drawn by the class of
 // .filter-kind (style.css)
@@ -282,8 +283,9 @@ export class FilterPanel {
         });
 
         on("keydown", ".filter-name-edit", evt => {
-            if (evt.code !== "Enter" && evt.code !== "Escape") return false;
-            this.endRename(evt.code === "Enter");
+            const key = pressedKey(evt);
+            if (key !== "Enter" && key !== "Escape") return false;
+            this.endRename(key === "Enter");
             return true;
         });
 
