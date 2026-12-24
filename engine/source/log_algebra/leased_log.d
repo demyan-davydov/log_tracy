@@ -960,6 +960,10 @@ version (unittest)
         }
     }
 
+    // Records of more blocks than a scan of TestLog has in flight (12, on its 2 threads): of a scan that
+    // stops at its first block some are never read, however its threads run
+    private enum moreThanInFlight = 32 * scanBlockLength;
+
     // A log over `store`, scanned on a pool of its own; the pool is finished when the test ends
     private struct TestLog
     {
@@ -1790,10 +1794,10 @@ unittest
 @("LeasedLog.scanTree: a limit stops the scan of a computed set early too")
 unittest
 {
-    auto t = TestLog(storeOf(8 * scanBlockLength));
+    auto t = TestLog(storeOf(moreThanInFlight));
     const found = t.log.scanTree(sevensOf(allOf(t.log)), null, 3, Direction.forward, "scan");
     assert(found.numbers.array == [0, 7, 14]);
-    assert(t.progress.positions < 8 * scanBlockLength, "not every record scanned");
+    assert(t.progress.positions < moreThanInFlight, "not every record scanned");
 }
 
 @("LeasedLog.scanTree: a base of another log is a wrong argument, of another generation a log closed")
@@ -1929,11 +1933,11 @@ unittest
     import log_algebra.record_node : RecordNode;
     import utils.portable_regex : PortableRegex;
 
-    auto t = TestLog(storeOf(8 * scanBlockLength));
+    auto t = TestLog(storeOf(moreThanInFlight));
     const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
     const tree = RecordNode.where(RecordNode.all(testLog), seven);
     assert(t.log.scanTree(tree, null, 3, Direction.forward, "first").numbers.array == [0, 7, 14]);
-    assert(t.progress.positions < 8 * scanBlockLength, "not every record scanned");
+    assert(t.progress.positions < moreThanInFlight, "not every record scanned");
 }
 
 @("LeasedLog.scanTree, countTree: its errors: another log, a column it hasn't, log closed, lost, cancelled")
@@ -1991,14 +1995,14 @@ unittest
     import log_algebra.record_node : RecordNode;
     import utils.portable_regex : PortableRegex;
 
-    auto t = TestLog(storeOf(8 * scanBlockLength));
+    auto t = TestLog(storeOf(moreThanInFlight));
     const reading = t.log.reading;
     const seven = Predicate.matching(null, PortableRegex.parse("seven", ""));
     const sevens_ = RecordNode.where(RecordNode.all(reading.log), seven);
-    const all = multiplesOf7(0, 8 * scanBlockLength);
+    const all = multiplesOf7(0, moreThanInFlight);
     const middle = RecordNode.sliceByCount(sevens_, 2, 3);
     assert(t.log.scanTree(middle, null, noLimit, Direction.forward, "slice").numbers.array == all[2 .. 5]);
-    assert(t.progress.positions < 8 * scanBlockLength, "the scan stopped at the fifth: no more is needed");
+    assert(t.progress.positions < moreThanInFlight, "the scan stopped at the fifth: no more is needed");
     assert(t.log.countTree(middle, null, "count").count == 3);
     assert(t.log.scanTree(middle, null, 2, Direction.backward, "last").numbers.array == all[3 .. 5], "a limit on a slice");
     const sliced = (size_t offset, size_t count) => t.log.scanTree(RecordNode.sliceByCount(sevens_, offset, count),

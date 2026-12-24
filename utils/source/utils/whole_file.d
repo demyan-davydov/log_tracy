@@ -314,7 +314,12 @@ unittest
     const folder = testFolder("long");
     scope (exit)
         rmdirRecurse(folder);
-    foreach (name; ["a".replicate(251) ~ ".bin", "я".replicate(120) ~ ".bin"]) // 255 and 244 bytes
+    // Windows takes a whole path of 259 letters at most, its folder counted in
+    version (Windows)
+        const longest = 259 - (folder.length + 1) - ".bin".length;
+    else
+        enum longest = 251;
+    foreach (name; ["a".replicate(longest) ~ ".bin", "я".replicate(120) ~ ".bin"]) // 244 bytes the second
     {
         const path = buildPath(folder, name);
         writeWhole(path, (scope write) { write([1]); });

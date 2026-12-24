@@ -267,10 +267,12 @@ struct MappedFile
             if (_fd == -1 || fstat(_fd, &st) != 0)
                 return 0;
             version (OSX)
-                const time = st.st_mtimespec;
+                return st.st_mtimespec.tv_sec * 1_000_000_000L + st.st_mtimespec.tv_nsec;
+            // druntime gives some architectures no timespec here, but the two halves of it
+            else static if (__traits(hasMember, stat_t, "st_mtim"))
+                return st.st_mtim.tv_sec * 1_000_000_000L + st.st_mtim.tv_nsec;
             else
-                const time = st.st_mtim;
-            return time.tv_sec * 1_000_000_000L + time.tv_nsec;
+                return st.st_mtime * 1_000_000_000L + st.st_mtimensec;
         }
         else version (Windows)
         {
