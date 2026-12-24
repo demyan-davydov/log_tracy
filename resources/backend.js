@@ -211,14 +211,13 @@ export const cancelSearchView = docId => {
 // withPrevious (only when true): the chip is joined with the one before it (AND).
 // Returns: the error, "" if the search started
 export const startChipSearch = (docId, chips) => message(xcall("startChipSearch", docId, JSON.stringify(chips)));
-const noQueries = () => ({ pinned: [], searched: [], canPin: false });
 // The queries to search by again, {pinned, searched: [[chips]], canPin}: those pinned for the logs of the kind of the
 // document, and the others searched in the file, the latest first; canPin: a query can be pinned or
 // unpinned (its format and columns are told for good)
-export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), noQueries());
-// Pins a query [chips] for the logs of the kind, or unpins it (it is in the history then): the queries after it, as they
-// were if it can't be (canPin)
-export const setSearchPinned = (docId, chips, pinned) => parsed(xcall("setSearchPinned", docId, JSON.stringify(chips), pinned), noQueries());
+export const searchHistory = docId => parsed(xcall("getSearchHistory", docId), { pinned: [], searched: [], canPin: false });
+// Pins a query [chips] for the logs of the kind, or unpins it (it is in the history then): whether it is so now (not if
+// it can't be, canPin)
+export const setSearchPinned = (docId, chips, pinned) => xcall("setSearchPinned", docId, JSON.stringify(chips), pinned) === true;
 // Removes a query [chips] from the history of the file: whether it was there
 export const removeSearch = (docId, chips) => xcall("removeSearch", docId, JSON.stringify(chips)) === true;
 // {name, path, stream, format, formatId, detectedId, unfit, bytes, records, firstRecord, openedTrimmed, damaged, descriptions} of the document for

@@ -457,8 +457,8 @@ class MainWindow : SciterWindow
             answer(_session.searchHistoryJson(docParam()));
             return true;
         case "setSearchPinned":
-            // setSearchPinned(docId, chipsJson, pinned) -> the lists of getSearchHistory after it
-            answer(_session.setSearchPinned(docParam(), param!string(1), param!bool(2)));
+            // setSearchPinned(docId, chipsJson, pinned) -> whether the query is pinned, or unpinned, as asked
+            resultView = _session.setSearchPinned(docParam(), param!string(1), param!bool(2));
             return true;
         case "removeSearch":
             // removeSearch(docId, chipsJson) -> whether the query was in the history of the file

@@ -22,6 +22,7 @@ import {
 import { formatQuery, parseQuery, makeChip, pastedText } from "search-query.js";
 import { EditHistory, typingIn } from "edit-history.js";
 import { matchColorCount, matchColorClass } from "match-colors.js";
+import { markLongText } from "like-chip-width.js";
 import { SearchHistoryList } from "search-history-list.js";
 
 const isMac = platform.isMac;
@@ -38,7 +39,7 @@ export class SearchEditor {
     // @param onCommit() - Enter: run the search
     // @param history() -> {pinned, searched, canPin}: the queries pinned for the logs of the kind of the document, the
     //   others searched in it, the latest first, and whether a query can be pinned and unpinned
-    // @param setQueryPinned(query, pinned) -> what history() gives once the query is pinned or unpinned
+    // @param setQueryPinned(query, pinned) -> whether the query is pinned, or unpinned, as asked
     // @param historyButton - the button that shows them; it owns the history popup
     // @param removeHistory(query) -> whether one of the queries searched, not a pinned one, was removed
     // @param frame - the element drawn as the field around the editor, the editor itself by default: it
@@ -233,6 +234,7 @@ export class SearchEditor {
             const edited = pos.gap === undefined && pos.chip === i;
             el.classList.toggle("regex", chip.kind === "regex");
             el.classList.toggle("like", chip.kind === "like");
+            el.classList.toggle("like-chip", chip.kind === "like");
             el.classList.toggle("matchcase", chip.matchCase);
             el.classList.toggle("active", edited);
             const error = edited ? "" : this.regexError(chip);
@@ -277,13 +279,14 @@ export class SearchEditor {
     }
 
     // Marks what in the text of a chip is not plain text: the spaces at its edges, which count, or, of a like chip (whose
-    // spaces don't), the values that may be others in a message found
+    // spaces don't), the values that may be others in a message found. And tells how wide a like chip may be
     markText(edit, chip) {
         const isLike = chip.kind === "like";
         platform.clearMark(edit, "edge-space");
         platform.clearMark(edit, "value");
         const ranges = isLike ? this.likeValuesBy(chip.text) : edgeSpaces(chip.text);
         platform.markRanges(edit, ranges.map(range => ({ mark: isLike ? "value" : "edge-space", ...range })));
+        if (isLike) markLongText(edit.parentElement);
     }
 
     // The caret in a gap blinks by a timer of the element (Element.timer), which shows

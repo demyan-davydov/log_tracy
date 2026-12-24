@@ -1771,8 +1771,8 @@ final class AppSession
     /// Pins a query (its chips as JSON) for the logs of the kind of the document, or unpins it: then it is in the history of
     /// the file, on top if it was not searched there (the oldest one of a full history goes then). Neither while the kind is not known for good:
     /// a query pinned would be lost from the log once more lines tell another, one unpinned couldn't be pinned back.
-    /// Returns: searchHistoryJson after it, the same as before if nothing changed
-    string setSearchPinned(DocumentId docId, string chipsJson, bool pinned)
+    /// Returns: whether the query is pinned, or unpinned, as asked
+    bool setSearchPinned(DocumentId docId, string chipsJson, bool pinned)
     {
         import std.algorithm : canFind;
         import ui.pinned_searches : pinnedFor, withoutPinned, withPinned;
@@ -1780,12 +1780,13 @@ final class AppSession
 
         const query = queryOrNone(chipsJson);
         if (docId !in _documentUis || query is null)
-            return searchHistoryJson(docId);
+            return false;
         auto document = _documents.doc(docId);
         const key = kindOf(document);
-        const there = _settings.pinnedSearches.pinnedFor(key).canFind(query);
-        if (pinned == there || !document.knownFormat.forGood)
-            return searchHistoryJson(docId);
+        if (pinned == _settings.pinnedSearches.pinnedFor(key).canFind(query))
+            return true;
+        if (!document.knownFormat.forGood)
+            return false;
         if (pinned)
             _settings.pinnedSearches = withPinned(_settings.pinnedSearches, key, query);
         else
@@ -1796,7 +1797,7 @@ final class AppSession
                     rememberedIn(path) = withSearch(rememberedIn(path), path, query);
         }
         settingsChanged();
-        return searchHistoryJson(docId);
+        return true;
     }
 
     /// What the queries pinned for the logs of the kind of `document` are kept by: as the layout of its columns
@@ -6673,10 +6674,11 @@ unittest
     f.session.startChipSearch(a, warnQuery);
     f.session.saveSettings(`{}`);
 
-    const lists = f.session.setSearchPinned(a, errorQuery, true);
+    assert(f.session.setSearchPinned(a, errorQuery, true));
+    const lists = f.session.searchHistoryJson(a);
     assert(listsAre(lists, "[" ~ errorQuery ~ "]", "[" ~ warnQuery ~ "]"), lists);
     assert(f.session.settingsDue, "the change is saved");
-    assert(f.session.searchHistoryJson(a) == lists);
+    assert(f.session.setSearchPinned(a, errorQuery, true) && f.session.searchHistoryJson(a) == lists, "pinned already");
     assert(listsAre(f.session.searchHistoryJson(b), "[" ~ errorQuery ~ "]", "[]"), "another log of the kind");
 
     f.session.startChipSearch(a, errorQuery);
@@ -6698,7 +6700,8 @@ unittest
     f.session.startChipSearch(b, warnQuery);
     f.session.setSearchPinned(a, errorQuery, true);
 
-    assert(listsAre(f.session.setSearchPinned(b, errorQuery, false), "[]", "[" ~ errorQuery ~ "," ~ warnQuery ~ "]"));
+    assert(f.session.setSearchPinned(b, errorQuery, false));
+    assert(listsAre(f.session.searchHistoryJson(b), "[]", "[" ~ errorQuery ~ "," ~ warnQuery ~ "]"));
     assert(listsAre(f.session.searchHistoryJson(a), "[]", "[" ~ warnQuery ~ "," ~ errorQuery ~ "]"));
 }
 
@@ -6714,9 +6717,10 @@ unittest
     f.records.guess = true;
     const b = f.session.openFile(testPath("/logs/b.log")).docId;
     f.session.startChipSearch(b, warnQuery);
-    const guessed = f.session.setSearchPinned(b, warnQuery, true);
+    assert(!f.session.setSearchPinned(b, warnQuery, true));
+    const guessed = f.session.searchHistoryJson(b);
     assert(listsAre(guessed, "[" ~ errorQuery ~ "]", "[" ~ warnQuery ~ "]", false), guessed);
-    assert(f.session.setSearchPinned(b, errorQuery, false) == guessed, "nor unpinned: it could not be pinned back");
+    assert(!f.session.setSearchPinned(b, errorQuery, false) && f.session.searchHistoryJson(b) == guessed, "nor unpinned: it could not be pinned back");
     f.docOf(testPath("/logs/b.log")).told = FormatTold.chosenByFewLines;
     assert(!parseJSON(f.session.searchHistoryJson(b))["canPin"].boolean, "its columns are a guess");
 
@@ -6734,10 +6738,10 @@ unittest
     f.session.saveSettings(`{}`);
     foreach (bad; [`{"text": "a"}`, `[`, `[]`])
     {
-        assert(listsAre(f.session.setSearchPinned(id, bad, true), "[]", "[]"), bad);
-        assert(listsAre(f.session.setSearchPinned(id, bad, false), "[]", "[]"), bad);
+        assert(!f.session.setSearchPinned(id, bad, true) && !f.session.setSearchPinned(id, bad, false), bad);
     }
-    assert(listsAre(f.session.setSearchPinned(DocumentId.init, errorQuery, true), "[]", "[]", false));
+    assert(!f.session.setSearchPinned(DocumentId.init, errorQuery, true));
+    assert(listsAre(f.session.searchHistoryJson(DocumentId.init), "[]", "[]", false));
     f.session.setSearchPinned(id, errorQuery, false);
     assert(listsAre(f.session.searchHistoryJson(id), "[]", "[]"), "not pinned: not put into the history");
     assert(!f.session.settingsDue);
@@ -6787,7 +6791,8 @@ unittest
     f.session.filterCommand(first, (DocumentFilters filters) => filters.newSet());
     f.session.setAnchor(first, 1, true);
     onlyTheLog("searched, filtered, anchored");
-    const pinned = f.session.setSearchPinned(first, chips, true);
+    f.session.setSearchPinned(first, chips, true);
+    const pinned = f.session.searchHistoryJson(first);
     assert(f.session.settings.pinnedSearches.length == 1, "a pinned query is of the kind, not of the copy: saved");
     f.session.setSearchPinned(first, chips, false);
     assert(pinned != history && f.session.searchHistoryJson(first) == history);

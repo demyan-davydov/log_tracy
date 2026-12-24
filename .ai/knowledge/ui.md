@@ -397,7 +397,7 @@ of the past), else who called last or why it was closed. The page hears the pres
 - The log table: `log-table-view.js` (the table of a view), `log-table-look.js`, `log-table-gesture.js`, `table.css`, `row-selection.js`,
   `rule-colors.js`
 - Search: `search-editor.js`, `search-query.js`, `search-editing.js`, `edit-history.js`,
-  `match-colors.js`, `match-colors.css`, `search-editor.css`; the history of a file's queries
+  `match-colors.js`, `match-colors.css`, `search-editor.css`, `like-chip-width.js`; the history of a file's queries
   (`backend.searchHistory`, `backend.removeSearch`; `withSearch`/`withoutSearch` of
   `ui/recent_files`) and the ones pinned for the logs of its kind (`backend.setSearchPinned`,
   `ui/pinned_searches`) are the list of `search-history-list.js`, which the

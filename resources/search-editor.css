@@ -181,13 +181,20 @@
     background: var(--chip-edge-space);
 }
 
-/* The whole text of a message: a chip as wide as its text, up to a cap, where the text is cut only to the eye
-   (it scrolls after the caret). The cap is the chip's: on the text it would make every chip as wide as the cap */
-.chip-editor > .chip.like {
-    width: max-content;
+/* A like chip, here and in the history: its text may be a whole message. It takes the room there is, no wider than its
+   text, or than the cap if the text is longer (.long, like-chip-width.js): one max-width can't say both, Sciter has no
+   min(). 1000*: before the hint after the chips, which takes what is left (*) */
+.like-chip {
+    width: 1000*;
+    max-width: max-content;
+    box-sizing: border-box;
+}
+
+.like-chip.long {
     max-width: 45em;
 }
 
+/* The text is cut only to the eye: it scrolls after the caret */
 .chip-editor .chip.like > .chip-text {
     width: *;
     max-width: max-content;
@@ -328,7 +335,7 @@ popup.search-history.scrolled .history-gone {
     padding-right: 14dip;
 }
 
-popup.search-history .history-pin.pinned {
+popup.search-history .history-item.pinned .history-pin {
     stroke: var(--text-link);
     fill: var(--text-link);
     visibility: visible;
@@ -339,14 +346,19 @@ popup.search-history .history-act:active {
     visibility: visible;
 }
 
+/* A pinned query is only unpinned; the slot stays, so nothing moves as it is */
+popup.search-history .history-item.pinned .history-remove {
+    visibility: hidden;
+}
+
 /* On the ground of the item marked the grey and the accent are too pale */
 popup.search-history .history-item.current .history-act,
 popup.search-history .history-act:hover {
     stroke: var(--text-main);
 }
 
-popup.search-history .history-item.current .history-pin.pinned,
-popup.search-history .history-pin.pinned:hover {
+popup.search-history .history-item.current.pinned .history-pin,
+popup.search-history .history-item.pinned .history-pin:hover {
     stroke: var(--text-main);
     fill: var(--text-main);
 }
@@ -362,7 +374,7 @@ popup.search-history .history-item .history-act:active {
     transition: none;
 }
 
-popup.search-history .history-item .history-pin.pinned:active {
+popup.search-history .history-item.pinned .history-pin:active {
     stroke: var(--chip-toggle-on-text);
     fill: var(--chip-toggle-on-text);
 }
@@ -380,26 +392,18 @@ popup.search-history .history-gone.folded {
     opacity: 0;
 }
 
-popup.search-history .history-chip {
-    flow: horizontal;
+popup.search-history .history-chip:not(.like-chip) {
     width: max-content;
     max-width: 100%;
+}
+
+popup.search-history .history-chip {
+    flow: horizontal;
     box-sizing: border-box;
     padding: 0 4dip;
     white-space: pre;
     border: 1dip solid var(--chip-border);
     border-radius: 4dip;
-}
-
-/* The text of a like chip may be a whole message: its start is enough to know it (sized as the chip of the editor) */
-popup.search-history .history-chip.like {
-    max-width: 45em;
-}
-
-/* ...and no wider than the room there is, as the others: Sciter has no min(100%, 45em), so the script tells which
-   (SearchHistoryList.fit) */
-popup.search-history .history-chip.like.narrow {
-    max-width: 100%;
 }
 
 popup.search-history .history-and {

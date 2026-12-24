@@ -7,13 +7,14 @@
 
 import { tr } from "i18n/i18n.js";
 import { pressedKey } from "pressed-key.js";
-import { sameQuery, assignColors, historyIndex, historyStart } from "search-editing.js";
+import { assignColors, historyIndex, historyStart } from "search-editing.js";
 import { matchColorCount, matchColorClass } from "match-colors.js";
+import { markLongText } from "like-chip-width.js";
 
 // How long a query removed from the history takes to fold up (its transition in search-editor.css)
 const historyFoldMs = 200;
-// How long the history takes no click after its queries moved under the pointer (one pinned or removed): the second
-// press of a double click. Not shorter than historyFoldMs, so the list isn't drawn again while a query folds
+// How long the list takes no click after one that pinned or removed a query: the second press of a double click
+// would undo the pin, or come to the query moved under the pointer
 const secondPressMs = 300;
 
 export class SearchHistoryList {
@@ -21,7 +22,7 @@ export class SearchHistoryList {
     // @param frame - the element the list is shown under, as wide as it
     // @param queries() -> {pinned, searched, canPin}: the queries pinned for the logs of the kind of the document, the
     //   others searched in it, the latest first, and whether a query can be pinned and unpinned
-    // @param setPinned(query, pinned) -> what queries() gives once the query is pinned or unpinned
+    // @param setPinned(query, pinned) -> whether the query is pinned, or unpinned, as asked
     // @param remove(query) -> whether one of the queries searched, not a pinned one, was removed
     // @param onTake(query) - the user took a query; the list closes after it
     // @param focusEditor() - puts the focus into the editor
@@ -33,9 +34,8 @@ export class SearchHistoryList {
         this.removeQuery = remove;
         this.onTake = onTake;
         this.focusEditor = focusEditor;
-        // {element, queries, pinnedCount, current, busyUntil} while the list is shown, null else: all its queries,
-        // the first pinnedCount the pinned ones, the others those searched in the document; it takes no click till
-        // busyUntil
+        // {entries: [{query, pinned}], current, busyUntil} while the list is shown, null else: its queries from the top,
+        // the one marked, and till when it takes no click
         this.shown = null;
         this.bind();
     }
@@ -92,42 +92,45 @@ export class SearchHistoryList {
         // under the field, as wide as it
         const [x, y, width, height] = this.frame.state.box("xywh", "border", "window");
         const element = this.element;
-        const shown = this.fill(element, this.queries());
+        const lists = this.queries();
+        const entries = this.fill(lists);
         element.style.width = `${width}px`;
         button.popup(element, { popupAt: 7, x, y: y + height }); // returns a PopupWindow, not the element
         // after popup(): a tooltip of the button dismissed by it lets go of the list told before (popupdismissed)
-        this.shown = shown;
-        this.fit(element);
+        this.shown = { entries, current: -1, busyUntil: 0 };
+        for (const chip of element.$$(".like-chip")) markLongText(chip);
+        this.markScrolled();
         // no scroll: the pinned ones and the latest query are at the top of their parts
-        this.mark(historyStart(shown.pinnedCount, shown.queries.length), { scroll: false });
+        this.mark(historyStart(lists.pinned.length, entries.length), { scroll: false });
         return true;
     }
 
     // Puts the queries into the list, in place of those it has. Each part scrolls by itself: the pinned ones stay in
-    // view over a long history. fit is the caller's, once the list is shown
-    // @returns what `shown` is to be, no query marked
-    fill(element, { pinned, searched, canPin }) {
-        const queries = [...pinned, ...searched];
-        const items = queries.map((query, i) => this.itemOf(query, i, { pinned: i < pinned.length, canPin }));
+    // view over a long history. What only the list shown tells (markLongText, markScrolled) is the caller's
+    // @returns the entries of the list
+    fill({ pinned, searched, canPin }) {
+        const element = this.element;
+        const entries = [...pinned.map(query => ({ query, pinned: true })), ...searched.map(query => ({ query, pinned: false }))];
         element.innerHTML = "";
         element.append(<div class="history-part history-pinned"></div>);
         element.append(<div class="history-part history-searched"></div>);
         const [top, bottom] = element.children;
-        items.forEach((item, i) => (i < pinned.length ? top : bottom).append(item));
-        this.showParts(element);
-        return { element, queries, pinnedCount: pinned.length, current: -1, busyUntil: 0 };
+        entries.forEach((entry, i) => {
+            const part = entry.pinned ? top : bottom;
+            part.append(this.itemOf(entry.query, i, canPin));
+            this.showPinned(part.lastElementChild, entry.pinned);
+        });
+        this.showParts();
+        return entries;
     }
 
-    // The i-th item of the list. A pinned query has its pin only: unpinned it is in the history, where it has a "×".
-    // No pin where it would do nothing (canPin)
-    itemOf(query, i, { pinned, canPin }) {
-        const pin = pinned
-            ? <span class="history-act history-pin pinned icon-pin" title={tr("Unpin")}></span>
-            : <span class="history-act history-pin icon-pin" title={tr("Pin for the logs of this kind")}></span>;
+    // The i-th item of the list, with a "×" and a pin; the styles show them, no "×" on a pinned one (.pinned). No pin
+    // where it would do nothing (canPin)
+    itemOf(query, i, canPin) {
         return <div class="history-item" data-query={i}>
             <div class="history-chips">
                 {assignColors(query, matchColorCount).flatMap(chip => {
-                    const shown = <span class={`history-chip ${chip.kind} ${matchColorClass(chip.color)}`}>
+                    const shown = <span class={`history-chip ${chip.kind === "like" ? "like-chip" : ""} ${matchColorClass(chip.color)}`}>
                         {chip.kind === "like" ? <span class="history-flag flag-mark">like</span> : ""}
                         {chip.kind === "regex" ? <span class="history-flag flag-mark">.*</span> : ""}
                         {chip.matchCase ? <span class="history-flag flag-mark">Aa</span> : ""}
@@ -136,39 +139,33 @@ export class SearchHistoryList {
                     return chip.withPrevious ? [<span class="history-and">{"&"}</span>, shown] : [shown];
                 })}
             </div>
-            {pinned ? "" : <span class="history-act history-remove icon-close"></span>}
-            {canPin ? pin : ""}
+            <span class="history-act history-remove icon-close"></span>
+            {canPin ? <span class="history-act history-pin icon-pin"></span> : ""}
         </div>;
     }
 
     // Shows the parts of the list that have items, a line between the two, or that there are none
-    showParts(element) {
-        const [top, bottom] = element.children;
-        const pinned = !!top.$(".history-item");
-        const searched = !!bottom.$(".history-item, .history-gone");
-        element.classList.toggle("parted", pinned && searched);
-        if (!pinned && !searched) bottom.append(<div class="history-empty">{tr("No searches in this file yet")}</div>);
+    showParts() {
+        const [top, bottom] = this.element.children;
+        const hasTop = !!top.$(".history-item, .history-gone");
+        const hasBottom = !!bottom.$(".history-item, .history-gone");
+        this.element.classList.toggle("parted", hasTop && hasBottom);
+        if (!hasTop && !hasBottom) bottom.append(<div class="history-empty">{tr("No searches in this file yet")}</div>);
     }
 
-    // Tells the styles what only measuring the list tells: whether a part of it scrolls (its scrollbar takes room
-    // beside the buttons), and which like chips have less room than their cap. Called once the list is shown, and
-    // after each change of its items
-    fit(element) {
+    // Tells the styles whether a part of the list shown scrolls: its scrollbar takes room beside the buttons.
+    // It is measured: called once the list is shown, and after each change of its items
+    markScrolled() {
+        const element = this.element;
         element.classList.remove("scrolled"); // measured without that room
         element.classList.toggle("scrolled", [...element.children].some(part => part.scrollHeight > part.clientHeight));
-        const widthOf = el => el.getBoundingClientRect().width;
-        for (const chip of element.$$(".history-chip.like")) {
-            chip.classList.remove("narrow");
-            chip.classList.toggle("narrow", widthOf(chip) > widthOf(chip.parentElement));
-        }
     }
 
     // @param refocus - give the focus back to the editor (not when it went elsewhere)
     close({ refocus = true } = {}) {
-        const list = this.shown;
+        if (!this.shown) return true;
         this.shown = null;
-        if (!list) return true;
-        list.element.state.popup = false;
+        this.element.state.popup = false;
         if (refocus) this.focusEditor();
         return true;
     }
@@ -179,33 +176,26 @@ export class SearchHistoryList {
         const list = this.shown;
         if (!list || i < 0) return;
         list.current = i;
-        list.element.$(".history-item.current")?.classList.remove("current");
-        const item = list.element.$(`.history-item[data-query="${i}"]`);
+        this.element.$(".history-item.current")?.classList.remove("current");
+        const item = this.element.$(`.history-item[data-query="${i}"]`);
         if (!item) return;
         item.classList.add("current");
         if (scroll) item.scrollIntoView();
     }
 
-    // Pins the i-th query for the logs of the kind, or unpins it: it moves to the other part, the list stays open and
-    // the mark goes with it. The backend tells the lists after it. They are drawn once the click is over (a list
-    // drawn again inside its own click is suspected of losing the next ones, .ai/knowledge/sciter.md), each part
-    // scrolled as it was.
+    // Pins the i-th query for the logs of the kind, or unpins it. It stays where it is while the list is open, the
+    // mouse over it, and is in its part when the list is opened next
     pin(i) {
-        const list = this.shown;
-        const query = list?.queries[i];
-        if (!query) return;
-        const isPinned = i < list.pinnedCount;
-        const lists = this.setPinned(query, !isPinned);
-        list.busyUntil = Date.now() + secondPressMs;
-        setTimeout(() => {
-            if (this.shown !== list) return; // closed meanwhile
-            const scrolled = [...list.element.children].map(part => part.scrollTop);
-            this.shown = this.fill(list.element, lists);
-            this.shown.busyUntil = list.busyUntil;
-            this.fit(list.element);
-            [...list.element.children].forEach((part, k) => part.scrollTo(0, scrolled[k]));
-            this.mark(this.shown.queries.findIndex(q => sameQuery(q, query)));
-        }, 0);
+        const entry = this.shown?.entries[i];
+        if (!entry || !this.setPinned(entry.query, !entry.pinned)) return;
+        entry.pinned = !entry.pinned;
+        this.shown.busyUntil = Date.now() + secondPressMs;
+        this.showPinned(this.element.$(`.history-item[data-query="${i}"]`), entry.pinned);
+    }
+
+    showPinned(item, pinned) {
+        item.classList.toggle("pinned", pinned);
+        item.$(".history-pin")?.setAttribute("title", pinned ? tr("Unpin") : tr("Pin for the logs of this kind"));
     }
 
     // Removes the i-th query of the list shown, one of those searched (a pinned one is only unpinned), from the history
@@ -213,11 +203,11 @@ export class SearchHistoryList {
     // Nothing changes if the backend kept the query.
     remove(i) {
         const list = this.shown;
-        const query = list?.queries[i];
-        if (!query || i < list.pinnedCount || !this.removeQuery(query)) return;
+        const entry = list?.entries[i];
+        if (!entry || entry.pinned || !this.removeQuery(entry.query)) return;
         list.busyUntil = Date.now() + secondPressMs;
-        list.queries.splice(i, 1);
-        const items = list.element.$$(".history-item");
+        list.entries.splice(i, 1);
+        const items = this.element.$$(".history-item");
         const gone = items[i];
         // out of the items at once: the others are numbered again, the arrows skip it
         gone.classList.remove("history-item", "current");
@@ -233,18 +223,18 @@ export class SearchHistoryList {
         setTimeout(() => {
             if (this.shown !== list) return; // closed meanwhile, its items go as it is filled again
             gone.remove();
-            this.showParts(list.element);
-            this.fit(list.element);
+            this.showParts();
+            this.markScrolled();
         }, historyFoldMs);
         list.current = -1;
-        this.mark(Math.min(i, list.queries.length - 1));
+        this.mark(Math.min(i, list.entries.length - 1));
     }
 
     // The i-th query of the list is taken: it replaces that of the editor
     take(i) {
-        const query = this.shown?.queries[i];
+        const entry = this.shown?.entries[i];
         // the query first: closing the list comes from an event of the list itself
-        if (query) this.onTake(query);
+        if (entry) this.onTake(entry.query);
         this.close();
     }
 
@@ -255,7 +245,7 @@ export class SearchHistoryList {
         switch (pressedKey(evt)) {
             case "ArrowDown":
             case "ArrowUp":
-                this.mark(historyIndex(list.current, list.queries.length,
+                this.mark(historyIndex(list.current, list.entries.length,
                     evt.code === "ArrowDown" ? "down" : "up"));
                 return true;
             case "Enter":
