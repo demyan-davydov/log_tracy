@@ -105,6 +105,9 @@ export function workAreas() {
 // Moves the window to `frame` as windowFrame() gives it
 export const moveWindow = frame => Window.this.move(frame.left, frame.top, frame.width, frame.height);
 
+// The smallest size the user can resize the window to
+export const setMinWindowSize = (width, height) => { Window.this.minSize = [width, height]; };
+
 // Closes the window, as its close button does (closerequest, then close)
 export const closeWindow = () => Window.this.close();
 

@@ -81,6 +81,7 @@ function initApp() {
     } catch (e) {
         console.error("Failed to read the settings:", e);
     }
+    platform.setMinWindowSize(640, 480);
     // Not before "ready": a window moved while the document loads is laid out
     // again by Sciter, its frame then is not the one given
     restoreWindowFrame(settings?.windowRect);
