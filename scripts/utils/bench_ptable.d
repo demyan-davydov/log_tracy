@@ -1,5 +1,5 @@
 //! A measure of the log table: the time of a jump and a frame while jumping through 200 000 rows, the frames of a wheel and of a
-//! scroll by pixels with the rows read from the model per frame, and two tables of one column host while one of them scrolls (the rows
+//! scroll by pixels with the rows read from the model per frame, the frames while the end of a growing log is followed and the jumps between its ends, and two tables of one column host while one of them scrolls (the rows
 //! of a real document go through `AppSession`, which needs the whole build: not measured here). Not a part of the build: run it as one module,
 //! node scripts/test.mjs --module scripts/utils/bench_ptable.d, and compare the "BENCH" lines before and after a change (a
 //! unittest build: only the comparison means something). The numbers of a run are in docs/performance.md.
@@ -40,6 +40,7 @@ version (unittest)
         void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) { ++calls; }
         void fillCircle(double cx, double cy, double radius, Color fill, Color line) { ++calls; }
         void fillRoundRect(Rect area, double radius, Color color) { ++calls; }
+        void fillPolygon(const(double)[] xy, Color color) { ++calls; }
         void pushClip(Rect area) {}
         void popClip() {}
     }
@@ -49,6 +50,8 @@ version (unittest)
         TableColumn[] made;
         wstring[] payloads;
         size_t reads; /// rows given to the table
+        size_t count = 200_000;
+        private ModelListener _listener;
         this(TextMeasurer measurer)
         {
             auto look = defaultLogLook();
@@ -72,11 +75,11 @@ version (unittest)
                 payloads ~= p;
             }
         }
-        size_t itemCount() { return 200_000; }
+        size_t itemCount() { return count; }
         TableColumn[] columns() { return made; }
         bool item(size_t index, ref RowData row, const(bool)[] wanted)
         {
-            if (index >= 200_000)
+            if (index >= count)
                 return false;
             ++reads;
             row.id = index;
@@ -86,8 +89,17 @@ version (unittest)
             row.fragments = null;
             return true;
         }
-        bool indexOf(ulong rowId, out size_t index) { index = cast(size_t) rowId; return rowId < 200_000; }
-        size_t subscribe(ModelListener listener) { return 0; }
+        bool indexOf(ulong rowId, out size_t index) { index = cast(size_t) rowId; return rowId < count; }
+        size_t subscribe(ModelListener listener) { _listener = listener; return 0; }
+
+        /// `more` rows come at the end, as of a log that grows
+        void grow(size_t more)
+        {
+            const first = count;
+            count += more;
+            _listener(ModelChange(ModelChange.Kind.count, first, count));
+        }
+
         void unsubscribe(size_t handle) {}
     }
 
@@ -160,6 +172,47 @@ unittest
             table.paint(canvas);
         }
         writefln("BENCH repaint round %s: %.1f us a frame", round, watch.peek.total!"usecs" / cast(double) frames);
+    }
+}
+
+@("bench: frames while the end of a growing log is followed, and the jumps between its ends")
+unittest
+{
+    auto log = new Log(new Measurer);
+    auto table = tableOf(log, new ColumnHost);
+    auto canvas = new NullCanvas;
+    table.followEnd(true);
+    table.setFollowingEnd(true);
+    table.paint(canvas);
+    foreach (round; 0 .. 3)
+    {
+        enum frames = 400;
+        log.reads = 0;
+        auto watch = StopWatch(AutoStart.yes);
+        foreach (i; 0 .. frames)
+        {
+            log.grow(1 + i % 40); // less than a screen and more, the last row of another height each time
+            table.paint(canvas);
+        }
+        writefln("BENCH follow round %s: %.1f us a frame, %.1f rows read a frame", round,
+            watch.peek.total!"usecs" / cast(double) frames, log.reads / cast(double) frames);
+    }
+    table.setFollowingEnd(false);
+    foreach (round; 0 .. 3)
+    {
+        enum frames = 400;
+        log.reads = 0;
+        auto watch = StopWatch(AutoStart.yes);
+        foreach (i; 0 .. frames)
+        {
+            if (i % 2)
+                table.scrollToEnd();
+            else
+                table.scrollTo(0);
+            table.paint(canvas);
+        }
+        writefln("BENCH ends round %s: %.1f us a jump and a frame, %.1f rows read a frame", round,
+            watch.peek.total!"usecs" / cast(double) frames, log.reads / cast(double) frames);
     }
 }
 
