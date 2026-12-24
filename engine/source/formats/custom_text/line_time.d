@@ -195,7 +195,7 @@ bool beginsWithDatedTime(const(char)[] s) pure nothrow @nogc @safe
     if (s.length < "10-24 07:56:46".length)
         return false;
     if (isLetter(s[0]))
-        return reads(s, TimeStyle.month);
+        return beginsWithThreeLetters(s) && reads(s, TimeStyle.month);
     if (!mayBeginWithDate(s))
         return false;
     foreach (style; ofNumbers)
@@ -205,7 +205,7 @@ bool beginsWithDatedTime(const(char)[] s) pure nothrow @nogc @safe
 }
 
 // Whether a date may be in the number at the start of `s`: a sign of dates after 1, 2 or 4 digits, or spaces and the name of a
-// month, or a compact date of 8
+// month ("12 more" is told here: it would go through every style), or a compact date of 8
 private bool mayBeginWithDate(const(char)[] s) pure nothrow @nogc @safe
 {
     size_t digits;
@@ -218,7 +218,15 @@ private bool mayBeginWithDate(const(char)[] s) pure nothrow @nogc @safe
     auto rest = s[digits .. $];
     if (rest[0] == '-' || rest[0] == '/' || rest[0] == '.')
         return true;
-    return skipSpaces(rest) && rest.length && isLetter(rest[0]);
+    uint month;
+    return skipSpaces(rest) && beginsWithThreeLetters(rest) && readMonthName(rest, month);
+}
+
+// Whether the word at the start of `s` is as long as the names of months and of days of the week ("Oct", "Sat"): the
+// cheapest sign that it is none of them
+private bool beginsWithThreeLetters(const(char)[] s) pure nothrow @nogc @safe
+{
+    return s.length > 3 && isLetter(s[0]) && !isLetter(s[3]);
 }
 
 //! @returns true if `s` begins with a time since a start that is past a day ("24:00:01", "125:00:01"): no time of day
@@ -501,6 +509,7 @@ unittest
             "4-Oct-2026 07:56:46", "10-24 07:56:46", "24/10 07:56:46", "24/Oct/2026:07:56:46 +0300"])
         assert(beginsWithDatedTime(line), line);
     foreach (line; ["Caused by: java.io.IOException", "0000 48 65 6c 6c 6f 20 77 6f", "192.168.10.20 dev eth0 07:56:46", "12 | 4711 | some name",
+            "12 more frames of the pool", "12 October 2026 07:56:46", "Saturday, Oct 24 07:56:46",
             "October 24 07:56:46", "March on 07:56:46", "2026 07:56:46 what", "07:56:46 what else", "10-24", "Octave 07:56:46 what", ""])
         assert(!beginsWithDatedTime(line), line);
 }
