@@ -393,7 +393,10 @@ modules stay: without them an agent makes its own.
 
 35. **Immediate and forgiving.** A file joins the recent list (newest first, max 10) as soon as
     it opens, and the list is saved at once. A file open past the ten isn't shown, but keeps what
-    is remembered of it (filters, anchors, searches, format) (the user's, 2026-12-23). A file that no longer exists stays listed, grayed,
+    is remembered of it (filters, anchors, searches, format) (the user's, 2026-12-23). A file Log Tracy itself
+    removes at its exit (a copy of a file sent in a log), however it is opened, is neither listed nor saved; what is
+    remembered of it is kept till the exit, however many there are (the user's, 2026-12-24). It failed to open: the reason
+    is by the finding it was opened from, else on the New Tab above the recent files, with its name. A file that no longer exists stays listed, grayed,
     with a "File not found" note; a file that failed to open goes on top, marked "Failed to
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
     was shown; the reason disappears after a successful open or "+".
@@ -561,7 +564,7 @@ modules stay: without them an agent makes its own.
     file leaves the log as it was, with a notice (rule 19) or, from the list, a note under the
     file.
 52. **A failed open says what failed.** The note under a file of the recent list that did not
-    open tells which: "Failed to open: <reason>" when the system refused (no file, no right),
+    open, or by its name above the list if it isn't there (rule 35), tells which: "Failed to open: <reason>" when the system refused (no file, no right),
     "Format not recognized" when no format knew the data, "Failed to open as <format>: <reason>"
     when the format the user picked did not read it (a remembered one that fails is detected
     again, so it is "Format not recognized" if nothing fits). The last two are where Open as

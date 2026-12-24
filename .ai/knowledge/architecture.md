@@ -331,7 +331,11 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 - A recent file (`ui/recent_files`) keeps its format choice, its filter sets, its search history
   and its anchors (message indexes: restored when the file is opened or retried, dropped when
   it is opened anew otherwise). The list keeps `recentFilesMax` files and the open ones past them
-  (not shown): what is remembered of a log lives in its entry alone.
+  (not shown): what is remembered of a log lives in its entry alone. A file Log Tracy removes at its exit (a copy of a file
+  sent in a log: `McpControl.removedAtExit`) has its entry in a list of the session's own (`AppSession.rememberedIn`), so it is
+  neither shown nor saved, and past `recentFilesMax` too; every read or write of what is remembered of one path goes through
+  `rememberedIn`, only what is of the shown list itself (stamped, saved, a row removed) takes `settings.recentFiles`. Its
+  failed open has no row to be shown under: `unlistedFailure` of `resources/new-tab.js`.
 - `main()` (`app.d`) puts the application together: it makes the `DocumentStore` and the
   `AppSession` over it with its factory of documents (`LogDocument`), so `ui/` doesn't create
   documents itself, gives the session to `MainWindow`, and closes the store after the window
@@ -390,7 +394,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   taken), and the filter and the search are built again (a request of its own,
   `LogDocument._pendingFormat`, given to the index once no pass runs). `DescriptionsChanged`
   tells a read started, failed or taken (`Document.descriptions`). The session writes the
-  choice to the recent list on `FormatReplaced` and tells the File Info page on both
+  choice to what is remembered of the file (`rememberedIn`) on `FormatReplaced` and tells the File Info page on both
   (`onFileInfoChanged`). What a holder computed from the values (AppId, text) is stale
   then. A holder keeps what it needs of the format (`DocumentFilters`: its columns), not the
   format.

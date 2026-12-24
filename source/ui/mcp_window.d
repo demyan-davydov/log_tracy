@@ -124,6 +124,11 @@ final class WindowMcpHost : McpControl
         markChanged();
     }
 
+    bool removedAtExit(string path)
+    {
+        return _attachments.isCopy(path);
+    }
+
     McpHeldLog[] heldLogs()
     {
         import mcp.investigation_id : InvestigationId;
@@ -1231,6 +1236,7 @@ unittest
     assert(exists(found.path), "the server restarted");
     t.host.apply(McpSettings(McpEnabled.no, 0, "token"));
     assert(exists(found.path) && t.host.findings().length == 1, "the server off: the finding is still shown");
+    assert(t.host.removedAtExit(found.path) && !t.host.removedAtExit(log));
     t.host.stop();
     assert(!exists(found.path), "gone with the findings");
 }

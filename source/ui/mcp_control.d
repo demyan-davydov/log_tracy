@@ -1,6 +1,6 @@
 //! McpControl: what the session of the window (ui/app_session) asks of the MCP server of the window: apply the settings
-//! saved, tell its state, its investigations, their results, its findings and journal, close an investigation, check a
-//! port, give the commands that connect a client, share the state of the app with the AI clients (on from the start:
+//! saved, tell its state, its investigations, their results, its findings and journal, close an investigation, tell a file
+//! it removes at the exit, check a port, give the commands that connect a client, share the state of the app with the AI clients (on from the start:
 //! docs/backlog.md, «MCP: шеринг состояния программы»; docs/stories/mcp.md, «Этапы 8–11»). WindowMcpHost
 //! (ui/mcp_window), the only one that knows the server itself, its threads and sessions, does it; app.d gives it to the
 //! session. Values alone pass here, never JSON (ui/mcp_json writes it).
@@ -130,6 +130,10 @@ interface McpControl
     //! @returns the commands that add the server to each AI client, with `port` and `token` (as the Settings dialog
     //!   shows them, saved or not)
     ConnectCommands commandsFor(ushort port, string token);
+
+    //! @returns whether the file `path` is a copy of a file sent in a log, which the Log Tracy that wrote it for its
+    //!   server, this one or another running, removes at its exit; told whether the server serves or not
+    bool removedAtExit(string path);
 
     //! @returns the logs the investigations of the server hold, of every session; none while it doesn't serve
     McpHeldLog[] heldLogs();

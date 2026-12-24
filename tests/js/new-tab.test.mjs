@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
     noNewTab, plusShown, openNewTab, activateNewTab, activateDocument,
     closeNewTab, documentOpened, documentsCounted, showsPlaceholder,
-    shownDocument, fileFailed, failureReason, failureNote
+    shownDocument, fileFailed, failureReason, failureNote, unlistedFailure
 } from "../../resources/new-tab.js";
 
 test("no + while no document is open: the start screen has its own Open", () => {
@@ -94,4 +94,13 @@ test("the note of a failed open tells its kinds apart, with the reason and the f
     assert.ok(!unrecognized.includes("Permission denied"), "no reason: the format is the matter");
     assert.ok(unreadable.includes("DLT"), unreadable);
     assert.equal(failureNote({ error }), system, "no kind: the system's");
+});
+
+test("a failed open is told apart from the recent files when its file is not among them", () => {
+    const failure = { path: "/tmp/copies/0-a.dlt", name: "0-a.dlt", kind: "unrecognized", error: "Not a log" };
+    assert.deepEqual(unlistedFailure(failure, [{ path: "/logs/b.dlt" }]),
+        { path: failure.path, name: "0-a.dlt", note: failureNote(failure) });
+    assert.equal(unlistedFailure({ ...failure, name: "TCP h:3490" }, []).name, "TCP h:3490", "as the backend names it");
+    assert.equal(unlistedFailure(failure, [{ path: failure.path }]), null, "shown under the file");
+    assert.equal(unlistedFailure(null, []), null, "nothing failed");
 });

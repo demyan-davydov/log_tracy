@@ -1,7 +1,8 @@
 //! The recent files: the list the placeholder shows (recentFilesMax files, the
 //! latest first; the open files past them are kept too, not shown) and what is kept for each of them (the format it was opened
 //! with, when it was used, its filter sets, its search history, its anchors), the
-//! operations on the list and how the settings keep it in JSON.
+//! operations on the list and how the settings keep it in JSON. The operations take any such list: the session keeps a
+//! second one, neither shown nor saved (AppSession._copies).
 module ui.recent_files;
 
 import formats.registry : DetectedFormat, formatInfo;
@@ -193,22 +194,23 @@ long nowMs()
     return unixMsecs(Clock.currTime);
 }
 
-/// The recent list no longer than recentFilesMax, but for the files open now (`open`, their paths): what is remembered of
+/// The recent list no longer than `max`, but for the files open now (`open`, their paths): what is remembered of
 /// a log (its filters, its anchors, its searches) lives in its entry alone, and a log open is still changing it
-private RecentFile[] trimmed(RecentFile[] list, const string[] open)
+private RecentFile[] trimmed(RecentFile[] list, const string[] open, size_t max)
 {
-    if (list.length <= recentFilesMax)
+    if (list.length <= max)
         return list;
-    return list[0 .. recentFilesMax] ~ list[recentFilesMax .. $].filter!(f => open.canFind!(p => sameRecentFile(p, f.path))).array;
+    return list[0 .. max] ~ list[max .. $].filter!(f => open.canFind!(p => sameRecentFile(p, f.path))).array;
 }
 
 /// Returns the recent files list with `file` on top, without duplicates
 /// (paths are compared normalized, ignoring case where the OS does) and
-/// no longer than recentFilesMax, the files `open` now aside (trimmed). Without a format or a time the file keeps
+/// no longer than `max`, the files `open` now aside (trimmed). Without a format or a time the file keeps
 /// the one it had in the list (e.g. it failed to open this time).
-RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file, const string[] open = null)
+RecentFile[] withRecentFile(const RecentFile[] list, RecentFile file, const string[] open = null,
+    size_t max = recentFilesMax)
 {
-    return trimmed(putOnTop(list, file), open);
+    return trimmed(putOnTop(list, file), open, max);
 }
 
 // withRecentFile, the list of any length
@@ -239,27 +241,30 @@ private RecentFile[] putOnTop(const RecentFile[] list, RecentFile file)
 }
 
 /// ditto
-RecentFile[] withRecentFile(const RecentFile[] list, string path, const string[] open = null)
+RecentFile[] withRecentFile(const RecentFile[] list, string path, const string[] open = null,
+    size_t max = recentFilesMax)
 {
-    return withRecentFile(list, RecentFile(path), open);
+    return withRecentFile(list, RecentFile(path), open, max);
 }
 
 /// Returns the recent list after `path` failed to open: a file already in the
 /// list stays where it is, as it was (its entry shows why it failed; moving it
 /// would pull it from under the mouse); a file new to it goes on top, to be
 /// tried again
-RecentFile[] withFailedFile(const RecentFile[] list, string path, const string[] open)
+RecentFile[] withFailedFile(const RecentFile[] list, string path, const string[] open,
+    size_t max = recentFilesMax)
 {
     const normalized = recentFilePath(path);
     if (list.canFind!(f => filenameCmp(f.path, normalized) == 0))
         return copyOf(list);
-    return withRecentFile(list, path, open);
+    return withRecentFile(list, path, open, max);
 }
 
 /// Returns the recent list with the files in `paths` (e.g. the open ones)
-/// used at `now`: on top, in the order they had in the list, with that time; no longer than recentFilesMax, the files
+/// used at `now`: on top, in the order they had in the list, with that time; no longer than `max`, the files
 /// `open` now aside (trimmed)
-RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long now, const string[] open)
+RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long now, const string[] open,
+    size_t max = recentFilesMax)
 {
     const normalized = paths.map!(p => recentFilePath(p)).array;
     const isUsed = (const RecentFile f) => normalized.canFind!(p => filenameCmp(p, f.path) == 0);
@@ -275,7 +280,7 @@ RecentFile[] withFilesUsed(const RecentFile[] list, const string[] paths, long n
         if (!used.canFind!(f => filenameCmp(f.path, path) == 0))
             used ~= RecentFile(path, FormatChoice.init, now);
 
-    return trimmed(used ~ copyOf(list).filter!(f => !isUsed(f)).array, open);
+    return trimmed(used ~ copyOf(list).filter!(f => !isUsed(f)).array, open, max);
 }
 
 /// Returns the recent list with the files in `paths` used at `now`, in place:
@@ -304,6 +309,17 @@ FormatChoice savedFormat(const RecentFile[] list, string path)
         if (filenameCmp(file.path, path) == 0)
             return file.format;
     return FormatChoice.init;
+}
+
+/// Returns: `path` as its entry of the list spells it (another case of its letters, where the OS ignores it); as an entry
+/// made of it would if it isn't in the list
+string listedPath(const RecentFile[] list, string path)
+{
+    path = recentFilePath(path);
+    foreach (file; list)
+        if (filenameCmp(file.path, path) == 0)
+            return file.path;
+    return path;
 }
 
 /// The fields of an address, as the Open Stream window takes them (resources/stream-form.js)

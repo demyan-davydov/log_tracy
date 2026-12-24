@@ -349,7 +349,8 @@ of the past), else who called last or why it was closed. The page hears the pres
 ## If You Need X, Start Here (resources/)
 
 - The window, its documents, the start screen: `script.js`, `window-state.js`, `new-tab.js`
-  (`failureNote`: the note under a file that failed to open, by its kind)
+  (`failureNote`: the note under a file that failed to open, by its kind; `unlistedFailure`: that of a file not in the
+  recent list, shown above it)
 - Opening a log in a format picked by hand ("Open as"; the backend: `openFileAs`, `reopenAs`,
   `formats`, and `ui/detected_formats` for the mark "auto-detected"): `open-as.js` (the list, Sciter-free),
   `open-as-menu.js` (its items as markup), used by the Format row of File Info
