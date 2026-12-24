@@ -630,6 +630,13 @@ was removed with the move to 6.0.5.7.
   - a block of text in a `width: max-content; max-width: 100%` parent keeps the width of its
     own text when the parent is capped: it doesn't wrap at the parent's width and runs out
     to the right. `width: *` on it wraps it there (the status views, `tab-content.css`).
+- Chips flowing as text (6.0.5.7, scapp in a hidden window, 2026-12-25; for the search field, `docs/backlog.md`):
+  - `behavior: edit` is refused on a `display: inline` element ("Wrong DOM model"); its border and padding aren't drawn,
+    `getBoundingClientRect` gives a stub. A `::mark` of a text draws its background, no border;
+  - an editable text wraps inside a chip (`white-space: pre-wrap` in a `flow: horizontal; width: max-content` chip) and
+    the chip grows as it is typed, if the chip's `max-width` is in px, set by the script on every size change.
+    `max-width: 100%` in a `flow: horizontal-wrap` parent of `width: *` widened the parent (462 to 710dip);
+  - `max-height` with `overflow-y: auto` or `scroll-indicator` on that text shrinks it to one line.
 - In a `flow: horizontal` row a child's own `vertical-align` (meant for its content) also
   places it in the row: `margin-bottom: *` keeps it at the top.
 - `text-shadow` is faint (no halo that keeps a white glyph seen on white) and a list of
