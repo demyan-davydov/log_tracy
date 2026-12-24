@@ -218,9 +218,14 @@ export class McpPage {
 
     // Scrolls the item selected so that the finding `id` pressed at `place` (noticeElement) is seen, if it is not: the page
     // gets lower when it goes from the start screen to a bottom panel, and what was pressed may be left under its edge.
-    // On the next frame: the panel may have been expanded just now, and its height is known once it is laid out
-    bringIntoView(id, place) {
-        requestAnimationFrame(() => this.scrollToPressed(id, place));
+    // On the next frame: the panel may have been expanded just now, and its height is known once it is laid out. `then`
+    // is called after that, scrolled or not
+    bringIntoView(id, place, then) {
+        requestAnimationFrame(() => {
+            this.shownChanged(); // the scroll kept is put back before, not by a sizechange that comes after
+            this.scrollToPressed(id, place);
+            then();
+        });
     }
 
     scrollToPressed(id, place) {
@@ -232,12 +237,11 @@ export class McpPage {
         detail.scrollTo(0, Math.max(0, box.top - view.top + detail.scrollTop - above));
     }
 
-    // Gives the keys to the list. @returns false if there is none (no work yet, the server off or failed): nothing on
-    // the page takes them
+    // Gives the keys to the list; with none (no work yet, the server off or failed) to the button that sets the server
+    // up, or to the link "Configure...", which is always there
     takeKeys() {
-        const list = this.root.$(".mcp-items");
-        if (list) list.state.focus = true;
-        return !!list;
+        const taker = this.root.$(".mcp-items") ?? this.root.$(".mcp-connect") ?? this.root.$(".mcp-configure");
+        if (taker) taker.state.focus = true; // null: not rendered yet
     }
 
     // True while the server runs (the mark of the MCP Server tab)

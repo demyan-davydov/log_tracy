@@ -574,6 +574,9 @@ was removed with the move to 6.0.5.7.
   (`"120dip,1*"`); assigning an array of strings or another frameset's `state` works, also when
   hidden; plain numbers are ignored. After a drag it may fix the other side (`"512px,1*"`):
   don't read a panel's size from it.
+- A `frameset` made just now takes its sizes from the attribute (`rows`, `cols`) once it is laid out, over a `state`
+  set before that (6.0.5.9: a panel expanded in the turn its pane was made fell back to its minimum height): set
+  the attribute too (`DocumentPane.setRows`).
 - `min-width` on a `th` without `box-sizing: border-box` excludes the border: setting it from
   the measured width grows the column 1dip each round. In the fixed-layout log table the
   `width` attribute of a `th` has no effect at usual sizes; a CSS `width` is enforced.

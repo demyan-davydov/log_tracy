@@ -176,6 +176,7 @@ test("a file that failed over the MCP Server view: the files chosen by the user 
     const failed = openFailed(startViewChosen(initialWindow, "mcp"), { path: "/b", error: "e" });
     const open = state => documentOpened(workspaceChanged(state, docs(1, 1)));
     assert.equal(open(startViewChosen(startViewChosen(failed, "mcp"), "files")).mcpFollows, false);
+    assert.equal(open(startViewChosen(failed, "files")).mcpFollows, false, "the files, shown already, chosen");
     const newTab = openFailed(startViewChosen(newTabRequested(workspaceChanged(initialWindow, docs(1, 1))), "mcp"), { path: "/b", error: "e" });
     assert.equal(documentOpened(newTabRequested(newTab)).mcpFollows, false, "+");
     // The New Tab left on the MCP Server view, hidden: the page was not on screen when the file failed

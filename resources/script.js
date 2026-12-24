@@ -599,6 +599,15 @@ function setupEvents() {
         win = startViewChosen(win, view);
         refreshTabs();
     });
+    // The view shown already chosen again: nothing to render, but "files" shown for a failure are the user's choice
+    // now (mcpBehindFailure). By the press: a radio button checked already may send no click
+    const chooseAgain = evt => {
+        const view = evt.target?.closest?.("#start-views > button")?.getAttribute("value");
+        if (view && view === win.startView) win = startViewChosen(win, view);
+        return false;
+    };
+    $("#start-views").on("^mousedown", chooseAgain);
+    $("#start-views").on("^keydown", evt => evt.code === "Space" ? chooseAgain(evt) : false);
     // The wheel past the limit of the recent files is eaten, else the file under the mouse blinks
     // (wheelAtLimit); on the element itself, by the time it bubbles the scroll animation is on
     const filesPane = $("#placeholder-scroll");
@@ -690,7 +699,8 @@ const mcpPage = new McpPage({
 // A jump to records of a finding of the MCP server not done yet: { docId,
 // record, last (the records record..last selected), finding (its id),
 // place (its notices are by McpPage.noticeElement(finding, place)) }. It waits for its panel to
-// be shown and for the record to be loaded (and filtered); another tab shown
+// be shown and for the record to be loaded (and filtered); `bringing`: and for the finding to be
+// scrolled into view, its notice is by it (showDocument). Another tab shown
 // drops it (docs/stories/mcp.md, «Этап 10»)
 let pendingJump = null;
 
@@ -711,7 +721,7 @@ function goToFinding(id, range, place) {
 // Does the pending jump if its record can be gone to now, drops it if it
 // never can
 function tryPendingJump() {
-    if (!pendingJump) return;
+    if (!pendingJump || pendingJump.bringing) return;
     const { docId, record, last, finding, place } = pendingJump;
     const pane = panes.get(docId);
     if (!pane || pane !== shownPane) return; // its panel comes with onDocumentOpened
@@ -840,13 +850,13 @@ function refreshTabs() {
     showDocument();
 }
 
-// Gives the keys to the view of the start screen shown: to the recent files or to the list of the MCP Server page,
-// to the screen itself if the page has no list, so they never stay in a table hidden. Nothing if a document is on
+// Gives the keys to the view of the start screen shown, the recent files or the MCP Server page, so they never stay
+// in a table hidden. Nothing if a document is on
 // screen: it may have come since this was asked (pressFocus waits for the end of a press)
 function focusStartView() {
     if (shownPane) return;
     if (win.startView === "files") $("#placeholder-scroll").state.focus = true;
-    else if (!mcpPage.takeKeys()) $("#empty-placeholder").state.focus = true;
+    else mcpPage.takeKeys();
 }
 
 // refreshTabs() once the event being handled is done, one for any number of
@@ -930,14 +940,22 @@ function showDocument() {
     }
     mcpPage.shownChanged(); // the view of the start screen may be another one now
     if (pane) {
-        if (win.mcpFollows) {
+        renderedPlaceholder = null;
+        const follows = win.mcpFollows;
+        if (follows) {
             win = mcpFollowed(win);
             pane.showBottomPage("mcp");
-            // The file was opened by a finding: the page is lower here than on the start screen
-            if (pendingJump) mcpPage.bringIntoView(pendingJump.finding, pendingJump.place);
         }
-        renderedPlaceholder = null;
-        tryPendingJump();
+        // The file was opened by a finding of the start screen: the page is lower here, the finding is brought into its
+        // view first, then the jump, whose notice is by the finding (its record may be loaded before that)
+        const jump = pendingJump;
+        if (follows && jump) {
+            jump.bringing = true;
+            mcpPage.bringIntoView(jump.finding, jump.place, () => {
+                jump.bringing = false;
+                tryPendingJump(); // another jump by now, or none: that one's turn
+            });
+        } else tryPendingJump();
         return;
     }
     // Rendered on entering it, or when what it shows changed (placeholderVersion):
