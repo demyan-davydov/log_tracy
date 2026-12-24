@@ -11,7 +11,8 @@
 //! of the file, or by time: startTimeSort, showFileOrder) is changed by a pass of its own,
 //! which waits for the filter and the search and is waited for by them (domain/order_request). Sorted, it decides
 //! when the records not shown yet (LogIndex.Unshown) are merged a batch at a time (domain/batch_wait: polled, not while the
-//! user's filter or search runs or the views are held, holdMerges).
+//! user's filter or search runs or the views are held, holdMerges). While wanted, its records are counted by
+//! level once nothing else is to be done (wantLevels, levels: LogIndex counts, it tells how far that is).
 module domain.log_document;
 
 import domain.document;
@@ -24,6 +25,7 @@ import log_core.log_filter;
 import domain.anchors;
 import core.time : MonoTime;
 import domain.attachments : Attachment, AttachmentBytes, AttachmentState, keepWhatWasRead;
+import domain.index.level_counts : LevelTally;
 import domain.log_index;
 import domain.index.progress : PassProgress;
 import domain.index.record_store : RecordsLease;
@@ -143,6 +145,7 @@ class LogDocument : Document
     private ProgressThrottle _progress; // what of the progress of the running pass was told
     private bool _failed; // the index can't be brought up to date: nothing more is asked of it
     private bool _loadCompleted; // the load reached the end of the source once
+    private bool _levelsCounted; // every record was counted by level once (LevelSummary.State.complete), by the format it has
     private TrText _failure; // why the document is done for: its load or a later pass failed
     // The user asked to stop it: told when the pass it stopped ends
     private bool _cancelFilter;
@@ -955,6 +958,32 @@ class LogDocument : Document
         return state;
     }
 
+    override void wantLevels(bool wanted)
+    {
+        _index.wantLevels(wanted);
+    }
+
+    override LevelSummary levels()
+    {
+        LevelSummary summary;
+        if (!_index.countsLevels)
+            return summary;
+        bool all;
+        summary.tally = levelTally(all);
+        summary.state = all ? LevelSummary.State.complete
+            : _failed || sourceLost ? LevelSummary.State.stopped
+            : _levelsCounted ? LevelSummary.State.catchingUp : LevelSummary.State.counting;
+        return summary;
+    }
+
+    //! The records counted by level, wanted now or not, and whether they are all the log has, loaded
+    private LevelTally levelTally(out bool all)
+    {
+        auto tally = _index.levelTally(all);
+        all = all && _loadCompleted;
+        return tally;
+    }
+
     override Attachment[] attachments()
     {
         auto list = _index.attachments; // by its source: more of a file may come
@@ -1093,6 +1122,7 @@ class LogDocument : Document
         if (_pendingFormat !is null)
         {
             _index.replaceFormat(_pendingFormat);
+            _levelsCounted = false; // they are counted from the start
             _pendingFormat = null;
             applyPendingChoice();
             rebuildViews(true);
@@ -1133,6 +1163,9 @@ class LogDocument : Document
                 start(Operation.BuildSearchIndex);
             _clearingSearch = filter is null && _searching;
         }
+        // The count of the levels tells the end of no operation: one with nothing to build doesn't wait for it
+        if (_index.levelsOnlyBehind && !_loading)
+            endWithNoPass();
         startPassIfBehind();
         if (passRunning)
             return;
@@ -1190,7 +1223,7 @@ class LogDocument : Document
         return _pass != PassNow.none;
     }
 
-    //! The source is to be polled (pollSource) once no pass runs
+    //! The source is to be polled (pollSource) in the next round, if no pass runs
     private bool pollDue()
     {
         return !_failed && !sourceLost && !_reopenWanted && _clock() - _polledAt >= pollInterval;
@@ -1205,6 +1238,9 @@ class LogDocument : Document
             return;
         if (_reopenWanted || detectPending || _offerRounds)
             return; // not split by the format its name tells, while its bytes may tell another
+        // The passes that count the levels follow one another: the new bytes are asked for between them
+        if (pollDue && _index.levelsOnlyBehind)
+            return;
         if (!_index.runPass())
             return;
         _pass = _index.buildsOrderOnly ? PassNow.order : PassNow.views;
@@ -1300,6 +1336,8 @@ class LogDocument : Document
         // First, however it ended: the blocks it built before a stop are kept
         if (e.timesChanged)
             _events.publish(TimeSummaryChanged());
+        if (e.levelsChanged)
+            _events.publish(LevelCountsChanged());
         if (ofOrder)
             return orderPassFinished(e);
         // First: HeadTrimmed goes before the ends of the operations this pass ends with
@@ -1359,6 +1397,11 @@ class LogDocument : Document
             failForGood(error);
             break;
         }
+        // Also if the count is wanted no more by now. An empty log has nothing counted
+        bool allCounted;
+        levelTally(allCounted);
+        if (allCounted && _index.messageCount)
+            _levelsCounted = true;
 
         applyPending();
         tellOrderPending();
@@ -5393,9 +5436,11 @@ version (Posix)
         assert(!doc.mainView.fetchItem(1000, item), "a message read as zeros is not returned");
         assert(doc.sourceLost);
 
+        doc.wantLevels(true);
         doc.dispatchEvents();
         doc.dispatchEvents();
         assert(lostEvents == 1, "reported once");
+        assert(doc.levels.state == LevelSummary.State.stopped, "no more records are counted");
 
         doc.applySearchFilter(new ConstFilter(true));
         doc.dispatchEvents();
@@ -8353,4 +8398,112 @@ unittest
     pollAfter(doc, LogDocument.detectWait);
     doc.dispatchEvents();
     assert(wanted == 1);
+}
+
+@("LogDocument.levels: counted while wanted, told by LevelCountsChanged, the log polled meanwhile; no operation")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import log_core.log_level : LogLevel;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written
+    source.write("E/Tag( 1): one\nI/Tag( 1): two\n");
+    auto doc = new LogDocument(source, new LogcatFormat(LogcatFormat.Variant.Brief));
+    scope (exit)
+        doc.destroy();
+    size_t told, started;
+    doc.events.subscribe((const LevelCountsChanged e) { ++told; });
+    doc.events.subscribe((const OperationStarted e) { ++started; });
+    waitIdle(doc);
+    assert(doc.levels == LevelSummary.init && told == 0, "not wanted");
+
+    doc.wantLevels(true);
+    assert(doc.levels.state == LevelSummary.State.counting);
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete && told == 1);
+    assert(doc.levels.tally.byLevel[LogLevel.Error] == 1 && doc.levels.tally.byLevel[LogLevel.Info] == 1);
+
+    source.write("E/Tag( 1): three\n");
+    dispatchUntil(doc, () => doc.levels.tally.byLevel[LogLevel.Error] == 2 && told == 2);
+    assert(told == 2 && doc.levels.state == LevelSummary.State.complete);
+    assert(started == 1, "the load only");
+}
+
+@("LogDocument.levels: counted whole once, a log that grows catches up; its format replaced, it is counted as at first")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.stream = false; // a file being written
+    source.write("E/Tag( 1): one\n");
+    auto doc = new LogDocument(source, new LogcatFormat(LogcatFormat.Variant.Brief));
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    doc.wantLevels(true);
+    assert(doc.levels.state == LevelSummary.State.counting);
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete);
+
+    doc.wantLevels(false); // the next record is found and not counted
+    source.write("E/Tag( 1): two\n");
+    dispatchUntil(doc, () => doc.messageCount == 2);
+    doc.wantLevels(true);
+    assert(doc.levels.state == LevelSummary.State.catchingUp);
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete);
+    waitIdle(doc); // the pass that counted told its end: the format is replaced at once
+
+    doc.replaceFormat(new LogcatFormat(LogcatFormat.Variant.Brief), "");
+    assert(doc.levels.state == LevelSummary.State.counting && doc.levels.tally == LevelTally.init, "not as if they were all");
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete);
+}
+
+@("LogDocument.levels: a poll due as a portion is counted goes before the next one: the new bytes don't wait for the whole count")
+unittest
+{
+    import log_core.log_level : LogLevel;
+    import std.array : replicate;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+
+    enum line = "E/T( 1): a\n";
+    enum portion = LogIndex.levelPortion;
+    const path = buildPath(tempDir(), "log_document_levels_poll.log"); // a file: its new bytes are told by a poll alone
+    write(path, line.replicate(portion + 1));
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("logcat"), ChoiceOrigin.picked);
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    ulong[] counted; // as each pass that counted told
+    doc.events.subscribe((const LevelCountsChanged e) { counted ~= doc.levels.tally.byLevel[LogLevel.Error]; });
+
+    doc.wantLevels(true);
+    doc.dispatchEvents(); // the first portion is being counted
+    assert(doc.passRunning);
+    appendTo(path, line);
+    testNow += pastPoll;
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete && counted.length > 1);
+    assert(counted == [portion, portion + 2], "read before the rest was counted");
+}
+
+@("LogDocument.levels: a search with nothing to look in ends at once, not with the count of the levels")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.write("E/Tag( 1): one\n");
+    source.end();
+    auto doc = new LogDocument(source, new LogcatFormat(LogcatFormat.Variant.Brief));
+    scope (exit)
+        doc.destroy();
+    waitIdle(doc);
+    doc.applyViewFilter(new ConstFilter(false));
+    waitIdle(doc);
+    doc.wantLevels(true); // behind from now on
+    doc.applySearchFilter(new ConstFilter(true));
+    assert(!doc._searching && doc.passRunning, "the count runs, the search is over");
+    dispatchUntil(doc, () => doc.levels.state == LevelSummary.State.complete);
 }

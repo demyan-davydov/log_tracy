@@ -55,7 +55,7 @@ export function attachmentListWidth() {
 const refreshPeriod = 250;
 
 export class AttachmentPanel {
-    // @param page - the File Info page: the block is its `.attachments`, the Summary its `.file-info`; the line of
+    // @param page - the File Info page: the block is its `.attachments`, the Summary its `.file-summary`; the line of
     //   the save is its `.save-status`
     // @param docId - the id of the document in the backend
     // @param host - shown() -> the page is seen now; goToMessage(index) - the main table goes to the message;
@@ -316,12 +316,12 @@ export class AttachmentPanel {
     // shown and hidden by their own style (setShown); the keys leave the part that hides for the list
     renderSelected(row) {
         const view = this.root.$(".attachment-view");
-        const hiding = row ? view.$(".file-info") : view.$(".attachment-head");
+        const hiding = row ? view.$(".file-summary") : view.$(".attachment-head");
         // The keys leave a part that hides (a file the ring let go): to the list, which stays
         const focus = document.$(":focus");
         if (focus && hiding.contains(focus)) this.root.$(".attachment-list").state.focus = true;
         setShown(view.$(".attachment-head"), !!row);
-        setShown(view.$(".file-info"), !row);
+        setShown(view.$(".file-summary"), !row);
         // Another item is shown from its start: the part kept the scroll of the one before, past the end of
         // a shorter one (the part looked empty); the same item updated keeps it
         const shown = row?.id ?? summary;

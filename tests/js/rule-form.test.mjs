@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { editableColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, levelRange, levelsOfRange, levelAt, colorFields, colorControls } from "../../resources/rule-form.js";
+import { editableColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, colorFields, colorControls } from "../../resources/rule-form.js";
 
 const columns = [
     { id: "time", title: "Time", kind: "Time" },
@@ -167,23 +167,6 @@ test("a kept condition in words of the language of the interface", async () => {
     } finally {
         setCatalog(null);
     }
-});
-
-test("the levels of a row on the slider: verbose at the left, fatal at the right", () => {
-    assert.deepEqual(levelRange({ from: "fatal", to: "verbose" }), [0, 5]);
-    assert.deepEqual(levelRange({ from: "error", to: "info" }), [2, 4]);
-    assert.deepEqual(levelRange({ from: "warn", to: "warn" }), [3, 3]);
-});
-
-test("the levels of the slider for a row: the left knob is the least severe level, its to", () => {
-    assert.deepEqual(levelsOfRange([0, 5]), { from: "fatal", to: "verbose" });
-    assert.deepEqual(levelsOfRange([2, 4]), { from: "error", to: "info" });
-});
-
-test("the names of the places of the slider: verbose at the left, fatal at the right", () => {
-    assert.equal(levelAt(0), "verbose");
-    assert.equal(levelAt(3), "warn");
-    assert.equal(levelAt(5), "fatal");
 });
 
 test("the color of a rule: none is no color, nothing kept of one chosen before but a color switched off left as it was", () => {

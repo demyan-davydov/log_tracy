@@ -124,8 +124,18 @@
   can be exported. No file is referred to, so a file loaded for two logs doesn't tie them
   together.
 
+- A filter set by a control of the interface, not by rules, is a quick filter (`ui/quick_filters`: `QuickFilters`, now the
+  range of the levels shown, set on the File Info page by `DocumentFilters.showLevels`). It is kept as what the control says, next to the sets
+  (`KeptFilters`; the key `quickFilters` of the settings of a log beside `filterSets`), and becomes rules only when the filter is
+  compiled (`quickSets`): rules that exclude, as include rules are joined by "or" and one more would show more. So a
+  record with no level is hidden by any range (the tooltip of the line on the Filters page says so). MCP gets those rules with the sets (`filteringSets`). A log whose format has
+  no level column keeps the range and doesn't filter by it. To add another: a field of `QuickFilters`, its key in
+  `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, and its line with a cross on the
+  Filters page (`filter-panel.js`).
+- Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
+  `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
 - Cancel of a running filter gives back only what started it (`AppSession.cancelMainView`):
-  `DocumentFilters` keeps a copy of its sets as the view shows them (`ShownSets`), taken when a load or a
+  `DocumentFilters` keeps a copy of its sets and its quick filters as the view shows them (`ShownSets`), taken when a load or a
   filter ended (`markAsked`, else `markShown`, called by `DocumentUi.eventsProcessed` once the events of the turn are all processed): the
   sets of the time the filter of the view (`Document.viewFilter`) was asked, another may be asked since;
   a command that filters nothing (a name, a marker, a set of markers, a rule switched off) changes the copy too

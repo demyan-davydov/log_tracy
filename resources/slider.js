@@ -11,7 +11,8 @@
 // new RangeSlider(element, { min, max, step, value: [low, high], marks, format, onChange })
 // marks are [{ value, label, className }], format(value) is the text of a
 // value, onChange(value) is called when the user moves it (not by `value =`),
-// initial is the value the faint circle stands at (none if undefined).
+// initial is the value the faint circle stands at (none if undefined). One removed before its window closes is told so by
+// destroy().
 import { valueAt, fractionOf, keyedValue, nearestKnob, movedRange } from "slider-value.js";
 
 function part(className, parent, tag = "div") {
@@ -47,7 +48,7 @@ function build(element, range, marks, knobCount, labelRows) {
 }
 
 // A press on `body` and the drag after it: onPress(value) and onMove(value),
-// the value under the mouse on `rail`; focus() after the press
+// the value under the mouse on `rail`; focus() after the press. Returns a function that lets the document go
 function trackPress(body, rail, range, focus, onPress, onMove) {
     let dragging = false;
     const valueUnder = clientX => {
@@ -61,13 +62,19 @@ function trackPress(body, rail, range, focus, onPress, onMove) {
         focus();
         return true; // no text selection
     });
-    document.on("mousemove", evt => {
+    const move = evt => {
         if (!dragging) return;
         // Released outside the window: no mouseup came here
         if (!(evt.buttons & 1)) dragging = false;
         else onMove(valueUnder(evt.clientX));
-    });
-    document.on("mouseup", () => { dragging = false; });
+    };
+    const release = () => { dragging = false; };
+    document.on("mousemove", move);
+    document.on("mouseup", release);
+    return () => {
+        document.off(move);
+        document.off(release);
+    };
 }
 
 export class Slider {
@@ -90,7 +97,7 @@ export class Slider {
         this.value = value;
 
         const focus = () => { if (!element.state.focus) element.state.focus = true; };
-        trackPress(body, rail, this.range, focus, v => this.change(v), v => this.change(v));
+        this.letDocumentGo = trackPress(body, rail, this.range, focus, v => this.change(v), v => this.change(v));
         element.on("keydown", evt => {
             const next = keyedValue(this.current, evt.code, this.range);
             if (next === null) return false;
@@ -98,6 +105,8 @@ export class Slider {
             return true;
         });
     }
+
+    destroy() { this.letDocumentGo(); }
 
     get value() { return this.current; }
 
@@ -139,7 +148,7 @@ export class RangeSlider {
             const knob = knobs[grabbed ?? 0];
             if (!knob.state.focus) knob.state.focus = true;
         };
-        trackPress(body, rail, this.range, focus, v => {
+        this.letDocumentGo = trackPress(body, rail, this.range, focus, v => {
             grabbed = nearestKnob(v, this.current);
             if (grabbed !== null) this.change(movedRange(this.current, grabbed, v));
         }, v => {
@@ -158,6 +167,11 @@ export class RangeSlider {
             return true;
         });
     }
+
+    destroy() { this.letDocumentGo(); }
+
+    // Gives the keys to its left knob
+    focus() { this.knobs[0].state.focus = true; }
 
     get value() { return this.current; }
 

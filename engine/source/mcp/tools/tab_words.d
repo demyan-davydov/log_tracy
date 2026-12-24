@@ -95,7 +95,7 @@ private string conditionText(const(ColumnInfo)[] columns, const ref Condition co
     // A number of the column as a person reads it: a level by name, a duration in seconds
     string number(long value)
     {
-        if (kind == ColumnKind.Level && value > 0 && value < levelNames.length)
+        if (kind == ColumnKind.Level && value >= 0 && value < levelNames.length)
             return levelNames[value];
         if (!duration)
             return value.to!string;
@@ -185,6 +185,7 @@ unittest
     assert(text(Condition("payload", Check.Contains, "time out", 0, 0, true)) == `payload contains "time out" (any case)`);
     assert(text(Condition("payload", Check.Regex, `err\d+`, 0, 0, false)) == `payload matches regex "err\\d+"`);
     assert(text(Condition("level", Check.Range, null, 1, 3, true)) == "level from fatal to warn");
+    assert(text(Condition("level", Check.Range, null, 0, 3, true)) == "level from none to warn");
     assert(text(Condition("level", Check.Equals, "error", 0, 0, true)) == `level is "error" (any case)`);
     assert(text(Condition("ts", Check.Range, null, 15_000, 20_000, true)) == "ts from 1.5 s to 2 s");
     assert(text(Condition("ts", Check.Equals, "12345", 0, 0, false)) == "ts is 1.2345 s");

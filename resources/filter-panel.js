@@ -1,6 +1,6 @@
 // The filters of a document, the Filters page of its bottom panel: its filter
 // sets (in columns, a row per rule), the commands on them and the editor
-// of a rule. The sets live in the backend (DocumentFilters), per document:
+// of a rule, and a line for the levels chosen on the File Info page, which can be shown all again here. The sets live in the backend (DocumentFilters), per document:
 // every command is done there and the panel is rendered again from what the
 // backend has then, with the message of the command. The main view reloads
 // when the filter operation reports completion (the panel of the document,
@@ -12,6 +12,7 @@ import { editRule, filterFilesToLoad, filterExportDialog } from "pane-commands.j
 import { contrastText } from "rule-colors.js";
 import { currentCatalog, tr } from "i18n/i18n.js";
 import { fileFilter } from "file-types.js";
+import { levelTitle } from "levels.js";
 import { pressedKey } from "pressed-key.js";
 
 // What a rule does: the tooltip of its row, its mark drawn by the class of
@@ -22,7 +23,7 @@ const ruleKindTitles = {
     marker: () => tr("Marks the records it matches with its color"),
 };
 
-const noFilters = { canFilter: false, canDlf: false, active: false, sets: [] };
+const noFilters = { canFilter: false, canDlf: false, active: false, quick: {}, sets: [] };
 
 // The classes of an item of the list of the sets: its own, then off for an
 // item of a set switched off (style.css fades them)
@@ -96,6 +97,12 @@ function renderSets(panel, sets, renaming) {
     });
 }
 
+// The words of the levels shown, { from, to } by name (`quick.levels` of the backend)
+function levelsText({ from, to }) {
+    return from === to ? tr("Level: {level}", { level: levelTitle(from) })
+        : tr("Levels: {from} – {to}", { from: levelTitle(from), to: levelTitle(to) });
+}
+
 export class FilterPanel {
     // @param root - the element of the panel (.filter-page), its events bound here
     // @param docId - the id of the document in the backend
@@ -146,6 +153,15 @@ export class FilterPanel {
         this.render(before); // the rows of the tables follow a change of the rules by themselves: the backend tells them
     }
 
+    // The filters changed, here or elsewhere (onFiltersChanged): shown anew if they are others than shown here. After a
+    // command of this panel they are not, it showed its result itself: its message stays, and a name edited in place its field
+    refresh() {
+        if (!this.rendered) return;
+        if (JSON.stringify(backend.filters(this.docId) ?? noFilters) === JSON.stringify(this.filters)) return;
+        this.message = ""; // it was about a command before
+        this.render();
+    }
+
     // Shows the filter sets. The row of the columns stays scrolled where it was
     // through the rebuild, or goes to its start to show a set added on top: when
     // there are more sets than `before` (a load that failed adds none, a load
@@ -159,13 +175,14 @@ export class FilterPanel {
         const panel = this.root.$(".filter-sets");
         const focused = this.focusedSwitch();
         const left = sets.length > before ? 0 : panel.scrollLeft;
-        // Built from scratch, as the quick filter was: reused inputs keep their state
+        // Built from scratch: reused inputs keep their state
         panel.clear();
         panel.classList.toggle("empty", sets.length === 0);
+        const levels = info.quick?.levels ?? null; // chosen on the File Info page
         if (sets.length === 0)
-            panel.append(<div class="filters-empty hint">{info.canFilter
-                ? tr("No filters. Load a filter file or create a new one")
-                : tr("This log has no columns to filter by")}</div>);
+            panel.append(<div class="filters-empty hint">{!info.canFilter ? tr("This log has no columns to filter by")
+                : levels ? tr("Load a filter file or create a new one")
+                : tr("No filters. Load a filter file or create a new one")}</div>);
         if (this.renaming !== null && !sets[this.renaming]) this.renaming = null;
         renderSets(panel, sets, this.renaming);
         panel.scrollTo(left, 0);
@@ -174,6 +191,12 @@ export class FilterPanel {
         if (again) again.state.focus = true;
         // Nothing to do on a log without columns to filter by: no buttons
         this.root.$(".filter-commands").style.display = info.canFilter ? "" : "none";
+        const quick = this.root.$(".filter-levels");
+        const name = quick.$(".filter-name");
+        name.innerText = levels ? levelsText(levels) : "";
+        name.setAttribute("title", tr("Records with no level are hidden too"));
+        quick.$(".filter-remove-levels").setAttribute("title", tr("Show all levels"));
+        quick.style.display = levels ? "block" : "none";
         const message = this.root.$(".filter-message");
         message.innerText = this.message;
         // Not by :empty, which Sciter doesn't re-evaluate when the text changes
@@ -323,6 +346,11 @@ export class FilterPanel {
         on("click", ".filter-rule-remove", (evt, button) => {
             const row = button.closest(".filter-rule");
             this.showResult(backend.removeFilterRule(this.docId, setOf(row), ruleOf(row)));
+            return true;
+        });
+
+        on("click", ".filter-remove-levels", () => {
+            this.showResult(backend.showLevels(this.docId, null));
             return true;
         });
 

@@ -8,7 +8,7 @@
 // what changed by calling the global functions of script.js (onDocumentOpened,
 // onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
 // onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText, onArchiveListed,
-// onFileInfoChanged, onStreamStatusChanged, onDocumentReopened, onOrderChangeEnded, getAppState),
+// onFileInfoChanged, onFiltersChanged, onStreamStatusChanged, onDocumentReopened, onOrderChangeEnded, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
 // tests/js.
 
@@ -251,6 +251,13 @@ export const orderState = docId => parsed(xcall("getOrderState", docId), null);
 // doesn't); null if it isn't known or the document isn't open. Asks for nothing: the passes of a file build its
 // time summary as they load it, and onFileInfoChanged tells when it grew (source/ui/app_session.d, timeRangeJson)
 export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
+// The records of the document by level for its File Info page: {state: "counting" (never all of them yet) | "catchingUp"
+// (they were, more came since) | "complete" | "stopped" (no more will be counted), counts: {none, fatal, ... verbose},
+// shown: {from, to} the levels asked for last (showLevels), by which its view may still be filtering, null for all};
+// null for a log with no level and while they aren't wanted (wantLevels). onFileInfoChanged tells when more are counted
+export const levels = docId => parsed(xcall("getLevels", docId), null);
+// The records of the document are to be counted by level (it costs a read of the log: only while they are shown), or no more
+export const wantLevels = (docId, wanted) => { xcall("wantLevels", docId, wanted); };
 
 // The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open
 export const viewCounts = docId => parsed(xcall("getViewCounts", docId), null);
@@ -293,15 +300,18 @@ export const startSaveAttachment = (docId, id, path) => message(xcall("startSave
 export const cancelAttachmentSave = () => { xcall("cancelAttachmentSave"); };
 
 // ── Filters ──────────────────────────────────────────────────────────────────
-// The commands return a message for the user (an error, what was lost), "" if none
+// The commands return a message for the user (an error, what was lost), "" if none; onFiltersChanged tells of any change
 
-// The filter sets of the document: { canFilter, canDlf, sets: [...] }, null if none
+// The filters of the document: { canFilter, canDlf, active, quick: { levels?: { from, to } }, sets: [...] }, null if none
 export const filters = docId => parsed(xcall("getFilters", docId), null);
 // The fields of a rule of a set (rule -1: a new one), null if there is no such rule
 export const filterRule = (docId, set, rule) => parsed(xcall("getFilterRule", docId, set, rule), null);
 // What is wrong with a rule being edited: { error, conditions: [...] } as JSON
 // text, parsed by the window of the rule editor
 export const checkFilterRuleJson = (docId, rule) => xcall("checkFilterRule", docId, JSON.stringify(rule));
+// Shows the records of the levels from `from` to `to` only (by name, the graver one first), {from, to}; all of them, those with
+// no level too, for null and for every level. A filter of its own next to the sets (`quick.levels` of filters)
+export const showLevels = (docId, range) => message(xcall("showLevels", docId, range?.from ?? "", range?.to ?? ""));
 export const loadFilterFile = (docId, path) => message(xcall("loadFilterFile", docId, path));
 export const newFilterSet = docId => message(xcall("newFilterSet", docId));
 export const exportFilterSet = (docId, set, path) => message(xcall("exportFilterSet", docId, set, path));

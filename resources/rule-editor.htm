@@ -115,7 +115,8 @@
     </style>
     <script type="module">
         import { $, $$ } from "@sciter";
-        import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, colorControls, colorFields, levelNames, levelRange, levelsOfRange, levelAt } from "rule-form.js";
+        import { rowColumns, rowsFromRule, conditionsFromRows, describeCondition, errorsOfRows, colorControls, colorFields } from "rule-form.js";
+        import { knobsOfRange, levelSlider, rangeOfKnobs } from "levels.js";
         import { RangeSlider } from "slider.js";
         import { pressedKey } from "pressed-key.js";
         import * as platform from "platform.js";
@@ -222,9 +223,7 @@
                 const element = row.$(".level-range");
                 if (!element) continue;
                 levelSliders.set(row.getAttribute("column"), new RangeSlider(element, {
-                    min: 0, max: levelNames.length - 1, step: 1,
-                    marks: levelNames.map((_, place) => ({ value: place })),
-                    format: levelAt,
+                    ...levelSlider,
                     onChange: () => switchOn(null, element),
                 }));
             }
@@ -242,7 +241,7 @@
                     if (c) setControlValue(c, values[role]);
                 }
                 const slider = levelSliders.get(row.getAttribute("column"));
-                if (slider) slider.value = levelRange(values);
+                if (slider) slider.value = knobsOfRange(values);
             }
         }
 
@@ -255,7 +254,7 @@
                     values[role] = controlValue(c);
                 }
                 const slider = levelSliders.get(row.getAttribute("column"));
-                if (slider) Object.assign(values, levelsOfRange(slider.value));
+                if (slider) Object.assign(values, rangeOfKnobs(slider.value));
                 rows[row.getAttribute("column")] = values;
             }
             return rows;

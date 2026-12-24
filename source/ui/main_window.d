@@ -20,6 +20,7 @@ import ui.attachment_url : attachmentUrlScheme;
 import ui.app_session : AppSession;
 import ui.app_settings : toJSON;
 import ui.filter_commands : DocumentFilters;
+import ui.quick_filters : levelRange;
 import ui.log_table.log_tables : LogTables, TableAttributes, hearsOf, tableAttributesOf;
 import sciter.element : attributeOf;
 import ui.log_table.log_table : TableSource;
@@ -433,6 +434,14 @@ class MainWindow : SciterWindow
             // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
+        case "getLevels":
+            // getLevels(docId) -> {state, counts, shown}, null with nothing to count, see AppSession.levelsJson
+            answer(_session.levelsJson(docParam()));
+            return true;
+        case "wantLevels":
+            // wantLevels(docId, wanted): the records are to be counted by level, or no more
+            _session.wantLevels(docParam(), param!bool(1));
+            return true;
         case "loadDescriptions":
             // loadDescriptions(docId, path) -> error message, "" if asked (read in the background)
             answer(_session.loadDescriptions(docParam(), pathOfFileUrl(param!string(1))));
@@ -487,9 +496,9 @@ class MainWindow : SciterWindow
         // ── Filters: the commands return a message for the user (an error, or
         // what was lost), "" if none ─────────────────────────────────────────
         case "getFilters":
-            // getFilters(docId) -> {canFilter, canDlf, sets: [...]}, see DocumentFilters.toJson
+            // getFilters(docId) -> {canFilter, canDlf, active, quick, sets: [...]}, see DocumentFilters.toJson
             auto filters = _session.filters(docParam());
-            answer(filters is null ? `{"canFilter":false,"canDlf":false,"sets":[]}` : filters.toJson(&_session.textForUser).toString());
+            answer(filters is null ? `{"canFilter":false,"canDlf":false,"quick":{},"sets":[]}` : filters.toJson(&_session.textForUser).toString());
             return true;
         case "getFilterRule":
             // getFilterRule(docId, set, rule) -> the fields of the rule, null
@@ -503,6 +512,10 @@ class MainWindow : SciterWindow
             // checkFilterRule(docId, rule json) -> {error, conditions: [...]}
             auto filters = _session.filters(docParam());
             answer(filters is null ? `{"error":"","conditions":[]}` : filters.checkRule(param!string(1), &_session.textForUser).toString());
+            return true;
+        case "showLevels":
+            // showLevels(docId, from, to): the levels shown by name; every level, or no names: all of them
+            answer(filterCommand(docParam(), f => f.showLevels(levelRange(param!string(1), param!string(2)))));
             return true;
         case "loadFilterFile":
             answer(filterCommand(docParam(), f => f.loadFile(pathOfFileUrl(param!string(1)))));

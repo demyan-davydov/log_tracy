@@ -1491,6 +1491,18 @@ span.text-link {
     width: *;
 }
 
+/* The levels shown (chosen on the File Info page), under the buttons: a filter that is no set, with no switch */
+.filter-levels {
+    flow: horizontal;
+    width: *;
+    padding: 4dip 0 0 4dip;
+    border-spacing: 4dip;
+}
+
+.filter-levels > .filter-name {
+    width: *;
+}
+
 /* The message of the last command: an error, whole, wrapped, under the columns
    (shown by the script: FilterPanel.render) */
 .filter-message {
@@ -1795,6 +1807,126 @@ input[type=text].filter-name-edit {
 /* The FIBEX works, but not whole: no failure */
 .file-info .descriptions-note.incomplete {
     color: var(--file-incomplete);
+}
+
+/* The Summary: the facts of the file, then the levels of its records. Shown and hidden as one (AttachmentPanel) */
+.file-summary {
+    width: *;
+}
+
+/* The records by level and the filter by them (level-panel.js) */
+.file-levels {
+    width: *;
+    padding-top: 6dip;
+    overflow-x: hidden;
+}
+
+/* The bar, the legend under it */
+.level-chart {
+    flow: vertical;
+    width: *;
+    border-spacing: 8dip;
+}
+
+.level-figure {
+    width: *;
+    max-width: 640dip; /* about as wide as the legend in one line */
+    height: 14dip;
+    margin: 4dip 6dip; /* not a padding: the bar fills its element (chart.js) */
+}
+
+/* The items go in the order of the segments, those that don't fit on the next line. The spacing: between the lines, then
+   between the items (Sciter: the other way round from a table's) */
+.level-legend {
+    flow: horizontal-wrap;
+    width: *;
+    border-spacing: 4dip 20dip;
+}
+
+/* The swatch and the name, under the name the count and the share */
+.level-item {
+    flow: vertical;
+    width: max-content;
+    vertical-align: top;
+    white-space: nowrap;
+}
+
+.level-item.none {
+    color: var(--text-hint);
+}
+
+.level-name {
+    flow: horizontal;
+    width: max-content;
+    border-spacing: 6dip;
+}
+
+.level-amount {
+    padding-left: 16dip; /* the swatch and its gap */
+    font-size: var(--font-small);
+}
+
+.level-swatch {
+    size: 10dip;
+    margin: * 0; /* in the middle of the line of the name */
+    border-radius: 2dip;
+}
+
+.level-swatch[level=fatal] { background: var(--level-share-fatal); }
+.level-swatch[level=error] { background: var(--level-share-error); }
+.level-swatch[level=warn] { background: var(--level-share-warn); }
+.level-swatch[level=info] { background: var(--level-share-info); }
+.level-swatch[level=debug] { background: var(--level-share-debug); }
+.level-swatch[level=verbose] { background: var(--level-share-verbose); }
+.level-swatch[level=none] { background: var(--level-share-none); }
+
+/* Cancel, the slider, Apply, then how much is counted */
+.level-filter {
+    flow: horizontal;
+    width: *;
+    border-spacing: 8dip;
+}
+
+.level-filter > * {
+    vertical-align: top;
+}
+
+.level-filter > .file-level-range {
+    width: 200dip;
+}
+
+/* The rest of the line: the slider doesn't move under the mouse when the count ends. On a line with the buttons */
+.level-state {
+    width: *;
+    margin-top: calc(0.75em + 7dip);
+}
+
+/* Icons, their names in the tooltips. Their middle at that of the track, which stands under the label of a knob (.slider-labels) */
+.level-filter > button {
+    margin-top: calc(0.75em + 3dip);
+    width: 14dip;
+    padding: 4dip 7dip;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip 12dip;
+}
+
+.level-filter > button:disabled {
+    opacity: 0.4;
+}
+
+.level-filter > .btn-levels-apply {
+    foreground-image: url(icons/check.svg);
+    fill: var(--text-main);
+}
+
+.level-filter > .btn-levels-apply.primary {
+    fill: var(--btn-primary-text);
+}
+
+.level-filter > .btn-levels-cancel {
+    foreground-image: url(icons/back.svg);
+    stroke: var(--text-main);
 }
 
 /* The two buttons of the Summary of File Info with a list, the format and the FIBEX (document-pane.js

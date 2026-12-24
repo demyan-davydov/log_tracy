@@ -12,6 +12,7 @@ import log_core.log_filter;
 import log_core.log_format;
 import log_core.byte_source;
 
+import domain.index.level_counts : LevelCounts, LevelTally;
 import domain.index.match_scan : Found, RecordsOf, recordsArePositions, scanMatches;
 import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail;
 import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf,
@@ -72,6 +73,8 @@ struct PassFinished
     //! The time summary changed in the pass, however it ended: it got blocks, or stopped being usable
     //! (RecordStore.timesUsable)
     bool timesChanged;
+    //! Records were counted by their level in the pass, however it ended (LogIndex.wantLevels)
+    bool levelsChanged;
 }
 
 //! @brief The indexes of a log and the passes that bring them up to date.
@@ -108,6 +111,10 @@ struct LogIndex
     //! while their pages are in the cache. A trial value
     enum followRecords = 16 * scanBlockLength;
 
+    //! Records a pass counts by level (wantLevels) at most: between two of them the source is polled and a sort asked
+    //! meanwhile starts, neither of which stops a pass. A trial value
+    enum levelPortion = 64 * scanBlockLength;
+
     alias Operation = Document.Operation;
 
     // ── What a pass brings up to date (see runPass), besides the parts. Written by the UI
@@ -129,6 +136,8 @@ struct LogIndex
     //! the UI thread while no pass runs, cleared by the pass that merges them and by what changes the views
     private bool _batchDue;
     private Duration _lastMergeTime; // how long the last merge of a batch took (lastMergeTime): of the worker
+    private LevelCounts _levels; // the records by level, as far as counted: of the worker, under the mutex
+    private bool _levelsWanted; // wantLevels: of the UI thread
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -192,7 +201,11 @@ struct LogIndex
     {
         assert(!busy, "a pass is running");
         synchronized (mutex)
+        {
             _store.replaceFormat(format);
+            // The descriptions of the format may tell the level of a record
+            _levels.restart(_store.first);
+        }
     }
 
     //! Asks the running pass to stop: it ends as cancelled, and what it brought
@@ -265,6 +278,43 @@ struct LogIndex
     {
         assert(!busy, "a pass is running");
         _batchDue = true;
+    }
+
+    //! @brief Whether the records are to be counted by their level (levelTally), of a format with such a column: by passes
+    //! of their own, levelPortion records each, once nothing else is behind, so that a filter, a search or a sort never
+    //! waits for more than the end of the one running. Not wanted any more, what was counted stays and is gone on
+    //! from. Told at any time
+    void wantLevels(bool wanted) pure nothrow @nogc
+    {
+        _levelsWanted = wanted;
+    }
+
+    //! The records are counted by level: wanted, and the format has a level
+    bool countsLevels() const pure nothrow @nogc
+    {
+        import log_core.column_lookup : firstLevelColumn;
+
+        return _levelsWanted && _store.format !is null && firstLevelColumn(_store.format.columns) >= 0;
+    }
+
+    //! The records counted by level so far (wantLevels) and whether they are every one found. Also while a pass runs
+    LevelTally levelTally(out bool all) nothrow @nogc
+    {
+        auto lock = LockGuard(mutex);
+        all = _levels.covered >= _store.length;
+        return _levels.total;
+    }
+
+    //! Only records not counted by level are behind (wantLevels). While no pass runs
+    bool levelsOnlyBehind()
+    {
+        return !_store.lost && !viewsBehind && !orderBehind && !timesBehind && levelsBehind;
+    }
+
+    // Asked while no pass runs
+    private bool levelsBehind() const pure nothrow @nogc
+    {
+        return countsLevels && _levels.covered < _store.length;
     }
 
     //! How long the last merge of a batch into the sorted order took, its work off the lock and its putting in under
@@ -468,14 +518,15 @@ struct LogIndex
     //! @return true if a pass has something to do: the source has bytes not
     //! split into records, records held for the parts of a message that its
     //! end lets out, a load no byte will end (only of a source that is filling it waits for the next ones), an
-    //! index doesn't cover what it is built over, or the time summary doesn't cover the full blocks of the records
+    //! index doesn't cover what it is built over, the time summary doesn't cover the full blocks of the records, or
+    //! records wanted by level aren't counted
     bool behind()
     {
         assert(!busy, "a pass is running");
-        return viewsBehind || !_store.lost && (orderBehind || timesBehind);
+        return viewsBehind || !_store.lost && (orderBehind || timesBehind || levelsBehind);
     }
 
-    //! behind() without the order and the time summary: what the views and the load need. Not while a pass runs
+    //! behind() without the order, the time summary and the levels: what the views and the load need. Not while a pass runs
     bool viewsBehind()
     {
         assert(!busy, "a pass is running");
@@ -521,7 +572,8 @@ struct LogIndex
     //! no pass of its own; a pass with only the summary behind runs that stage alone, no operation. Sorted by time,
     //! the first stage of each round grows the order (growOrder: the records in time appended, a batch due merged
     //! into its tail). A change of the order asked for (wantOrder) runs as a pass of its own once nothing else is
-    //! behind (buildsOrderOnly: decided as it starts). Reports
+    //! behind (buildsOrderOnly: decided as it starts), and records are counted by level (wantLevels) by passes of their
+    //! own after that. Reports
     //! its own facts only, which operations they are of is the document's to say:
     //! PassProgress* (how far it got: throttled, and every time the load reaches the end
     //! of its bytes or the filter covers the records after it), IndexGrown when it added
@@ -539,6 +591,7 @@ struct LogIndex
         // Decided before it starts: the worker reads it
         // The order after the views and the time summary (wantOrder): a summary behind them alone is built first
         const ordersOnly = !viewsBehind && !timesBehind && orderBehind;
+        const levelsOnly = levelsOnlyBehind;
         _orderRun.passStarts(ordersOnly);
 
         // Stays Failed unless the pass returns normally: an Error a test caught (utils/fatal) is a failure
@@ -552,13 +605,16 @@ struct LogIndex
                 _window.release(); // a pass that is cancelled or fails lets the buffer go too
             Operation stage = Operation.None; // the one the pass is at
             const timesBefore = _store.timesCovered, usableBefore = _store.timesUsable;
+            const levelsBefore = _levels.covered;
+            scope (exit)
+                finished.levelsChanged = _levels.covered != levelsBefore;
             scope (exit)
                 finished.timesChanged = _store.timesCovered != timesBefore || _store.timesUsable != usableBefore;
             try
             {
                 if (ordersOnly)
                     orderPass();
-                finished.result = ordersOnly || pass(ctx, progress, stage)
+                finished.result = ordersOnly || (levelsOnly ? countLevels(ctx) : pass(ctx, progress, stage))
                     ? OperationFinished.Result.Completed : OperationFinished.Result.Cancelled;
                 finished.error = TrText.init;
             }
@@ -640,6 +696,7 @@ struct LogIndex
                 // What the stages are built over starts later: a pass goes on from there
                 _view.dropBefore(first);
                 _search.dropBefore(_views.mainFirst);
+                _levels.dropBefore(first);
             }
             return cut;
         }
@@ -1319,6 +1376,28 @@ struct LogIndex
         return done || full;
     }
 
+    //! @brief Counts by level the next records not counted (wantLevels), levelPortion at most: what a block counted is
+    //! added under the mutex as soon as it and those before it are done, and stays after a cancel
+    //! @return false if the pass was cancelled or the index is closing
+    private bool countLevels(BackgroundSlot.Ctx* ctx)
+    {
+        import domain.index.record_fold : foldRecords;
+
+        const records = _store.records; // the worker: no record is being appended
+        const from = _levels.covered;
+        const to = records.length - from > levelPortion ? from + levelPortion : records.length;
+        const done = foldRecords!LevelTally(records, from, to, (size_t position) => position,
+            (ref LevelTally tally, size_t record, ref const(LogMessage!wchar) msg) { tally.add(msg.level); },
+            () => ctx.cancelled,
+            (size_t end, ref LevelTally tally) {
+                synchronized (mutex)
+                    _levels.add(end, tally);
+                return true;
+            });
+        enforceSourceAvailable(); // it gave up for the lost file: no cancel
+        return done;
+    }
+
     //! @brief Appends to the search index the anchored messages the main view
     //! shows at the positions [from, to): what the search view lists without a search
     //! @return true if there were any. Memory not taken: an OutOfMemoryError (the app ends, utils/fatal)
@@ -1686,6 +1765,7 @@ version (unittest)
         OperationFinished.Result result;
         PassProgress last; // the last positions it reported (an event that overrides the earlier ones)
         bool timesChanged; // PassFinished.timesChanged
+        bool levelsChanged; // PassFinished.levelsChanged
     }
 
     //! @return how the last pass the events of `events` tell of ended, with its last positions
@@ -1699,6 +1779,7 @@ version (unittest)
         auto finished = events.subscribe((const PassFinished e) {
             ending.result = e.result;
             ending.timesChanged = e.timesChanged;
+            ending.levelsChanged = e.levelsChanged;
             seen = true;
         });
         auto progress = events.subscribe((const PassProgress e) { ending.last = e; });
@@ -4229,4 +4310,138 @@ unittest
     failsOn("a search", null, searched);
     failsOn("a search over the filter", filtered, searched);
     failsOn("the anchors alone", null, (ref LogIndex index) => index.runBuildSearchIndex(null, anchors));
+}
+
+// ─── The records by level ───────────────────────────────────────────────────
+
+version (unittest)
+{
+    //! `count` lines of logcat (brief), the levels E, W, I in turn
+    private string leveledLines(size_t count)
+    {
+        import std.format : format;
+
+        string text;
+        foreach (i; 0 .. count)
+            text ~= format!"%s/Tag( 12): line %s\n"("EWI"[i % 3], i);
+        return text;
+    }
+
+    //! `each` records of Error, of Warn and of Info
+    private LevelTally ofEach(size_t each)
+    {
+        import log_core.log_level : LogLevel;
+
+        LevelTally tally;
+        tally.byLevel[LogLevel.Error] = tally.byLevel[LogLevel.Warn] = tally.byLevel[LogLevel.Info] = each;
+        return tally;
+    }
+}
+
+@("LogIndex.wantLevels: the records are counted once wanted, by a pass of their own after the others, and as the log grows")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write(leveledLines(30));
+    auto events = new EventBusAsync();
+    auto index = LogIndex(source, new LogcatFormat(LogcatFormat.Variant.Brief), events);
+    endingOf(events);
+    bool all;
+    assert(!index.behind && index.levelTally(all) == LevelTally.init && !all, "not wanted: not counted");
+
+    index.wantLevels(true);
+    assert(index.behind && index.levelsOnlyBehind && !index.viewsBehind);
+    assert(index.runPass() && endingOf(events).levelsChanged);
+    assert(index.levelTally(all) == ofEach(10) && all && !index.behind);
+
+    source.write(leveledLines(6));
+    assert(index.behind && !index.levelsOnlyBehind, "the load first");
+    assert(index.runPass() && !endingOf(events).levelsChanged);
+    assert(index.levelTally(all) == ofEach(10) && !all && index.levelsOnlyBehind);
+    index.wantLevels(false);
+    assert(!index.behind);
+    index.wantLevels(true);
+    assert(index.runPass() && endingOf(events).levelsChanged);
+    assert(index.levelTally(all) == ofEach(12) && all, "gone on from what was counted");
+}
+
+@("LogIndex.wantLevels: a pass takes a part of the records, the next one goes on")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.algorithm : sum;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    enum over = 5;
+    auto text = new char[]((LogIndex.levelPortion + over) * 8);
+    foreach (i; 0 .. LogIndex.levelPortion + over)
+        text[i * 8 .. (i + 1) * 8] = "E/T(1):\n";
+    auto events = new EventBusAsync();
+    auto index = LogIndex(new GrowingSource(cast(string) text), new LogcatFormat(LogcatFormat.Variant.Brief), events);
+    endingOf(events);
+    assert(index.messageCount == LogIndex.levelPortion + over);
+    index.wantLevels(true);
+    index.runPass();
+    endingOf(events);
+    bool all;
+    assert(index.levelTally(all).byLevel[].sum == LogIndex.levelPortion && !all && index.levelsOnlyBehind);
+    index.runPass();
+    endingOf(events);
+    assert(index.levelTally(all).byLevel[].sum == LogIndex.levelPortion + over && all);
+}
+
+@("LogIndex.wantLevels: a format with no level has nothing to count")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto events = new EventBusAsync();
+    auto index = LogIndex(new GrowingSource("a line\n"), new PlainTextFormat(), events);
+    endingOf(events);
+    index.wantLevels(true);
+    assert(!index.countsLevels && !index.behind);
+}
+
+@("LogIndex.replaceFormat: the records are counted by level anew: the descriptions of a format may tell it")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto events = new EventBusAsync();
+    auto index = LogIndex(new GrowingSource(leveledLines(9)), new LogcatFormat(LogcatFormat.Variant.Brief), events);
+    endingOf(events);
+    index.wantLevels(true);
+    index.runPass();
+    endingOf(events);
+    bool all;
+    assert(index.levelTally(all) == ofEach(3) && all);
+    index.replaceFormat(new LogcatFormat(LogcatFormat.Variant.Brief));
+    assert(index.levelTally(all) == LevelTally.init && !all && index.behind);
+}
+
+@("LogIndex.trim: records gone before they were counted by level are not waited for")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    const text = leveledLines(9);
+    auto source = new RingGrowing(1 << 20);
+    source.write(text);
+    source.write(leveledLines(30_000)); // room after the last record left (RecordStore.lastRecordRoom)
+    auto events = new EventBusAsync();
+    auto index = LogIndex(source, new LogcatFormat(LogcatFormat.Variant.Brief), events);
+    endingOf(events);
+    index.trim(text.length);
+    assert(index.firstMessage == 9);
+    index.wantLevels(true);
+    index.runPass();
+    endingOf(events);
+    bool all;
+    assert(index.levelTally(all) == ofEach(10_000) && all);
 }

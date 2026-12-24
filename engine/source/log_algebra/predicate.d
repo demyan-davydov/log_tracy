@@ -192,16 +192,9 @@ private Node compileNode(const Predicate p, const(ColumnInfo)[] columns, string 
 // A copy of `sets` that shares nothing with them
 private immutable(FilterSet)[] frozen(const(FilterSet)[] sets) pure
 {
-    import log_core.rule_filter : FilterRule;
-
     FilterSet[] copy;
     foreach (ref set; sets)
-    {
-        FilterRule[] rules;
-        foreach (ref rule; set.rules)
-            rules ~= rule.dup;
-        copy ~= FilterSet(set.name, set.source, set.enabled, rules);
-    }
+        copy ~= set.dup;
     return cast(immutable) copy;
 }
 

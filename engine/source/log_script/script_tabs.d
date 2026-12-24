@@ -26,7 +26,8 @@ struct TabPart
 //! each may throw a CoreException: badArgument for tabs not shared, or no tab of the log `tab`
 interface TabHost
 {
-    //! @returns the filter sets of the tab of the log `tab`, as its window has them
+    //! @returns the filter sets the tab of the log `tab` is filtered by, one of its quick filters too; those switched off
+    //!   and the markers, which filter nothing, are among them
     const(FilterSet)[] rules(DocumentId tab);
 
     //! @returns the records selected in the tab of the log `tab`

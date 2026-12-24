@@ -29,7 +29,7 @@ struct SharedTab
     uint log; /// the id of its document: the log the tools take
     string path;
     bool active; /// the tab shown
-    const(FilterSet)[] filters; /// its filter sets, as the Filters page has them
+    const(FilterSet)[] filters; /// what it is filtered by: a set made of its quick filters (the levels shown), if any, then every set of its Filters page, those switched off and the markers too
     const(SearchChip)[] search; /// the chips of its search; none: no search
     SharedSelection selection; /// the first part of the records selected in its tables, as tabs() was asked
 }

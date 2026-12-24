@@ -32,7 +32,7 @@ struct DocumentEvent(E)
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
     SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
-    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, OrderReplaced, OrderChangeEnded,
+    StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, LevelCountsChanged, OrderReplaced, OrderChangeEnded,
     OrderStateChanged);
 
 private class NullDocumentView : DocumentView
@@ -180,6 +180,15 @@ private class NullDocument : Document
     override ViewOrder shownOrder()
     {
         return ViewOrder.init;
+    }
+
+    override void wantLevels(bool wanted)
+    {
+    }
+
+    override LevelSummary levels()
+    {
+        return LevelSummary.init;
     }
 
     override RecordsLease leaseRecords()

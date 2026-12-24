@@ -1172,6 +1172,11 @@ globalThis.onFileInfoChanged = function (docId) {
     pane?.updateCounts();
 };
 
+// Native: the filters of a document changed, whichever place asked it (AppSession.filterCommand)
+globalThis.onFiltersChanged = function (docId) {
+    panes.get(docId)?.filtersChanged();
+};
+
 // Native: an anchor brought a row into a view or took one out, at once or, set while a load, a filter or a search
 // ran, now (the tables were told by D). An anchored message is listed in the search results
 globalThis.onAnchorApplied = function (docId) {
