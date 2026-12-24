@@ -3,7 +3,8 @@
 // (behavior: edit), so the caret, the selection and the word moves inside a chip
 // are the text field's own; the caret between chips is drawn here. What the keys
 // do is decided by the pure functions of search-editing.js, this module only
-// binds them to the DOM.
+// binds them to the DOM. It shows the search history too, the list under the
+// field to take a query from.
 // Story: docs/stories/advanced-search.md.
 
 import * as platform from "platform.js";
@@ -52,9 +53,9 @@ export class SearchEditor {
         this.likeValuesBy = likeValues;
         this.onEdited = onEdited;
         this.onCommit = onCommit;
-        this.historyOf = history ?? (() => ({ pinned: [], searched: [], canPin: false }));
+        this.historyOf = history;
         this.historyButton = historyButton ?? null;
-        this.setQueryPinned = setQueryPinned ?? (() => this.historyOf());
+        this.setQueryPinned = setQueryPinned;
         this.removeFromHistory = removeHistory ?? (() => false);
         this.frame = frame ?? root;
         // {element, queries, pinnedCount, current, busyUntil} while the history is shown: the whole list,
@@ -554,7 +555,8 @@ export class SearchEditor {
         this.placeFocus();
     }
 
-    // ---- the search history ----
+    // ---- the search history: the whole list, the queries pinned and those searched in the file. The history of
+    // the document, or of the file, is the second part only ----
 
     // The history popup is owned by its button, as Sciter's own samples do it:
     // the button knows whether its popup is shown (state.ownspopup), the events
@@ -613,14 +615,14 @@ export class SearchEditor {
         button.popup(element, { popupAt: 7, x, y: y + height }); // returns a PopupWindow, not the element
         // after popup(): a tooltip of the button dismissed by it lets go of the list told before (popupdismissed)
         this.historyPopup = shown;
-        this.markScrolled(element);
+        this.fitHistory(element);
         // no scroll: the pinned ones and the latest query are at the top of their parts
         this.markHistory(historyStart(shown.pinnedCount, shown.queries.length), { scroll: false });
         return true;
     }
 
     // Puts the queries into the list, in place of those it has. Each part scrolls by itself: the pinned ones stay in
-    // view over a long history. markScrolled is the caller's, once the list is shown
+    // view over a long history. fitHistory is the caller's, once the list is shown
     // @returns what historyPopup is to be, no query marked
     fillHistory(element, { pinned, searched, canPin }) {
         const queries = [...pinned, ...searched];
@@ -666,11 +668,17 @@ export class SearchEditor {
         if (!pinned && !searched) bottom.append(<div class="history-empty">{tr("No searches in this file yet")}</div>);
     }
 
-    // Tells the styles whether a part of the list shown scrolls: its scrollbar takes room beside the buttons.
-    // It is measured: called once the list is shown, and after each change of its items
-    markScrolled(element) {
+    // Tells the styles what only measuring the list tells: whether a part of it scrolls (its scrollbar takes room
+    // beside the buttons), and which like chips have less room than their cap. Called once the list is shown, and
+    // after each change of its items
+    fitHistory(element) {
         element.classList.remove("scrolled"); // measured without that room
         element.classList.toggle("scrolled", [...element.children].some(part => part.scrollHeight > part.clientHeight));
+        const widthOf = el => el.getBoundingClientRect().width;
+        for (const chip of element.$$(".history-chip.like")) {
+            chip.classList.remove("narrow");
+            chip.classList.toggle("narrow", widthOf(chip) > widthOf(chip.parentElement));
+        }
     }
 
     // @param refocus - give the focus back to the editor (not when it went elsewhere)
@@ -712,7 +720,7 @@ export class SearchEditor {
             const scrolled = [...popup.element.children].map(part => part.scrollTop);
             this.historyPopup = this.fillHistory(popup.element, lists);
             this.historyPopup.busyUntil = popup.busyUntil;
-            this.markScrolled(popup.element);
+            this.fitHistory(popup.element);
             [...popup.element.children].forEach((part, k) => part.scrollTo(0, scrolled[k]));
             this.markHistory(this.historyPopup.queries.findIndex(q => sameQuery(q, query)));
         }, 0);
@@ -744,7 +752,7 @@ export class SearchEditor {
             if (this.historyPopup !== popup) return; // closed meanwhile, its items go as it is filled again
             gone.remove();
             this.showHistoryParts(popup.element);
-            this.markScrolled(popup.element);
+            this.fitHistory(popup.element);
         }, historyFoldMs);
         popup.current = -1;
         this.markHistory(Math.min(i, popup.queries.length - 1));

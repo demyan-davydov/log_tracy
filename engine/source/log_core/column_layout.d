@@ -16,9 +16,10 @@ struct ColumnState
     bool visible = true;
 }
 
-//! @brief What the settings keep the layout of the columns of a log by: the id of its format, one layout for all its logs.
+//! @brief The key of the kind of a log, what the settings keep by it: the layout of its columns, and the search queries
+//!   pinned for such logs (with another key they are found no more). The id of its format, one kind for all its logs.
 //!   Where each log tells its columns (FormatInfo.columnsByLog), the columns with it, in their order: "c2" of another
-//!   log is another column, so only the logs whose lines have the same ones share a layout. Stable: the settings keep it
+//!   log is another column, so only the logs whose lines have the same ones are of one kind. Stable: the settings keep it
 //! @param columns - all those of the document, as its format has them, not arranged
 string layoutKey(const FormatInfo format, const(ColumnInfo)[] columns)
 {

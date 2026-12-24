@@ -165,10 +165,9 @@ class LogDocument : Document
     private BatchWait _batchWait; // when the records a sorted view does not show yet (LogIndex.Unshown) are to be merged
     private size_t _pressesHeld; // by the holders of the views (holdMerges): no batch is merged meanwhile
     private string _path; // the "path" the document was opened by
-    // How the format was told: byNothing, _firstBytes tells it; byFewLines and chosenByFewLines, _recheck does (of the
-    // latter its columns only), over only if no format reads the log any more
+    // How the format was told: byNothing, _firstBytes tells it; chosenByNothing, _firstBytes confirms it; byFewLines and
+    // chosenByFewLines, _recheck tells it (of the latter its columns only), over only if no format reads the log any more
     private FormatTold _told;
-    private bool _unconfirmed; // KnownFormat.unconfirmed: from an open with no byte till _firstBytes confirms the format
     private bool _outdone; // a better one was found by more lines (BetterFormatFound): as told still, told no more
     private FormatRecheck _recheck; // of a format told byFewLines, chosenByFewLines
     private uint _offerRounds; // the rounds of dispatchEvents no pass starts in: BetterFormatFound is being answered
@@ -257,8 +256,7 @@ class LogDocument : Document
             _firstBytes = FirstBytes(name, detected ? FormatChoice.init : choice);
         if (!detected && origin != ChoiceOrigin.detected) // what detected it before: detected
         {
-            _told = FormatTold.chosen;
-            _unconfirmed = detectLater;
+            _told = detectLater ? FormatTold.chosenByNothing : FormatTold.chosen;
             if (!detectLater && !templateGiven && choice.lineTemplate.length && linesToTell(choice, live) != LinesToTell.enough)
                 recheckFormat(FormatTold.chosenByFewLines);
         }
@@ -292,7 +290,7 @@ class LogDocument : Document
 
     override KnownFormat knownFormat() const pure nothrow @nogc
     {
-        return KnownFormat(_formatChoice, _told, _outdone, _unconfirmed);
+        return KnownFormat(_formatChoice, _told, _outdone);
     }
 
     override DetectedFormat detectedStreamFormat()
@@ -687,8 +685,9 @@ class LogDocument : Document
             recheckFormat(FormatTold.byFewLines);
         // A format chosen stays, whatever the bytes are, but one whose columns the lines tell: it found none in them, so the
         // log is opened by another one next
-        if (step == FirstBytes.Step.gaveUp && !formats.registry.formatInfo(_formatChoice.id).columnsByLog)
-            _unconfirmed = false;
+        if (step == FirstBytes.Step.gaveUp && _told == FormatTold.chosenByNothing
+            && !formats.registry.formatInfo(_formatChoice.id).columnsByLog)
+            _told = FormatTold.chosen;
         if (step == FirstBytes.Step.wait || step == FirstBytes.Step.gaveUp)
             return; // more may tell, or nothing does: the format it was opened with stays
         // The descriptions are no part of what the bytes tell: those of the user stay
@@ -703,9 +702,11 @@ class LogDocument : Document
         // one this document has was made with none
         if (choice == _formatChoice && !formats.registry.formatInfo(choice.id).readsHead)
         {
-            _unconfirmed = false;
-            if (_told == FormatTold.chosen)
+            if (_told == FormatTold.chosenByNothing)
+            {
+                _told = FormatTold.chosen;
                 _events.publish(FormatReplaced(false)); // a variant told is the one it has
+            }
             return;
         }
         // This document goes on as it is, a guess still, so that its holder sees the format
@@ -3762,7 +3763,7 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    assert(doc.knownFormat.guess && !doc.knownFormat.unconfirmed);
+    assert(doc.knownFormat.guess && doc.knownFormat.detected);
 }
 
 @("LogDocument: a format chosen for an empty file is told for good once its first bytes confirm it")

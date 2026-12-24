@@ -185,7 +185,7 @@
    (it scrolls after the caret). The cap is the chip's: on the text it would make every chip as wide as the cap */
 .chip-editor > .chip.like {
     width: max-content;
-    max-width: 44em;
+    max-width: 45em;
 }
 
 .chip-editor .chip.like > .chip-text {
@@ -393,15 +393,13 @@ popup.search-history .history-chip {
 
 /* The text of a like chip may be a whole message: its start is enough to know it (sized as the chip of the editor) */
 popup.search-history .history-chip.like {
-    width: max-content;
-    max-width: 44em;
+    max-width: 45em;
 }
 
-popup.search-history .history-text.like {
-    width: *;
-    max-width: max-content;
-    overflow-x: hidden;
-    text-overflow: ellipsis;
+/* ...and no wider than the room there is, as the others: Sciter has no min(100%, 45em), so the script tells which
+   (fitHistory of search-editor.js) */
+popup.search-history .history-chip.like.narrow {
+    max-width: 100%;
 }
 
 popup.search-history .history-and {

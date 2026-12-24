@@ -367,7 +367,7 @@ modules stay: without them an agent makes its own.
     moves); a click on it removes that query from the history of the file, without confirmation,
     undo or tooltip, and doesn't take it. The item folds up and goes, the list stays open, the
     next query is marked. No key removes a query.
-79. **A query is pinned by hand for the logs of a kind.** The history list has two parts: the queries pinned, then,
+80. **A query is pinned by hand for the logs of a kind.** The history list has two parts: the queries pinned, then,
     under a line, those searched in the file; the pinned ones stay in view while the history scrolls (user, 2026-12-24).
     Nothing gets into the pinned ones by itself: most queries are of one file. The kind is what a layout of columns is
     of (rule 40). An item of the history under the mouse shows a "×" and, at the right edge, a pin; a click on the pin moves the query to

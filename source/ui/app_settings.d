@@ -20,7 +20,7 @@ static import ui.pinned_searches;
 import ui.pinned_searches : PinnedSearches, pinnedSearchesFromJson, pinnedSearchesToJson;
 public import ui.recent_files; // the recent list is a part of the settings
 
-// One overload set with the copies of the recent list
+// One overload set of the copies of the parts of the settings
 alias copyOf = ui.recent_files.copyOf;
 alias copyOf = ui.pinned_searches.copyOf;
 

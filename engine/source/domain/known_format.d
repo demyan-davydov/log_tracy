@@ -8,6 +8,10 @@ import log_core.log_format : ChoiceOrigin, FormatChoice;
 enum FormatTold : ubyte
 {
     chosen, //!< by hand, remembered, or a finding's: only its variant is told by the first bytes
+    //! chosen for a log with no byte, and its first bytes haven't confirmed it with its columns: they are waited for, tell
+    //! other columns (the log is to be opened anew), or have none the format can show, and then it stays so. The log is
+    //! shown in it meanwhile, custom text with no columns
+    chosenByNothing,
     chosenByFewLines, //!< chosen, but its columns told by too few lines (custom text picked for a short log)
     byNothing, //!< detected before the bytes came (a log empty when opened): the first ones tell it
     byFewLines, //!< detected by too few lines (registry.linesToTell)
@@ -22,15 +26,11 @@ struct KnownFormat
     //! More lines told a better format (BetterFormatFound) and the log is still shown in this one: who asks to detect
     //! the format, or for this one by its id, is to read the log anew, not to take this document
     bool outdone;
-    //! The log was empty when opened, and its first bytes haven't confirmed the format chosen with its columns: they are
-    //! waited for, tell other columns (the log is to be opened anew), or have none the format can show. It is shown
-    //! meanwhile, custom text with no columns. With no format chosen `told` says it is a guess
-    bool unconfirmed;
 
     //! Whether the format was detected, not chosen
     bool detected() const pure nothrow @nogc @safe
     {
-        return told != FormatTold.chosen && told != FormatTold.chosenByFewLines;
+        return told != FormatTold.chosen && told != FormatTold.chosenByNothing && told != FormatTold.chosenByFewLines;
     }
 
     //! Whether the format itself is a guess: not the one to remember for the log, more of it tells better
@@ -49,7 +49,7 @@ struct KnownFormat
     //! kind) is found again as the log is opened next
     bool forGood() const pure nothrow @nogc @safe
     {
-        return !guess && !columnsGuess && !outdone && !unconfirmed;
+        return (told == FormatTold.chosen || told == FormatTold.settled) && !outdone;
     }
 
     //! The choice without what is a guess: the format is to be detected then, its descriptions as they are; of one
@@ -95,7 +95,7 @@ version (unittest)
 @("KnownFormat.sure: all of a format told for good or chosen, only the descriptions of a guess, a format without the columns few lines told")
 unittest
 {
-    foreach (told; [FormatTold.chosen, FormatTold.settled])
+    foreach (told; [FormatTold.chosen, FormatTold.chosenByNothing, FormatTold.settled])
         assert(custom(told).sure == custom(told).choice);
     foreach (told; [FormatTold.byNothing, FormatTold.byFewLines])
         assert(!custom(told).sure.isSet && custom(told).sure.descriptions == "/fibex/a.xml" && !custom(told).sure.lineTemplate.length);
@@ -111,9 +111,8 @@ unittest
     {
         assert(custom(told).forGood);
         assert(!KnownFormat(custom(told).choice, told, outdone: true).forGood, "a better one was told");
-        assert(!KnownFormat(custom(told).choice, told, unconfirmed: true).forGood);
     }
-    foreach (told; [FormatTold.byNothing, FormatTold.byFewLines, FormatTold.chosenByFewLines])
+    foreach (told; [FormatTold.byNothing, FormatTold.byFewLines, FormatTold.chosenByNothing, FormatTold.chosenByFewLines])
         assert(!custom(told).forGood);
 }
 
@@ -124,6 +123,6 @@ unittest
     better.lineTemplate = "{level} {word}: {rest}";
     foreach (told; [FormatTold.byNothing, FormatTold.byFewLines, FormatTold.settled])
         assert(custom(told).originAnew == ChoiceOrigin.detected && custom(told).choiceAnew(better) == better);
-    foreach (told; [FormatTold.chosen, FormatTold.chosenByFewLines])
+    foreach (told; [FormatTold.chosen, FormatTold.chosenByNothing, FormatTold.chosenByFewLines])
         assert(custom(told).originAnew == ChoiceOrigin.given && custom(told).choiceAnew(better) == FormatChoice("custom-text", 2));
 }

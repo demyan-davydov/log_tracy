@@ -85,7 +85,8 @@ struct ColumnInfo
     string[2][] aliases; // Enum: other names of its labels a filter takes too, [name, label] (["CONTROL", "CTRL"])
     //! Of a column each log tells (TemplateDetector): what a line begins with up to it, with it.
     //! The id alone doesn't tell it: "c2" of another log is another column. "": the id does. Stable: compared
-    //! as it is with the one kept by the filters of the settings and the files, and by the column layouts (layoutKey)
+    //! as it is with the one kept by the filters of the settings and the files, and by the column layouts and the pinned
+    //! searches (layoutKey)
     string lineStart;
     bool isApp; // names the app that wrote the record (an application of DLT, a tag of logcat): one column at most
 

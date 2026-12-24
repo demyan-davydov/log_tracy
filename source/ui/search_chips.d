@@ -37,6 +37,7 @@ SearchChip[] chipsFromJson(const JSONValue json)
 //! @brief Reads a query of the script or of the settings (chipsFromJson of either)
 //! @returns null if it can't be read or has no chips
 SearchChip[] queryOrNone(Json)(Json json)
+if (is(Json : string) || is(Json : const JSONValue))
 {
     try
     {
@@ -166,7 +167,7 @@ JSONValue queriesToJson(const(SearchChip[])[] queries)
 }
 
 //! @brief Reads what queriesToJson wrote: a query that can't be read, or an empty one, is skipped
-//! @returns null if `json` is no array
+//! @returns null if there are none: no array, an empty one, or none of it can be read
 SearchChip[][] queriesFromJson(const JSONValue json)
 {
     if (json.type != JSONType.array)

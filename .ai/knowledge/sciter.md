@@ -623,8 +623,10 @@ was removed with the move to 6.0.5.7.
   - `max-width: 100%` of a child with a margin sticks out by the margin, a padding of the parent doesn't help:
     `max-width: calc(100% - <the margin>)` (6.0.5.9, macOS, 2026-12-23);
   - `max-width: 100%` of a padded child needs `box-sizing: border-box`, or the padding and
-    the border stick out; `min(…)` and `calc(100% - …)` against a max-content parent don't
-    work (unsupported, circular);
+    the border stick out; `calc(100% - …)` against a max-content parent doesn't
+    work (circular). `min(…)` isn't supported, whatever the parent: `max-width: min(100%, 45em)` is no cap at all
+    (6.0.5.7 and 6.0.5.9, scapp, 2026-12-25). A cap in em that also shrinks with the room: the script measures, a class puts
+    `max-width: 100%` (`fitHistory`);
   - a child's `min-width` is left out of the parent's max-content: two buttons with
     `min-width: 16dip` around 11dip glyphs cut every name by 10dip. Give them a `width`.
   - a block of text in a `width: max-content; max-width: 100%` parent keeps the width of its

@@ -370,7 +370,7 @@ export function insertChips(state, chips) {
     };
 }
 
-// ---- the search history: one list, the queries pinned, then those searched in the file, the latest first ----
+// ---- the list of the search history: the queries pinned, then those searched in the file, the latest first ----
 
 // The query an arrow key ("up", "down") goes to in the history list, through both
 // parts of it: with none marked the first one, the arrows stop at the ends.
