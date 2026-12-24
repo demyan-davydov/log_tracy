@@ -181,7 +181,7 @@ export function marksVerdict(answer, data) {
 /// joined, the backward ones dropped). Entries by their ids, in the order of the answer:
 /// - found: a problem whose records the agent named as a problem: mostly its records, or a fair part of them; or an
 ///   interval that starts at one of them and holds a quarter of the ones in a row there, however long (of a silence the
-///   answer marks the last record before it); or
+///   answer marks the last record before it); or an interval over all its runs that ends at a record of the last; or
 ///   records mostly between its first and last records (its span, three quarters of the log at most: one over all
 ///   the log has no span to aim at) holding twice what chance gives there of its records (an answer marks some of
 ///   a problem's records, not all);
@@ -190,7 +190,8 @@ export function marksVerdict(answer, data) {
 /// - broad: a problem or a harmless thing named with an interval over a tenth of the log aims at nothing (the
 ///   errors of all the log in one), finds nothing and calls nothing harmless, unless it is about the span of such
 ///   a problem (three quarters of it in the span and of the span in it: the span of a hang, from its start to the
-///   end) or starts at a record of one; a long interval of something else inside a span is still broad
+///   end), starts at a record of one or runs over one to its last record; a long interval of something else inside a span
+///   is still broad
 export function scoreReport(report, answer) {
     const broadOver = answer.records / 10;
     // the intervals an agent named, as a set: sorted, the empty and backward ones dropped, the overlapping joined
@@ -222,16 +223,21 @@ export function scoreReport(report, answer) {
     // fair part of the records marked there: one that begins as many of them end is about something else
     const startsAt = (intervals, runs) => intervals.some(([a, b]) => runs.some(([c, d]) => a >= c && a < d
         && (Math.min(b, d) - a) * 4 >= d - c));
+    // an interval over a problem of several runs, from before its first to a record of its last, is about it, however
+    // wide its span: a value told now and then that grows over most of the log. Not one to the end of the log
+    const endsWith = (intervals, runs) => runs.length > 1 && intervals.some(([a, b]) => a <= runs[0][0]
+        && b > runs[runs.length - 1][0] && b <= runs[runs.length - 1][1] && b < answer.records);
     const meets = (intervals, runs) => {
         const both = common(intervals, runs);
-        return both > 0 && (startsAt(intervals, runs) || both * 2 >= size(intervals) || both * 4 >= size(runs)
+        return both > 0 && (startsAt(intervals, runs) || endsWith(intervals, runs) || both * 2 >= size(intervals) || both * 4 >= size(runs)
             || aimed(intervals, runs, both));
     };
     const problems = answer.entries.filter((e) => e.kind === "problem");
     const sameSpan = (intervals, runs) => inSpan(intervals, runs)
         && common(intervals, span(runs)) * 4 >= size(span(runs)) * 3;
     const isBroad = (intervals) => intervals.some(([a, b]) => b - a > broadOver)
-        && !problems.some((p) => sameSpan(intervals, p.runs) || startsAt(intervals, p.runs));
+        && !problems.some((p) => sameSpan(intervals, p.runs) || startsAt(intervals, p.runs)
+            || endsWith(intervals, p.runs));
     const decoys = answer.entries.filter((e) => e.kind !== "problem");
     const found = [], missed = [], calledHarmless = [];
     const harmless = report.harmless.map((h) => normal(h.records)).filter((r) => !isBroad(r));

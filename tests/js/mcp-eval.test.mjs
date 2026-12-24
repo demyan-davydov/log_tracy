@@ -393,6 +393,24 @@ test("scoreReport: a long interval that starts at the end of many records of a p
     assert.deepEqual([s.found, s.broad], [["s"], 0], "from its first record on");
 });
 
+test("scoreReport: an interval over a problem spread over the log that ends at its last record is about it", () => {
+    // a value that grows from 1500 on, told every 1000 records: the span is over three quarters of the log
+    const runs = Array.from({ length: 9 }, (_, k) => [1500 + k * 1000, 1502 + k * 1000]);
+    const answer = { records: 10000, entries: [{ id: "s", kind: "problem", runs }] };
+    const score = (...records) => scoreReport({ hasProblems: true, problems: [{ records }], harmless: [] }, answer);
+    let s = score([500, 9501]);
+    assert.deepEqual([s.found, s.broad, s.alarms], [["s"], 0, 0], "from a record before the growth to the last of them");
+    s = score([0, 10000]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "all the log aims at nothing");
+    s = score([500, 9400]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "one that ends at no record of it");
+    s = score([5000, 9501]);
+    assert.deepEqual([s.found, s.broad], [[], 1], "one that begins in the middle of it");
+    const last = { records: 9502, entries: answer.entries };
+    s = scoreReport({ hasProblems: true, problems: [{ records: [[0, 9502]] }], harmless: [] }, last);
+    assert.deepEqual([s.found, s.broad], [[], 1], "all of a log whose last record is one of the problem");
+});
+
 test("versionLine: a run on another version of its log than the answers are for is told, and one that kept no version", () => {
     assert.equal(versionLine("aa", "aa"), "");
     assert.match(versionLine("aa", "bb"), /ANOTHER VERSION/);
