@@ -176,7 +176,7 @@ final class CustomTextDetector : TemplateDetector
 }
 
 // Whether the log is still written by the template: a file may be another log since. Half of the lines that start
-// a record, fewer than a guess asks for: the first lines of a log that grew are not all it was told by
+// a record by its time or level, fewer than a guess asks for: the first lines of a log that grew are not all it was told by
 private bool fits(const LineTemplate made, const(ubyte)[] head)
 {
     size_t lines, starts, whole;
@@ -185,7 +185,9 @@ private bool fits(const LineTemplate made, const(ubyte)[] head)
         if (blankRun(line) == line.length)
             return; // not counted by the guess either
         ++lines;
-        if (made.tellsStart && !made.startsRecord(line, fields))
+        // `started` is false for a line of another time: it starts a record, but the guess doesn't count it, and a template
+        // just guessed would be refused
+        if (made.tellsStart && !(made.startsRecord(line, fields) && fields.started))
             return;
         ++starts;
         whole += made.split(line, fields);
@@ -363,6 +365,20 @@ unittest
     assertThrown!FormatException(detector.createBy("{word", head));
     assertThrown!FormatException(detector.createBy("", head));
     assert(detector.createBy("", null) !is null, "a log of no bytes yet");
+}
+
+@("CustomTextDetector.createBy: the template guessed of a log is not refused by its lines of other times")
+unittest
+{
+    import std.array : replicate;
+
+    auto detector = new CustomTextDetector;
+    const head = cast(const(ubyte)[]) ("2026-10-24 07:56:46 INFO net: connected\n".replicate(40)
+        ~ "Oct 24, 2026 7:56:49 AM org.example.Server start\n".replicate(30)
+        ~ "24/Oct/2026:07:56:49 +0300 GET /index\n".replicate(30));
+    const guess = detector.detect("a.log", head);
+    assert(guess.lineTemplate == "{time:ymd} {level} {word}: {rest}", guess.lineTemplate);
+    assert(detector.createBy(guess.lineTemplate, head) !is null);
 }
 
 @("CustomTextFormat: the key of a layout is the start of the line up to the last column, however it ends")
