@@ -11,7 +11,7 @@ import * as platform from "platform.js";
 import { tr } from "i18n/i18n.js";
 import { menuOpensByMouse } from "menu-gate.js";
 import { pressedKey } from "pressed-key.js";
-import { primaryShortcutText } from "menu-shortcuts.js";
+import { primaryDown, primaryShortcutText } from "menu-shortcuts.js";
 import { translateTree } from "i18n/dom.js";
 import {
     moveCaret, moveTo, typeInGap, deleteInGap, searchChips,
@@ -419,7 +419,7 @@ export class SearchEditor {
         const inGap = this.state.pos.gap !== undefined;
         const mod = isMac() ? evt.altKey : evt.ctrlKey;
         const line = isMac() && evt.metaKey;
-        const command = isMac() ? evt.metaKey : evt.ctrlKey;
+        const command = primaryDown(evt, isMac());
         if (command && !evt.altKey) {
             switch (evt.code) {
                 case "KeyZ": return evt.shiftKey ? this.redo() : this.undo();

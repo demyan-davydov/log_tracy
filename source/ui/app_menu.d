@@ -56,13 +56,18 @@ enum MenuCommand : string
     minimize = "window.minimize",
     goToMessage = "navigation.goToMessage",
     find = "navigation.find",
+    zoomIn = "view.zoomIn", /// the text of the log tables larger, in every document: the one size of Settings
+    zoomOut = "view.zoomOut",
+    zoomReset = "view.zoomReset", /// back to the normal size, 100%
     bottomPanel = "view.bottomPanel", /// hides the bottom panel of the documents, or shows it again
 }
 
-/// What of the state of the window the menu shows: the labels that follow it.
+/// What of the state of the window the menu shows: the labels that follow it and the commands that can be chosen. By
+/// default no document is on the screen
 struct MenuState
 {
     bool bottomPanelShown = true; /// the bottom panel of the documents is shown, not collapsed
+    bool documentShown; /// a document is on the screen: not the start screen, not the New Tab
 }
 
 /// A key combination, independent of the platform.
@@ -107,6 +112,7 @@ struct MenuItem
     Shortcut shortcut;
     MenuItem[] items; /// of a submenu
     MenuRole role;
+    bool disabled; /// of a command: it can't be chosen now, by its key either
 }
 
 MenuItem command(string id, string label, Shortcut shortcut = Shortcut.init) pure nothrow @safe
@@ -171,11 +177,18 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
         state.bottomPanelShown ? tr("Hide Bottom Panel") : tr("Show Bottom Panel"), primary("J"));
     auto find = command(MenuCommand.find, tr("Find"), primary("F"));
     auto goToMessage = command(MenuCommand.goToMessage, tr("Go to Message..."), primary("G"));
+    auto zoomIn = command(MenuCommand.zoomIn, tr("Zoom In"), primary("+"));
+    auto zoomOut = command(MenuCommand.zoomOut, tr("Zoom Out"), primary("-"));
+    auto zoomReset = command(MenuCommand.zoomReset, tr("Reset Zoom"), primary("0"));
+    // what acts on the document on the screen
+    foreach (item; [&bottomPanel, &find, &goToMessage, &zoomIn, &zoomOut, &zoomReset])
+        item.disabled = !state.documentShown;
     // Windows and Linux: a short flat list behind a button, as GNOME's main menu (the choice
     // of the project on Windows too); only the way out is the platform's
     auto flat(MenuItem quit) => [
         openFile, openStream, separator(),
         find, goToMessage, bottomPanel, separator(),
+        zoomIn, zoomOut, zoomReset, separator(),
         settings, about, separator(),
         quit,
     ];
@@ -187,7 +200,7 @@ MenuItem[] appMenu(MenuPlatform platform, scope Translate tr, MenuState state = 
                 about, separator(), settings, separator(), command(MenuCommand.quit, tr("Quit"), primary("Q")),
             ], MenuRole.app),
             submenu(tr("File"), [openFile, openStream]),
-            submenu(tr("View"), [bottomPanel]),
+            submenu(tr("View"), [bottomPanel, separator(), zoomIn, zoomOut, zoomReset]),
             submenu(tr("Navigation"), [find, goToMessage]),
             submenu(tr("Window"), [command(MenuCommand.minimize, tr("Minimize"), primary("M"))]),
         ];
@@ -235,8 +248,9 @@ ulong macModifierMask(in Shortcut s) pure nothrow @nogc @safe
     return (s.primary ? cmd : 0) | (s.shift ? shift : 0) | (s.alt ? option : 0);
 }
 
-/// The `KeyboardEvent.code` of the key of a shortcut: "KeyO", "Digit1", "Comma", "F4"; null
-/// for a character that is no key of its own ("+": Shift+Equal), such a shortcut can't work.
+/// The `KeyboardEvent.code` of the key of a shortcut: "KeyO", "Digit1", "Comma", "F4"; "+" is that of
+/// the key that carries it (Equal), as browsers show the zoom; null for another character that is no key
+/// of its own, such a shortcut can't work.
 string domKeyCode(string key) pure @safe
 {
     import std.ascii : isAlpha, isDigit, toUpper;
@@ -256,6 +270,7 @@ string domKeyCode(string key) pure @safe
         case ';': return "Semicolon";
         case '-': return "Minus";
         case '=': return "Equal";
+        case '+': return "Equal";
         case '[': return "BracketLeft";
         case ']': return "BracketRight";
         case '\'': return "Quote";
@@ -274,7 +289,8 @@ string domKeyCode(string key) pure @safe
 
 /// The menu for the script to show: what the items are, not how Sciter draws
 /// them. `[{"label", "items": [...]}]`, an item `{"command", "label", "shortcut"?}`,
-/// `{"separator": true}` or `{"label", "items"}`, a label as shown; a shortcut `{"text" (as `platform` shows it),
+/// `{"separator": true}` or `{"label", "items"}`, a label as shown, `"disabled": true` of a command that can't be
+/// chosen now; a shortcut `{"text" (as `platform` shows it),
 /// "code" (`KeyboardEvent.code`), "ctrl" (the primary modifier), "shift", "alt", "bySystem"}`.
 string menuJson(MenuItem[] bar, MenuPlatform platform) @safe
 {
@@ -317,6 +333,8 @@ private auto menuJsonValue(MenuItem[] bar, MenuPlatform platform) @safe
         case MenuItemKind.command:
             json["command"] = item.id;
             json["label"] = item.label;
+            if (item.disabled)
+                json["disabled"] = true;
             if (!item.shortcut.isNone)
             {
                 JSONValue s;
@@ -433,6 +451,49 @@ unittest
         assert(find(bar, MenuCommand.bottomPanel).label.startsWith("Hide"), "shown: hides it");
         assert(find(appMenu(platform, MenuState(false)), MenuCommand.bottomPanel).label.startsWith("Show"), "collapsed: shows it");
     }
+}
+
+@("appMenu: the zoom: on every platform, shown with plus, minus and zero and the key of the platform")
+unittest
+{
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+    {
+        auto bar = appMenu(platform);
+        foreach (id, key; [MenuCommand.zoomIn: "+", MenuCommand.zoomOut: "-", MenuCommand.zoomReset: "0"])
+        {
+            const item = find(bar, id);
+            assert(item !is null, "a platform lacks " ~ id);
+            assert(item.shortcut == primary(key), id);
+        }
+    }
+    assert(find(appMenu(MenuPlatform.mac)[2].items, MenuCommand.zoomIn) !is null, "in View");
+}
+
+@("appMenu: a command of a document is disabled while none is on the screen, the others never are")
+unittest
+{
+    const ofDocument = [MenuCommand.find, MenuCommand.goToMessage, MenuCommand.bottomPanel, MenuCommand.zoomIn,
+        MenuCommand.zoomOut, MenuCommand.zoomReset];
+    foreach (platform; [MenuPlatform.mac, MenuPlatform.windows, MenuPlatform.linux])
+        foreach (shown; [false, true])
+        {
+            auto bar = appMenu(platform, MenuState(bottomPanelShown: true, documentShown: shown));
+            foreach (id; [MenuCommand.openFile, MenuCommand.openStream, MenuCommand.settings, MenuCommand.about, MenuCommand.quit])
+                assert(!find(bar, id).disabled, id);
+            foreach (id; ofDocument)
+                assert(find(bar, id).disabled == !shown, id);
+        }
+}
+
+@("menuJson: a disabled command says so, another doesn't")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto off = command("a", "A");
+    off.disabled = true;
+    const json = parseJSON(menuJson([off, command("b", "B")], MenuPlatform.windows));
+    assert(json[0]["disabled"].boolean && "disabled" !in json[1]);
 }
 
 @("windowMenuJson: the label of the bottom panel by the state")
@@ -594,7 +655,8 @@ unittest
     assert(domKeyCode("[") == "BracketLeft");
     assert(domKeyCode("'") == "Quote");
     assert(domKeyCode(" ") == "Space");
-    assert(domKeyCode("+") is null); // Shift+Equal on one layout, NumpadAdd: no single code
+    assert(domKeyCode("+") == "Equal", "the key that carries it: as the browsers show the zoom");
+    assert(domKeyCode("*") is null); // no key of its own
     assert(domKeyCode("é") is null);
 }
 

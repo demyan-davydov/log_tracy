@@ -1,5 +1,6 @@
 // The sections of the Settings dialog, without Sciter (tests/js): which one
 // the dialog opens on.
+import { fontSizeRange } from "./zoom.js";
 
 // The section shown first: the one the opener asked for (`params.section`)
 // if the dialog has it, else Appearance; opened on its own (no parameters, to
@@ -8,9 +9,6 @@ export function initialSection(params, sections) {
     if (!params) return "table";
     return sections.includes(params.section) ? params.section : "appearance";
 }
-
-// The font size of the log tables, in % of the normal font: a slider of this range
-export const fontSizeRange = { min: 80, max: 200, step: 5 };
 
 // The size the dialog starts with: the setting, 100 when it has none or an
 // impossible one (settings keep an int)

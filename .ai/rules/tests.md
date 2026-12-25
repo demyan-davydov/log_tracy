@@ -31,6 +31,8 @@ Applies to every fix and feature, D and script alike.
   `run.mjs`): one summary line when all pass, else the compile errors and
   failed tests with their places. The whole output is in `build/brief.log`: read it when the
   brief lines don't explain a failure.
+- A failed run keeps its whole output in `build/test-failed-<time>-<pid>.log`: the failed test of
+  a run that passes when repeated is named there. Don't cut the output of a run with `tail`.
 - `build.mjs test` also runs `scripts/utils/check-ai-context.mjs`: a name of `.ai/` the code lost
   fails it. Fix the name, or add a right one to the `allowed` list of the script.
 

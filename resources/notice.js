@@ -44,6 +44,11 @@ export function showNoticeAt(parent, rect, text, { ms = 2500 } = {}) {
     setTimeout(() => hide(popup), ms);
 }
 
+// Hides the notice shown, if any
+export function hideNotice() {
+    hide();
+}
+
 // Hides the notice shown if it is `popup` (any if none given)
 function hide(popup = shown?.popup) {
     if (!shown || shown.popup !== popup) return; // hidden already, or replaced

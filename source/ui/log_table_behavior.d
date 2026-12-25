@@ -304,7 +304,7 @@ final class LogTableBehavior : SciterEventHandler
             return false;
         switch (cmd)
         {
-        case MOUSE_EVENTS.MOUSE_WHEEL:
+        case MOUSE_EVENTS.MOUSE_WHEEL: // not one with the primary modifier: the zoom takes it first (resources/script.js)
             if (wheelIsAcross(params.alt_state))
                 _log.table.scrollXBy(wheelPixels(params.button_state, wheelScale)); // Shift: the columns, by the pixels at once
             else

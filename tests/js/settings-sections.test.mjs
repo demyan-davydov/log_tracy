@@ -2,7 +2,8 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialSection, fontSizeMarks, fontSizeRange, startFontSize } from "../../resources/settings-sections.js";
+import { initialSection, fontSizeMarks, startFontSize } from "../../resources/settings-sections.js";
+import { fontSizeRange } from "../../resources/zoom.js";
 
 const sections = ["appearance", "table"];
 

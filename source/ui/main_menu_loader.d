@@ -1,4 +1,5 @@
-//! Puts the main menu of `ui/app_menu` into the window: the native menu on macOS.
+//! Puts the main menu of `ui/app_menu` into the window, the native menu on macOS, and keeps its labels and the commands
+//! that can be chosen up to date.
 module ui.main_menu_loader;
 
 import ui.app_menu;
@@ -21,14 +22,19 @@ void forgetAppMenuWindow()
         terminatingWindow = null;
 }
 
-/// Puts the labels of the menu of `window` in the language of the interface now (the native
-/// menu on macOS; the script draws its menu on the other platforms itself). The items
-/// stay as they are, only their titles change: one may be running its action (Settings...
-/// opened from the menu), and the items of macOS stay untouched.
-void retitleAppMenu(MainWindow window)
+/// Puts the labels of the menu of `window` as they are now (the language of the interface, the
+/// state of the window) and what of it can be chosen (the native menu on macOS; the script draws
+/// its menu on the other platforms itself). What can be chosen is noted here for validateMenuItem, which AppKit asks
+/// itself. The items stay as they are, only their titles change: one may be running its action (Settings... opened from the menu), and the items of macOS stay
+/// untouched.
+void refreshAppMenu(MainWindow window)
 {
     version (OSX)
-        retitleMenuOSX(window.menuBar(MenuPlatform.mac));
+    {
+        auto bar = window.menuBar(MenuPlatform.mac);
+        retitleMenuOSX(bar);
+        noteDisabled(bar);
+    }
 }
 
 version (OSX):
@@ -121,6 +127,30 @@ private void* makeItem(in MenuItem sub, MainWindow window)
     return item;
 }
 
+// Whether each command of the menu is disabled now, by its id: written by noteDisabled, read by validateMenuItem
+private __gshared bool[string] disabledCommands;
+
+// Notes of every command of `items`, those of the submenus too, whether it is disabled
+private void noteDisabled(const(MenuItem)[] items)
+{
+    foreach (ref item; items)
+    {
+        if (item.kind == MenuItemKind.command)
+            disabledCommands[item.id] = item.disabled;
+        noteDisabled(item.items);
+    }
+}
+
+// NSMenuItemValidation: AppKit asks the target of an item whether it can be chosen, as its menu
+// opens and as its key is pressed
+private extern (C) bool validateMenuItem(void* self, void* _cmd, void* item) nothrow
+{
+    return guardCallback("the validation of the menu", true, () {
+        auto id = msg(item, "representedObject");
+        return id is null || !disabledCommands.get(fromStringz(msg!(const(char)*)(id, "UTF8String")).idup, false);
+    });
+}
+
 // The window the application delegate tells that the application terminates
 private __gshared MainWindow terminatingWindow;
 
@@ -149,6 +179,7 @@ private void registerDelegateClass(MainWindow window)
         created = true;
     }
     class_addMethod(clsDelegate, sel_registerName("menuItemClicked:"), cast(void*)&menuItemClicked, "v@:@");
+    class_addMethod(clsDelegate, sel_registerName("validateMenuItem:"), cast(void*)&validateMenuItem, "B@:@");
     class_addMethod(clsDelegate, sel_registerName("applicationShouldTerminate:"),
         cast(void*)&applicationShouldTerminate, "Q@:@");
     if (created)
@@ -275,6 +306,7 @@ private void setupMainMenuOSX(MainWindow window, MenuItem[] bar)
     msg!void(app, "finishLaunching");
 
     buildMenuBarOSX(window, bar);
+    noteDisabled(bar);
 
     msg!void(app, "activateIgnoringOtherApps:", true);
 
@@ -321,12 +353,31 @@ unittest
     assert(titles() == ["Services", "-", "Hide x"], "none left: nothing goes");
 }
 
+@("validateMenuItem: a command disabled in the menu can't be chosen, another can, as the state of the window says")
+unittest
+{
+    void* item(string id)
+    {
+        auto made = msg(alloc("NSMenuItem"), "initWithTitle:action:keyEquivalent:",
+            makeNSString(id), sel_registerName("menuItemClicked:"), makeNSString(""));
+        msg!void(made, "setRepresentedObject:", makeNSString(id));
+        return made;
+    }
+
+    auto zoom = item(MenuCommand.zoomIn), open = item(MenuCommand.openFile);
+    noteDisabled(appMenu(MenuPlatform.mac));
+    assert(!validateMenuItem(null, null, zoom) && validateMenuItem(null, null, open), "no document");
+    noteDisabled(appMenu(MenuPlatform.mac, MenuState(bottomPanelShown: true, documentShown: true)));
+    assert(validateMenuItem(null, null, zoom) && validateMenuItem(null, null, open));
+}
+
 @("menuItemClicked, applicationShouldTerminate: nothing thrown unwinds into Cocoa")
 unittest
 {
     import std.traits : FunctionAttribute, functionAttributes;
 
     assert(functionAttributes!menuItemClicked & FunctionAttribute.nothrow_, "menuItemClicked must be nothrow");
+    assert(functionAttributes!validateMenuItem & FunctionAttribute.nothrow_, "validateMenuItem must be nothrow");
     assert(functionAttributes!applicationShouldTerminate & FunctionAttribute.nothrow_,
         "applicationShouldTerminate must be nothrow");
 }

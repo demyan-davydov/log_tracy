@@ -499,9 +499,9 @@ final class AppSession
         closeAll();
     }
 
-    /// The user moved or resized the window: the settings are written by the
-    /// next idle round, with the frame of the script's getAppState()
-    void windowFrameChanged()
+    /// The settings changed, those the session keeps or those of the script (the window moved or resized, the size
+    /// of the text zoomed): they are written by the next idle round, with the state of the script (getAppState())
+    void settingsChanged()
     {
         _settingsChanged = true;
     }
@@ -1877,6 +1877,13 @@ final class AppSession
         _menuState.bottomPanelShown = shown;
     }
 
+    /// A document is on the screen (`shown`), or the start screen or the New Tab: the menu lets choose its
+    /// commands of a document by it (the script tells it, as it keeps what is shown)
+    void setDocumentShown(bool shown)
+    {
+        _menuState.documentShown = shown;
+    }
+
     /// The menu of the window for the script (ui.app_menu.windowMenuJson)
     string menuJson()
     {
@@ -2616,11 +2623,6 @@ final class AppSession
         settingsChanged();
     }
 
-    private void settingsChanged()
-    {
-        _settingsChanged = true;
-    }
-
     /// Files of the documents of the tabs, in their order
     private const(string)[] openPaths()
     {
@@ -3061,6 +3063,33 @@ unittest
     assert(native() == collapsed, "the native menu too");
     f.session.setBottomPanelShown(true);
     assert(label() == shown && native() == shown, "shown until told, and shown again once told");
+}
+
+@("AppSession.setDocumentShown: the menu of the window and the native one let choose the commands of a document once told")
+unittest
+{
+    import std.algorithm : canFind;
+    import ui.app_menu : MenuCommand, MenuItem, MenuPlatform;
+
+    auto f = Fixture.make();
+    bool[2] disabled()
+    {
+        static bool of(const(MenuItem)[] items)
+        {
+            foreach (ref item; items)
+                if (item.id == MenuCommand.zoomIn ? item.disabled : of(item.items))
+                    return true;
+            return false;
+        }
+
+        return [f.session.menuJson().canFind(`"disabled":true`), of(f.session.menuBar(MenuPlatform.mac))];
+    }
+
+    assert(disabled() == [true, true], "none until told");
+    f.session.setDocumentShown(true);
+    assert(disabled() == [false, false]);
+    f.session.setDocumentShown(false);
+    assert(disabled() == [true, true]);
 }
 
 version (unittest)
@@ -4508,18 +4537,18 @@ unittest
 }
 
 
-@("AppSession: a window moved or resized makes the settings due, not once the window closes")
+@("AppSession.settingsChanged: the settings are due at once (a window moved or resized, a size zoomed), not once the window closes")
 unittest
 {
     auto f = Fixture.make();
     assert(!f.session.settingsDue);
-    f.session.windowFrameChanged();
+    f.session.settingsChanged();
     assert(f.session.settingsDue, "written by the idle loop with the frame of getAppState()");
     f.session.saveSettings(`{"windowRect": {"left": 10, "top": 20, "width": 300, "height": 400}}`);
     assert(f.writes[$ - 1].windowRect == WindowRect(10, 20, 300, 400));
 
     f.session.saveOnClose(`{}`);
-    f.session.windowFrameChanged();
+    f.session.settingsChanged();
     assert(!f.session.settingsDue, "no getAppState() of a closing window");
 }
 
