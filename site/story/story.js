@@ -2,9 +2,8 @@
 // Loaded only where the page has the class "live"; where it can't be drawn after all, the class is taken off and the page
 // shows the still pictures of the acts instead.
 import { Woodcut } from './engine.js';
-import { makeMeshes } from './actors.js';
-import { acts } from './acts.js';
-import { ringText } from './rings.js';
+import { acts, makeMeshes } from './acts.js';
+import { writing } from './rings.js';
 
 const page = document.documentElement, canvas = document.getElementById('stage');
 const sections = [...document.querySelectorAll('.act')].map(element => ({ element, name: element.dataset.act,
@@ -21,7 +20,7 @@ function played(section, height) {
 
 async function play() {
   const woodcut = new Woodcut(canvas), meshes = makeMeshes(woodcut);
-  woodcut.setText(await ringText());
+  woodcut.setText(await writing());
 
   // The torch of the first act follows the pointer, and is left to itself a while after it stops
   const pointer = [0, 0, 0];

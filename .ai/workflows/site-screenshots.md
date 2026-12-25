@@ -7,7 +7,7 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 | File | What it is | Made by |
 |---|---|---|
 | `site/index.html`, `site/style.css`, `site/page.js` | the page; the script plays the films in view and grows the gallery in the margin | by hand |
-| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `acts.js` the seven acts, `rings.js` the text of the rings, `story.js` ties them to the scroll | by hand |
+| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll | by hand |
 | `site/media/act-*.webp`, `site/media/card.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link | `stills.mjs` |
 | `site/media/<scene>.mp4`, `.webp` | the films of the program with their posters, `main.webp` the picture | `film.mjs`, `cut.mjs` |
 | `site/fonts/tracy-cut.woff2` | the display face: capitals (small letters are capitals too), digits, `. , : ! ? ' & / - + %`, no brackets, quotes or dashes | `scripts/utils/site-font/make.mjs` |

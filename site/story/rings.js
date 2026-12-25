@@ -1,4 +1,5 @@
-// What is cut into the rings of the logs: lines of the log the films of the page show, as a picture for Woodcut.setText.
+// What is written in the pictures, as one picture for Woodcut.setText: in the rings of the logs, lines of the log the films of
+// the page show; under them, the words on the slips of the solved cases.
 const lines = [
   '10:30:47.918 MSRV CDS  info  Container 1001 published for /media/usb0',
   '10:37:14.229 VEHS CAN  debug VehicleState speed=82.0 km/h rpm=1989',
@@ -26,11 +27,20 @@ const lines = [
   '10:37:17.866 MPLY PL   warn  Retry 5 of 96 in 458 ms',
 ];
 
-export async function ringText() {
-  const picture = new OffscreenCanvas(2048, 2048), g = picture.getContext('2d', { alpha: false });
-  await document.fonts.load('60px Mono').catch(() => {});
-  g.fillStyle = '#000'; g.fillRect(0, 0, 2048, 2048);
+// The kinds of bugs, in the order of cases.js, and the one of this story
+const words = ['1947', 'Race', 'Leak', 'Loop', 'Deadlock', 'Reopened', 'Heisenbug', 'Sorry, not a bug', 'Feature?'];
+
+export async function writing() {
+  const picture = new OffscreenCanvas(2048, 2560), g = picture.getContext('2d', { alpha: false });
+  await Promise.all([document.fonts.load('60px Mono'), document.fonts.load('60px "Tracy Cut"')]).catch(() => {});
+  g.fillStyle = '#000'; g.fillRect(0, 0, 2048, 2560);
   g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 3.5; g.font = '57px Mono, monospace';
   lines.forEach((line, i) => { const y = (i + .78) * 2048 / lines.length; g.fillText(line, 0, y); g.strokeText(line, 0, y); });
+  g.textAlign = 'center';
+  words.forEach((word, i) => {
+    const font = size => g.font = `${size}px "Tracy Cut", sans-serif`; font(150);
+    font(Math.min(150, 150 * 590 / g.measureText(word).width));
+    g.fillText(word, (i % 3 + .5) * 2048 / 3, 2048 + (Math.floor(i / 3) + .82) * 512 / 3);
+  });
   return picture;
 }

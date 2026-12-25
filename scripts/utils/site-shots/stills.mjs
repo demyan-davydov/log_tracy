@@ -9,10 +9,9 @@ import { runPage } from "./chrome-page.mjs";
 const moments = { log: [0, 2.2], trail: [.55, 1], evidence: [.64, 2.2], archive: [.5, 1], shootout: [.343, 1], alley: [.42, 1], wall: [.72, 1] };
 
 async function draw(moments) {
-    const { Woodcut } = await import("/story/engine.js"), { makeMeshes } = await import("/story/actors.js");
-    const { acts } = await import("/story/acts.js"), { ringText } = await import("/story/rings.js");
+    const { Woodcut } = await import("/story/engine.js"), { acts, makeMeshes } = await import("/story/acts.js"), { writing } = await import("/story/rings.js");
     const canvas = new OffscreenCanvas(1600, 1000), woodcut = new Woodcut(canvas), meshes = makeMeshes(woodcut);
-    woodcut.setText(await ringText());
+    woodcut.setText(await writing());
     const frame = (name, [p, t]) => woodcut.render({ ...acts[name]({ g: meshes, p, t, aspect: canvas.width / canvas.height }), dpr: 1.4 });
     // Drawn and copied in one go: a canvas of WebGL keeps its picture until the next turn only
     const copy = (name, moment) => {
@@ -29,9 +28,9 @@ async function draw(moments) {
 
     [canvas.width, canvas.height] = [1200, 630];
     const [card, g] = copy("log", moments.log);
-    await Promise.all([document.fonts.load("100px Cut"), document.fonts.load("600 24px Manrope")]);
+    await Promise.all([document.fonts.load("100px Tracy Cut"), document.fonts.load("600 24px Manrope")]);
     const words = (text, x, y) => { for (const by of [5, 3, 0]) { g.fillStyle = by ? "#15110f" : "#fdf1d8"; g.fillText(text, x + by, y + by); } };
-    g.font = "138px Cut";
+    g.font = "138px Tracy Cut";
     words("There's a bug", 56, 190);
     words("in the log.", 56, 312);
     g.font = "600 25px Manrope";
@@ -45,7 +44,7 @@ async function draw(moments) {
 const types = { js: "text/javascript", woff2: "font/woff2" };
 mkdirSync(root + "site/media", { recursive: true });
 await runPage(draw, [moments], {
-    head: `<style>@font-face { font-family: Cut; src: url(/fonts/tracy-cut.woff2) } @font-face { font-family: Manrope; font-weight: 600; src: url(/fonts/manrope-600.woff2) }
+    head: `<style>@font-face { font-family: "Tracy Cut"; src: url(/fonts/tracy-cut.woff2) } @font-face { font-family: Manrope; font-weight: 600; src: url(/fonts/manrope-600.woff2) }
         @font-face { font-family: Mono; src: url(/fonts/mono-500.woff2) }</style>`,
     file: path => /^(story|fonts)\/[\w-]+\.\w+$/.test(path) && existsSync(root + "site/" + path) ? [readFileSync(root + "site/" + path), types[path.split(".").at(-1)]] : null,
     sent: (name, bytes) => { writeFileSync(root + "site/media/" + name, bytes); console.log(`site/media/${name} ${Math.round(bytes.length / 1024)} KB`); },

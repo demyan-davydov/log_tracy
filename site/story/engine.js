@@ -78,6 +78,24 @@ function wind(mesh) {
   }
   return mesh;
 }
+// One mesh of many: [[mesh, matrix], ...]. What is cast once and moves as one is drawn in one call
+export function join(pieces) {
+  const data = new Float32Array(pieces.reduce((n, [mesh]) => n + mesh.data.length, 0)), index = new Uint32Array(pieces.reduce((n, [mesh]) => n + mesh.index.length, 0));
+  let o = 0, k = 0;
+  for (const [{ data: d, index: ix }, m] of pieces) {
+    const n = M.normal(m), volume = m[0] * n[0] + m[1] * n[1] + m[2] * n[2], way = Math.sign(volume), size = Math.cbrt(Math.abs(volume)), base = o / 8;
+    for (let i = 0; i < d.length; i += 8, o += 8) {
+      const x = d[i], y = d[i + 1], z = d[i + 2], a = d[i + 3], b = d[i + 4], c = d[i + 5];
+      for (let r = 0; r < 3; r++) { data[o + r] = m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]; data[o + 3 + r] = n[r] * a + n[3 + r] * b + n[6 + r] * c; }
+      const l = way / (Math.hypot(data[o + 3], data[o + 4], data[o + 5]) || 1);
+      for (let r = 3; r < 6; r++) data[o + r] *= l;
+      data[o + 6] = d[i + 6] * size; data[o + 7] = d[i + 7] * size;
+    }
+    // a mirrored piece is wound the other way
+    for (let i = 0; i < ix.length; i += 3) { index[k++] = base + ix[i]; index[k++] = base + ix[i + (way < 0 ? 2 : 1)]; index[k++] = base + ix[i + (way < 0 ? 1 : 2)]; }
+  }
+  return { data, index };
+}
 const TAU = Math.PI * 2;
 // profile: [[radius, y], ...] from the bottom up; fold(angle, y) scales the radius
 export function lathe(profile, nu = 40, { rings = true, fold = () => 1, steps = 5 } = {}) {
@@ -178,7 +196,7 @@ void main(){
     float rows=16.,x=rr*rows*1.06,ring=floor(x),v=fract(x); float mask=step(2.,ring)*step(ring,14.5);
     float rm=(ring+.5)/rows/1.06*uP.x, u=(1.5708-a+hash(vec2(ring,uP.y))*6.)*rm/(uP.x/rows*1.06)/27.; 
     float row=mod(ring*7.+floor(uP.y*13.),24.);
-    float tx=texture(uText,vec2(u+uQ.x,(row+1.-clamp((v-.08)/.84,0.,1.))/24.)).r*mask*step(.08,v)*step(v,.92);
+    float tx=texture(uText,vec2(u+uQ.x,(row+1.-clamp((v-.08)/.84,0.,1.))/30.)).r*mask*step(.08,v)*step(v,.92);
     float seen=clamp(tm*1.6*min(uTorC.z,1.)+uP.z,0.,1.);
     if(seen>.02){ add+=seen*.75*(1.-bark); inkOver=max(inkOver,tx*seen); 
       if(row==5.||row==14.){ lit=mix(lit,vec3(.98,.76,.0),seen*step(.03,v)*step(v,.97)*mask*uP.w); }
@@ -221,6 +239,9 @@ void main(){
     float a=atan(vL.z,vL.x); vec2 q=vec2(a*3.2,(vL.y-uP.x)/uP.y); if(q.y>.25&&q.y<.75){ float c=floor(q.x/1.25),f=fract(q.x/1.25)-.5; float L=.18+.2*hash(vec2(c,2.)); float d=length(vec2(max(abs(f)-L,0.)*1.25*.36,(q.y-.5)*.5)); if(d<.1){ over=1.; overC=mod(c,3.)==0.?vec3(1.,.75,.0):vec3(.62,.60,.62);} } }
   else if(uPat==8){ // boards. P: width, turn
     vec2 q=uP.y>.5?vH.yx:vH; float b=floor(q.x/uP.x),f=fract(q.x/uP.x); h=q; add+=(hash(vec2(b,1.))-.5)*.22+(noise(vec2(q.x*7.,q.y*.5+b*9.))-.5)*.35; if(min(f,1.-f)*uP.x<.018) inkOver=1.; }
+  else if(uPat==10){ // a slip of paper. P: its word (a cell under the lines of the log), the part of the cell it shows across and up
+    vec2 q=vec2(vL.x/.42,vL.y/.30)*uP.yz+.5;
+    if(vL.z>0.) inkOver=texture(uText,vec2((mod(uP.x,3.)+q.x)/3.,.8+.2*(floor(uP.x/3.)+1.-q.y)/3.)).r; }
   else if(uPat==9){ // wet ground: broken strokes
     add+=(noise(vec2(vW.x*.5,vW.z*1.8))-.5)*.45; }
   float tone=uAmb.x*(.55+.45*N.y)+key+tor+fla+rim+add*(key+tor+fla+uAmb.x+.12);
@@ -300,7 +321,7 @@ export class Woodcut {
     gl.bindVertexArray(null);
     return { vao, n: index.length };
   }
-  // the lines of a log cut into the rings: 24 rows of white text on black
+  // the writing (rings.js), white on black: 24 rows for the rings of the logs, then the words of the slips, three in a row
   setText(source) {
     const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.text);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, source); gl.generateMipmap(gl.TEXTURE_2D);

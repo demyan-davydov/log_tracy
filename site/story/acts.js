@@ -3,7 +3,10 @@
 // frames, so scrolling back plays the story backwards.
 import { V, M, colour as c } from './engine.js';
 import * as A from './actors.js';
+import { cases, PINS, parts } from './cases.js';
 const { smooth, clamp, TERRA, INK, CREAM, GOLD } = A, TAU = Math.PI * 2, mix = (a, b, t) => a + (b - a) * t;
+
+export const makeMeshes = ink => Object.fromEntries(Object.entries({ ...A.parts, ...parts }).map(([k, m]) => [k, ink.mesh(m)]));
 
 const dusk = { mid: TERRA, lit: c('#f08a4c'), ink: INK, tone: [.04, .55, .28] };
 const night = { mid: c('#7c2a1b'), lit: c('#d2603a'), ink: INK, tone: [.30, .55, .30] };
@@ -119,23 +122,34 @@ function alley({ g, p, t, aspect }) {
 }
 
 // 7. The wall of solved cases
-const kinds = [['#e0a51e', '#7a4a00'], ['#d95a38', '#6d1f10'], ['#8f8a86', '#3c3836'], ['#f0dcae', '#96794a'], ['#5d86b8', '#1f3550'], ['#b7624f', '#4a1c14'], ['#7fa84f', '#33501a']];
+const PLACE = [2, 1, 0, 4, 7, 5, 3, 6]; // where on the rings each case hangs, eighths of a turn from the right
 function wall({ g, p: scrolled, t, aspect }) {
   const p = clamp((scrolled - .2) / .8); // it is all in view first
   const out = [], C = [1.5, 2.95, 0], R = 2.35, tall = aspect < .95;
   out.push([g.wall, { ...A.mat(c('#c4603d'), c('#74301c')), pat: 8, p: [.9, 1, 0, 0], outline: 0, grain: 1.4 }, M.t(0, 0, -.12)]);
   out.push([g.ground, { ...A.mat(c('#8d4a2a'), c('#3d1d10')), pat: 8, p: [.55, 0, 0, 0], outline: 0, noShadow: true }, M.id()]);
-  out.push([g.slab, { ...A.wood, pat: 1, p: [1, 2.6, 0, 0], grain: 1.4, outline: 3, holes: A.holes([[-.78, .28, .03, 1], [.72, -.42, .026, 1]]) }, M.mul(M.t(...C), M.s(R))]);
-  const pinned = (x, y, s, colour, tilt, more = {}) => { out.push([g.card, { ...A.mat(c('#fff6e0'), c('#d9c296')), flat: .25 }, M.mul(M.t(x, y + .13 * s, .05), M.rz(tilt), M.s(s * 3.7, s * 6.9, 1))]);
-    A.bug(g, out, { at: [x, y - .10 * s, .06 - .30 * s], yaw: Math.PI, pitch: -Math.PI / 2, look: [0, -2.05], scale: s, colour, blink: 1, smile: -.6, feel: 0, ...more }); out.push([g.pin, A.mat(c('#e2432a'), c('#8d1f10')), M.mul(M.t(x, y + 1.02 * s, .06), M.rx(1.2), M.s(.55 + .5 * s))]); };
-  kinds.forEach((k, i) => { const a = i / kinds.length * TAU + .35; pinned(C[0] + Math.cos(a) * R * .69, C[1] + Math.sin(a) * R * .69, .38, k.map(c), Math.sin(i * 5) * .12); });
+  out.push([g.slab, { ...A.wood, pat: 1, p: [1, 2.6, 0, 0], grain: 1.4, outline: 3, holes: A.holes([[-.87, .04, .026, 1], [.44, -.05, .022, 1]]) }, M.mul(M.t(...C), M.s(R))]);
+  // a slip of paper with a word: how wide the whole cell of the word would be, and the part of it that is needed
+  const slip = (m, word, cell, wide) => out.push([g.card, { ...A.mat(c('#fff6e0'), c('#d9c296')), flat: .25, pat: 10, p: [word, wide, .86, 0] }, M.mul(m, M.s(cell * wide / .42, cell * .25 * .86 / .30, 1))]);
+  const pin = (m, colour, size) => out.push([g.pin, A.mat(colour, V.mul(colour, .55)), M.mul(m, M.rx(1.2), M.s(size))]);
+  cases.forEach(({ size, up = 0, slip: [sx, sy, tilt], wide, pins, draw }, i) => {
+    const turn = (PLACE[i] + .5) / 8 * TAU, x = Math.cos(turn), y = Math.sin(turn), on = M.mul(M.t(C[0] + x * R * .69, C[1] + y * R * .69 + .05 + up, .05), M.s(size)), rim = R * (A.bump(turn, 0, .009) - .69) / size;
+    slip(M.mul(on, M.t(sx, sy, .010), M.rz(tilt), M.s(1 / size)), i, .72, wide);
+    draw(([mesh, material], place) => out.push([g[mesh], material, place ? M.mul(on, place) : on]), t + i * 1.7, [x * rim, y * rim - (.05 + up) / size]);
+    pins.forEach(([x, y, z = 0, colour], k) => pin(M.mul(on, M.t(x, y, z)), PINS[colour ?? (i + k) % 3], 1.1));
+  });
   const wink = smooth(.62, .64, p) * (1 - smooth(.72, .74, p)), hatOff = smooth(.44, .52, p) * (1 - smooth(.78, .86, p)), last = smooth(.10, .22, p);
   // the best one, in the middle, not amused
-  if (last > 0) pinned(C[0], C[1] + (1 - last) * 1.4, .80 + .5 * (1 - last), undefined, -.03, { blink: blinks(t * 1.4), gaze: [-.8, -.1], look: [-.2, -2.05], feel: Math.sin(t * 2) * .6 });
+  if (last > 0) {
+    const s = .94 + .5 * (1 - last), y = C[1] + .08 + (1 - last) * 1.4, z = .05 + .5 * (1 - last); // it comes over the others
+    slip(M.mul(M.t(C[0], y - .74 * s, z), M.rz(-.03)), cases.length, 1.15 * s, .70);
+    A.bug(g, out, { at: [C[0], y - .24 * s, z + .20 * s], yaw: Math.PI, pitch: -Math.PI / 2, look: [-.2, -2.05], scale: s, blink: blinks(t * 1.4), smile: -.6, gaze: [-.8, -.1], feel: Math.sin(t * 2) * .6 });
+    pin(M.t(C[0], y + .20 * s, z + .62 * s), PINS[0], .8 + .7 * s);
+  }
   const x = tall ? -.25 : -1.35, z = tall ? 3.6 : 4.3, near = 1 - smooth(.18, .30, p);
   A.detective(g, out, { at: [x, 0, z], yaw: mix(.25, 1.6, near), look: [.12, -.12 - .25 * near], twist: .05, lean: -.05, smile: smooth(.24, .34, p), blink: Math.max(blinks(t + 1), 0) + wink * 0, left: V.mix([.52, .86, .08], [.30, 1.35, .45], near), poleL: [1, -.2, -.6],
     right: V.mix([-.50, .86, .08], [-.44, 1.60, .24], hatOff), poleR: [-1, -.2, -.5], hat: .05 * hatOff + .012 * Math.sin(t * 2), hatPitch: -.10 * hatOff, gaze: [.2, .1], brow: -.35 });
-  return { items: out, sky: dusk, camera: { eye: [mix(.8, .1, p), 2.3, tall ? 12 : mix(9.2, 10.2, p)], to: [tall ? .95 : .3, tall ? 2.3 : 2.2, 0], fov: lens(aspect, .60, tall ? .44 : .5), shift: [0, 0] },
+  return { items: out, sky: dusk, camera: { eye: [mix(.8, .1, p), 2.3, tall ? 12 : mix(9.8, 10.8, p)], to: [tall ? .95 : .3, tall ? 2.3 : 2.2, 0], fov: lens(aspect, .60, tall ? .44 : .5), shift: [0, tall ? 0 : -.05] },
     key: { at: [-3.2, 6.2, 8.5], to: [.5, 2.2, 0], fov: .95, near: 2, far: 30, cone: 1.05, soft: .93, power: 1.05 }, ambient: .13, rim: .25 };
 }
 

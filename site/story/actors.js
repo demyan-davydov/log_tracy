@@ -27,7 +27,7 @@ const BAND = M.s(1, 1, 1.19);
 const coat = lathe([[.02, .40], [.45, .41], [.455, .47], [.40, .66], [.345, .86], [.355, 1.02], [.345, 1.16], [.24, 1.29], [.12, 1.35]], 60, { rings: false, fold: (a, y) => 1 + .055 * Math.sin(a * 7 + 1) * smooth(.95, .45, y) });
 const collar = surface(30, 6, (u, v) => { const a = -Math.PI / 2 + (u - .5) * TAU * .86, r = .17 + .17 * v; return [Math.cos(a) * r * 1.05, 1.25 + .17 * v - .06 * v * Math.cos((u - .5) * TAU), Math.sin(a) * r]; }, (u, v) => [u * 1.5, v]);
 const belt = lathe([[.33, -.04], [.375, -.035], [.375, .035], [.33, .04]], 40, { steps: 2 });
-const parts = {
+export const parts = {
   crown, brim, band, coat, collar, belt,
   head: lathe([[0, -.27], [.13, -.25], [.225, -.14], [.255, 0], [.24, .13], [.16, .23], [0, .27]], 32, { steps: 4 }),
   nose: ball(.09), ear: ball(.07, 14, 10), eye: ball(.066, 18, 12), pupil: ball(.034, 12, 8), hand: ball(.085, 18, 12), knuckle: ball(.045, 10, 8),
@@ -57,7 +57,7 @@ Object.assign(parts, {
 });
 
 // ---- logs; the axis is +y of the mesh, turned by the sets
-const bump = (a, y, k) => 1 + k * (.5 * Math.sin(a * 23 + Math.sin(y * 1.7) * 1.2) + .35 * Math.sin(a * 37 + y * .9) + .6 * Math.sin(a * 5 + y * .35));
+export const bump = (a, y, k) => 1 + k * (.5 * Math.sin(a * 23 + Math.sin(y * 1.7) * 1.2) + .35 * Math.sin(a * 37 + y * .9) + .6 * Math.sin(a * 5 + y * .35));
 Object.assign(parts, {
   trunk: surface(150, 40, (u, v) => { const a = u * TAU, y = (v - .5) * 30, r = 3 * bump(a, y, .010); return [Math.cos(a) * r, y, Math.sin(a) * r]; }, (u, v) => [u * TAU * 3, (v - .5) * 30]),
   bigTrunk: surface(130, 10, (u, v) => { const a = u * TAU, y = -v * 26, r = 5.2 * bump(a, y, .009); return [Math.cos(a) * r, y, Math.sin(a) * r]; }, (u, v) => [u * TAU * 5.2, v * 26], true),
@@ -73,7 +73,6 @@ parts.star = (() => { // the flash of a shot: spikes around +z
   const data = [], index = []; for (let i = 0; i < 9; i++) { const a = i / 9 * TAU, l = i % 2 ? .28 : .52, b = data.length / 8; const e = [Math.cos(a) * l, Math.sin(a) * l, .1], s = [Math.cos(a + .35) * .12, Math.sin(a + .35) * .12, 0], r = [Math.cos(a - .35) * .12, Math.sin(a - .35) * .12, 0]; for (const p of [[0, 0, .12], s, e, r]) data.push(...p, 0, 0, 1, p[0], p[1]); index.push(b, b + 1, b + 2, b, b + 2, b + 3); } return { data, index };
 })();
 
-export const makeMeshes = ink => Object.fromEntries(Object.entries(parts).map(([k, m]) => [k, ink.mesh(m)]));
 
 const skin = mat(c('#f7cda0'), c('#d2925f'), { flat: .55, shade: .15 }), felt = mat(CREAM, c('#d9bd88'), { grain: 5 }), cloth = mat(c('#dcc79c'), c('#6f5a41'), { grain: 5 }), black = mat(c('#5a4f49'), c('#2a2320')), solid = mat(INK, INK, { flat: 1, outline: 0 }), white = mat([1, 1, 1], [1, 1, 1], { flat: .8, shade: .3 }), gold = mat(GOLD, c('#a86f00')), steel = mat(c('#e9e4da'), c('#7f7a78')), fur = mat(c('#3a302b'), INK, { outline: 0 });
 const noOut = m => ({ ...m, outline: 0 });
