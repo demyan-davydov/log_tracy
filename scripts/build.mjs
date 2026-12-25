@@ -512,7 +512,10 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
             closeSync(handle);
         }
         const output = readFileSync(file, "utf8");
-        appendFileSync(briefLog, (echo ? `> ${program} ${args.join(" ")}\n` : "") + output);
+        const logged = (echo ? `> ${program} ${args.join(" ")}\n` : "") + output;
+        appendFileSync(briefLog, logged);
+        const keptLog = process.env[keptLogVariable];
+        if (keptLog !== undefined) appendFileSync(keptLog, logged);
         if (result.error) throw new BuildError(`can't run ${program}: ${result.error.message}`);
         for (const line of filterBuildOutput(output, { failed: result.status !== 0, root: process.cwd(), log: briefLog }))
             console.log(line);
@@ -1006,16 +1009,16 @@ function benchAgainst(toolArgs, callerDir) {
     }
 }
 
-// Set for the run of the tests whose output is being kept (runTestsKeepingLog), so that it runs them
-const keptMark = "LOG_TRACY_TEST_LOG";
+// Set for the run of the tests whose output is being kept (runTestsKeepingLog), so that it runs them: the path of the
+// file its steps append their whole output to with --brief
+const keptLogVariable = "LOG_TRACY_TEST_LOG";
 
 // The tests of `argv` run again as a process of their own, whose output is kept if they fail (failed-log.mjs)
 function runTestsKeepingLog(argv) {
     const root = fileURLToPath(new URL("..", import.meta.url));
     return runKeepingLog(process.execPath, [fileURLToPath(import.meta.url), ...argv], {
         dir: join(root, "build"),
-        whole: argv.includes("--brief") ? join(root, briefLogPath) : null,
-        env: { ...process.env, [keptMark]: "1" },
+        wholeVariable: keptLogVariable,
     }).then(({ status, kept }) => {
         if (kept !== null) console.error(`The output of the failed run is kept: ${relative(root, kept)}`);
         process.exitCode = status;
@@ -1024,7 +1027,8 @@ function runTestsKeepingLog(argv) {
 
 /// Runs a command line of build.mjs (`argv` without node and the script) the way the command
 /// line does: a BuildError or BenchError is told without a stack and exits with 1. test.mjs
-/// runs its tests through it.
+/// runs its tests through it. `test` runs in a process of its own, the same command line again,
+/// whose output is kept if it fails (runTestsKeepingLog).
 export function runCommandLine(argv) {
     const fail = (e) => {
         if (!(e instanceof BuildError || e instanceof BenchError)) throw e;
@@ -1034,7 +1038,7 @@ export function runCommandLine(argv) {
     };
     try {
         const tests = argv[0] === "test" && !argv.includes("--help") && !argv.includes("-h");
-        if (tests && process.env[keptMark] === undefined) runTestsKeepingLog(argv).catch(fail);
+        if (tests && process.env[keptLogVariable] === undefined) runTestsKeepingLog(argv).catch(fail);
         else main(argv)?.catch(fail); // pack-libs is asynchronous
     } catch (e) {
         fail(e);

@@ -2,14 +2,14 @@
 // Run: node --test "tests/js/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runKeepingLog } from "../../scripts/utils/failed-log.mjs";
 
 // Runs `code` in node, its log kept in a folder of the test's own: what it returned, what it showed and the files left
-async function kept(code, options = {}) {
+async function kept(code) {
     const dir = mkdtempSync(join(tmpdir(), "failed-log-"));
     const shown = { out: "", err: "" };
     try {
@@ -18,19 +18,13 @@ async function kept(code, options = {}) {
             now: () => new Date(2026, 11, 25, 1, 2, 3),
             stdout: { write: chunk => { shown.out += chunk; } },
             stderr: { write: chunk => { shown.err += chunk; } },
-            ...(options.whole !== undefined && { whole: writtenWhole(dir, options.whole) }),
+            wholeVariable: "WHOLE_LOG",
         });
-        const files = readdirSync(dir).filter(name => name !== "whole.log");
+        const files = readdirSync(dir);
         return { ...result, shown, files, text: result.kept && readFileSync(result.kept, "utf8") };
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
-}
-
-function writtenWhole(dir, text) {
-    const file = join(dir, "whole.log");
-    writeFileSync(file, text);
-    return file;
 }
 
 test("a failed run keeps what it printed, both streams, under the time it started; it is shown as it was", async () => {
@@ -57,8 +51,24 @@ test("a run killed by a signal is a failed one", { skip: process.platform === "w
     assert.equal(run.files.length, 1);
 });
 
-test("with a whole log of its own (--brief), that one is kept, and after it what was shown", async () => {
+// The run writes its whole log, as the steps of --brief do
+const writesWhole = "require('fs').appendFileSync(process.env.WHOLE_LOG, 'all the steps said\\n');";
+
+test("a run that wrote its whole log (--brief) keeps that one, and after it what was shown", async () => {
     // the script's own errors are only shown, no step writes them to the whole log
-    const run = await kept("console.error('no such module'); process.exitCode = 1", { whole: "all the steps said\n" });
+    const run = await kept(`${writesWhole} console.error('no such module'); process.exitCode = 1`);
     assert.equal(run.text, "all the steps said\nno such module\n");
+    assert.equal(run.files.length, 1);
+});
+
+test("a run that failed before it wrote a whole log (a mistyped option) keeps what was shown", async () => {
+    const run = await kept("console.error('unknown option'); process.exitCode = 1");
+    assert.equal(run.text, "unknown option\n");
+    assert.equal(run.files.length, 1);
+});
+
+test("a run that passed leaves no whole log either", async () => {
+    const run = await kept(writesWhole);
+    assert.equal(run.status, 0);
+    assert.deepEqual(run.files, []);
 });
