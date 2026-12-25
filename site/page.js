@@ -5,6 +5,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ── The films ──
 
+const { play: playLabel, pause: pauseLabel } = document.querySelector("main").dataset; // the button of a film, in the language of the page
 const screens = new WeakMap(); // the screen of a film → its video
 const inView = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) {
@@ -25,7 +26,7 @@ function screenOf(link) {
   Object.assign(video, { muted: true, loop: true, playsInline: true, preload: "metadata", poster: picture.src, src: link.href, width: picture.width, height: picture.height });
   video.setAttribute("aria-label", picture.alt);
   button.type = "button";
-  const paused = off => { screen.classList.toggle("paused", off); button.setAttribute("aria-label", off ? "Play the film" : "Pause the film"); };
+  const paused = off => { screen.classList.toggle("paused", off); button.setAttribute("aria-label", off ? playLabel : pauseLabel); };
   paused(still);
   screen.addEventListener("click", () => {
     paused(!screen.classList.contains("paused"));

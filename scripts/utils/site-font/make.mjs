@@ -10,6 +10,8 @@ mkdirSync(out, { recursive: true });
 
 // Glyphs on a grid: 700 high, stems 128 wide. Contours of [x, y]; a second one that lies in the
 // first is a hole ("-" before it). Widths include no side bearings.
+// A new glyph goes last: the slips of the knife are drawn from one row of random numbers, one glyph after another, and a glyph
+// put between others would change the shapes of all after it.
 const G = {
   A: [330, [[0, 0], [100, 700], [230, 700], [330, 0], [205, 0], [194, 120], [136, 120], [125, 0]], [[148, 228], [182, 228], [166, 470]]],
   B: [310, [[0, 0], [0, 700], [215, 700], [292, 640], [292, 425], [236, 366], [310, 300], [310, 66], [226, 0]], [[128, 112], [172, 112], [182, 130], [182, 290], [170, 306], [128, 306]], [[128, 414], [160, 414], [168, 430], [168, 572], [158, 590], [128, 590]]],
@@ -59,7 +61,13 @@ const G = {
   "&": [350, [[70, 0], [0, 72], [0, 270], [64, 372], [30, 470], [30, 636], [92, 700], [220, 700], [280, 640], [280, 470], [196, 368], [232, 290], [240, 380], [350, 380], [300, 170], [350, 0], [222, 0], [212, 34], [174, 0]], [[122, 112], [168, 116], [184, 150], [130, 276], [118, 250]], [[142, 440], [176, 492], [176, 594], [138, 594], [136, 470]]],
   "%": [420, [[96, 0], [240, 700], [324, 700], [180, 0]], [[40, 360], [0, 400], [0, 660], [40, 700], [130, 700], [168, 660], [168, 400], [130, 360]], [[70, 440], [98, 440], [98, 620], [70, 620]], [[290, 0], [252, 40], [252, 300], [290, 340], [380, 340], [420, 300], [420, 40], [380, 0]], [[322, 80], [350, 80], [350, 260], [322, 260]]],
   "+": [260, [[74, 150], [74, 278], [0, 278], [0, 396], [74, 396], [74, 520], [190, 520], [190, 396], [260, 396], [260, 278], [190, 278], [190, 150]]],
+  "ẞ": [330, [[0, 0], [0, 628], [70, 700], [300, 700], [300, 590], [236, 446], [330, 372], [330, 72], [258, 0], [168, 0], [168, 116], [202, 116], [202, 316], [160, 350], [160, 430], [190, 586], [128, 586], [128, 0]]],
 };
+
+// A letter with two dots is cut lower, so that the dots don't run into the line above
+const dotted = ([width, ...contours]) => [width, ...contours.map(c => c.map(([x, y]) => [x, y * .9])),
+  ...[-1, 1].map(side => { const x = width / 2 + side * 78; return [[x - 52, 672], [x - 52, 776], [x + 52, 776], [x + 52, 672]]; })];
+Object.assign(G, { "Ä": dotted(G.A), "Ö": dotted(G.O), "Ü": dotted(G.U) });
 
 let seed = 7;
 const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
@@ -80,7 +88,7 @@ const SIDE = 20;
 const glyphs = [{ width: 300, contours: [[[0, 0], [0, 700], [300, 700], [300, 0]]], codes: [] }, { width: 150, contours: [], codes: [0x20, 0xa0] }];
 for (const [ch, g] of Object.entries(G)) {
   glyphs.push({ ...carve(g, 1), codes: [ch.codePointAt(0)] });
-  if (/[A-Z]/.test(ch)) glyphs.push({ ...carve(g, 1.25), codes: [ch.toLowerCase().codePointAt(0)] });
+  if (ch.toLowerCase() !== ch) glyphs.push({ ...carve(g, 1.25), codes: [ch.toLowerCase().codePointAt(0)] });
 }
 
 // ---- a TrueType file, by the specification
