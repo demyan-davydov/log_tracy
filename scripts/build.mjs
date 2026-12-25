@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync,
     readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -17,8 +17,11 @@ import { brotliCompress, brotliDecompressSync, constants as zlibConstants } from
 import { BenchError, benchCompileArgs, benchFile as benchFileOf, benchSideFiles, benchUsage, compareAnswers, compareRuns,
     defaultBenchArgs, formatAnswerDifference, formatComparison, parseBenchArgs, runOrder } from "./utils/bench.mjs";
 import { filterBuildOutput } from "./build-output-filter.mjs";
+import { changedFiles } from "./utils/changed-files.mjs";
+import { affectedRoots, packagesOf } from "./utils/changed-roots.mjs";
 import { runKeepingLog } from "./utils/failed-log.mjs";
 import { dSourceRoots } from "./utils/source-roots.mjs";
+import { defaultJobs, partsProblems, partsTotals, runParts } from "./utils/test-parts.mjs";
 
 export const commands = ["build", "test", "dist", "gen-log", "bench", "pack-libs"];
 
@@ -34,7 +37,15 @@ Commands:
   build           build the program (the default) into build/<platform>-<arch>-<type>/,
                   the Sciter library next to it
   test            the D unittests, the JS tests (tests/js) and the names of .ai/ the code
-                  no longer has (scripts/utils/check-ai-context.mjs)
+                  no longer has (scripts/utils/check-ai-context.mjs). The D unittests are
+                  built into one program (configuration all-tests of dub.sdl), which runs
+                  in several processes, a part of the tests each
+  test --changed  of the D unittests only those of the packages changed since master (the
+                  commits of the branch and what isn't committed) and of the packages that
+                  depend on them; before a merge run them all
+  test --jobs <n>
+                  the D unittests in n processes: half the cores by default, four at the
+                  most
   test --module <file.d>
                   the unittests of one D module and of the modules it imports, without
                   dub (one that doesn't depend on Sciter): built into build/tools/
@@ -91,6 +102,11 @@ names of .ai/ the code no longer has; the same as node scripts/build.mjs test.
 Usage: node scripts/test.mjs [options]
 
 Options:
+  --changed       of the D unittests only those of the packages changed since master (the
+                  commits of the branch and what isn't committed) and of the packages that
+                  depend on them; before a merge run them all
+  --jobs <n>      the D unittests in n processes, a part of them each: half the cores by
+                  default, four at the most
   --module <file.d>
                   the unittests of one D module and of the modules it imports, without
                   dub (one that doesn't depend on Sciter)
@@ -128,11 +144,19 @@ export function parseCommand(argv) {
     let module = null;
     const filters = [];
     let brief = false;
+    let changed = false;
+    let jobs = null;
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === "--release") release = true;
         else if (arg === "--debug-channel") debugChannel = true;
         else if (arg === "--brief") brief = true;
+        else if (arg === "--changed") changed = true;
+        else if (arg === "--jobs" || arg.startsWith("--jobs=")) {
+            const value = arg === "--jobs" ? argv[++i] : arg.slice("--jobs=".length);
+            if (!/^[1-9]\d{0,2}$/.test(value ?? "")) throw new BuildError("--jobs needs the number of processes: --jobs 4");
+            jobs = Number(value);
+        }
         else if (arg === "--arch" || arg.startsWith("--arch=")) {
             const value = arg === "--arch" ? argv[++i] : arg.slice("--arch=".length);
             if (value === undefined) throw new BuildError(`--arch needs one of: ${arches.join(", ")}`);
@@ -160,6 +184,12 @@ export function parseCommand(argv) {
         throw new BuildError(`${command} takes no --release`);
     if (debugChannel && command !== "build") throw new BuildError("--debug-channel is an option of build");
     if (arch && command === "pack-libs") throw new BuildError("pack-libs packs every library, it takes no --arch");
+    for (const [option, given] of [["--changed", changed], ["--jobs", jobs !== null]]) {
+        if (!given) continue;
+        if (command !== "test") throw new BuildError(`${option} is an option of test: node scripts/build.mjs test ${option}`);
+        if (filters.length > 0 || module !== null)
+            throw new BuildError(`${option} is for the whole run, --filter and --module choose their tests themselves`);
+    }
     if (filters.length > 0) {
         if (command !== "test") throw new BuildError("--filter is an option of test: node scripts/build.mjs test --filter <name>");
         if (module !== null) throw new BuildError("--filter is for dub test, --module runs druntime's runner: one of them");
@@ -170,16 +200,19 @@ export function parseCommand(argv) {
         return { command, release: false, arch: null, module, ...(brief && { brief }) };
     }
     return { command, release: release || command === "dist", arch, ...(filters.length > 0 && { filters }),
-        ...(brief && { brief }), ...(debugChannel && { debugChannel }) };
+        ...(brief && { brief }), ...(debugChannel && { debugChannel }), ...(changed && { changed }),
+        ...(jobs !== null && { jobs }) };
 }
 
 /// The arguments of dub for `build` or `test` (whose build type is always unittest); `filters`
 /// go to unit-threaded's runner of `test`, `subpackage` (log_tracy:utils) tests that one instead
-/// of the program.
-export function dubArgs(command, { release, installed, arch, debugChannel, filters = [], subpackage = null }) {
+/// of the program. `allTests`, of `build` only: the common runner of the D unittests in place of the program, whose
+/// build type is unittest whatever `release` and `installed` say.
+export function dubArgs(command, { release, installed, arch, debugChannel, filters = [], subpackage = null, allTests = false }) {
     const args = [command, ...(subpackage ? [subpackage] : []), "--compiler=ldc2"];
+    if (allTests) args.push("--config=all-tests", "--build=unittest");
     // dist: the release of an installed program, settings in the user's folder (dub.sdl)
-    if (command === "build") args.push(`--build=${installed ? "dist" : release ? "release" : "debug"}`);
+    else if (command === "build") args.push(`--build=${installed ? "dist" : release ? "release" : "debug"}`);
     // the debug channel (ui/debug_channel) is in a build only when asked, a debug one too
     if (debugChannel && command === "build") args.push("--d-version=DebugChannel");
     if (arch) args.push(`--arch=${dubArchOf[arch]}`);
@@ -512,17 +545,25 @@ function run(program, args, { capture = false, echo = !capture, cwd, env } = {})
             closeSync(handle);
         }
         const output = readFileSync(file, "utf8");
-        const logged = (echo ? `> ${program} ${args.join(" ")}\n` : "") + output;
-        appendFileSync(briefLog, logged);
-        const keptLog = process.env[keptLogVariable];
-        if (keptLog !== undefined) appendFileSync(keptLog, logged);
+        logBrief((echo ? `> ${program} ${args.join(" ")}\n` : "") + output);
         if (result.error) throw new BuildError(`can't run ${program}: ${result.error.message}`);
-        for (const line of filterBuildOutput(output, { failed: result.status !== 0, root: process.cwd(), log: briefLog }))
-            console.log(line);
+        tellBrief(output, result.status !== 0);
         return result;
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+}
+
+// With --brief: the whole output of a step goes to the log, to that of the run being kept too
+function logBrief(text) {
+    appendFileSync(briefLog, text);
+    const keptLog = process.env[keptLogVariable];
+    if (keptLog !== undefined) appendFileSync(keptLog, text);
+}
+
+// With --brief: of the output of a step only what failed is shown
+function tellBrief(output, failed) {
+    for (const line of filterBuildOutput(output, { failed, root: process.cwd(), log: briefLog })) console.log(line);
 }
 
 function runOrFail(program, args, failure, options) {
@@ -634,17 +675,18 @@ function kindOfPath(path) {
     return stat === undefined ? null : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : null;
 }
 
-// The D unittests of every runner (testRunners), or of those a filter reaches, with the filters
-// that reach each; true when all of them passed
-function testD(options) {
-    const runners = testRunners(dSourceRoots(), (folder) => {
-        const file = join(folder, "dub.sdl");
-        return existsSync(file) ? readFileSync(file, "utf8") : null;
-    });
+function dubSdlOf(folder) {
+    const file = join(folder, "dub.sdl");
+    return existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+
+// The D unittests the filters name, by the runners (testRunners) they reach, with the filters that reach each; true
+// when all of them passed. A filter keeps the runners of `dub test`: one package's builds faster than all
+function testFiltered(options) {
     let ran = 0, passed = true;
-    for (const runner of runners) {
-        const filters = options.filters?.filter((filter) => filterReaches(filter, runner.root, kindOfPath));
-        if (filters?.length === 0) continue;
+    for (const runner of testRunners(dSourceRoots(), dubSdlOf)) {
+        const filters = options.filters.filter((filter) => filterReaches(filter, runner.root, kindOfPath));
+        if (filters.length === 0) continue;
         ran++;
         if (run("dub", dubArgs("test", { ...options, filters, subpackage: runner.subpackage })).status !== 0) passed = false;
     }
@@ -652,15 +694,49 @@ function testD(options) {
     return passed;
 }
 
-function test(options) {
+function changedSinceMaster() {
+    try {
+        return changedFiles("master");
+    } catch (error) {
+        throw new BuildError(`--changed can't tell what changed since master: ${error.message}`);
+    }
+}
+
+// The D unittests of every package, or with `changed` of those a change since master needs, by the common runner in
+// `jobs` processes; resolves to true when every one of them ran and passed
+async function testD({ arch, changed, jobs = defaultJobs(availableParallelism()) }) {
+    let roots = [];
+    if (changed) {
+        roots = affectedRoots(changedSinceMaster(), packagesOf(dSourceRoots(), dubSdlOf));
+        console.log(`D unittests of what changed since master: ${roots.join(", ") || "none, no D package changed"}`);
+        if (roots.length === 0) return true;
+        if (roots.length === dSourceRoots().length) roots = []; // all of them: the tests of the runner itself too
+    }
+    const options = { arch, allTests: true };
+    if (run("dub", dubArgs("build", options)).status !== 0) return false;
+    const program = join(targetPath(options), `all_tests${process.platform === "win32" ? ".exe" : ""}`);
+    const results = await runParts(program, jobs, roots.map((root) => `--root=${root}`),
+        briefLog === null ? (text) => process.stdout.write(text) : logBrief);
+    if (briefLog !== null) for (const { status, output } of results) tellBrief(output, status !== 0);
+    // a pipe of Windows is written to later: the next step, run while this process waits, would print before it
+    await new Promise((resolve) => process.stdout.write("", resolve));
+    const problems = partsProblems(results);
+    for (const problem of problems) console.log(problem);
+    const { ran, failed } = partsTotals(results);
+    console.log(`${ran} test(s) run in ${jobs} process(es), ${failed} failed.`);
+    return problems.length === 0;
+}
+
+async function test(options) {
     checkSciterLibrary(options.arch ?? process.arch);
-    const dub = testD(options);
     // a filter asks for some D tests: the rest would only be in the way
     if (options.filters) {
-        console.log(`D unittests: ${dub ? "OK" : "FAILED"}`);
-        if (!dub) throw new BuildError("Tests failed.");
+        const passed = testFiltered(options);
+        console.log(`D unittests: ${passed ? "OK" : "FAILED"}`);
+        if (!passed) throw new BuildError("Tests failed.");
         return;
     }
+    const dub = await testD(options);
     const js = run(process.execPath, jsTestArgs).status === 0;
     // the names of .ai/, AGENTS.md, CLAUDE.md and .claude/ the code no longer has
     const context = run(process.execPath, ["scripts/utils/check-ai-context.mjs"]).status === 0;
@@ -841,13 +917,38 @@ export function genLogArgs(dubFlags, platform) {
         "-od=build/tools/obj", "-oq"];
 }
 
+// dxml has unittests of its own in its modules, which don't compile with the flags of dub.sdl (-preview=dip1000):
+// a module's test takes it compiled apart, without them
+const apartPackage = "dxml";
+
+function apartObject(platform) {
+    return `build/tools/obj/${apartPackage}${platform === "win32" ? ".obj" : ".o"}`;
+}
+
+function apartFolder(dubFlags) {
+    const itsSources = new RegExp(`^-I.*[\\\\/]${apartPackage}[\\\\/]source[\\\\/]?$`);
+    return dubFlags.find((flag) => itsSources.test(flag))?.slice("-I".length);
+}
+
+/// The arguments of ldc2 that compile the package a module's test can't take with its unittests (dxml) into the object
+/// file moduleTestArgs links, `dubFlags` as there, `filesOf(folder)` the files under a folder; null when dub.sdl
+/// has no such package.
+export function apartArgs(dubFlags, platform, filesOf) {
+    const folder = apartFolder(dubFlags);
+    if (folder === undefined) return null;
+    return ["-c", ...dubFlags, ...filesOf(folder).filter((file) => file.endsWith(".d")).map((file) => join(folder, file)),
+        `-of=${apartObject(platform)}`];
+}
+
 /// The arguments of ldc2 for the unittests of one module (`file`) and of the modules it
 /// imports (-i), `dubFlags` the flags and import paths of dub.sdl as dub describes them: a
-/// main of druntime's (-main), the program in build/tools/test_<name>.
+/// main of druntime's (-main), the program in build/tools/test_<name>. It links the object file apartArgs makes: its
+/// command goes first.
 export function moduleTestArgs(dubFlags, file, platform) {
     const name = `test_${basename(file, ".d")}`;
-    return ["-unittest", "-main", "-i", ...dubFlags, file, `-of=build/tools/${name}${platform === "win32" ? ".exe" : ""}`,
-        `-od=build/tools/obj/${name}`, "-oq"];
+    const apart = apartFolder(dubFlags) === undefined ? [] : [apartObject(platform)];
+    return ["-unittest", "-main", `-i=-${apartPackage}`, ...dubFlags, file, ...apart,
+        `-of=build/tools/${name}${platform === "win32" ? ".exe" : ""}`, `-od=build/tools/obj/${name}`, "-oq"];
 }
 
 /// The flags, import paths and string import paths of dub.sdl, as dub describes them for a build in `cwd`. dub
@@ -887,7 +988,10 @@ function testModule(file, callerDir) {
     const path = [resolve(callerDir, file), resolve(file)].find((candidate) => existsSync(candidate));
     if (!path) throw new BuildError(`no file ${file}`);
     // the configuration of the tests: unit-threaded's import paths, for tests that use its asserts
-    const args = moduleTestArgs(dubCompilerFlags(undefined, "unittest"), relative(process.cwd(), path), process.platform);
+    const flags = dubCompilerFlags(undefined, "unittest");
+    const apart = apartArgs(flags, process.platform, (folder) => readdirSync(folder, { recursive: true }));
+    if (apart) runOrFail("ldc2", apart, `Building ${apartPackage} failed.`);
+    const args = moduleTestArgs(flags, relative(process.cwd(), path), process.platform);
     runOrFail("ldc2", args, "Building the unittests of the module failed.");
     const program = resolve(args.find((arg) => arg.startsWith("-of=")).slice("-of=".length));
     const status = run(program, [], { echo: false }).status;
@@ -1039,7 +1143,7 @@ export function runCommandLine(argv) {
     try {
         const tests = argv[0] === "test" && !argv.includes("--help") && !argv.includes("-h");
         if (tests && process.env[keptLogVariable] === undefined) runTestsKeepingLog(argv).catch(fail);
-        else main(argv)?.catch(fail); // pack-libs is asynchronous
+        else main(argv)?.catch(fail); // test and pack-libs are asynchronous
     } catch (e) {
         fail(e);
     }
@@ -1048,14 +1152,14 @@ export function runCommandLine(argv) {
 function main(argv) {
     const callerDir = process.cwd();
     process.chdir(fileURLToPath(new URL("..", import.meta.url))); // the project root
-    const { command, release, debugChannel, arch, toolArgs, module, filters, brief } = parseCommand(argv);
+    const { command, release, debugChannel, arch, toolArgs, module, filters, brief, changed, jobs } = parseCommand(argv);
     if (brief) startBrief();
     if (command === "gen-log") genLog(toolArgs, callerDir);
     else if (command === "bench") benchAgainst(toolArgs, callerDir);
     else if (command === "help") process.stdout.write(buildUsage);
     else if (command === "build") console.log(`Built: ${build({ release, arch, debugChannel })}`);
     else if (command === "test" && module) testModule(module, callerDir);
-    else if (command === "test") test({ arch, filters });
+    else if (command === "test") return test({ arch, filters, changed, jobs });
     else if (command === "dist") dist(arch);
     else if (command === "pack-libs") return packLibs();
     else throw new Error(`no branch of main for the command "${command}"`);

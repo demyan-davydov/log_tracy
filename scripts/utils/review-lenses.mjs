@@ -5,9 +5,9 @@
 // prints { base, paths, lenses } as JSON for the change of the current branch against `base`
 // (default master) plus the uncommitted and untracked files; on `base` itself, the uncommitted
 // ones only.
-import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { changedFiles } from "./changed-files.mjs";
 import { dSourceRoots, modulePathOf } from "./source-roots.mjs";
 
 /// Every lens, in the order they are reported
@@ -82,24 +82,10 @@ const seenFiles = /^resources\/.*\.(htm|css|js|json)$/;
 // Bridges with no look of their own
 const notUxPaths = [/^resources\/(backend|platform)\.js$/];
 
-// The files of the change: the branch against `base`, the uncommitted and the untracked ones
-function changedPaths(base) {
-    const git = args => {
-        const result = spawnSync("git", args, { encoding: "utf8" });
-        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.trim()}`);
-        return result.stdout.split("\n").filter(line => line !== "");
-    };
-    const branch = git(["rev-parse", "--abbrev-ref", "HEAD"])[0];
-    const committed = branch === base ? [] : git(["diff", "--name-only", `${base}...HEAD`]);
-    const paths = [...committed, ...git(["diff", "--name-only", "HEAD"]),
-        ...git(["ls-files", "--others", "--exclude-standard"])];
-    return [...new Set(paths)].sort();
-}
-
 // run, not imported (by the tests)
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
     process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the project root
     const base = process.argv[2] ?? "master";
-    const paths = changedPaths(base);
+    const paths = changedFiles(base);
     console.log(JSON.stringify({ base, paths, lenses: lensesFor(paths) }, null, 2));
 }

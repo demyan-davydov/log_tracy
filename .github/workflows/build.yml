@@ -60,13 +60,21 @@ jobs:
           Get-ChildItem env: | Where-Object { $before[$_.Name] -cne $_.Value } |
             ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
 
-      # the unittests load Sciter: on Linux with a display, should it need one
+      # the unittests load Sciter: on Linux with a display, should it need one. In one process: a runner has three or
+      # four cores, and the parts side by side are not tried there yet. The step takes 3 to 6 minutes: one that hangs is
+      # stopped, its log ends with the test it hangs in
       - name: Test
         if: runner.os != 'Linux'
-        run: node scripts/test.mjs
+        timeout-minutes: 20
+        run: node scripts/test.mjs --jobs 1
       - name: Test
         if: runner.os == 'Linux'
-        run: xvfb-run -a node scripts/test.mjs
+        timeout-minutes: 20
+        run: xvfb-run -a node scripts/test.mjs --jobs 1
+      # the engine alone, without Sciter: the tests above are one program with the window in it
+      - name: The engine builds without the window
+        if: runner.os == 'Linux'
+        run: dub build log_tracy:engine --config=unittest --build=unittest --compiler=ldc2
       - name: Distribution
         run: node scripts/build.mjs dist
 

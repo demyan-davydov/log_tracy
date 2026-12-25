@@ -17,11 +17,14 @@ Applies to every fix and feature, D and script alike.
 
 - All tests: `node scripts/test.mjs` (= `build.mjs test`; D unittests, "N test(s) run, 0 failed.",
   and the JS tests). JS only: `node --test "tests/js/*.test.mjs"` (node 22 takes no folder).
-- The D unittests have three runners of unit-threaded, each of the modules of its own folder:
+- `scripts/test.mjs` runs the D unittests of every package as one program (configuration `all-tests`) in up
+  to four processes, a part of the tests each: a test shares no port, no name outside `tempDir` and no order with
+  another. While working: `--changed`, only the packages changed since `master` and those that depend on them;
+  before a merge, all of them.
+- Without the script the D unittests have three runners of unit-threaded, each of the modules of its own folder:
   the program's (`dub test`, `source/`), the engine's (`dub test log_tracy:engine`) and its
-  utilities' (`dub test log_tracy:utils`); `scripts/test.mjs` runs them all, a plain `dub test`
-  only the program's. Each runs in one thread: each `unittest` block is a test of its own, a
-  failed one doesn't stop the ones after it.
+  utilities' (`dub test log_tracy:utils`). A process runs its tests in one thread: each `unittest` block is a test
+  of its own, a failed one doesn't stop the ones after it. Never run two `dub` at once in one tree.
 - Some D tests: `node scripts/test.mjs --filter <name>` (a module, `utils.fsm`, or a test's
   full name; repeatable): `dub test <runner> --compiler=ldc2 -- <name>` of each runner whose
   folder has the module or package the name begins with.
@@ -90,6 +93,12 @@ paths so:
 - The logic lives where it can be tested: Sciter-free D modules (`ui/app_session`,
   `ui/filter_commands`, the state machines) and Sciter-free script modules under `tests/js`.
 - Keep tests deterministic: control clocks, randomness and external effects.
+- A test that waits for another thread waits by `waitUntil` of `utils.test_wait`: it goes on at once when what it waits
+  for comes and fails at the caller's line, saying what didn't come. A loop of its own (one that checks more on the way)
+  is as good while it takes `testWaitLimit` and an `assert` in it says what didn't come. Never one that goes on
+  silently when its deadline passes: such a test spends its whole limit on every run and nobody sees that it waited
+  for nothing. A helper that waits passes on the `file` and `line` of its caller. In a thread that isn't the test's
+  (a handler of a server, a gate in a source) a throw is no failure: a bounded loop there takes `testWaitLimit`.
 - An allocator a test counts with (`StatsCollector`) whose address goes to an object of the GC
   (`allocatorObject(&stats)` given to a class, or to a struct inside one) is `static`, reset at
   the start of the test: the object is finalized later, and its frees, counted in `stats`, would

@@ -55,7 +55,9 @@ program's build has every folder of sources, so it would not). Both subpackages 
 flags, versions and build type, so nothing across the boundary loses inlining. Built alone (its runner of
 tests), a subpackage takes the versions of its own `dub.selections.json`: kept in the repository, the
 same as the program's (`tests/js/dub-selections.test.mjs`); each has a configuration
-`unittest` of its own (unit-threaded's runner of its modules only). The engine tells the program
+`unittest` of its own (unit-threaded's runner of its modules only); `scripts/test.mjs` builds the tests of all of them into
+one program instead (configuration `all-tests` of `dub.sdl`, its `main` written by `scripts/utils/all-tests-main.mjs`, the
+part of the tests a process runs chosen by `tests/d/test_parts.d`). The engine tells the program
 what it needs by callbacks, never by an import: `AgentScans.BusyChanged` (the window keeps the
 program at full speed meanwhile, `ui/full_speed`). Its texts for the user are English templates
 (`utils/tr_text`), translated by the window where it shows them.
@@ -156,7 +158,8 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 - `scripts/`: the build script (`build.mjs`: build, test (`--module` for one D module), dist, `gen-log` that builds and runs the test log generator `gen_log.d`, `bench`
   that measures the tree against a ref, its pure part in `bench.mjs`, `pack-libs` (the Sciter
   libraries into their archives of LFS); `--brief` filters the
-  output of every step through `build-output-filter.mjs`), `test.mjs` (the tests), `run.mjs`,
+  output of every step through `build-output-filter.mjs`), `test.mjs` (the tests; `test-parts.mjs` runs the D ones in several processes and checks
+  that every one ran, `changed-roots.mjs` tells which packages a change needs, by the files of `changed-files.mjs`), `run.mjs`,
   `check-ai-context.mjs` (the names of `.ai/` the code lost), `backtrace.mjs` (the stacks of
   a running app),
   `app.mjs` (drives a copy of the app through the debug channel), `mcp-smoke.mjs` (the MCP

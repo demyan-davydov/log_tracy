@@ -7,7 +7,7 @@ const argv = process.argv.slice(2);
 if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(testUsage);
 } else if (argv.some((arg) => commands.includes(arg))) {
-    console.error("test.mjs runs the tests only, it takes no command: --module, --arch, --brief (--help)");
+    console.error("test.mjs runs the tests only, it takes no command: --changed, --module, --arch, --brief (--help)");
     process.exitCode = 1;
 } else {
     runCommandLine(["test", ...argv]);

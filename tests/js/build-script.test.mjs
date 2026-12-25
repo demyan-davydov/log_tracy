@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand, dubArgs, testRunners, filterReaches, distArches, distArchName, lipoArgs, dubEnv, infoPlist, desktopEntry, sciterLibrary, sciterLibraries, sciterArchive, unpackLibrary,
     packLibrary, packLibs, isLfsPointer, lfsPullArgs, jsTestArgs,
-    compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
+    compilerArgs, linkerArgs, genLogArgs, moduleTestArgs, apartArgs, commands, buildUsage, runUsage, testUsage, dmgName, debName, debControl, zipName, zipCommand,
     makeDebRoot, signScript, dmgCommand, noticesFile } from "../../scripts/build.mjs";
 
 test("build in debug for the machine by default", () => {
@@ -363,14 +363,48 @@ test("test --filter runs the D unittests whose names start with the ones given, 
     for (const usage of [buildUsage, testUsage]) assert.match(usage, /--filter/);
 });
 
+test("test --changed and --jobs: which of the D unittests run, and in how many processes", () => {
+    assert.deepEqual(parseCommand(["test", "--changed", "--jobs", "6"]),
+        { command: "test", release: false, arch: null, changed: true, jobs: 6 });
+    assert.deepEqual(parseCommand(["test", "--jobs=1"]), { command: "test", release: false, arch: null, jobs: 1 });
+    for (const wrong of [["--jobs"], ["--jobs", "0"], ["--jobs", "many"], ["--jobs", "2.5"]])
+        assert.throws(() => parseCommand(["test", ...wrong]), /--jobs/);
+    for (const option of [["--changed"], ["--jobs", "2"]]) {
+        assert.throws(() => parseCommand(["build", ...option]), /option of test/);
+        // a filter and a module have runners of their own, in one process
+        assert.throws(() => parseCommand(["test", "--filter", "utils.fsm", ...option]), new RegExp(option[0]));
+        assert.throws(() => parseCommand(["test", "--module", "source/utils/fsm.d", ...option]), new RegExp(option[0]));
+        for (const usage of [buildUsage, testUsage]) assert.match(usage, new RegExp(option[0]));
+    }
+});
+
+test("the common runner of the D unittests is a configuration dub builds, of the build type of the tests", () => {
+    assert.deepEqual(dubArgs("build", { release: false, arch: "x64", allTests: true }),
+        ["build", "--compiler=ldc2", "--config=all-tests", "--build=unittest", "--arch=x86_64"]);
+    const dubSdl = readFileSync(new URL("../../dub.sdl", import.meta.url), "utf8");
+    assert.match(dubSdl, /^configuration "all-tests"/m);
+    assert.ok(dubSdl.indexOf('configuration "application"') < dubSdl.indexOf('configuration "all-tests"'),
+        "a plain dub build takes the first: the program");
+});
+
 test("one module is compiled with its unittests, a main and the flags of dub.sdl, into build/tools", () => {
     const args = moduleTestArgs(["-preview=in", "-I/p/source/"], "source/utils/fsm.d", "darwin");
-    assert.ok(args.includes("-unittest") && args.includes("-main") && args.includes("-i"));
+    assert.ok(args.includes("-unittest") && args.includes("-main") && args.some((arg) => arg.startsWith("-i=")));
     assert.ok(args.includes("-preview=in") && args.includes("-I/p/source/"));
     assert.ok(args.includes("source/utils/fsm.d"));
     assert.ok(args.includes("-of=build/tools/test_fsm"));
     assert.ok(args.includes("-od=build/tools/obj/test_fsm"));
     assert.ok(moduleTestArgs([], "source/utils/fsm.d", "win32").includes("-of=build/tools/test_fsm.exe"));
+});
+
+test("a dependency with unittests of its own is left out of a module's test, compiled apart without them", () => {
+    // its unittests don't compile with the flags of dub.sdl
+    const flags = ["-preview=dip1000", "-I/p/source/", "-I/dub/dxml/0.4.5/dxml/source/"];
+    assert.ok(moduleTestArgs(flags, "source/utils/fsm.d", "darwin").includes("-i=-dxml"));
+    const apart = apartArgs(flags, "darwin", () => ["dxml/parser.d", "dxml/util.d", "dxml/readme.md"]);
+    assert.ok(!apart.includes("-unittest"));
+    assert.ok(apart.includes(join("/dub/dxml/0.4.5/dxml/source/", "dxml/parser.d")) && !apart.some((arg) => arg.endsWith(".md")));
+    assert.ok(moduleTestArgs(flags, "source/utils/fsm.d", "darwin").includes(apart.find((arg) => arg.startsWith("-of=")).slice(4)));
 });
 
 test("--brief: build, test and dist tell only what failed", () => {

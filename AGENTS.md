@@ -48,6 +48,7 @@ node scripts/build.mjs --release                # release; --arch x64|arm64 for 
 node scripts/build.mjs --debug-channel          # the debug channel is in a build only with this (debug or --release)
 node scripts/run.mjs                            # builds as above (same options) and starts the app, its stdout here
 node scripts/test.mjs                           # D unittests ("N test(s) run, 0 failed."), JS tests, stale names of .ai/
+node scripts/test.mjs --changed                 # of the D unittests only the packages changed since master and those depending on them
 node scripts/test.mjs --filter utils.fsm        # only the D unittests whose names start with it (repeatable), no JS tests
 node scripts/test.mjs --module engine/source/log_core/text/text_format.d  # one Sciter-free module, without dub's build
 dub test log_tracy:engine --compiler=ldc2       # the engine's unittests alone, built without Sciter (log_tracy:utils likewise)
@@ -79,9 +80,11 @@ node scripts/utils/backtrace.mjs [pid]          # stacks of every thread of a ru
   (`<library>.br`) in Git LFS and a clone fetches none of them (`.lfsconfig`):
   `scripts/build.mjs` fetches the one archive a build needs and unpacks it next to itself
   (ignored by git), while a plain `dub build` on a fresh clone finds no library. The Sciter version is in `libs/SCITER_VERSION`; the app's version is `VERSION`.
-- `dub test` runs unit-threaded's runner (`dub.sdl`, configuration `unittest`, one thread) of
+- `scripts/test.mjs` builds every D unittest into one program (configuration `all-tests` of
+  `dub.sdl`) and runs it in up to four processes, a part of the tests each (`--jobs <n>`).
+  `dub test` runs unit-threaded's runner (configuration `unittest`, one thread) of
   the program's modules only; the engine and its utilities have runners of their own (`dub test
-  log_tracy:engine`, `log_tracy:utils`), and `scripts/test.mjs` runs all three. Every `unittest`
+  log_tracy:engine`, `log_tracy:utils`), which `--filter` uses. Never run two `dub` at once in one tree. Every `unittest`
   block is a test of its own, named by its `@("...")` string, and the ones after a failed one
   still run. `test --module` compiles one module and what it imports with
   the flags of `dub.sdl` and druntime's runner: no filter, a module stops at its first failing
@@ -114,9 +117,9 @@ The folders: `engine/source/` holds `log_core` … `mcp` (the DUB subpackage `lo
 same package `utils`: a module of `utils` the engine imports lives in `utils/source/utils/`, any
 other in `source/utils/`; `tests/js/engine-boundary.test.mjs` fails an import of the engine that
 reaches the program). Both subpackages are source libraries: compiled with the program in one
-call of ldc2, under the program's flags, versions and build type. Each has its own runner of unittests, of its own modules only:
-`scripts/test.mjs` runs all three, a `--filter` only the runners whose sources have the module it
-names. A script that walks the D sources takes their folders from `scripts/utils/source-roots.mjs`.
+call of ldc2, under the program's flags, versions and build type. Each has its own runner of unittests, of its own modules only
+(`dub test log_tracy:engine`); `scripts/test.mjs` runs the tests of all in one program, a `--filter` only the runners
+whose sources have the module it names. A script that walks the D sources takes their folders from `scripts/utils/source-roots.mjs`.
 `log_algebra/utils/` holds the utilities of the algebra only (`key_table`); what the window shares
 with them stays in `utils`.
 
