@@ -5,7 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log Tracy: DLT Viewer alternative, SOME/IP and log viewer for huge logs</title>
 <meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, SOME/IP in DLT and pcap captures, logcat and other logs of many gigabytes, with an MCP server for AI clients that saves tokens. Free, for macOS, Linux and Windows.">
+<meta name="theme-color" content="#15110f">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Log Tracy: there's a bug in the log">
+<meta property="og:description" content="A free viewer and investigation tool for DLT, SOME/IP, logcat and other logs of many gigabytes. macOS, Linux and Windows.">
+<meta property="og:url" content="https://demyan-davydov.github.io/log_tracy/">
+<meta property="og:image" content="https://demyan-davydov.github.io/log_tracy/media/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://demyan-davydov.github.io/log_tracy/">
+<link rel="icon" href="hat.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/tracy-cut.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>
+// The story is played where it can be; without this class every act is a still picture, and the story is not even loaded.
+// It needs an OffscreenCanvas: Safari before 16.4 has none
+if (window.OffscreenCanvas && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("live");
+</script>
+<script type="module" src="page.js"></script>
+<script type="module">
+const { classList } = document.documentElement;
+if (classList.contains("live")) import("./story/story.js").catch(error => { console.warn("The story is shown in stills:", error); classList.remove("live"); });
+</script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -17,6 +37,7 @@
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
+  "image": "https://demyan-davydov.github.io/log_tracy/media/main.webp",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -24,40 +45,165 @@
 <body>
 
 <header class="top">
-  <div class="wrap bar">
-    <a class="brand" href="#">Log Tracy</a>
-    <nav>
-      <a href="#mcp">AI and MCP</a>
-      <a href="#features">Features</a>
-      <a href="#dlt">DLT</a>
-      <a href="#someip">SOME/IP</a>
-      <a href="#sources">Logs and sources</a>
-      <a href="#download">Download</a>
-      <a href="https://github.com/demyan-davydov/log_tracy">GitHub</a>
-    </nav>
-  </div>
+  <a class="brand" href="#"><img src="hat.svg" alt="" width="45" height="20">Log Tracy</a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#mcp">AI<span> and MCP</span></a>
+    <a href="#formats">Formats</a>
+    <a class="wide" href="https://github.com/demyan-davydov/log_tracy">GitHub</a>
+    <a class="get" href="#download">Download</a>
+  </nav>
 </header>
 
+<canvas id="stage" aria-hidden="true"></canvas>
+
 <main>
-  <section class="hero wrap">
-    <h1>A modern viewer and investigation tool for DLT and other logs</h1>
-    <p class="lead">A DLT Viewer and Log Viewer built for digging into a failure, not just watching
-      log levels go by. Opens DLT (Diagnostic Log and Trace, the AUTOSAR logging format), logcat
-      and text logs of many gigabytes on macOS, Linux and Windows.</p>
-    <p><a class="button" href="#download">Download</a>
-       <a class="button ghost" href="https://github.com/demyan-davydov/log_tracy">Source on GitHub</a></p>
-    <img class="shot" src="screenshot.png" width="1600"
-         alt="Log Tracy: a DLT log searched for three words, an anchored message among the results">
+  <section class="act" data-act="log" style="--long: 260vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="" loading="lazy"></picture>
+    <div class="title">
+      <h1><small>Log Tracy, a DLT Viewer and Log Viewer</small> There's a bug <br>in the log.</h1>
+      <p class="lead">Built for digging into a failure, not just watching log levels go by. Opens DLT
+        (Diagnostic Log and Trace, the AUTOSAR logging format), logcat and text logs of many
+        gigabytes on macOS, Linux and Windows.</p>
+      <p class="buttons"><a class="button" href="#download">Download</a>
+        <a class="button ghost" href="https://github.com/demyan-davydov/log_tracy">Source on GitHub</a></p>
+      <p class="new"><a href="#mcp">New: ask an AI about your logs</a></p>
+    </div>
+    <div class="frame">
+      <p class="caption wide-one" data-from="0.4" data-to="0.6" style="left: 5%; top: 24%">A tree adds one ring a year. This log adds a thousand lines a second.</p>
+      <p class="caption right" data-from="0.66" data-to="1" style="right: 6%; top: 24%">Somebody's home.</p>
+    </div>
   </section>
 
-  <section id="mcp" class="wrap">
-    <div class="feature-band">
-      <p class="tag">New: MCP server</p>
-      <h2>Ask an AI about your logs, without spending tokens on them</h2>
-      <p>Claude Code, Codex, Gemini CLI, VS Code and other AI clients investigate your logs through
-        the window you have open. They see your tabs with their filters, search and anchors, and pin
-        what they find as findings you open with a click.</p>
-      <div class="grid">
+  <section class="paper" id="start">
+    <div class="wrap">
+      <div class="head">
+        <h2>Open it and start reading</h2>
+        <p>Records appear while the log is still being indexed, and filters and search work on them
+          right away. Files of 20 GB and more are fine: a log is not loaded into memory as a whole,
+          filters and search run on all cores, and the window stays responsive.</p>
+      </div>
+      <figure class="shot">
+        <img src="media/main.webp" width="2368" height="1684" loading="lazy"
+             alt="Log Tracy: a DLT log searched for four expressions, each in a color of its own; found messages are tinted, anchored ones are marked in the log and in the results, long messages take several lines">
+      </figure>
+      <ul class="legend">
+        <li><b><i class="chip coral">NoSuchContainer</i></b> <span>Each search expression has a color of its own.</span></li>
+        <li><b><i class="chip aqua">playlist</i> &amp; <i class="chip aqua">idle</i></b> <span>Joined with <code>&amp;</code>: both in one message.</span></li>
+        <li><b><i class="chip lilac">like Retry <u>1</u> of <u>96</u></i></b> <span>Messages like this one, whatever the numbers.</span></li>
+        <li><b><i class="found">found</i></b> <span>What is found is tinted in the log itself, and listed under it.</span></li>
+        <li><b><i class="anchor">⚓︎</i></b> <span>An anchored message stays among the results.</span></li>
+        <li><b><i class="lines">#0<br>#1<br>#2</i></b> <span>A long message takes as many lines as it needs.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="act" data-act="trail" style="--long: 180vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-trail-tall.webp"><img class="still" src="media/act-trail.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption right" data-from="0.16" data-to="1" style="right: 7%; top: 20%">It left a trail.</p>
+      <p class="caption right" data-from="0.46" data-to="1" style="right: 7%; top: 38%">They always do.</p>
+    </div>
+  </section>
+
+  <section class="paper" id="features">
+    <div class="wrap">
+      <div class="head">
+        <h2>Search the way you think</h2>
+        <p>Type a word and it becomes a chip of its own. Several chips find any of them, each
+          highlighted in its own color; join chips with <code>&amp;</code> to find them together in
+          one message. A chip can be a regular expression (<code>.*</code>) or match case
+          (<code>Aa</code>), each on its own. The results are listed under the log, which stays in
+          view.</p>
+      </div>
+      <figure class="film">
+        <a href="media/search.mp4"><img src="media/search.webp" width="1600" height="1024" loading="lazy"
+          alt="Film: the words NoSuchContainer, playlist and idle are typed one after another and become chips; the messages found are listed under the log, a click on one shows it among its neighbors"></a>
+      </figure>
+      <div class="head">
+        <h3>Find more like this one</h3>
+        <p>Point at a message, choose <b>Find Similar</b>, and get every message of the same words,
+          whatever the numbers in it. Or type <code>like</code>, press Tab and paste an example.
+          A search worth keeping can be pinned: it is offered in every log of the kind.</p>
+      </div>
+      <figure class="film">
+        <a href="media/like.mp4"><img src="media/like.webp" width="1600" height="1024" loading="lazy"
+          alt="Film: the word like becomes a chip, takes the message Retry 1 of 96 in 466 ms and finds all 96 of them"></a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="act" data-act="evidence" style="--long: 230vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-evidence-tall.webp"><img class="still" src="media/act-evidence.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption" data-from="0.06" data-to="0.35" style="left: 5%; top: 18%">I marked the spots.</p>
+      <p class="caption" data-from="0.55" data-to="0.8" style="left: 38%; top: 20%">It came back for a laugh.</p>
+    </div>
+  </section>
+
+  <section class="paper" id="anchors">
+    <div class="wrap">
+      <div class="head">
+        <h2>Keep the key events in sight</h2>
+        <p>Anchors are bookmarks that stay in the search results whatever you search for. Select one
+          there, and the log scrolls to it with the messages around it. They are still there
+          tomorrow: each recent file remembers its format, filters, anchors, search history and
+          FIBEX.</p>
+      </div>
+      <figure class="film">
+        <a href="media/anchors.mp4"><img src="media/anchors.webp" width="1600" height="1024" loading="lazy"
+          alt="Film: a message about over-current is anchored; it stays on top of the results of another search, and a click on it brings the log back to it"></a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="act" data-act="archive" style="--long: 200vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-archive-tall.webp"><img class="still" src="media/act-archive.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption" data-from="0.1" data-to="0.48" style="left: 5%; top: 42%">Fifteen logs in one pile.</p>
+      <p class="caption" data-from="0.52" data-to="1" style="left: 5%; top: 42%">It could be in any of them.</p>
+    </div>
+  </section>
+
+  <section class="paper" id="archives">
+    <div class="wrap">
+      <div class="head">
+        <h2>Open logs straight from archives</h2>
+        <p>Zip, tar, tar.gz and gz open like a folder, with no unpacking by hand, even when split
+          into volumes. Pick the logs you need from the archive's tree; rows appear while the file is
+          still being unpacked. Each log gets a tab with its own filters, search and anchors.</p>
+      </div>
+      <figure class="film">
+        <a href="media/archive.mp4"><img src="media/archive.webp" width="1600" height="1024" loading="lazy"
+          alt="Film: ticket-4711.zip is opened from the recent files, two of its fifteen logs are checked in the tree and open in tabs"></a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="act" data-act="shootout" style="--long: 260vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-shootout-tall.webp"><img class="still" src="media/act-shootout.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption" data-from="0.13" data-to="1" style="left: 5%; top: 14%">Six shots.</p>
+      <p class="caption right-tilt" data-from="0.62" data-to="1" style="left: 5%; top: 28%">No bug.</p>
+      <p class="caption" data-from="0.72" data-to="1" style="left: 5%; top: 42%">I needed a partner.</p>
+    </div>
+  </section>
+
+  <section class="paper" id="mcp">
+    <div class="wrap">
+      <div class="head">
+        <h2>Ask an AI about your logs, without spending tokens on them</h2>
+        <p>Claude Code, Codex, Gemini CLI, VS Code and other AI clients investigate your logs through
+          the window you have open. They see your tabs with their filters, search and anchors, and pin
+          what they find as findings you open with a click.</p>
+      </div>
+      <figure class="film">
+        <a href="media/mcp.mp4"><img src="media/mcp.webp" width="1600" height="1024" loading="lazy"
+          alt="Film: the MCP Server page while an AI investigates: its programs run over the log, five findings appear one by one, a click on the first shows its message"></a>
+        <figcaption>Claude Code is asked why music from a USB stick stopped playing. Its findings lead to
+          the records with a click, and the programs it ran are listed below them.</figcaption>
+      </figure>
+      <div class="columns">
         <article>
           <h3>The log never enters the chat</h3>
           <p>Instead of reading lines, the model writes a short program. Log Tracy runs it over the
@@ -80,191 +226,171 @@
         there, for example
         <code>claude mcp add --scope user log-tracy -- &lt;path to log_tracy&gt; --mcp</code>.
         <a href="https://github.com/demyan-davydov/log_tracy/blob/master/docs/mcp.md">How it works</a></p>
-      <figure>
-        <img src="screenshot-mcp.png" width="2592" height="1972" loading="lazy"
-             alt="Log Tracy: the MCP Server page with an AI investigation, its five findings and the programs it ran">
-        <figcaption>MCP in action: Claude Code is asked why music from a USB stick stopped playing.
-          Its findings lead to the records with a click, and the programs it ran are listed below
-          them. The log is made up for this demo.</figcaption>
-      </figure>
     </div>
   </section>
 
-  <section id="features" class="wrap">
-    <h2>Why Log Tracy</h2>
-    <div class="grid">
-      <article>
-        <h3>Start investigating immediately</h3>
-        <p>Open a log and read it while it is still being indexed: records appear as they are
-          found, and filters and search work on them right away.</p>
-      </article>
-      <article>
-        <h3>Built for huge logs</h3>
-        <p>Open files of 20 GB and more. A log is not loaded into memory as a whole, filters and
-          search run on all cores, and the window stays responsive.</p>
-      </article>
-      <article>
-        <h3>Read the whole message</h3>
-        <p>A long message wraps to the width of the window and its row grows to fit it: no
-          scrolling sideways. The text itself is not changed.</p>
-      </article>
-      <article>
-        <h3>Search the way you think</h3>
-        <p>Type a word and it becomes a chip of its own. Several chips find any of them, each
-          highlighted in its own color; join chips with <code>&amp;</code> to find them together in
-          one message. A chip can be a regular expression (<code>.*</code>) or match case
-          (<code>Aa</code>), each on its own. The results are listed under the log, which stays in
-          view.</p>
-      </article>
-      <article>
-        <h3>Filter and color by rules</h3>
-        <p>Rules on any column show, hide or color messages. DLT logs also take
-          <code>.dlf</code> filter files.</p>
-      </article>
-      <article>
-        <h3>Keep the key events in sight</h3>
-        <p>Anchors are bookmarks that stay in the search results whatever you search for. Select
-          one there, and the log scrolls to it with the messages around it.</p>
-      </article>
-      <article>
-        <h3>Open logs straight from archives</h3>
-        <p>Zip, tar, tar.gz and gz open like a folder, with no unpacking by hand, even when split
-          into volumes. Pick the logs you need from the archive's tree; rows appear while the file
-          is still being unpacked.</p>
-      </article>
-      <article>
-        <h3>See the files sent in a DLT log</h3>
-        <p>Files carried by the DLT File Transfer service are collected in a list. View a picture
-          or the whole text of a file, then Copy or Save it, with the window staying
-          responsive.</p>
-      </article>
-      <article>
-        <h3>Read SOME/IP, in DLT and in captures</h3>
-        <p>SOME/IP messages of DLT network traces and of pcap/pcapng captures become one readable
-          line: service, method, type, session, return code, Service Discovery entries. Load a
-          FIBEX of services, and payloads get names and decoded parameters.</p>
-      </article>
-      <article>
-        <h3>Pick up where you left off</h3>
-        <p>Each recent file remembers its format, filters, anchors, search history and FIBEX, and
-          the application keeps your settings.</p>
-      </article>
+  <section class="act" data-act="alley" style="--long: 230vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-alley-tall.webp"><img class="still" src="media/act-alley.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption right" data-from="0.14" data-to="0.5" style="right: 6%; top: 24%">A dead end. For one of us.</p>
+      <p class="caption right" data-from="0.66" data-to="1" style="right: 6%; top: 34%">What happened next was not logged.</p>
     </div>
   </section>
 
-  <section class="wrap">
-    <h2>Investigating a failure</h2>
-    <ol class="steps">
-      <li>A tester reports a failure and attaches a DLT log.</li>
-      <li>Open the file and start reading; there is no need to wait for the indexing to end.</li>
-      <li>Search for the component, the error and the suspicious words together, one chip each,
-        and add rules to
-        hide the noise or color what you watch for.</li>
-      <li>Anchor the important messages and read what happened before and after each of them.</li>
-      <li>Come back later: the filters, anchors and past searches of the file are still there.</li>
-    </ol>
-    <p>Log Tracy gets you from a huge capture to the messages that explain the failure.</p>
+  <section class="paper" id="formats">
+    <div class="wrap">
+      <div class="head">
+        <h2>What it reads</h2>
+        <p>The format is detected by the content, not by the name of the file. A text log no format
+          knows still gets its columns: the time, the level and the other fields of its lines.</p>
+      </div>
+
+      <div class="sheet" id="dlt">
+        <h3>DLT log viewer: Diagnostic Log and Trace</h3>
+        <ul>
+          <li>Binary DLT files (<code>.dlt</code>), protocol versions 1 and 2.</li>
+          <li><b>Non-verbose messages decoded.</b> Load the FIBEX of the firmware (a file or a folder
+            of them): non-verbose messages get their AppId, CtxId, level and text, and filters and
+            search work on them. The log is shown while the FIBEX is being read.</li>
+          <li><b>Files sent in the log, shown in full.</b> Files carried by the DLT File Transfer
+            service are collected in a list with the name, type, size and date of each, a picture or
+            the whole text of a file in view, Copy and Save.</li>
+          <li><b>Damaged records contained.</b> A damaged record doesn't swallow the ones after it.</li>
+          <li><b>Split messages joined.</b> A message that an application cut into pieces becomes one
+            again: numbered parts and pieces cut at the 1024-byte limit of a logging buffer alike.</li>
+        </ul>
+      </div>
+
+      <div class="sheet" id="someip">
+        <h3>SOME/IP viewer: DLT network traces and packet captures</h3>
+        <ul>
+          <li><b>In DLT network traces and packet captures</b> (pcap, pcapng): one line per message,
+            the header in columns for captures; errors and return codes other than E_OK are marked as
+            errors.</li>
+          <li><b>Service Discovery:</b> Find, Offer, Subscribe and their acknowledgements, with IPv4
+            and IPv6 endpoints.</li>
+          <li><b>Payloads decoded by a FIBEX of services:</b> service and method names, structures,
+            arrays, enums, UTF-8 and UTF-16 strings, unions, bit fields, TLV (<code>DATA-ID</code>).</li>
+          <li><b>Split messages joined:</b> IP fragments and SOME/IP-TP segments become one row.</li>
+        </ul>
+      </div>
+
+      <div class="sheet" id="sources">
+        <h3>Log file viewer: formats and sources</h3>
+        <ul>
+          <li><b>Formats.</b> DLT, Android logcat, kernel log (dmesg), syslog, web server access logs,
+            CAN traces (candump, Vector ASC), packet captures (pcap, pcapng) with SOME/IP and plain
+            text.</li>
+          <li><b>Logs in archives.</b> Zip, tar, tar.gz and gz. An archive split into volumes
+            (<code>x.z01</code>… <code>x.zip</code>, <code>.001</code>…, <code>.aa</code>…) opens
+            whole from any of them.</li>
+          <li><b>Live logs.</b> A log that is still being written grows on screen.</li>
+          <li><b>Live streams.</b> A TCP server, a local UDP port or a serial port, carrying DLT with
+            or without storage headers, or text. A dropped TCP connection is made again.</li>
+        </ul>
+      </div>
+
+      <h2 class="also">Also on the case</h2>
+      <div class="columns">
+        <article>
+          <h3>Filter and color by rules</h3>
+          <p>Rules on any column show, hide or color messages. DLT logs also take <code>.dlf</code>
+            filter files.</p>
+        </article>
+        <article>
+          <h3>See the levels at a glance</h3>
+          <p>How many records of each level the log has, and a checkbox to hide the ones you don't
+            need.</p>
+        </article>
+        <article>
+          <h3>Put time in order</h3>
+          <p>Records of several sources come out of order? Sort the log by time, and go back to the
+            order of the file whenever you like.</p>
+        </article>
+        <article>
+          <h3>Read the whole message</h3>
+          <p>A long message wraps to the width of the window and its row grows to fit it: no
+            scrolling sideways. The text itself is not changed.</p>
+        </article>
+        <article>
+          <h3>Pick up where you left off</h3>
+          <p>Come back to a file a week later: its filters, anchors and past searches are where you
+            left them.</p>
+        </article>
+        <article>
+          <h3>Make it yours</h3>
+          <p>Table columns arranged per format, text of any size, light and dark themes,
+            translations.</p>
+        </article>
+      </div>
+    </div>
   </section>
 
-  <section id="dlt" class="wrap">
-    <h2>DLT log viewer: Diagnostic Log and Trace</h2>
-    <ul class="list">
-      <li>Binary DLT files (<code>.dlt</code>), protocol versions 1 and 2.</li>
-      <li><strong>Non-verbose messages decoded.</strong> Load the FIBEX of the firmware (a file or
-        a folder of them): non-verbose messages get their AppId, CtxId, level and text, and
-        filters and search work on them. The log is shown while the FIBEX is being read.</li>
-      <li><strong>Files sent in the log, shown in full.</strong> Files carried by the DLT File
-        Transfer service are collected in a list with the name, type, size and date of each, a
-        picture or the whole text of a file in view, Copy and Save.</li>
-      <li><strong>Damaged records contained.</strong> A damaged record doesn't swallow the ones
-        after it.</li>
-      <li><strong>Split messages joined.</strong> A message that an application cut into pieces
-        becomes one again: numbered parts and pieces cut at the 1024-byte limit of a logging
-        buffer alike.</li>
-    </ul>
+  <section class="act" data-act="wall" style="--long: 200vh">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-wall-tall.webp"><img class="still" src="media/act-wall.webp" alt="" loading="lazy"></picture>
+    <div class="frame">
+      <p class="caption" data-from="0.56" data-to="1" style="left: 6%; top: 16%">Case closed.</p>
+    </div>
   </section>
 
-  <section id="someip" class="wrap">
-    <h2>SOME/IP viewer: DLT network traces and packet captures</h2>
-    <ul class="list">
-      <li><strong>In DLT network traces and packet captures</strong> (pcap, pcapng): one line per
-        message, the header in columns for captures; errors and return codes other than E_OK are
-        marked as errors.</li>
-      <li><strong>Service Discovery:</strong> Find, Offer, Subscribe and their acknowledgements,
-        with IPv4 and IPv6 endpoints.</li>
-      <li><strong>Payloads decoded by a FIBEX of services:</strong> service and method names,
-        structures, arrays, enums, UTF-8 and UTF-16 strings, unions, bit fields, TLV
-        (<code>DATA-ID</code>).</li>
-      <li><strong>Split messages joined:</strong> IP fragments and SOME/IP-TP segments become one
-        row.</li>
-    </ul>
+  <section class="paper" id="download">
+    <div class="wrap">
+      <div class="head">
+        <h2>Got a log of your own?</h2>
+        <p>Log Tracy is free and open source. For macOS (Apple silicon and Intel, one universal
+          build), Linux (x64, arm64) and Windows (x64).</p>
+      </div>
+      <p class="buttons"><a class="button" href="https://github.com/demyan-davydov/log_tracy/releases/latest">Download the latest release</a></p>
+      <div class="columns">
+        <article>
+          <h3>macOS</h3>
+          <p>Open the <code>.dmg</code> and drag Log Tracy into Applications, then open
+            <code>sign.command</code> from the disk image once: the program isn't signed by Apple, and
+            macOS won't start it otherwise.</p>
+        </article>
+        <article>
+          <h3>Linux</h3>
+          <p>Debian, Ubuntu: <code>sudo apt install ./LogTracy-&lt;version&gt;-linux-&lt;arch&gt;.deb</code>,
+            where <code>&lt;arch&gt;</code> is <code>x64</code> or <code>arm64</code>.</p>
+        </article>
+        <article>
+          <h3>Windows</h3>
+          <p>Unpack the <code>.zip</code> anywhere and run <code>log_tracy.exe</code>. The program isn't
+            signed: on the first start SmartScreen warns about it, "More info", then "Run anyway".</p>
+        </article>
+      </div>
+    </div>
   </section>
 
-  <section id="sources" class="wrap">
-    <h2>Log file viewer: formats and sources</h2>
-    <ul class="list">
-      <li><strong>Formats.</strong> DLT, Android logcat, kernel log (dmesg), syslog, web server
-        access logs, CAN traces (candump, Vector ASC), packet captures (pcap, pcapng) with SOME/IP
-        and plain text. The format is detected by
-        the content.</li>
-      <li><strong>Logs in archives.</strong> Open a log straight from a zip, tar, tar.gz or gz
-        archive: an archive opens like a folder, and rows appear while the file is still being
-        unpacked. An archive split into volumes (<code>x.z01</code>… <code>x.zip</code>,
-        <code>.001</code>…, <code>.aa</code>…) opens whole from any of them.</li>
-      <li><strong>Live logs.</strong> A log that is still being written grows on screen.</li>
-      <li><strong>Live streams.</strong> A TCP server, a local UDP port or a serial port,
-        carrying DLT with or without storage headers, or text. A dropped TCP connection is made
-        again.</li>
-      <li><strong>Tabs.</strong> Several logs open side by side, each with its own filters,
-        search and anchors.</li>
-      <li><strong>Your layout.</strong> Table columns arranged per format, light and dark themes,
-        translations.</li>
-    </ul>
-  </section>
-
-  <section id="download" class="wrap">
-    <h2>Download</h2>
-    <p><a class="button" href="https://github.com/demyan-davydov/log_tracy/releases/latest">Latest
-      release</a></p>
-    <p>For macOS (Apple silicon and Intel, one universal build), Linux (x64, arm64) and Windows (x64).</p>
-    <ul class="list">
-      <li><strong>macOS:</strong> open the <code>.dmg</code> and drag Log Tracy into
-        Applications, then open <code>sign.command</code> from the disk image once: the program
-        isn't signed by Apple, and macOS won't start it otherwise.</li>
-      <li><strong>Linux</strong> (Debian, Ubuntu):
-        <code>sudo apt install ./LogTracy-&lt;version&gt;-linux-&lt;arch&gt;.deb</code>, where
-        <code>&lt;arch&gt;</code> is <code>x64</code> or <code>arm64</code>.</li>
-      <li><strong>Windows:</strong> unpack the <code>.zip</code> anywhere and run
-        <code>log_tracy.exe</code>. The program isn't signed: on the first start SmartScreen
-        warns about it, "More info", then "Run anyway".</li>
-    </ul>
-  </section>
-
-  <section id="alternatives" class="wrap">
-    <h2>Inspired by, and alongside: other DLT viewers</h2>
-    <p>Looking for a DLT Viewer alternative? Here are the tools I know and how Log Tracy relates
-      to them.</p>
-    <div class="grid">
-      <article>
-        <h3><a href="https://github.com/COVESA/dlt-viewer">DLT Viewer</a></h3>
-        <p>The de facto standard of the DLT world, from COVESA: it opens everything, talks to the
-          ECU directly, sets log levels and has plugins. Need to control a target? Use it. It is
-          also the reason Log Tracy exists: its interface leaves much to be desired, and really big
-          files are a struggle. Enough painful hours with both made me write my own viewer.</p>
-      </article>
-      <article>
-        <h3><a href="https://github.com/esrlabs/chipmunk">Chipmunk</a></h3>
-        <p>A fast log viewer from ESR Labs, written in Rust and remarkably careful with memory.
-          Huge files, DLT and SOME/IP, many kinds of sources. A fine tool; I just find it less
-          comfortable for the way I investigate, and Log Tracy is built around that way.</p>
-      </article>
-      <article>
-        <h3><a href="https://github.com/indagium/indagium">Indagium</a></h3>
-        <p>An Android log viewer and logcat analyzer that opens DLT too: crashes, ANRs,
-          bugreports, an AI assistant. It can do almost anything with a log, but it doesn't seem
-          built for big files: in my tests it took a lot of memory and couldn't open the largest
-          ones. And its interface felt crowded to me.</p>
-      </article>
+  <section class="paper" id="alternatives">
+    <div class="wrap">
+      <div class="head">
+        <h2>Other detectives in town</h2>
+        <p>Inspired by, and alongside: other DLT viewers. Looking for a DLT Viewer alternative? Here
+          are the tools I know and how Log Tracy relates to them.</p>
+      </div>
+      <div class="columns">
+        <article>
+          <h3><a href="https://github.com/COVESA/dlt-viewer">DLT Viewer</a></h3>
+          <p>The de facto standard of the DLT world, from COVESA: it opens everything, talks to the
+            ECU directly, sets log levels and has plugins. Need to control a target? Use it. It is
+            also the reason Log Tracy exists: its interface leaves much to be desired, and really big
+            files are a struggle. Enough painful hours with both made me write my own viewer.</p>
+        </article>
+        <article>
+          <h3><a href="https://github.com/esrlabs/chipmunk">Chipmunk</a></h3>
+          <p>A fast log viewer from ESR Labs, written in Rust and remarkably careful with memory.
+            Huge files, DLT and SOME/IP, many kinds of sources. A fine tool; I just find it less
+            comfortable for the way I investigate, and Log Tracy is built around that way.</p>
+        </article>
+        <article>
+          <h3><a href="https://github.com/indagium/indagium">Indagium</a></h3>
+          <p>An Android log viewer and logcat analyzer that opens DLT too: crashes, ANRs,
+            bugreports, an AI assistant. It can do almost anything with a log, but it doesn't seem
+            built for big files: in my tests it took a lot of memory and couldn't open the largest
+            ones. And its interface felt crowded to me.</p>
+        </article>
+      </div>
     </div>
   </section>
 </main>
@@ -273,8 +399,11 @@
   <div class="wrap">
     <p>Log Tracy is released under the
       <a href="https://github.com/demyan-davydov/log_tracy/blob/master/LICENSE">MIT License</a>.
-      Built with D and the <a href="https://sciter.com">Sciter</a> UI engine.</p>
-    <p>Log Tracy, also written LogTracy, log-tracy or log_tracy.</p>
+      Built with D and the <a href="https://sciter.com">Sciter</a> UI engine.
+      Log Tracy, also written LogTracy, log-tracy or log_tracy.</p>
+    <p>The logs in the pictures are made up. The detective is drawn by your browser as you scroll, in
+      <a href="https://github.com/demyan-davydov/log_tracy/tree/master/site/story">a few hundred lines</a>
+      of its own. No bugs were harmed. One was pinned.</p>
   </div>
 </footer>
 

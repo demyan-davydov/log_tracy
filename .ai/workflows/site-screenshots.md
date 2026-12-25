@@ -6,8 +6,7 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 
 | File | What it is | Made by |
 |---|---|---|
-| `site/index.html`, `site/style.css`, `site/screenshot*.png` | the present page, until the new one takes its place | by hand |
-| `site/detective.html`, `site/detective.css`, `site/page.js` | the new page, on trial at `/detective.html`; the script plays the films in view and grows the gallery in the margin | by hand |
+| `site/index.html`, `site/style.css`, `site/page.js` | the page; the script plays the films in view and grows the gallery in the margin | by hand |
 | `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll | by hand |
 | `site/media/act-*.webp`, `site/media/card.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link | `stills.mjs` |
 | `site/media/<scene>.mp4`, `.webp` | the films of the program with their posters, `main.webp` the picture | `film.mjs`, `cut.mjs` |
@@ -15,10 +14,6 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 
 The scripts are in `scripts/utils/site-shots/`. A push of `site/` to `master` publishes the page (`.github/workflows/pages.yml`):
 commit and push only when the user says.
-
-To put the new page in the place of the present one: `detective.html` and `detective.css` become `index.html` and `style.css`
-(the link to the style too), the `robots` line gives way to `<link rel="canonical" href="https://demyan-davydov.github.io/log_tracy/">`,
-`screenshot.png` and `screenshot-mcp.png` are deleted, and so are this paragraph and the first row of the table.
 
 ## Rules
 
@@ -49,7 +44,7 @@ node scripts/utils/site-shots/stills.mjs                                        
 the film. A change of what is drawn over needs only `cut.mjs`. The client named in the `mcp` scene and its version are in
 `mcp-demo.mjs`. To look at a film as a sheet: `ffmpeg -i site/media/search.mp4 -vf "fps=1,scale=640:-1,tile=4x3" -frames:v 1 sheet.png`.
 
-The `alt` texts and the legend under the main picture (`site/detective.html`) say what the pictures show: check they still do.
+The `alt` texts and the legend under the main picture (`site/index.html`) say what the pictures show: check they still do.
 
 ## Looking at the Page
 
