@@ -1,5 +1,6 @@
 // Ties the story to the page: which act is in view, how far it is scrolled, and draws it on the canvas behind the page.
-// Where it can't be drawn, the page shows the still pictures of the acts instead (the class "live" of the page is taken off).
+// Loaded only where the page has the class "live"; where it can't be drawn after all, the class is taken off and the page
+// shows the still pictures of the acts instead.
 import { Woodcut } from './engine.js';
 import { makeMeshes } from './actors.js';
 import { acts } from './acts.js';
@@ -59,4 +60,4 @@ async function play() {
   ask();
 }
 
-if (page.classList.contains('live')) play().catch(error => { console.warn('The story is shown in stills:', error); page.classList.remove('live'); });
+play().catch(error => { console.warn('The story is shown in stills:', error); page.classList.remove('live'); });

@@ -137,16 +137,19 @@ void main(){ vec4 w=uM*vec4(aP,1.); vW=w.xyz; vL=aP; vN=normalize(uN*aN); vH=aH;
   if(uOut.x>0.){ vec4 q=uVP*vec4(w.xyz+vN*.01,1.); vec2 d=(q.xy/q.w-gl_Position.xy/gl_Position.w)*uRes; float l=length(d);
     if(l>1e-5) gl_Position.xy+=d/l*uOut.x*2./uRes*gl_Position.w; gl_Position.z+=uOut.y*gl_Position.w; } }`;
 const FS = `#version 300 es
-precision highp float; precision highp sampler2DShadow;
+precision highp float; precision highp sampler2D;
 in vec3 vW,vN,vL; in vec2 vH; out vec4 o;
 uniform float uLine,uTime; uniform vec2 uRes;
 uniform vec3 uEye,uLit,uMid,uInk,uTint; uniform vec4 uP,uQ; uniform int uPat; uniform float uGrain,uFlat,uSelf;
-uniform mat4 uSM; uniform sampler2DShadow uShadow; uniform sampler2D uText;
+uniform mat4 uSM; uniform sampler2D uShadow; uniform sampler2D uText;
 uniform vec3 uKey,uKeyD; uniform vec3 uKeyC; uniform vec3 uTor,uTorD; uniform vec3 uTorC; uniform vec4 uFla; uniform vec2 uAmb; uniform vec4 uClip; uniform vec4 uSolid;
 uniform vec4 uHoles[8];
 ${NOISE}
 float shade(vec3 n){ vec4 s=uSM*vec4(vW+n*.03,1.); vec3 q=s.xyz/s.w*.5+.5; if(s.w<0.||any(lessThan(q,vec3(0)))||any(greaterThan(q,vec3(1)))) return 1.;
-  float a=0.,t=1./2048.; for(int i=0;i<4;i++){ vec2 d=vec2(i&1,i>>1)-.5; a+=texture(uShadow,vec3(q.xy+d*t,q.z-.0009)); } return a*.25; }
+  // compared here, not by a sampler2DShadow: in the simulator of iOS that one answers that all is in shadow
+  vec2 t=q.xy*2048.,f=fract(t); ivec2 at=ivec2(floor(t)); vec3 x=vec3(1.-f.x,1.,f.x)*.5,y=vec3(1.-f.y,1.,f.y)*.5; float a=0.;
+  for(int j=0;j<3;j++) for(int i=0;i<3;i++) a+=step(q.z-.0009,texelFetch(uShadow,clamp(at+ivec2(i,j)-1,0,2047),0).r)*x[i]*y[j];
+  return a; }
 float seg(vec2 p,vec2 a,vec2 b){ vec2 q=p-a,r=b-a; return length(q-r*clamp(dot(q,r)/dot(r,r),0.,1.)); }
 float dashes(vec2 q,float gap){ float row=floor(q.y),x=q.x+hash(vec2(row,3.))*7.; float c=floor(x/1.7),r=hash(vec2(c,row)),L=.45+r*.9; float f=x-c*1.7; vec2 p=vec2(f-clamp(f,.22,.22+L),fract(q.y)-.5); return smoothstep(gap+.03,gap-.03,length(p*vec2(1.,.62))); }
 void main(){
@@ -268,7 +271,7 @@ export class Woodcut {
     this.shadow = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadow);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, 2048, 2048);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     this.fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadow, 0);

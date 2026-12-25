@@ -8,7 +8,7 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 |---|---|---|
 | `site/index.html`, `site/style.css`, `site/page.js` | the page; the script plays the films in view and grows the gallery in the margin | by hand |
 | `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `acts.js` the seven acts, `rings.js` the text of the rings, `story.js` ties them to the scroll | by hand |
-| `site/media/act-*.webp`, `site/media/card.jpg` | a still of each act for a page that doesn't play it, the card of a link | `stills.mjs` |
+| `site/media/act-*.webp`, `site/media/card.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link | `stills.mjs` |
 | `site/media/<scene>.mp4`, `.webp` | the films of the program with their posters, `main.webp` the picture | `film.mjs`, `cut.mjs` |
 | `site/fonts/tracy-cut.woff2` | the display face: capitals (small letters are capitals too), digits, `. , : ! ? ' & / - + %`, no brackets, quotes or dashes | `scripts/utils/site-font/make.mjs` |
 
@@ -24,8 +24,8 @@ commit and push only when the user says.
   machine, no name of a customer. `film.mjs` writes `~/tickets/` over the folders of the New Tab and of the archive's dialog.
 - One theme, the light one (the user, 2026-12-25). The acts are dark by themselves.
 - An act is a function of how far it is scrolled and of the time, nothing else: scrolling back plays it backwards.
-- The page has to be read without the story: with reduced motion, without WebGL and without scripts the acts are stills, and
-  a film is its poster with a link.
+- The page has to be read without the story: with reduced motion, without WebGL, without scripts and in Safari before 16.4
+  (no `OffscreenCanvas`) the acts are stills, and a film is its poster with a link.
 - The outcome in the alley is not shown.
 
 ## Films and Pictures
@@ -49,7 +49,11 @@ The `alt` texts and the legend under the main picture (`site/index.html`) say wh
 ## Looking at the Page
 
 `python3 -m http.server --bind 127.0.0.1` in `site/` (modules don't load from `file:`). Check the acts at a wide window and at an
-upright one (each has its own camera for `aspect < 1`), the captions against the figures, reduced motion.
+upright one (each has its own camera for `aspect < 1`), the captions against the figures, reduced motion. On an iPhone the
+bars of Safari leave 390×664 of the window: the detective of the first act has to be seen above the lead there.
+
+Safari plays a film only from a server that answers ranges, which `http.server` doesn't. The simulator of iOS 16.2 crashes by
+itself on macOS 27, more often with the story: a crash there says nothing of the page until it is seen elsewhere.
 
 ## The Picture of the README
 

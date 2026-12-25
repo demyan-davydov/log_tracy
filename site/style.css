@@ -46,7 +46,7 @@ nav .get:hover { background: var(--cream); color: var(--ink); }
 #stage { position: fixed; inset: 0; width: 100%; height: 100vh; height: 100lvh; visibility: hidden; }
 .live #stage.on { visibility: visible; }
 main { position: relative; z-index: 1; }
-.act { position: relative; height: 100vh; height: 100svh; color: var(--cream); }
+.act { position: relative; height: 100vh; height: 100svh; overflow-x: clip; color: var(--cream); }
 .act[data-act=log] { margin-top: calc(-1 * var(--bar)); }
 .live .act { height: var(--long); }
 .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -162,7 +162,9 @@ footer a:hover { color: var(--gold); }
   /* The first screen of a phone: the name above the picture, the rest under it */
   .title { top: 0; left: 1.25rem; right: 1.25rem; height: 100vh; height: 100svh; padding: calc(var(--bar) + 1.1rem) 0 1.4rem; display: flex; flex-direction: column; }
   h1 { font-size: clamp(3.6rem, 19vw, 7rem); margin-bottom: auto; }
-  .title .new { margin-top: .9rem; }
+  .still { object-position: 50% 0; }
+  .title .new { margin-top: .7rem; }
+  .title .lead { padding: .65rem .9rem; font-size: .92rem; line-height: 1.45; }
   /* A film is seen by its part that matters, near enough to read */
   .film, .shot { margin-inline: -.75rem; }
   .film video, .film img, .shot img { aspect-ratio: 1; object-fit: cover; object-position: 0 50%; }
@@ -171,4 +173,9 @@ footer a:hover { color: var(--gold); }
   .wide, nav span { display: none; }
   .brand { font-size: 0; gap: 0; }
   .lead { font-size: 1rem; line-height: 1.5; }
+}
+@media (max-width: 23.5rem) {
+  nav { gap: .6rem; }
+  nav a { font-size: .82rem; }
+  .top { padding-inline: .8rem; }
 }

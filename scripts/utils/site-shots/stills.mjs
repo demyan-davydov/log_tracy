@@ -1,5 +1,5 @@
-// Draws the still pictures of the story of the site: an act each, for a page that doesn't play it (site/media/act-*.webp), and
-// the card a link to the site is shown with (card.jpg). Run it after a change of site/story/. Needs Chrome.
+// Draws the still pictures of the story of the site: an act each, for a page that doesn't play it (site/media/act-*.webp, with
+// -tall for an upright screen), and the card a link to the site is shown with (card.jpg). Run it after a change of site/story/. Needs Chrome.
 //   node scripts/utils/site-shots/stills.mjs
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { root } from "./stage.mjs";
@@ -22,7 +22,10 @@ async function draw(moments) {
         return [picture, g];
     };
     const send = async (name, picture, type, quality) => fetch(name, { method: "POST", body: await picture.convertToBlob({ type, quality }) });
-    for (const [name, moment] of Object.entries(moments)) await send(`act-${name}.webp`, copy(name, moment)[0], "image/webp", .74);
+    for (const [width, height, shape] of [[1600, 1000, ""], [780, 1490, "-tall"]]) {
+        [canvas.width, canvas.height] = [width, height];
+        for (const [name, moment] of Object.entries(moments)) await send(`act-${name}${shape}.webp`, copy(name, moment)[0], "image/webp", .74);
+    }
 
     [canvas.width, canvas.height] = [1200, 630];
     const [card, g] = copy("log", moments.log);

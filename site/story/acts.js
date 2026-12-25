@@ -16,7 +16,7 @@ const facing = (from, to) => Math.atan2(to[0] - from[0], to[2] - from[2]);
 
 // 1. A man the size of a man, a log the size of a house. Something in it looks back
 function log({ g, p, t, aspect, pointer }) {
-  const out = [], tall = aspect < .95, C = [tall ? 1.6 : 4.5, 5, -1], R = 5.2, hole = tall ? [.10, .40, .13] : [.30, .42, .13], H = [C[0] + hole[0] * R, C[1] + hole[1] * R, C[2]];
+  const out = [], tall = aspect < .95, C = [tall ? 1.6 : 4.5, 5, -1], R = 5.2, hole = tall ? [.43, .20, .13] : [.30, .42, .13], H = [C[0] + hole[0] * R, C[1] + hole[1] * R, C[2]];
   const near = smooth(.12, .80, p), eye = V.mix(tall ? [-.6, 1.5, 19] : [-1.6, 1.25, 13.6], [H[0] - .2, H[1] - .1, 1.9], near), to = V.mix(tall ? [.4, 5.0, 0] : [.9, 3.75, 0], [H[0], H[1], C[2]], smooth(.05, .62, p));
   // the light goes where the pointer is, or wanders
   const idle = [C[0] + Math.cos(t * .31) * 2.6 - .3, C[1] + Math.sin(t * .43) * 2.1 + .5, C[2]];
@@ -29,7 +29,7 @@ function log({ g, p, t, aspect, pointer }) {
   A.detective(g, out, { at: [x, 0, 2.7], yaw: 1.95, walk: x * 5.2, stride: smooth(.1, .14, p) * (1 - smooth(.5, .56, p)), lean: .07 + .02 * Math.sin(t * 1.3), right: [-.26, 1.36, .50], hold: 'lens', aim: [.15, .9, .35], look: [-.1, -.25], blink: blinks(t) });
   const grin = smooth(.72, .80, p);
   if (out1 > .02) A.bug(g, out, { at: [H[0], H[1] - .62, C[2] - .62 + .30 * out1 + .2 * grin], scale: 1.18, clip: [0, 0, 1, C[2] + .01], look: [p > .5 ? 0 : -.35 + .3 * Math.sin(t * .6), .05], gaze: p > .55 ? [0, 0] : [Math.sin(t * .9) * .8, -.6], mouth: grin * .75, blink: Math.max(blinks(t * 1.6 + 1), pulse(p, .68, .03)), feel: t * 5, glow: 1 });
-  return { items: out, sky: dusk, moon: { at: [tall ? -8 : -17, 20, -60], r: .085 }, camera: { eye, to, fov: mix(lens(aspect, .74, .62), .62, near), shift: [tall ? 0 : .10 * (1 - near), tall ? .13 * (1 - near) : 0] },
+  return { items: out, sky: dusk, moon: { at: [tall ? -8 : -17, 20, -60], r: .085 }, camera: { eye, to, fov: mix(lens(aspect, .74, .62), .62, near), shift: [tall ? 0 : .10 * (1 - near), tall ? .33 * (1 - near) : 0] },
     key: { at: [x - 2.3, .45, 5.6], to: [x + 3.2, 4.2, -1], fov: 1.9, near: .4, far: 60, cone: 2.5, power: .95 }, torch: { at: [spot[0] - 1.5, 2.4, 6.5], to: spot, cone: .42, soft: .97, power: 1 }, ambient: .13, rim: .3 };
 }
 

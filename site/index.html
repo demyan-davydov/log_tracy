@@ -17,11 +17,15 @@
 <link rel="preload" href="fonts/tracy-cut.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script>
-// The story is played where it can be; without this class every act is a still picture
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("live");
+// The story is played where it can be; without this class every act is a still picture, and the story is not even loaded.
+// It needs an OffscreenCanvas: Safari before 16.4 has none
+if (window.OffscreenCanvas && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("live");
 </script>
 <script type="module" src="page.js"></script>
-<script type="module" src="story/story.js" onerror="document.documentElement.classList.remove('live')"></script>
+<script type="module">
+const { classList } = document.documentElement;
+if (classList.contains("live")) import("./story/story.js").catch(error => { console.warn("The story is shown in stills:", error); classList.remove("live"); });
+</script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -55,7 +59,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
 
 <main>
   <section class="act" data-act="log" style="--long: 260vh">
-    <img class="still" src="media/act-log.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="" loading="lazy"></picture>
     <div class="title">
       <h1><small>Log Tracy, a DLT Viewer and Log Viewer</small> There's a bug <br>in the log.</h1>
       <p class="lead">Built for digging into a failure, not just watching log levels go by. Opens DLT
@@ -95,7 +99,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="trail" style="--long: 180vh">
-    <img class="still" src="media/act-trail.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-trail-tall.webp"><img class="still" src="media/act-trail.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption right" data-from="0.16" data-to="1" style="right: 7%; top: 20%">It left a trail.</p>
       <p class="caption right" data-from="0.46" data-to="1" style="right: 7%; top: 38%">They always do.</p>
@@ -130,7 +134,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="evidence" style="--long: 230vh">
-    <img class="still" src="media/act-evidence.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-evidence-tall.webp"><img class="still" src="media/act-evidence.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.06" data-to="0.35" style="left: 5%; top: 18%">I marked the spots.</p>
       <p class="caption" data-from="0.55" data-to="0.8" style="left: 38%; top: 20%">It came back for a laugh.</p>
@@ -154,7 +158,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="archive" style="--long: 200vh">
-    <img class="still" src="media/act-archive.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-archive-tall.webp"><img class="still" src="media/act-archive.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.1" data-to="0.48" style="left: 5%; top: 42%">Fifteen logs in one pile.</p>
       <p class="caption" data-from="0.52" data-to="1" style="left: 5%; top: 42%">It could be in any of them.</p>
@@ -177,7 +181,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="shootout" style="--long: 260vh">
-    <img class="still" src="media/act-shootout.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-shootout-tall.webp"><img class="still" src="media/act-shootout.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.13" data-to="1" style="left: 5%; top: 14%">Six shots.</p>
       <p class="caption right-tilt" data-from="0.62" data-to="1" style="left: 5%; top: 28%">No bug.</p>
@@ -226,7 +230,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="alley" style="--long: 230vh">
-    <img class="still" src="media/act-alley.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-alley-tall.webp"><img class="still" src="media/act-alley.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption right" data-from="0.14" data-to="0.5" style="right: 6%; top: 24%">A dead end. For one of us.</p>
       <p class="caption right" data-from="0.66" data-to="1" style="right: 6%; top: 34%">What happened next was not logged.</p>
@@ -323,7 +327,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentEl
   </section>
 
   <section class="act" data-act="wall" style="--long: 200vh">
-    <img class="still" src="media/act-wall.webp" alt="" loading="lazy">
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-wall-tall.webp"><img class="still" src="media/act-wall.webp" alt="" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.56" data-to="1" style="left: 6%; top: 16%">Case closed.</p>
     </div>
