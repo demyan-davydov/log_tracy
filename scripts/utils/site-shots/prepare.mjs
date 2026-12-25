@@ -1,6 +1,5 @@
-// Makes what the screenshots of the site are taken with, all in build/demo/: the made-up DLT log
-// of the MCP shot, a text log for a third tab, and the settings.json of each shot.
-// The steps: .ai/workflows/site-screenshots.md.
+// Makes what the picture of the README is taken with, in build/demo/shot/: a text log for a third tab and the settings.json
+// of the copy. The steps: .ai/workflows/site-screenshots.md. The pictures of the site have film.mjs instead.
 //   node scripts/utils/site-shots/prepare.mjs <big.dlt>
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -20,7 +19,6 @@ function run(args) {
     const result = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });
     if (result.status !== 0) process.exit(result.status ?? 1);
 }
-run(["scripts/utils/site-shots/make-demo-log.mjs", resolve(root, "build/demo/headunit-media.dlt")]);
 run(["scripts/build.mjs", "gen-log", resolve(out, "cluster-kernel.log"), "--format", "text", "--size", "2M"]);
 
 const chip = (text, more = {}) => ({ text, kind: "text", matchCase: false, ...more });
@@ -38,7 +36,5 @@ const main = {
         searches: [[chip("CPU total"), chip("usage"), chip("vCPU", { withPrevious: true }), chip("state")]],
     }],
 };
-const mcp = { ...main, searchPanelHeight: "582dip", recentFiles: [] };
 writeFileSync(resolve(out, "settings.json"), JSON.stringify(main, null, 2));
-writeFileSync(resolve(out, "settings-mcp.json"), JSON.stringify(mcp, null, 2));
 console.log(`Ready in ${out}`);
