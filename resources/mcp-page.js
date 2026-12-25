@@ -58,6 +58,11 @@ function placeOf(block) {
     return block.getAttribute("error-place") ?? "";
 }
 
+// Under the button of both empty pages: what the model reads leaves the machine as it is in the log
+function privacyWarning() {
+    return <div class="mcp-privacy"><span class="mcp-privacy-mark" />{tr("Check your logs for sensitive data: whatever the model reads is sent to it unfiltered.")}</div>;
+}
+
 export class McpPage {
     // @param host - what the page asks of the window:
     //   openSettings() - the Settings dialog on its MCP section
@@ -290,13 +295,15 @@ export class McpPage {
             </div>
             {kind === "empty" ? <div class="mcp-empty">
                 <div class="mcp-empty-title">{tr("No investigations")}</div>
-                <div class="mcp-empty-hint">{tr("An AI client connected to the server creates them itself.")}</div>
+                <div class="mcp-empty-hint">{tr("Ask your AI client about a log, for example: \"Find what broke around 14:32\"")}</div>
                 <button class="inline-button mcp-connect">{tr("Connect a client…")}</button>
+                {privacyWarning()}
             </div> : []}
             {kind === "off" ? <div class="mcp-empty">
                 <div class="mcp-empty-title">{tr("Let AI clients investigate your logs")}</div>
-                <div class="mcp-empty-hint">{tr("Turn the server on in Settings, then connect Claude Code or another client.")}</div>
+                <div class="mcp-empty-hint">{tr("Ask in the chat what went wrong, and the model finds the records itself. Turn the server on and connect Claude Code or another client.")}</div>
                 <button class="inline-button mcp-connect">{tr("Set Up…")}</button>
+                {privacyWarning()}
             </div> : []}
             {kind === "work" ? this.renderWork() : []}
         </div>);

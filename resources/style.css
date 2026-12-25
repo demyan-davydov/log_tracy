@@ -850,6 +850,7 @@ frameset > splitter:active {
 .mcp-empty {
     size: *;
     flow: vertical;
+    overflow-y: auto; /* a low panel: the warning is under the button */
     border-spacing: 4dip;
     text-align: center;
 }
@@ -868,7 +869,28 @@ frameset > splitter:active {
 /* The top margin evens the gaps by eye: the button's border shows where its box begins, the hint's letters begin
    below the top of theirs. It collapses with the border-spacing: only what is above that moves the button */
 .mcp-empty > .mcp-connect {
-    margin: 8dip * *;
+    margin: 8dip * 0;
+}
+
+/* What the user should know before connecting a client: only the sign is in the color of a warning */
+.mcp-privacy {
+    margin: 8dip 0 *;
+    color: var(--text-label);
+    font-size: var(--font-small);
+}
+
+.mcp-privacy-mark {
+    display: inline-block;
+    width: 12dip;
+    height: 12dip;
+    margin-right: 4dip;
+    vertical-align: middle;
+    foreground-image: url(icons/warning.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip;
+    fill: var(--log-warn);
+    stroke: none;
 }
 
 /* The work: a narrow list on the left (the findings, the investigations, the calls outside them), the item selected

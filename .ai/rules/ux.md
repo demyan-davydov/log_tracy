@@ -220,6 +220,9 @@ modules stay: without them an agent makes its own.
     file open") is not written: on the start screen the hint is the title (rule 24). The one
     exception, the user's (2026-12-14): the empty MCP Server page keeps its title "No
     investigations" over its hint.
+    Both empty views of that page (the server off, no work yet) warn under the button that what the
+    model reads is sent to it unfiltered: a sign in the color of a warning before plain text, not
+    red, no ground (the user's, 2026-12-26).
 23. **Prominent in the empty state, compact at work.** A control needed first is labelled while
     there's nothing else and shrinks to its compact form in place once work starts, animated;
     the compact form gets a tooltip instead of the label.
