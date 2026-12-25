@@ -172,7 +172,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     /// is built: the start of a filter asked since may come next in the same turn
     void eventsProcessed()
     {
-        if (_built && _filters !is null && !_filters.markAsked(_documents.doc(_docId).viewFilter)
+        if (_built && _filters !is null && !_filters.markShownBy(_documents.doc(_docId).viewFilter)
             && isComplete(mainViewShown))
             _filters.markShown();
         _built = false;
