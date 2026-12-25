@@ -8,7 +8,7 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 |---|---|---|
 | `site/index.html`, `site/de.html` | the page in English and in German: the same markup, each with its own texts | by hand |
 | `site/style.css`, `site/page.js` | shared by the pages; the script plays the films in view and grows the gallery in the margin | by hand |
-| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll | by hand |
+| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll, `follow.js` evens out its jumps | by hand |
 | `site/media/act-*.webp`, `site/media/card.jpg`, `site/media/card-de.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link for each language | `stills.mjs` |
 | `site/media/<scene>.mp4`, `.webp` | the films of the program with their posters, `main.webp` the picture | `film.mjs`, `cut.mjs` |
 | `site/fonts/tracy-cut.woff2` | the display face: capitals (small letters are capitals too), Ä Ö Ü ß, digits, `. , : ! ? ' & / - + %`, no brackets, quotes or dashes | `scripts/utils/site-font/make.mjs` |

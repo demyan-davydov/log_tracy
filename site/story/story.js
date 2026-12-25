@@ -4,6 +4,7 @@
 import { Woodcut } from './engine.js';
 import { acts, makeMeshes } from './acts.js';
 import { writing } from './rings.js';
+import { follow } from './follow.js';
 
 const page = document.documentElement, canvas = document.getElementById('stage');
 const sections = [...document.querySelectorAll('.act')].map(element => ({ element, name: element.dataset.act,
@@ -30,7 +31,7 @@ async function play() {
   }, { passive: true });
   const torch = [0, 0, 0];
 
-  let last = 0, shown = null, p = 0, sharp = 1, slow = 0, frames = 0, asked = 0;
+  let last = 0, shown = null, scene = { at: 0, speed: 0 }, sharp = 1, slow = 0, frames = 0, asked = 0;
   function draw(now) {
     asked = 0;
     const height = innerHeight, passed = Math.min(100, now - last);
@@ -38,8 +39,9 @@ async function play() {
     for (const s of sections) { const far = played(s, height); if (far !== null) { section = s; at = far; break; } }
     canvas.classList.toggle('on', !!section);
     if (!section || document.hidden) { last = 0; return; } // asked for again by a scroll
-    p = section === shown ? p + (at - p) * (1 - Math.exp(-passed / 90)) : at;
+    scene = section === shown ? follow(scene, at, passed) : { at, speed: 0 };
     shown = section;
+    const p = scene.at;
     for (const { box, from, to } of section.captions) box.classList.toggle('on', p >= from && (p < to || to === 1));
     const near = 1 - Math.exp(-passed / 160), aimed = now - pointed < 6000 ? 1 : 0;
     torch[0] += (pointer[0] - torch[0]) * near; torch[1] += (pointer[1] - torch[1]) * near; torch[2] += (aimed - torch[2]) * near * .4;
