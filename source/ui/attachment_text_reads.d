@@ -9,6 +9,7 @@ import domain.attachments : AttachmentBytes;
 import domain.document_id : DocumentId;
 import ui.attachment_text_read : AttachmentTextRead;
 import utils.tr_text : TrText;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! The end of a read, for the script: onAttachmentText(docId, json[, text]). The text goes apart from
 //! the JSON, in UTF-16 as it was made: the UI thread neither converts nor escapes it, the script doesn't
@@ -129,23 +130,15 @@ version (unittest)
     import ui.attachment_job : FakeBytes;
     import utils.tr_text : english;
     import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
     import std.json : parseJSON;
 
-    //! The news till no read runs (5 s at most), a failure put by `translate` (english if none)
+    //! The news till no read runs, a failure put by `translate` (english if none)
     private TextNews[] newsTillIdle(AttachmentTextReads reads, string delegate(TrText) translate = null)
     {
         if (translate is null)
             translate = (TrText t) => english(t);
         TextNews[] all;
-        const until = MonoTime.currTime + 5.seconds;
-        do
-        {
-            all ~= reads.take(translate);
-            Thread.sleep(1.msecs);
-        }
-        while (reads.busy && MonoTime.currTime < until);
+        waitUntil(() { all ~= reads.take(translate); return !reads.busy; }, "the end of the reads");
         return all;
     }
 

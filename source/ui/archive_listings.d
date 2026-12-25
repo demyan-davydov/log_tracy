@@ -200,23 +200,20 @@ private final class Listing
 
 version (unittest)
 {
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
     import std.file : rmdirRecurse, write;
     import std.path : buildPath;
     import utils.anon_file : testFolder;
     import utils.archive.samples : zipOf;
+    import utils.test_wait : waitUntil;
 
-    //! The ends till `count` of them came (5 s at most)
-    private ListingEnd[] endsOf(ArchiveListings listings, size_t count)
+    //! The ends till `count` of them came
+    private ListingEnd[] endsOf(ArchiveListings listings, size_t count, string file = __FILE__, size_t line = __LINE__)
     {
         ListingEnd[] all;
-        const until = MonoTime.currTime + 5.seconds;
-        while (all.length < count && MonoTime.currTime < until)
-        {
+        waitUntil(() {
             listings.take((in ListingEnd e) { all ~= cast(ListingEnd) e; });
-            Thread.sleep(1.msecs);
-        }
+            return all.length >= count;
+        }, "the ends of the listings", null, file, line);
         return all;
     }
 }
@@ -238,11 +235,12 @@ unittest
     listings.start(zip);
     assert(listings.has(zip));
     listings.start(zip); // listed once
-    const ends = endsOf(listings, 2);
+    const ends = endsOf(listings, 1);
     assert(ends.length == 1, "one end");
     assert(ends[0].archive == zip && ends[0].failure is null && !ends[0].cancelled);
     assert(ends[0].files.dup.sort.release == [archiveMemberPath(zip, "a.log"), archiveMemberPath(zip, "dir/b.log")]);
-    assert(!listings.has(zip), "done");
+    // An end taken starts the next listing at once: a second one of the archive would run or wait now
+    assert(!listings.has(zip), "listed once, done");
 }
 
 @("ArchiveListings.progressOf: 0..1 while it is listed or waits, NaN once it ended or never was")
@@ -263,13 +261,11 @@ unittest
     listings.start(zip);
     listings.start(later);
     assert(listings.progressOf(later) == 0, "waits its turn");
-    const until = MonoTime.currTime + 5.seconds;
-    while (!isNaN(listings.progressOf(zip)) && MonoTime.currTime < until)
-    {
-        assert(listings.progressOf(zip) >= 0 && listings.progressOf(zip) <= 1);
-        Thread.sleep(1.msecs);
-    }
-    assert(isNaN(listings.progressOf(zip)), "ended, before its end is taken");
+    waitUntil(() {
+        const progress = listings.progressOf(zip);
+        assert(isNaN(progress) || (progress >= 0 && progress <= 1));
+        return isNaN(progress);
+    }, "the end of the listing, not taken yet");
     assert(endsOf(listings, 2).length == 2);
 }
 
@@ -287,9 +283,7 @@ unittest
     scope (exit)
         listings.stop();
     listings.start(zip);
-    const until = MonoTime.currTime + 5.seconds;
-    while (!isNaN(listings.progressOf(zip)) && MonoTime.currTime < until)
-        Thread.sleep(1.msecs);
+    waitUntil(() => isNaN(listings.progressOf(zip)), "the end of the listing");
     listings.cancel(zip); // the files found, not told yet
     const ends = endsOf(listings, 1);
     assert(ends.length == 1 && ends[0].cancelled && ends[0].files.length == 0);

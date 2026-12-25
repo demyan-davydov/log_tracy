@@ -30,6 +30,7 @@ import mcp.caller : Caller;
 import mcp.tool : Tool, ToolResult;
 import std.datetime.timezone : TimeZone;
 import std.json : JSONValue;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! What the programs of a server run under; the numbers are first guesses
 struct ScriptSettings
@@ -611,10 +612,12 @@ unittest
         f.close();
     const path = buildPath(f.folder, "opened.log");
     write(path, "one\ntwo\nthree\n");
-    const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeoutMs: 5000}) `
+    const code = `const log = openLog(` ~ JSONValue(path).toString ~ `); return log.waitLoaded({timeoutMs: 15000}) `
         ~ `? log.records().count() : -1;`;
-    const result = f.call(Fixture.program(code));
-    assert(!result.isError, result.text);
+    const result = whileWaiting(f, Fixture.program(code), () {
+        waitUntil(() => f.scans.waitingForLogs == 0, "the end of the wait for the load", () { f.store.dispatchEvents(); });
+    });
+    assert(!result.isError && result.structured["value"].integer == 3, "loaded while it waited: " ~ result.text);
     const opened = result.structured["opened"].array;
     assert(opened.length == 1 && opened[0]["path"].str == path, result.structured.toString);
     const id = opened[0]["logId"].integer;
@@ -924,8 +927,6 @@ unittest
     import domain.log_document : LogDocument;
     import log_core.log_format : FormatChoice;
     import std.path : buildPath;
-    import core.thread : Thread;
-    import core.time : MonoTime;
 
     // spans, a table of record sets, a record kept though the log is read again after the wait
     string[] shown;
@@ -944,12 +945,7 @@ unittest
             auto before = f.store.replace(DocumentId(a.to!uint),
                 new LogDocument(buildPath(f.folder, "a.log"), FormatChoice.init));
             destroy(before);
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (!f.logs.info(a.to!uint).state.loaded && MonoTime.currTime < deadline)
-            {
-                f.store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
+            f.waitLoaded(a.to!uint);
             growTimed(f, stream);
         });
         if (!result.isError || result.structured["error"]["kind"].str != "logClosed")
@@ -1699,17 +1695,7 @@ unittest
     f.call(Fixture.program(`return investigation.old = openLogById(` ~ reread ~ `).records().where(text(re("line 1")));`));
     auto old = f.store.replace(DocumentId(reread.to!uint), new LogDocument(buildPath(f.folder, "text.log"), FormatChoice.init));
     destroy(old);
-    {
-        import core.thread : Thread;
-        import core.time : MonoTime;
-
-        const deadline = MonoTime.currTime + 3000.msecs;
-        while (!f.logs.info(reread.to!uint).state.loaded && MonoTime.currTime < deadline)
-        {
-            f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-    }
+    f.waitLoaded(reread.to!uint);
     const anew = f.call(Fixture.program(`return investigation.old.count();`));
     assert(anew.isError && anew.structured["error"]["kind"].str == "logClosed" && anew.text.canFind("read anew"), anew.text);
     assert(f.fieldsOf == ["gone", "old"], "the store drops none by itself");
@@ -2374,9 +2360,6 @@ unittest
     import std.algorithm.searching : canFind;
     import std.conv : to;
 
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
-
     auto f = Fixture.make("open_attachment");
     scope (exit)
         f.close();
@@ -2385,12 +2368,7 @@ unittest
         ~ `investigation.inner = inner; return inner.id();`));
     assert(!result.isError, result.text);
     const innerId = valueLine(result).to!uint;
-    const deadline = MonoTime.currTime + 3000.msecs;
-    while (!f.logs.info(innerId).state.loaded && MonoTime.currTime < deadline)
-    {
-        f.store.dispatchEvents(); // its load is followed from there
-        Thread.sleep(1.msecs);
-    }
+    f.waitLoaded(innerId);
     const counted = f.call(Fixture.program(`return investigation.inner.records().count();`));
     assert(!counted.isError && valueLine(counted) == "3", counted.text);
     const opened = result.structured["opened"].array;

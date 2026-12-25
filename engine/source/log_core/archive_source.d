@@ -11,6 +11,7 @@ import utils.archive.mapped_volumes : MappedVolumes;
 import utils.archive.stream : ArchiveSumDiffers, ByteStream;
 import utils.mapped_file : MappedFile;
 import utils.tr_text : TrText, TrTextException, trText;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! How far the mapping of the file of an ArchiveSource is
 private enum Mapping : int
@@ -384,7 +385,7 @@ unittest
 
 version (unittest)
 {
-    import core.time : msecs, seconds, MonoTime;
+    import core.time : msecs, MonoTime;
     import std.file : rmdirRecurse, write;
     import std.path : buildPath;
     import utils.anon_file : testFolder;
@@ -393,7 +394,7 @@ version (unittest)
     // Polls till the source ended
     private void pollToEnd(ArchiveSource source)
     {
-        const deadline = MonoTime.currTime + 10.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!source.state.ended)
         {
             assert(MonoTime.currTime < deadline, "the source didn't end");
@@ -461,7 +462,7 @@ unittest
     scope (exit)
         source.close();
     assert(source.data.length == 0 && source.state.tail == 0, "mapped by a poll only");
-    const deadline = MonoTime.currTime + 10.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (atomicLoad(source._mapping) == Mapping.none)
     {
         assert(MonoTime.currTime < deadline, "never mapped");
@@ -523,7 +524,7 @@ unittest
     // The pages of the mapping past the end of a truncated file fault, as those of a disk pulled out
     assert(truncate(path.toStringz, 0) == 0);
     unpacking.start();
-    const deadline = MonoTime.currTime + 10.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!unpacking.done)
     {
         assert(MonoTime.currTime < deadline, "it didn't end");
@@ -661,7 +662,7 @@ unittest
     auto source = new ArchiveSource(path, "a.log", folder);
     scope (exit)
         source.close();
-    const deadline = MonoTime.currTime + 10.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (source.data.length == 0)
     {
         assert(MonoTime.currTime < deadline, "no bytes");

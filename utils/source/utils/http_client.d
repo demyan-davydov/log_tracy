@@ -5,6 +5,7 @@
 module utils.http_client;
 
 import std.socket : Socket;
+version (unittest) import utils.test_wait : testWaitLimit, waitUntil;
 
 //! A response
 struct HttpResponse
@@ -273,14 +274,14 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : MonoTime, msecs;
 
     shared bool firstTaken, takenThen;
     auto server = serving((ref const HttpRequest request, HttpReply reply) {
         reply.startEvents(null);
         reply.event(`{"progress": 1}`);
         // The second comes only once the client has the first: it isn't read at the end
-        const deadline = MonoTime.currTime + 3.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!atomicLoad(firstTaken) && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         atomicStore(takenThen, atomicLoad(firstTaken));
@@ -302,10 +303,14 @@ unittest
 unittest
 {
     import std.exception : collectException;
+    import std.socket : InternetAddress, TcpSocket;
 
-    auto server = serving((ref const HttpRequest request, HttpReply reply) {});
-    const port = server.port;
-    server.stop(); // the port closed now
+    // Held, not listened at: a port let go may be given to a test of another process
+    auto silent = new TcpSocket;
+    scope (exit)
+        silent.close();
+    silent.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+    const port = (cast(InternetAddress) silent.localAddress).port;
     assert(collectException!HttpClientException(httpCall(port, "POST", "/mcp", null, "{}")) !is null);
 }
 
@@ -314,13 +319,13 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : MonoTime, msecs;
     import std.exception : collectException;
 
     shared bool reached, sawGone, served;
     auto server = serving((ref const HttpRequest request, HttpReply reply) {
         atomicStore(reached, true);
-        const deadline = MonoTime.currTime + 3.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         atomicStore(sawGone, reply.clientGone());
@@ -336,15 +341,12 @@ unittest
             (void delegate() nothrow given) { abort = given; atomicStore(opened, true); }));
     });
     call.start();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(reached) && MonoTime.currTime < deadline) // the request sent: the call waits for its response
-        Thread.sleep(1.msecs);
+    waitUntil(() => atomicLoad(reached), "the request sent"); // the call waits for its response
     assert(atomicLoad(opened));
     abort();
     call.join();
     assert(failed !is null, "the call ended without a response");
-    while (!atomicLoad(served) && MonoTime.currTime < deadline + 2.seconds)
-        Thread.sleep(1.msecs);
+    waitUntil(() => atomicLoad(served), "the end of the request");
     assert(atomicLoad(sawGone));
     abort(); // after the call: nothing
 }

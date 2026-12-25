@@ -8,6 +8,7 @@ import domain.attachments : AttachmentBytes;
 import domain.document_id : DocumentId;
 import ui.attachment_save : AttachmentSave;
 import utils.tr_text : TrText;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! What the script is told of the save: name(docId, json)
 struct SaveNews
@@ -117,8 +118,6 @@ version (unittest)
     import ui.attachment_save : testDir;
     import utils.tr_text : english;
     import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
     import std.algorithm.searching : endsWith, startsWith;
     import std.file : exists, rmdirRecurse;
     import std.json : parseJSON;
@@ -130,12 +129,7 @@ version (unittest)
         if (translate is null)
             translate = (TrText t) => english(t);
         SaveNews[] all;
-        const until = MonoTime.currTime + 5.seconds;
-        while (saves.busy && MonoTime.currTime < until)
-        {
-            all ~= saves.take(translate);
-            Thread.sleep(1.msecs);
-        }
+        waitUntil(() => !saves.busy, "the end of the saves", () { all ~= saves.take(translate); });
         return all;
     }
 }

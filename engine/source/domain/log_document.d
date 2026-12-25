@@ -56,6 +56,7 @@ import utils.background_slot : BackgroundSlot;
 import utils.tr_text : trText, TrText, trTextOf;
 
 import core.time : Duration, MonoTime, msecs;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! A read of descriptions ended (LogDocument.loadDescriptions): published from the worker of
 //! the descriptions slot once it is idle, whatever the end
@@ -2117,19 +2118,10 @@ version (unittest)
         }
     }
 
-    /// Pumps document events like MainWindow.onIdle() until `done` or timeout
-    // `limit`: a test of a long pass gives more, a runner of CI stalls for seconds at times
-    private void dispatchUntil(Document doc, scope bool delegate() done, Duration limit = 3000.msecs)
+    /// Pumps document events like MainWindow.onIdle() until `done`; the test fails when that doesn't come
+    private void dispatchUntil(Document doc, scope bool delegate() done, string file = __FILE__, size_t line = __LINE__)
     {
-        import core.thread : Thread;
-        import core.time : MonoTime;
-
-        const deadline = MonoTime.currTime + limit;
-        while (!done() && MonoTime.currTime < deadline)
-        {
-            doc.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
+        waitUntil(done, "what the document is to come to", () { doc.dispatchEvents(); }, file, line);
     }
 }
 
@@ -2538,7 +2530,6 @@ unittest
 @("LogDocument: a search cancelled while a filter runs leaves the filter running")
 unittest
 {
-    import core.time : seconds;
     import std.file : remove;
 
     enum messageCount = 200_000;
@@ -2554,12 +2545,11 @@ unittest
         filter.open();
     doc.applyViewFilter(filter);
     doc.applySearchFilter(new ConstFilter(true));
-    dispatchUntil(doc, () => started.operations.length == 2, 30.seconds);
+    dispatchUntil(doc, () => started.operations.length == 2);
 
     assert(doc.requestCancel(Document.Operation.BuildSearchIndex));
     filter.open();
-    // A filter over 200,000 records: a runner of CI stalled once past the 3 s of waitIdle
-    dispatchUntil(doc, () => views.mainReady && doc.mainView.itemsCount == messageCount, 30.seconds);
+    dispatchUntil(doc, () => views.mainReady && doc.mainView.itemsCount == messageCount);
     waitIdle(doc);
     assert(views.mainReady && doc.mainView.itemsCount == messageCount, "the filter must complete");
     assert(views.search == Views.State.NotReady && doc.searchView.itemsCount == 0);
@@ -2938,26 +2928,18 @@ version (unittest)
         return doc;
     }
 
-    // Moves the test clock by `time` and lets the document tick until `done`
-    private void tickUntil(LogDocument doc, Duration time, scope bool delegate() done)
+    // Moves the test clock by `time` and lets the document tick until `done`; the test fails when that doesn't come
+    private void tickUntil(LogDocument doc, Duration time, scope bool delegate() done,
+        string file = __FILE__, size_t line = __LINE__)
     {
-        import core.thread : Thread;
-        import core.time : msecs;
-
         testNow += time;
-        const deadline = MonoTime.currTime + 3000.msecs;
-        while (!done() && MonoTime.currTime < deadline)
-        {
-            doc.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
+        dispatchUntil(doc, done, file, line);
     }
 }
 
 @("LogDocument: a source that is filling is loading till it ended, its progress by the bytes it expects")
 unittest
 {
-    import core.time : msecs;
     import std.math : isClose;
 
     StreamStatus[] told;
@@ -3135,8 +3117,6 @@ unittest
 @("LogDocument: a source that ended with a failure fails its load with it")
 unittest
 {
-    import core.time : msecs;
-
     StreamStatus[] told;
     auto source = new MemorySource(64);
     source.stream = false;
@@ -3161,7 +3141,6 @@ unittest
 @("LogDocument: the status of a stream is told from its start, receiving while bytes come and for the hold after")
 unittest
 {
-    import core.time : msecs;
     import std.conv : to;
 
     StreamStatus[] told;
@@ -3192,6 +3171,7 @@ unittest
 @("LogDocument: the bytes a stream had when it was opened (a capture opened anew) are not receiving")
 unittest
 {
+    import core.thread : Thread;
     import core.time : msecs;
     import std.conv : to;
 
@@ -3202,7 +3182,12 @@ unittest
     scope (exit)
         doc.destroy();
     tickUntil(doc, pastPoll, () => doc.messageCount == 2 && told.length >= 1);
-    tickUntil(doc, pastPoll, () => false);
+    testNow += pastPoll;
+    foreach (look; 0 .. 50) // what would be told wrongly comes with the next poll: some looks are enough
+    {
+        doc.dispatchEvents();
+        Thread.sleep(1.msecs);
+    }
     assert(told.length >= 1 && !told[0].receiving, "nothing came since it was opened: " ~ told.to!string);
     foreach (status; told)
         assert(!status.receiving, told.to!string);
@@ -3211,7 +3196,6 @@ unittest
 @("LogDocument: a stream whose spool can't be written is told failed")
 unittest
 {
-    import core.time : msecs;
     import std.conv : to;
 
     StreamStatus[] told;
@@ -3234,10 +3218,10 @@ unittest
 
     StreamWait[] told;
 
-    auto server = new LocalServer;
-    const port = server.port;
-    server.close(); // nobody listens: refused
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    auto server = new LocalServer(false); // refused
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     doc.events.subscribe((const StreamWaitChanged e) { told ~= e.wait; });
@@ -3245,10 +3229,8 @@ unittest
     assert(told == [StreamWait.connecting], told.to!string);
     assert(streamWaitOf(doc.state) == StreamWait.connecting);
 
-    auto listening = new LocalServer(port);
-    scope (exit)
-        listening.close();
-    auto client = listening.accept();
+    server.listen();
+    auto client = server.accept();
     dispatchUntil(doc, () => told.length >= 2);
     assert(told == [StreamWait.connecting, StreamWait.waiting], told.to!string);
 
@@ -3263,10 +3245,10 @@ unittest
     import log_core.tcp_transport : LocalServer;
     import std.conv : to;
 
-    auto server = new LocalServer;
-    const port = server.port;
-    server.close(); // nobody listens: refused
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    auto server = new LocalServer(false); // refused
+    scope (exit)
+        server.close();
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
     scope (exit)
         doc.destroy();
     assert(!doc.state.streamStatusTold, "nothing told before the first dispatch");
@@ -3639,7 +3621,7 @@ version (unittest)
 @("LogDocument: a growing file is detected again by enough lines, once, and grows on if its holder leaves it so")
 unittest
 {
-    import core.time : hours, msecs;
+    import core.time : hours;
     import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -3675,7 +3657,6 @@ unittest
 @("LogDocument: a quiet file of a few lines is offered its columns; opened anew by them, it is detected again by enough")
 unittest
 {
-    import core.time : msecs;
     import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -3738,7 +3719,7 @@ unittest
 @("LogDocument: custom text chosen for an empty file is offered its columns once it has the lines, chosen still")
 unittest
 {
-    import core.time : hours, msecs;
+    import core.time : hours;
     import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -3837,7 +3818,6 @@ unittest
 @("LogDocument: custom text chosen for a short log is chosen for good, its columns only by enough lines")
 unittest
 {
-    import core.time : msecs;
     import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -3912,6 +3892,9 @@ unittest
     scope (exit)
         anew.destroy();
     assert(doc.isSameLog(anew));
+    // The last record waits for the line after it, which may go on with it: the same capture brings that line
+    dispatchUntil(anew, () => anew.messageCount == 2 * enoughLines);
+    send(client, columnsLine);
     dispatchUntil(anew, () => anew.messageCount == 1 + 2 * enoughLines);
     assert(!anew.knownFormat.guess && anew.knownFormat.detected);
 }
@@ -3919,7 +3902,6 @@ unittest
 @("LogDocument: a file emptied and opened anew by its format takes it for a guess when its first bytes confirm it")
 unittest
 {
-    import core.time : msecs;
     import std.array : replicate;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
@@ -3992,7 +3974,6 @@ unittest
 @("LogDocument: a file is complete once it is loaded, a line cut by its end doesn't change that")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
 
@@ -4035,7 +4016,6 @@ unittest
 @("LogDocument: a file made shorter is told truncated, once")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
     import std.stdio : File;
@@ -4064,7 +4044,6 @@ unittest
 @("LogDocument: a file empty when opened is to be opened anew by the format its first bytes tell")
 unittest
 {
-    import core.time : msecs;
     import std.file : remove, tempDir, write;
     import std.path : buildPath;
 
@@ -4101,7 +4080,6 @@ unittest
 @("LogDocument: a filter asked while the first bytes are told waits for the pass that splits them")
 unittest
 {
-    import core.time : msecs;
     import std.algorithm : canFind, filter;
     import std.array : array;
     import std.file : remove, tempDir, write;
@@ -4134,7 +4112,6 @@ unittest
 @("LogDocument: a filter asked while the first bytes are told ends as it is when they tell another format")
 unittest
 {
-    import core.time : msecs;
     import std.algorithm : canFind, filter;
     import std.array : array;
     import std.file : remove, tempDir, write;
@@ -4168,7 +4145,6 @@ unittest
 @("LogDocument: a filter waiting for the first bytes is cancelled at once, the pass after doesn't end it")
 unittest
 {
-    import core.time : msecs;
     import std.algorithm : canFind, filter;
     import std.array : array;
     import std.file : remove, tempDir, write;
@@ -4202,7 +4178,6 @@ unittest
 @("LogDocument: a filter waiting for the first bytes fails when the source is lost meanwhile")
 unittest
 {
-    import core.time : msecs;
     import std.algorithm : canFind, filter;
     import std.array : array;
     import std.file : remove, tempDir, write;
@@ -4841,20 +4816,20 @@ version (unittest)
 
     /// Runs a filter/search request and waits until the document is idle:
     /// a filter may be followed by the search it repeats
-    private void runAndWait(LogDocument doc, void delegate() request)
+    private void runAndWait(LogDocument doc, void delegate() request, string file = __FILE__, size_t line = __LINE__)
     {
         request();
-        waitIdle(doc);
+        waitIdle(doc, file, line);
     }
 
     /// Waits until no pass runs and the end of its operations was told
-    private void waitIdle(LogDocument doc)
+    private void waitIdle(LogDocument doc, string file = __FILE__, size_t line = __LINE__)
     {
-        dispatchUntil(doc, () => !doc.passRunning);
+        dispatchUntil(doc, () => !doc.passRunning, file, line);
         // The end of a pass is told by the document: delivered by the next
         // dispatch, where a pass that goes on may start
         doc.dispatchEvents();
-        dispatchUntil(doc, () => !doc.passRunning);
+        dispatchUntil(doc, () => !doc.passRunning, file, line);
         doc.dispatchEvents();
     }
 
@@ -5960,8 +5935,6 @@ unittest
 @("LogDocument.loadDescriptions: dropped while read, the read's result is dropped too")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
     import formats.dlt.format : DltFormat;
     import std.file : remove;
 
@@ -5980,10 +5953,8 @@ unittest
     doc.events.subscribe((const FormatReplaced e) { replaced ~= e; });
 
     doc.loadDescriptions(fibexPath);
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (doc._descriptionsSlot.busy && MonoTime.currTime < deadline) // read, its result not delivered
-        Thread.sleep(1.msecs);
-    assert(!doc._descriptionsSlot.busy && doc.descriptions.reading);
+    waitUntil(() => !doc._descriptionsSlot.busy, "the descriptions read"); // their result not delivered
+    assert(doc.descriptions.reading);
     size_t delivered; // subscribed after the document: it has had the result by then
     doc._events.subscribe((const DescriptionsLoaded e) { ++delivered; });
     doc.loadDescriptions("");
@@ -6302,7 +6273,6 @@ version (unittest)
     private void waitDescriptions(LogDocument doc)
     {
         dispatchUntil(doc, () => !doc.descriptions.reading);
-        assert(!doc.descriptions.reading, "the descriptions are still read");
         waitIdle(doc);
     }
 
@@ -6984,7 +6954,6 @@ unittest
 @("LogDocument: a filter waiting for the first bytes of a stream fails when the stream is lost")
 unittest
 {
-    import core.time : msecs;
     import std.algorithm : canFind, filter;
     import std.array : array;
 
@@ -8187,15 +8156,11 @@ unittest
 @("LogDocument.orderState: an order the index switched to is not told shown till the rows replaced are")
 unittest
 {
-    import core.thread : Thread;
-
     auto doc = canDocument([3, 1, 2]);
     auto news = new OrderNews(doc);
     doc.startTimeSort();
-    const deadline = MonoTime.currTime + 3000.msecs;
-    while (doc._index.shownOrder != ViewOrder.byTime && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(doc._index.shownOrder == ViewOrder.byTime && doc.passRunning, "its end is not dispatched yet");
+    waitUntil(() => doc._index.shownOrder == ViewOrder.byTime, "the order by time");
+    assert(doc.passRunning, "its end is not dispatched yet");
     const state = doc.orderState;
     assert(state.shown == ViewOrder.file && state.asked == ViewOrder.byTime && state.phase == OrderChangePhase.runs);
     waitIdle(doc);

@@ -8,6 +8,7 @@ import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt
 import utils.wake_signal : WakeSignal;
 import std.socket : Address, getAddress, Socket, SocketOption, SocketOptionLevel, SocketSet, SocketShutdown,
     SocketType;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! @brief A client of a TCP server that connects again when the connection is gone. It never
 //! gives up by itself: only stop() ends it. It tries once per retry delay at most, whatever
@@ -226,16 +227,20 @@ version (unittest)
     {
         TcpSocket listener;
 
-        this(ushort port = InternetAddress.PORT_ANY)
+        //! @param listening - false: the port is held and refuses every client till listen(). A port let go instead may
+        //!   be given to a test of another process
+        this(bool listening = true)
         {
-            import std.socket : SocketOption, SocketOptionLevel;
-
             listener = new TcpSocket;
-            // A port used a moment ago by another server of the test: taken again at once
-            listener.setOption(SocketOptionLevel.SOCKET, SocketOption.REUSEADDR, true);
-            listener.bind(new InternetAddress("127.0.0.1", port));
-            listener.listen(4);
+            listener.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
             listener.blocking = false;
+            if (listening)
+                listen();
+        }
+
+        void listen()
+        {
+            listener.listen(4);
         }
 
         ushort port()
@@ -246,7 +251,7 @@ version (unittest)
         //! The next client, or a failed assert when none comes
         Socket accept()
         {
-            const deadline = MonoTime.currTime + 5.seconds;
+            const deadline = MonoTime.currTime + testWaitLimit;
             auto ready = new SocketSet;
             for (;;)
             {
@@ -345,28 +350,22 @@ unittest
 {
     import core.thread : Thread;
 
-    // A port that was free a moment ago: refused
-    static ushort freePort()
-    {
-        auto server = new LocalServer;
-        scope (exit)
-            server.close();
-        return server.port;
-    }
-
-    const port = freePort();
-    auto source = new StreamSource(new TcpTransport("127.0.0.1", port, 20));
+    auto late = new LocalServer(false);
+    scope (exit)
+        late.close();
+    auto source = new StreamSource(new TcpTransport("127.0.0.1", late.port, 20));
     scope (exit)
         source.close();
     Thread.sleep(100.msecs); // past a few attempts
     assert(source.state.link == ByteSource.Link.retrying && source.state.expectsMore);
-    auto late = new LocalServer(port);
-    scope (exit)
-        late.close();
+    late.listen();
     late.accept().close(); // a server that comes later is found: tried again
 
     // A pause far longer than close() waits for the thread
-    auto paused = new StreamSource(new TcpTransport("127.0.0.1", freePort(), 10_000));
+    auto silent = new LocalServer(false);
+    scope (exit)
+        silent.close();
+    auto paused = new StreamSource(new TcpTransport("127.0.0.1", silent.port, 10_000));
     Thread.sleep(100.msecs); // the first attempt refused, the next one waited for
     paused.close();
     // A thread its transport didn't wake is left after SpoolWriter.stopWait, the spool still open
@@ -402,7 +401,7 @@ unittest
     auto client = server.accept();
     scope (exit)
         client.close();
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (source.state.link != ByteSource.Link.online)
     {
         assert(MonoTime.currTime < deadline, "the link isn't online");

@@ -16,6 +16,7 @@ module mcp.relay;
 import mcp.endpoint_file : Endpoint;
 import mcp.http_path : mcpPath;
 import std.stdio : File;
+version (unittest) import utils.test_wait : testWaitLimit, waitUntil;
 
 //! @brief Relays the lines of `input` to the window of `endpoint` and its messages to
 //! `output`, until the input ends or the window can't serve any more
@@ -612,22 +613,21 @@ version (unittest)
             input.writeEnd.flush();
         }
 
-        // The next line written to the client; "" if none comes in 5 s
+        // The next line written to the client
         string receive()
         {
-            const deadline = MonoTime.currTime + 5.seconds;
-            while (MonoTime.currTime < deadline)
-            {
+            string line;
+            waitUntil(() {
                 synchronized (seen)
-                    if (received.length)
-                    {
-                        const line = received[0];
-                        received = received[1 .. $];
-                        return line;
-                    }
-                Thread.sleep(1.msecs);
-            }
-            return "";
+                {
+                    if (!received.length)
+                        return false;
+                    line = received[0];
+                    received = received[1 .. $];
+                    return true;
+                }
+            }, "a line to the client");
+            return line;
         }
 
         // Ends the input and waits for the relay: its exit code
@@ -639,10 +639,7 @@ version (unittest)
 
         int waitEnd()
         {
-            const deadline = MonoTime.currTime + 5.seconds;
-            while (atomicLoad(code) < 0 && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
-            assert(atomicLoad(code) >= 0, "the relay ended");
+            waitUntil(() => atomicLoad(code) >= 0, "the relay ended");
             server.stop();
             return atomicLoad(code);
         }
@@ -720,7 +717,7 @@ unittest
     auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
         if (request.content.canFind(`"slow"`))
         {
-            const deadline = MonoTime.currTime + 3.seconds;
+            const deadline = MonoTime.currTime + testWaitLimit;
             while (!atomicLoad(secondSeen) && MonoTime.currTime < deadline)
                 Thread.sleep(1.msecs);
             Thread.sleep(100.msecs); // and the input ends meanwhile
@@ -817,7 +814,7 @@ unittest
         reply.event(`{"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}`);
         if (request.content.canFind(`"cancelled"`))
         {
-            const deadline = MonoTime.currTime + 3.seconds;
+            const deadline = MonoTime.currTime + testWaitLimit;
             while (!seen.all.any!(l => l.canFind("notifications/cancelled")) && MonoTime.currTime < deadline)
                 Thread.sleep(1.msecs);
         }
@@ -885,19 +882,15 @@ unittest
 unittest
 {
     auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
-        const deadline = MonoTime.currTime + 3.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         seen.add(reply.clientGone() ? "gone" : "still there");
     });
     f.send(statelessRequest("5", "tools/call", `"name": "wait"`));
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!f.seen.all.any!(l => l.canFind("tools/call")) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => f.seen.all.any!(l => l.canFind("tools/call")), "the request");
     f.send(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}}`);
-    while (!f.seen.all.any!(l => l == "gone" || l == "still there") && MonoTime.currTime < deadline + 2.seconds)
-        Thread.sleep(1.msecs);
-    assert(f.seen.all.canFind("gone"), "the window saw the connection closed");
+    waitUntil(() => f.seen.all.canFind("gone"), "the window saw the connection closed");
     assert(f.finish() == 0);
     assert(!f.seen.all.any!(l => l.canFind("notifications/cancelled")), "the cancel is the closed connection");
     synchronized (f.seen)
@@ -908,15 +901,13 @@ unittest
 unittest
 {
     auto f = Fixture.make((ref const HttpRequest request, HttpReply reply, Seen seen) {
-        const deadline = MonoTime.currTime + 3.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         seen.add(reply.clientGone() ? "gone" : "still there");
     });
     f.send(statelessRequest("5", "tools/call", `"name": "wait"`));
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!f.seen.all.any!(l => l.canFind("tools/call")) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => f.seen.all.any!(l => l.canFind("tools/call")), "the request");
     assert(f.finish() == 0);
     assert(f.seen.all.canFind("gone"), "the window saw the connection closed, before the request ended by itself");
     synchronized (f.seen)

@@ -11,6 +11,7 @@ import ui.attachment_job : AttachmentJob;
 import utils.tr_text : trText;
 
 import core.atomic : atomicLoad, atomicOp;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! A save running or ended. Started by the constructor; join() once it ended (ended()), or
 //! after cancel()
@@ -120,8 +121,6 @@ version (unittest)
     import core.atomic : atomicStore;
     import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir, write;
     import std.path : buildPath;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
 
     package string testDir(string name)
     {
@@ -145,13 +144,10 @@ version (unittest)
         return dirEntries(dir, SpanMode.shallow).map!(e => baseName(e.name)).array.sort.release;
     }
 
-    //! Waits for `save` to end, 5 s at most
+    //! Waits for `save` to end
     private void waitEnd(AttachmentSave save)
     {
-        const until = MonoTime.currTime + 5.seconds;
-        while (!save.ended && MonoTime.currTime < until)
-            Thread.sleep(1.msecs);
-        assert(save.ended, "it ends");
+        waitUntil(() => save.ended, "its end");
         save.join();
     }
 }

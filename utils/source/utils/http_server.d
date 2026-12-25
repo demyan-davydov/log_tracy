@@ -7,6 +7,7 @@ module utils.http_server;
 
 import std.socket : Socket;
 import utils.http_message : HttpReply, HttpRequest;
+version (unittest) import utils.test_wait : testWaitLimit, waitUntil;
 
 //! Serves a request: writes its response to `reply` before it returns. On the thread of the
 //! connection: several run at once. What it throws is answered 500 (HttpException: its status)
@@ -347,14 +348,14 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : MonoTime, msecs;
     import std.socket : InternetAddress, TcpSocket;
 
     shared bool goneAtFirst = true, looked, goneLater, served;
     auto server = new HttpServer(0, (ref const HttpRequest request, HttpReply reply) {
         atomicStore(goneAtFirst, reply.clientGone());
         atomicStore(looked, true);
-        const deadline = MonoTime.currTime + 3.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!reply.clientGone() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         atomicStore(goneLater, reply.clientGone());
@@ -365,12 +366,9 @@ unittest
         server.stop();
     auto client = new TcpSocket(new InternetAddress("127.0.0.1", server.port));
     client.send("POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi");
-    const deadline = MonoTime.currTime + 5.seconds;
-    while (!atomicLoad(looked) && MonoTime.currTime < deadline) // the handler looks while the client waits
-        Thread.sleep(1.msecs);
+    waitUntil(() => atomicLoad(looked), "the first look"); // the handler looks while the client waits
     client.close();
-    while (!atomicLoad(served) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => atomicLoad(served), "the end of the request");
     assert(!atomicLoad(goneAtFirst), "the client waits for its answer");
     assert(atomicLoad(goneLater), "the client went away");
 }

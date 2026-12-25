@@ -22,6 +22,7 @@ import mcp.http_session : SessionEnd;
 import std.json : JSONType, JSONValue, parseJSON;
 import mcp.json_rpc : Message;
 import utils.http_message : HttpReply, HttpRequest;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! Makes the session of a new connection, which sends its messages to `sink`; `id` names it
 //! (a secret: whoever has it speaks as its client)
@@ -628,21 +629,8 @@ version (unittest)
             const before = atomicLoad(*waiting);
             auto thread = new Thread({ *reply = self.post(callWait, session); });
             thread.start();
-            const deadline = MonoTime.currTime + 3.seconds;
-            while (atomicLoad(*waiting) == before && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
-            assert(atomicLoad(*waiting) == before + 1, "the call runs");
+            waitUntil(() => atomicLoad(*waiting) == before + 1, "the call runs");
             return thread;
-        }
-    }
-
-    private void waitFor(scope bool delegate() done, string what)
-    {
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (!done()) // not asked again once true: endIdle ends a session once
-        {
-            assert(MonoTime.currTime < deadline, what);
-            Thread.sleep(1.msecs);
         }
     }
 
@@ -699,7 +687,7 @@ unittest
 
     atomicStore(*f.release, true);
     JSONValue got;
-    waitFor(() {
+    waitUntil(() {
         auto reply = f.send("POST", taskRequest("2", "tasks/get", `"taskId": "` ~ taskId ~ `"`), null,
             statelessHeaders("tasks/get", taskId));
         got = parseJSON(reply.content);
@@ -710,7 +698,7 @@ unittest
     const ended = MonoTime.currTime;
     assert(f.http.endIdle(Duration.zero, ended + 1.minutes) == 0, "its result is kept: not idle");
     // a call is counted out after its answer went: not idle at once
-    waitFor(() => f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
+    waitUntil(() => f.http.endIdle(Duration.zero, ended + TaskSettings.init.keep + 1.minutes) == 1, "idle once it expired");
 }
 
 @("StreamableHttp: a request of the new era is served without a session: answered in its response, no session named")
@@ -755,7 +743,7 @@ unittest
             statelessHeaders("tools/call", "wait"));
     });
     thread.start();
-    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    waitUntil(() => atomicLoad(*f.waiting) == 1, "the call waits");
     auto fast = f.send("POST", statelessRequest("7", "tools/call", statelessEcho), null,
         statelessHeaders("tools/call", "echo"));
     assert(fast.status == 200 && parseJSON(fast.content)["id"].integer == 7, fast.content);
@@ -838,9 +826,9 @@ unittest
         atomicStore(*f.release, true); // a failed test doesn't keep the call waiting for ever
         thread.join();
     }
-    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    waitUntil(() => atomicLoad(*f.waiting) == 1, "the call waits");
     atomicStore(reply.gone, true);
-    waitFor(() => atomicLoad(*f.cancelled) == 1, "the tool saw the cancel");
+    waitUntil(() => atomicLoad(*f.cancelled) == 1, "the tool saw the cancel");
     thread.join();
     assert(reply.status == 0 && !reply.started, "nobody reads it: nothing written");
 }
@@ -861,7 +849,7 @@ unittest
         self.http.handle(request, reply);
     });
     thread.start();
-    waitFor(() => atomicLoad(*f.waiting) == 1, "the call waits");
+    waitUntil(() => atomicLoad(*f.waiting) == 1, "the call waits");
     atomicStore(reply.gone, true);
     Thread.sleep(lookEvery * 2); // long enough for a wait that looked for the client to have looked
     atomicStore(*f.release, true);
@@ -877,7 +865,7 @@ unittest
     const call = statelessRequest("1", "tools/call", statelessEcho);
     assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
     // a call is counted out after its answer went: not idle at once
-    waitFor(() => f.http.endIdle(Duration.zero, MonoTime.currTime + 1.seconds) == 1, "idle after its call");
+    waitUntil(() => f.http.endIdle(Duration.zero, MonoTime.currTime + 1.seconds) == 1, "idle after its call");
     assert(f.http.sessions == 0);
     assert(f.send("POST", call, null, statelessHeaders("tools/call", "echo")).status == 200);
     assert(f.http.sessions == 1);
@@ -970,7 +958,7 @@ unittest
     const answered = MonoTime.currTime;
     assert(f.http.endIdle(1.hours, answered + 59.minutes) == 0, "counted from the end of the call");
     // a call is counted out after its answer went: not idle at once
-    waitFor(() => f.http.endIdle(1.hours, answered + 61.minutes) == 1, "idle an hour after the call");
+    waitUntil(() => f.http.endIdle(1.hours, answered + 61.minutes) == 1, "idle an hour after the call");
 }
 
 @("StreamableHttp: a call that tells its progress is answered as events, the response last")
@@ -1061,7 +1049,7 @@ unittest
     assert(f.post(`{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7}}`, id).status == 202);
     waiting.join();
     assert(slow.status == 202 && slow.content.length == 0 && !slow.started);
-    waitFor(() => atomicLoad(*f.cancelled) == 1, "the tool saw the cancel");
+    waitUntil(() => atomicLoad(*f.cancelled) == 1, "the tool saw the cancel");
     assert(f.post(`{"jsonrpc": "2.0", "id": 9, "method": "ping"}`, id).status == 200, "the session goes on");
 }
 

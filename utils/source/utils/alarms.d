@@ -3,6 +3,7 @@
 module utils.alarms;
 
 import core.time : Duration, MonoTime;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! Runs actions at their time, each once. Any thread
 interface Alarms
@@ -149,8 +150,7 @@ version (unittest)
 unittest
 {
     import core.atomic : atomicLoad, atomicOp;
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
+    import core.time : msecs;
 
     auto alarms = new AlarmThread;
     shared int order; // the tens: the first action run, the ones: the second
@@ -163,9 +163,7 @@ unittest
         atomicOp!"+="(order, atomicLoad(runs) == 0 ? 10 : 1);
         atomicOp!"+="(runs, 1);
     });
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (atomicLoad(runs) < 2 && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => atomicLoad(runs) >= 2, "both alarms");
     assert(atomicLoad(runs) == 2 && atomicLoad(order) == 12, "the nearest first, each once");
 
     alarms.after(20.msecs, () nothrow { atomicOp!"+="(runs, 1); });

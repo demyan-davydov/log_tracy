@@ -17,6 +17,7 @@ import core.sync.mutex : Mutex;
 import core.time : Duration, msecs;
 import std.parallelism : TaskPool;
 import utils.parallel_scan : ScanTurns;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! How many threads the pool of agent scans has
 enum AgentThreads : ubyte
@@ -578,7 +579,7 @@ unittest
 {
     import core.atomic : atomicLoad, atomicOp, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : MonoTime, msecs;
 
     auto scans = new AgentScans(1);
     scope (exit)
@@ -597,7 +598,7 @@ unittest
                 });
             });
         }).start();
-    const deadline = MonoTime.currTime + 2.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (atomicLoad(inside) <= AgentScans.maxWaiting && MonoTime.currTime < deadline)
         Thread.sleep(1.msecs);
     const all = atomicLoad(inside);
@@ -769,9 +770,9 @@ version (unittest)
     // Waits until `done`; a deadline keeps a broken queue from hanging the tests
     private bool waitUntil(scope bool delegate() done)
     {
-        import core.time : MonoTime, seconds;
+        import core.time : MonoTime;
 
-        const deadline = MonoTime.currTime + 10.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!done() && MonoTime.currTime < deadline)
             Thread.sleep(1.msecs);
         return done();

@@ -1083,8 +1083,6 @@ unittest
 @("ScriptLogs.whileLoading: a log read while loading stays so once read again after it loaded, with the records read then")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
     import std.json : JSONValue;
 
     auto f = ToolFixture.make("script_logs_loading_again");
@@ -1096,13 +1094,7 @@ unittest
         logs.close();
     logs.open(DocumentId(id));
     const far = howFar(logs.opened[0].info);
-    const deadline = MonoTime.currTime + 3000.msecs;
-    while (!f.logs.info(id).state.loaded && MonoTime.currTime < deadline)
-    {
-        f.store.dispatchEvents();
-        Thread.sleep(1.msecs);
-    }
-    assert(f.logs.info(id).state.loaded);
+    f.waitLoaded(id);
     auto late = ToolResult("error", JSONValue(string[string].init), true);
     logs.mark(late, RunEnd.timedOut);
     assert(late.text.canFind(far) && !late.text.canFind(runAgain), "loaded by the answer: " ~ late.text);
@@ -1442,8 +1434,6 @@ unittest
 @("ScriptLogs.attachments: the log read anew between two reads of the files refuses the list; a log let go is closed")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
     import domain.log_document : LogDocument;
     import log_algebra.core_error : CoreErrorKind, CoreException;
     import log_core.log_format : FormatChoice;
@@ -1462,12 +1452,7 @@ unittest
     logs.beforeKinds = {
         auto old = f.store.replace(DocumentId(id), new LogDocument(f.logs.info(id).path, FormatChoice.init));
         destroy(old);
-        const deadline = MonoTime.currTime + 3000.msecs;
-        while (!f.logs.info(id).state.loaded && MonoTime.currTime < deadline)
-        {
-            f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
+        f.waitLoaded(id);
     };
     auto e = collectException!CoreException(logs.attachments(DocumentId(id), () => false));
     assert(e !is null && e.error.kind == CoreErrorKind.badArgument && e.error.where == "attachments"

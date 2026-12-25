@@ -13,6 +13,7 @@ import core.time : Duration, hours, minutes;
 import mcp.log_server : LogServer;
 import mcp.shared_work : SharedWork;
 import mcp.http_session : SessionEnd;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! How the server is reached and how long a session and an investigation may stay idle
 struct McpServerSettings
@@ -324,8 +325,6 @@ unittest
 @("McpServer: a session without requests for the limit is ended by the server itself")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime;
     import std.algorithm.searching : startsWith;
 
     auto t = TestServer.make(McpServerSettings(0, null, 50.msecs, 10.msecs));
@@ -333,18 +332,14 @@ unittest
         t.finish();
     t.server.start();
     const id = sessionOf(post(t.server.port, initialize));
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (t.server.sessions != 0 && MonoTime.currTime < deadline)
-        Thread.sleep(5.msecs);
-    assert(t.server.sessions == 0, "ended, idle");
+    waitUntil(() => t.server.sessions == 0, "ended, idle");
     assert(post(t.server.port, ping, id).startsWith("HTTP/1.1 404"), "its client is told");
 }
 
 @("McpServer: an investigation without a call for its limit is closed by the idle look, by a limit of its own")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : hours, MonoTime;
+    import core.time : hours;
     import mcp.investigations : ClosedBy;
 
     auto settings = McpServerSettings(0, null, 1.hours, 10.msecs);
@@ -354,17 +349,13 @@ unittest
         t.finish();
     t.work.investigations.create("boot", "a goal", Caller.init);
     t.server.start();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
-        Thread.sleep(5.msecs);
-    assert(t.work.investigations.names.length == 0 && t.work.investigations.closedNames[0].by == ClosedBy.idle);
+    waitUntil(() => t.work.investigations.names.length == 0, "the investigation closed");
+    assert(t.work.investigations.closedNames[0].by == ClosedBy.idle);
 }
 
 @("McpServer: the user closes an investigation on a thread of its own, closed by the user, the threads ended let go; none after it stopped")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime;
     import mcp.investigations : ClosedBy;
 
     auto t = TestServer.make(McpServerSettings(0));
@@ -373,17 +364,13 @@ unittest
     t.work.investigations.create("boot", "a goal", Caller.init);
     t.server.start();
     assert(t.server.closeInvestigation("boot"));
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => t.work.investigations.names.length == 0, "the investigation closed");
     assert(t.work.investigations.closedNames[0].by == ClosedBy.user);
-    while (t.server._ending[0].isRunning && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => !t.server._ending[0].isRunning, "the end of the thread of the close");
     t.work.investigations.create("net", "a goal", Caller.init);
     assert(t.server.closeInvestigation("net"));
     assert(t.server._ending.length == 1, "the thread of the first close, ended, is not kept till the stop");
-    while (t.work.investigations.names.length && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => t.work.investigations.names.length == 0, "the investigation closed");
     t.work.investigations.create("disk", "a goal", Caller.init);
     t.server.stop();
     assert(!t.server.closeInvestigation("disk") && t.work.investigations.names == ["disk"], "stopped: none");

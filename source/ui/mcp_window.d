@@ -35,6 +35,7 @@ import ui.mcp_control : McpControl, McpFinding, McpHeldLog, McpInvestigations, M
     McpTabs;
 import utils.posted_work : Poster;
 import utils.tr_text : TrText;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! @returns the pool of the agent scans the settings name, as the core takes it
 AgentPool agentPoolOf(in McpAgents agents) pure nothrow @nogc @safe
@@ -54,7 +55,6 @@ AgentPool agentPoolOf(in McpAgents agents) pure nothrow @nogc @safe
 //! its stop() run at the exit whether a server runs or not. On the window's thread
 final class WindowMcpHost : McpControl
 {
-
     private DocumentStore _store;
     private Poster _post;
     private OpenDocument _open;
@@ -1081,14 +1081,9 @@ version (unittest)
     }
 
     // Waits until `done` is true, 3 s at most
-    private void waitFor(scope bool delegate() done)
+    private void waitFor(scope bool delegate() done, string file = __FILE__, size_t line = __LINE__)
     {
-        import core.thread : Thread;
-        import core.time : MonoTime;
-
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (!done() && MonoTime.currTime < deadline)
-            Thread.sleep(2.msecs);
+        waitUntil(done, "what the host is to come to", null, file, line);
     }
 }
 

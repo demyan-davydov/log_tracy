@@ -43,6 +43,7 @@ import std.typecons;
 import core.time : Duration, MonoTime;
 
 import core.sync.mutex : Mutex;
+version (unittest) import utils.test_wait : testWaitLimit, waitUntil;
 
 alias Filter = LogFilter!wchar;
 alias Message = LogMessage!wchar;
@@ -1727,14 +1728,11 @@ version (unittest)
     private void waitForOperation(ref LogIndex index, scope bool delegate() run)
     {
         import core.thread : Thread;
-        import core.time : msecs, MonoTime;
+        import core.time : msecs;
 
         while (!run()) // the offset index may still be building
             Thread.sleep(1.msecs);
-        const deadline = MonoTime.currTime + 30_000.msecs;
-        while (index._backgroundSlot.busy && MonoTime.currTime < deadline)
-            Thread.sleep(1.msecs);
-        assert(!index._backgroundSlot.busy, "the operation hangs");
+        waitUntil(() => !index._backgroundSlot.busy, "the end of the operation");
     }
 
     //! Writes a log of `lines` lines, given by `line` without their end, to a
@@ -1771,9 +1769,6 @@ version (unittest)
     //! @return how the last pass the events of `events` tell of ended, with its last positions
     private Ending endingOf(EventBusAsync)(EventBusAsync events)
     {
-        import core.thread : Thread;
-        import core.time : msecs, MonoTime;
-
         Ending ending;
         bool seen = false;
         auto finished = events.subscribe((const PassFinished e) {
@@ -1789,15 +1784,7 @@ version (unittest)
             events.unsubscribe(progress);
         }
         // The slot is idle before the end is published: it may not be there yet
-        const deadline = MonoTime.currTime + 10_000.msecs;
-        do
-        {
-            events.dispatch();
-            if (!seen)
-                Thread.sleep(1.msecs);
-        }
-        while (!seen && MonoTime.currTime < deadline);
-        assert(seen, "the operation didn't finish");
+        waitUntil(() { events.dispatch(); return seen; }, "the end of the operation");
         return ending;
     }
 
@@ -2029,10 +2016,7 @@ version (unittest)
         //! Waits till a thread waits for it to open
         void waitHeld()
         {
-            const deadline = MonoTime.currTime + 10.seconds;
-            while (!atomicLoad(_held) && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
-            assert(atomicLoad(_held), "no pass asked for its state");
+            waitUntil(() => atomicLoad(_held), "a pass asks for its state");
         }
 
         override bool isStream() const pure nothrow @nogc => false;
@@ -2376,7 +2360,7 @@ unittest
 unittest
 {
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : MonoTime, msecs;
     import formats.plain_text : PlainTextFormat;
     import log_core.stream_source : FakeTransport, StreamSource;
     import utils.event_bus.event_bus_async : EventBusAsync;
@@ -2384,7 +2368,7 @@ unittest
     // Polls and runs the passes until `until` holds, as the document does while it is open
     static void settle(ref LogIndex index, scope bool delegate() until)
     {
-        const deadline = MonoTime.currTime + 10.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         for (;;)
         {
             waitForOperation(index, () => true);
@@ -2676,8 +2660,6 @@ unittest
 @("LogIndex: a pass that was cancelled leaves what it did, the next one goes on from there")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
     import domain.index.block_loop : scanBlockLength;
     import utils.event_bus.event_bus_async : EventBusAsync;
     import formats.plain_text : PlainTextFormat;
@@ -2701,9 +2683,7 @@ unittest
     while (!index.runBuildFilterIndex(filter, Anchors.init))
     {
     }
-    const deadline = MonoTime.currTime + 10.seconds;
-    while (index.mainViewItemsCount == 0 && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
+    waitUntil(() => index.mainViewItemsCount != 0, "a record shown");
     index.cancelCurrentOperation();
     filter.open();
     waitForOperation(index, () => true);
@@ -4225,8 +4205,6 @@ unittest
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
     import formats.plain_text : PlainTextFormat;
     import std.algorithm : canFind;
     import std.file : remove;
@@ -4252,9 +4230,7 @@ unittest
     auto events = new Breaking;
     auto index = LogIndex(new FileSource(path), new PlainTextFormat(), events);
     const fatals = fatalsOf({
-        const deadline = MonoTime.currTime + 5.seconds;
-        while (index.busy && MonoTime.currTime < deadline) // the load the constructor started
-            Thread.sleep(1.msecs);
+        waitUntil(() => !index.busy, "the load the constructor started");
         atomicStore(events.armed, true);
         waitForOperation(index, () => index.runPass());
         index._backgroundSlot.shutdown(); // the end is told after the slot is idle: its thread joined

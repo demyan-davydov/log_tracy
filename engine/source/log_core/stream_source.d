@@ -11,6 +11,7 @@ import std.algorithm : min;
 import utils.anon_file : AnonFile, AnonFileException;
 import utils.mapped_file : FileHandle, Growth, MappedFile;
 import utils.tr_text : TrTextException, trText;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! How the bytes are written into the spool: AnonFile.writeAt (a test gives one that fails)
 package alias SpoolWrite = void delegate(ref AnonFile file, ulong offset, const(ubyte)[] bytes);
@@ -600,7 +601,7 @@ version (unittest)
     //! Polls until the source has `length` bytes: the thread of the source takes its time
     void pollUntil(StreamSource source, size_t length)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (source.state.tail < length)
         {
             assert(MonoTime.currTime < deadline, "the source didn't get its bytes");
@@ -640,7 +641,7 @@ unittest
         source.close();
 
     transport.feed("one\n");
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (source.state.received < 4)
     {
         assert(MonoTime.currTime < deadline, "the bytes that came are not told");
@@ -680,7 +681,7 @@ unittest
 
     transport.feed("one\ntwo");
     transport.end();
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!source.state.ended)
     {
         const state = source.state;
@@ -732,7 +733,7 @@ unittest
     transport.feed("one\n");
     pollUntil(source, 4);
     transport.breakDown();
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!source.state.ended)
     {
         assert(MonoTime.currTime < deadline, "a thread dead of an Error left the stream waiting for more");
@@ -786,7 +787,7 @@ unittest
     pollUntil(source, 3 * mib + 1);
     version (Posix)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (spoolDiskBytes(source) > 3 * mib + 1 - 2 * mib + 64 * 1024)
         {
             assert(MonoTime.currTime < deadline, "the head kept its disk");
@@ -854,7 +855,7 @@ unittest
         writer.stop();
 
     transport.feed("one\n");
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (writer.written < 4)
     {
         assert(MonoTime.currTime < deadline, "the writer didn't take the bytes");
@@ -900,7 +901,7 @@ version (unittest)
 
     private void waitUntilEnded(StreamSource source)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (!source.state.ended)
         {
             assert(MonoTime.currTime < deadline, "the stream didn't end");
@@ -925,7 +926,7 @@ unittest
     scope (exit)
         writer.stop();
     transport.feed("one\n");
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!writer.done)
     {
         assert(MonoTime.currTime < deadline, "the writer didn't end");
@@ -969,7 +970,7 @@ unittest
     }
     full.feed("one\n");
     broken.breakDown();
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!failing.done || !breaking.done)
     {
         assert(MonoTime.currTime < deadline, "the writers didn't end");
@@ -1064,7 +1065,7 @@ unittest
     assert(MonoTime.currTime - again < SpoolWriter.stopWait, "a thread left once is not waited for again");
 
     transport.let();
-    const deadline = MonoTime.currTime + 5.seconds;
+    const deadline = MonoTime.currTime + testWaitLimit;
     while (!writer.done)
     {
         assert(MonoTime.currTime < deadline, "the thread didn't end");

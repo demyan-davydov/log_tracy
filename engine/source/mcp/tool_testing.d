@@ -21,6 +21,7 @@ version (unittest)
     import std.json : JSONType, JSONValue;
     import std.parallelism : TaskPool;
     import utils.parallel_scan : ScanTurns;
+    import utils.test_wait : testWaitLimit, waitUntil;
 
     import mcp.store_thread : StoreThread;
 
@@ -157,17 +158,9 @@ version (unittest)
 
         //! Waits, 3 s at most, until the log `id` is loaded: its load is followed by the events of the store, which
         //!   nothing dispatches in a test but this (a program's log.waitLoaded() would wait in vain)
-        void waitLoaded(uint id)
+        void waitLoaded(uint id, string file = __FILE__, size_t line = __LINE__)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
-
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (!logs.info(id).state.loaded && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
+            waitUntil(() => logs.info(id).state.loaded, "the load", () { store.dispatchEvents(); }, file, line);
         }
 
         //! @returns the id of the log `name` of `bytes`, opened, loaded and complete: every
@@ -175,17 +168,8 @@ version (unittest)
         //!   without their end are incomplete, not still sending
         uint openComplete(string name, const(ubyte)[] bytes)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
-
             const id = open(name, bytes);
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (!logs.info(id).state.complete && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
-            assert(logs.info(id).state.complete);
+            waitUntil(() => logs.info(id).state.complete, "the load", () { store.dispatchEvents(); });
             return id;
         }
 
@@ -193,18 +177,12 @@ version (unittest)
         //!   log holds the file open: Windows writes to it only by File
         void grow(uint id, const(ubyte)[] bytes, size_t records)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.stdio : File;
 
             const before = logs.info(id);
             File(before.path, "ab").rawWrite(bytes);
-            const deadline = MonoTime.currTime + 5.seconds;
-            while (logs.info(id).state.records < before.state.records + records && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
+            waitUntil(() => logs.info(id).state.records >= before.state.records + records, "the records written",
+                () { store.dispatchEvents(); });
             assert(logs.info(id).state.records == before.state.records + records);
         }
 
@@ -227,8 +205,6 @@ version (unittest)
         //!   load not ended yet
         string openLoading(string name, const(ubyte)[] bytes, size_t records)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.conv : to;
             import std.file : write;
             import std.path : buildPath;
@@ -236,9 +212,7 @@ version (unittest)
             const path = buildPath(folder, name);
             write(path, bytes);
             const id = logs.open(path, null, owner).id.toInt;
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
+            waitUntil(() => logs.info(id).state.records >= records, "the records");
             assert(!logs.info(id).state.loaded);
             return id.to!string;
         }
@@ -247,8 +221,6 @@ version (unittest)
         //!   not over: grow() writes more of it, endLoad() ends its load
         string openGrowing(size_t lines)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.conv : to;
             import std.file : write;
             import std.path : buildPath;
@@ -309,8 +281,6 @@ version (unittest)
         //!   what it had at first not yet loaded (the store isn't pumped for the event that ends it)
         string openStreamLoading(size_t lines)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.conv : to;
             import std.file : write;
             import std.path : buildPath;
@@ -322,9 +292,7 @@ version (unittest)
             growing.rings[path] = ring;
             growing.streamFormat = null;
             const id = logs.open(path, null, owner).id.toInt;
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (logs.info(id).state.records < lines && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
+            waitUntil(() => logs.info(id).state.records >= lines, "the records");
             assert(!logs.info(id).state.loaded && logs.info(id).state.records == lines);
             return id.to!string;
         }
@@ -347,17 +315,8 @@ version (unittest)
 
         private void waitStream(uint id, size_t records)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
-
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (!(logs.info(id).state.loaded && logs.info(id).state.records == records)
-                && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
-            assert(logs.info(id).state.loaded && logs.info(id).state.records == records);
+            waitUntil(() => logs.info(id).state.loaded && logs.info(id).state.records == records, "the records of the stream",
+                () { store.dispatchEvents(); });
         }
 
         //! @brief Has the ring of the stream `id` (openStream) let the records before `first` go
@@ -416,7 +375,7 @@ version (unittest)
             scope (exit)
                 atomicStore(ring.ringLimit, 0);
             // Between passes: a pass that runs ends first
-            const deadline = MonoTime.currTime + 3000.msecs;
+            const deadline = MonoTime.currTime + testWaitLimit;
             while (MonoTime.currTime < deadline)
             {
                 if (done())
@@ -455,19 +414,11 @@ version (unittest)
         //! @brief Ends the load of the growing log `id`: no more of it comes
         void endLoad(string id)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
             import std.conv : to;
 
             foreach (source; growing.byPath)
                 source.end();
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (!logs.info(id.to!uint).state.loaded && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents();
-                Thread.sleep(1.msecs);
-            }
-            assert(logs.info(id.to!uint).state.loaded);
+            waitUntil(() => logs.info(id.to!uint).state.loaded, "the load", () { store.dispatchEvents(); });
         }
 
         //! @brief The source of the log `id` is lost from now on, as a file whose disk is gone: nothing more of it loads
@@ -483,15 +434,7 @@ version (unittest)
         //! @brief Waits for the log `id` to have `records` records, its load not over
         void waitRecords(uint id, size_t records)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime;
-
-            const deadline = MonoTime.currTime + 3000.msecs;
-            while (logs.info(id).state.records < records && MonoTime.currTime < deadline)
-            {
-                store.dispatchEvents(); // a growth is followed from there
-                Thread.sleep(1.msecs);
-            }
+            waitUntil(() => logs.info(id).state.records >= records, "the records", () { store.dispatchEvents(); });
             import std.conv : text;
 
             assert(logs.info(id).state.records == records && !logs.info(id).state.loaded, text(logs.info(id).state));

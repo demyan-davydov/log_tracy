@@ -8,6 +8,7 @@ import std.conv : to;
 import std.exception : enforce;
 import utils.serial_port : isSupportedBaud, SerialPort;
 import utils.wake_signal : WakeSignal;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! @brief A serial port, 8N1 raw bytes, opened again when it is gone (a USB adapter pulled out
 //! and plugged in) or can't be opened yet. It never gives up by itself: only stop() ends it.
@@ -96,13 +97,13 @@ version (unittest)
 version (Posix)
 {
     import core.thread : Thread;
-    import core.time : MonoTime, seconds;
+    import core.time : MonoTime;
     import log_core.stream_source : pollUntil, StreamSource;
     import utils.serial_port : Pty;
 
     private void waitForLink(StreamSource source, ByteSource.Link link)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (source.state.link != link)
         {
             assert(MonoTime.currTime < deadline, "the link doesn't come");
