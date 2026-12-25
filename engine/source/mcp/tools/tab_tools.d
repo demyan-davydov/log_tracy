@@ -12,6 +12,7 @@ import mcp.user_tabs : UserTabs, TabInfo;
 import mcp.tool : Tool, ToolResult;
 import std.json : JSONValue;
 import utils.interval_set : Interval;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! The most anchors of a tab list_tabs names; a program reads more (tab(id).anchored())
 private enum size_t anchorsListed = 20;
@@ -241,15 +242,7 @@ unittest
     const tab = f.store.add(new LogDocument(path, FormatChoice.init), path);
     const id = tab.docId.toInt;
     {
-        import core.thread : Thread;
-        import core.time : MonoTime, msecs;
-
-        const deadline = MonoTime.currTime + 3000.msecs; // the tab's document loads
-        while (!f.store.doc(tab.docId).state.loaded && MonoTime.currTime < deadline)
-        {
-            f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
+        waitUntil(() => f.store.doc(tab.docId).state.loaded, "the load of the tab's document", () { f.store.dispatchEvents(); });
     }
     f.store.doc(tab.docId).importAnchors([2, 0]);
     auto crash = Condition("payload", Check.Contains, "crash", 0, 0, true);
@@ -332,8 +325,6 @@ unittest
 unittest
 {
     import core.atomic : atomicFetchSub, atomicStore;
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
     import domain.log_document : LogDocument;
     import log_core.log_format : FormatChoice;
     import mcp.app_state : AppState, SharedSelection, SharedTab;
@@ -370,12 +361,7 @@ unittest
     scope (exit)
         rmdirRecurse(path.dirName);
     const tab = f.store.add(new LogDocument(path, FormatChoice.init), path);
-    const deadline = MonoTime.currTime + 3000.msecs; // the tab's document loads
-    while (!f.store.doc(tab.docId).state.loaded && MonoTime.currTime < deadline)
-    {
-        f.store.dispatchEvents();
-        Thread.sleep(1.msecs);
-    }
+    waitUntil(() => f.store.doc(tab.docId).state.loaded, "the load of the tab's document", () { f.store.dispatchEvents(); });
     state.all = [SharedTab(tab.docId.toInt, path, true)];
     foreach (times; 0 .. 6)
     {

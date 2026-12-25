@@ -128,6 +128,7 @@ node scripts/build.mjs --release          # release build
 node scripts/build.mjs --debug-channel    # with the debug channel (also with --release), see below
 node scripts/build.mjs --arch x64         # another architecture: x64 or arm64
 node scripts/test.mjs                     # the D unittests, the JS tests, the names of .ai/
+node scripts/test.mjs --changed           # only the D packages changed since master (see "Tests")
 node scripts/test.mjs --module <file.d>   # the unittests of one D module (see "Tests")
 node scripts/build.mjs dist               # a distribution (on macOS universal, see below)
 node scripts/build.mjs gen-log <file> ... # a test log (see "A test log" below)
@@ -158,11 +159,25 @@ JS needs a rebuild.
 ### Tests
 
 `node scripts/test.mjs` (the same as `node scripts/build.mjs test`) runs the D unittests and the JS tests (`node --test "tests/js/*.test.mjs"`), the second
-even when the first fail, and tells the result of both. The D unittests have three runners, each
-of the modules of its own folder: the program's (`dub test`, `source/`), the engine's (`dub test
-log_tracy:engine`, `engine/source/`) and its utilities' (`dub test log_tracy:utils`,
-`utils/source/`). The engine's is built without Sciter: it is the proof that the engine needs no
-window.
+even when the first fail, and tells the result of both.
+
+The script builds the D unittests of every package into one program, the configuration `all-tests` of
+`dub.sdl`, and runs it in several processes side by side, a part of the tests each: half the cores, four at
+the most, or as many as `--jobs <n>` says. The tests are dealt out by turns in the order of their names
+(`tests/d/test_parts.d`), each process has a folder of its own for temporary files. The output goes part after part:
+that of the first one still running as it comes, so the last name shown is the test that hangs. The script checks that together the parts ran every test: a process that died is a failure. The `main` of
+the program is written before the build by `scripts/utils/all-tests-main.mjs`. By hand, in one process:
+`dub run -c all-tests --build=unittest --compiler=ldc2` (after `--`: `--part=2/4`, `--root=engine/source`, names of tests).
+
+`test --changed` runs of the D unittests only those of the packages changed since `master` (the commits of the
+branch, what isn't committed, new files) and of the packages that depend on them, and the JS tests as always: a change of
+`source/` alone skips the tests of the engine and its utilities, a change of the documents or scripts skips the D
+unittests. Before a merge, and in CI, run them all.
+
+Without the script there are three runners, each of the modules of its own folder: the program's (`dub test`,
+`source/`), the engine's (`dub test log_tracy:engine`, `engine/source/`) and its utilities' (`dub test log_tracy:utils`,
+`utils/source/`). The engine's is built without Sciter: it is the proof that the engine needs no window (CI builds it).
+Don't run two of them at once: `dub` writes the same files for both.
 
 `dub test` builds the configuration `unittest` of `dub.sdl` (a subpackage, of its own `dub.sdl`): the runner of
 [unit-threaded](https://github.com/atilaneves/unit-threaded), whose `main` its `gen_ut_main`
@@ -180,7 +195,8 @@ has; a name that is right though the code lacks it goes to the `allowed` list of
 
 `test --module <file.d>` builds the unittests of one D module and of the modules it imports
 with `ldc2` alone (the flags of `dub.sdl`, as `dub describe` gives them), into `build/tools/`:
-a quick check of a module that doesn't depend on Sciter. It runs druntime's test runner, not
+a quick check of a module that doesn't depend on Sciter. `dxml` is compiled apart, without its own
+unittests, which don't compile with those flags. It runs druntime's test runner, not
 unit-threaded's: no filter, and a module is left at its first failing `unittest`, the ones after
 it did not run.
 

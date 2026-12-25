@@ -11,6 +11,7 @@ import utils.background_slot : BackgroundSlot;
 import utils.tr_text : TrText;
 
 import core.atomic : atomicLoad, atomicStore;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! A work running or ended: a field of its owner, made in its constructor (AttachmentJob(null)), which
 //! starts it once (start()), cancels it and joins it
@@ -116,7 +117,7 @@ version (unittest)
     import utils.tr_text : english;
     import core.atomic : atomicStore;
     import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
+    import core.time : msecs;
 
     //! A file of three packets; `gate`: the second waits for it to open, or for a cancel. The file of the
     //! tests of every work of a job
@@ -175,10 +176,7 @@ version (unittest)
         //! Waits till the first packet is written and the second waits at the gate
         void waitAtGate()
         {
-            const until = MonoTime.currTime + 5.seconds;
-            while (atomicLoad(waiting) == 0 && MonoTime.currTime < until)
-                Thread.sleep(1.msecs);
-            assert(atomicLoad(waiting) == 1, "at the gate");
+            waitUntil(() => atomicLoad(waiting) == 1, "at the gate");
         }
     }
 
@@ -201,13 +199,10 @@ version (unittest)
         }
     }
 
-    //! Waits for `job` to end, 5 s at most
+    //! Waits for `job` to end
     private void waitEnd(ref AttachmentJob job)
     {
-        const until = MonoTime.currTime + 5.seconds;
-        while (!job.ended && MonoTime.currTime < until)
-            Thread.sleep(1.msecs);
-        assert(job.ended, "it ends");
+        waitUntil(() => job.ended, "its end");
         job.join();
     }
 }

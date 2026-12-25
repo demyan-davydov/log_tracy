@@ -7,6 +7,7 @@
 module mcp.store_thread;
 
 import core.time : Duration, MonoTime;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! @brief Runs work on the thread of the document store and waits for it. The work either
 //! ran when run() returns, or it throws StoreUnavailable and the work never runs: it isn't
@@ -236,7 +237,7 @@ unittest
 {
     import core.atomic : atomicLoad;
     import core.thread : Thread;
-    import core.time : msecs, seconds;
+    import core.time : seconds;
 
     auto queue = new QueueStoreThread(5.seconds);
     Thread ranOn;
@@ -252,12 +253,7 @@ unittest
         atomicStore(returned, true);
     });
     other.start();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(returned) && MonoTime.currTime < deadline)
-    {
-        queue.pump();
-        Thread.sleep(1.msecs);
-    }
+    waitUntil(() => atomicLoad(returned), "the work done", () { queue.pump(); });
     other.join();
     assert(ranOn is Thread.getThis, "on the store thread, not the caller's");
 }
@@ -382,7 +378,7 @@ unittest
 unittest
 {
     import core.atomic : atomicLoad, atomicStore;
-    import core.time : msecs, seconds;
+    import core.time : seconds;
     import std.exception : collectException;
     import utils.fatal : fatalsOf;
 
@@ -396,12 +392,7 @@ unittest
             atomicStore(returned, true);
         });
         other.start();
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (!atomicLoad(returned) && MonoTime.currTime < deadline)
-        {
-            queue.pump();
-            Thread.sleep(1.msecs);
-        }
+        waitUntil(() => atomicLoad(returned), "the work done", () { queue.pump(); });
         other.join();
         return thrown;
     }

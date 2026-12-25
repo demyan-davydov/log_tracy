@@ -77,4 +77,19 @@ configuration "unittest" {
 	excludedSourceFiles "source/app.d" // the program's main
 	preBuildCommands "\"$DUB\" run --compiler=\"$DC\" unit-threaded@2.2.6 -c gen_ut_main -- -f build/unittest/ut.d -d \"$DUB\""
 }
-
+// Every D unittest in one program, the program's, the engine's and its utilities': what scripts/test.mjs builds once
+// and runs in several processes, a part of the tests each (tests/d/test_parts.d). By hand, in one process: `dub run
+// -c all-tests --build=unittest --compiler=ldc2` (`dub test` takes a main of ours only from a configuration named
+// "unittest"). The runners above and in the subpackages stay: for a plain `dub test`, for a --filter, for the engine
+// built without the window. The main is written before every build by a script: gen_ut_main's runs all in one process
+configuration "all-tests" {
+	targetType "executable"
+	targetName "all_tests"
+	dependency "unit-threaded" version="~>2.2.6"
+	versions "unitUnthreaded" "DebugChannel"
+	mainSourceFile "build/unittest/all/ut.d"
+	sourceFiles "tests/d/test_parts.d"
+	importPaths "source" "tests/d"
+	excludedSourceFiles "source/app.d" // the program's main
+	preBuildCommands "node \"$PACKAGE_DIR/scripts/utils/all-tests-main.mjs\""
+}

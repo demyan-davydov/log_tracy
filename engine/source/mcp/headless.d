@@ -16,6 +16,7 @@ import mcp.logs : OpenDocument;
 import mcp.session : MessageSink;
 import std.json : JSONValue;
 import std.stdio : File;
+version (unittest) import utils.test_wait : waitUntil;
 
 // A log that never stops the server: a line that can't be written (its stream gone) is lost
 private void delegate(string) nothrow quiet(void delegate(string line) log)
@@ -252,7 +253,6 @@ unittest
 {
     import mcp.tool_testing : scriptStringInJson;
     import core.thread : Thread;
-    import core.time : MonoTime, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
@@ -306,12 +306,9 @@ unittest
     assert(found.canFind("#42"), found);
 
     input.writeEnd.close(); // the client is done
-    const deadline = MonoTime.currTime + 5.seconds;
     import core.atomic : atomicLoad;
 
-    while (!atomicLoad(served) && MonoTime.currTime < deadline)
-        Thread.sleep(1.seconds / 100);
-    assert(atomicLoad(served), "the end of the input ends the loop");
+    waitUntil(() => atomicLoad(served), "the end of the input ends the loop");
     server.join();
     assert(output.readEnd.readln() == "", "nothing more written");
     synchronized
@@ -390,7 +387,6 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, seconds;
     import domain.document : Document;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.algorithm.searching : canFind;
@@ -411,10 +407,7 @@ unittest
     input.writeEnd.flush();
     assert(output.readEnd.readln().canFind(`"id":7`), "answered");
     input.writeEnd.close();
-    const deadline = MonoTime.currTime + 5.seconds;
-    while (!atomicLoad(served) && MonoTime.currTime < deadline)
-        Thread.sleep(1.seconds / 100);
-    assert(atomicLoad(served), "the end of the input ended the loop");
+    waitUntil(() => atomicLoad(served), "the end of the input ended the loop");
     server.join();
 }
 
@@ -422,7 +415,6 @@ unittest
 unittest
 {
     import core.thread : Thread;
-    import core.time : MonoTime, seconds;
     import domain.document : Document;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
     import std.process : pipe;
@@ -450,12 +442,9 @@ unittest
     output.readEnd.close(); // the client went away, its input still open
     input.writeEnd.writeln(`{"jsonrpc": "2.0", "id": 0, "method": "ping"}`);
     input.writeEnd.flush();
-    const deadline = MonoTime.currTime + 5.seconds;
     import core.atomic : atomicLoad;
 
-    while (!atomicLoad(served) && MonoTime.currTime < deadline)
-        Thread.sleep(1.seconds / 100);
-    assert(atomicLoad(served), "the answer that couldn't be written ended the loop");
+    waitUntil(() => atomicLoad(served), "the answer that couldn't be written ended the loop");
     server.join();
     input.writeEnd.close();
 }
@@ -466,7 +455,6 @@ unittest
     import mcp.tool_testing : scriptStringInJson;
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
@@ -500,10 +488,7 @@ unittest
     // Even when an assert below fails: a server never told to stop would hold the process at its end
     scope (exit)
         atomicStore(stop, true);
-    const deadline = MonoTime.currTime + 5.seconds;
-    while (atomicLoad(port) == 0 && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(port) != 0);
+    waitUntil(() => atomicLoad(port) != 0, "the port of the server");
 
     // A POST of `message`; the whole response, its head too
     string post(string message, string session = null)
@@ -543,9 +528,6 @@ unittest
     assert(found.canFind("#42"), found);
 
     atomicStore(stop, true);
-    const ending = MonoTime.currTime + 5.seconds;
-    while (!atomicLoad(served) && MonoTime.currTime < ending)
-        Thread.sleep(10.msecs);
-    assert(atomicLoad(served), "told to stop, the loop ended with its session open");
+    waitUntil(() => atomicLoad(served), "told to stop, the loop ended with its session open");
     server.join();
 }

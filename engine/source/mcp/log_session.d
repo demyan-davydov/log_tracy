@@ -13,6 +13,7 @@ import mcp.shared_work : SharedWork;
 import mcp.running_calls : CallObserver, StartCall;
 import mcp.session : McpSession, MessageSink;
 import mcp.work_journal : WorkJournal;
+version (unittest) import utils.test_wait : waitUntil;
 
 version (unittest)
 {
@@ -225,14 +226,7 @@ unittest
 
     void pumpUntil(int sent)
     {
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (atomicLoad(sink.sent) < sent && MonoTime.currTime < deadline)
-        {
-            queue.pump();
-            store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-        assert(atomicLoad(sink.sent) >= sent);
+        waitUntil(() => atomicLoad(sink.sent) >= sent, "the messages sent", () { queue.pump(); store.dispatchEvents(); });
     }
 
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);
@@ -435,16 +429,7 @@ unittest
 
     // A finding is of records loaded: under load the three lines may not be yet
     {
-        import core.thread : Thread;
-        import core.time : MonoTime, msecs, seconds;
-
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (!opened.state.loaded && MonoTime.currTime < deadline)
-        {
-            store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-        assert(opened.state.loaded);
+        waitUntil(() => opened.state.loaded, "the load", () { store.dispatchEvents(); });
     }
     session.receive(`{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_finding",`
         ~ ` "arguments": {"logId": ` ~ log.to!string ~ `, "records": "0", "comment": "the first"}}}`);
@@ -586,7 +571,7 @@ unittest
     import mcp.tool_testing : scriptStringInJson;
     import core.atomic : atomicLoad, atomicOp;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
+    import core.time : msecs, seconds;
     import domain.document : Document;
     import domain.log_document : LogDocument;
     import log_core.log_format : ChoiceOrigin, FormatChoice;
@@ -637,14 +622,7 @@ unittest
 
     void pumpWhile(scope bool delegate() going)
     {
-        const deadline = MonoTime.currTime + 3.seconds;
-        while (going() && MonoTime.currTime < deadline)
-        {
-            queue.pump();
-            store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-        assert(!going(), "served");
+        waitUntil(() => !going(), "served", () { queue.pump(); store.dispatchEvents(); });
     }
 
     session.receive(`{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}`);

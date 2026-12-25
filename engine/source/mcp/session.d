@@ -14,6 +14,7 @@ import mcp.running_calls : Call, CallObserver, RunningCalls, StartCall;
 import mcp.tool : CallContext, Tool, ToolResult;
 import mcp.tool_error : ToolError;
 import std.json : JSONValue;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! Where a session sends its messages (responses, notifications), each one a text. Its
 //! implementation is the transport's; it may be called from any thread
@@ -482,20 +483,13 @@ version (unittest)
             }
         }
 
-        //! Waits (up to 3 s) until `count` messages were sent since the last take, and takes them
+        //! Waits until `count` messages were sent since the last take, and takes them
         JSONValue[] take(size_t count)
         {
-            import core.thread : Thread;
-            import core.time : MonoTime, msecs, seconds;
-
-            const deadline = MonoTime.currTime + 3.seconds;
-            while (MonoTime.currTime < deadline)
-            {
+            waitUntil(() {
                 synchronized (this)
-                    if (messages.length >= count)
-                        break;
-                Thread.sleep(1.msecs);
-            }
+                    return messages.length >= count;
+            }, "the messages sent");
             return take();
         }
     }
@@ -1026,9 +1020,7 @@ unittest
 @("McpSession: the observer is told of each call: started before it is answered, ended done, failed or cancelled")
 unittest
 {
-    import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs;
+    import core.atomic : atomicStore;
     import mcp.call_journal : CallState;
     import std.conv : to;
 
@@ -1153,7 +1145,6 @@ version (unittest) private void endsAfterAnError()
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : MonoTime, msecs, seconds;
 
     auto sink = new Collector;
     auto session = testSession(sink, null);
@@ -1166,10 +1157,7 @@ version (unittest) private void endsAfterAnError()
     });
     ending.isDaemon = true; // a hang fails the test, not the run
     ending.start();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(ended) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(ended));
+    waitUntil(() => atomicLoad(ended), "the end of the session");
 }
 
 version (unittest)
@@ -1185,21 +1173,16 @@ version (unittest)
             ~ (params.length ? ", " : "") ~ statelessMeta ~ `}}`;
     }
 
-    // Asks for the task `taskId` till its status is not `working` (up to 3 s): @returns its last tasks/get
+    // Asks for the task `taskId` till its status is not `working`: @returns its last tasks/get
     private JSONValue taskEnded(McpSession session, Collector sink, string taskId)
     {
-        import core.thread : Thread;
-        import core.time : MonoTime, msecs, seconds;
-
-        const deadline = MonoTime.currTime + 3.seconds;
-        for (;;)
-        {
+        JSONValue got;
+        waitUntil(() {
             session.receive(taskRequest(`"g"`, "tasks/get", `"taskId": "` ~ taskId ~ `"`));
-            auto got = sink.take(1)[0];
-            if ("error" in got.object || got["result"]["status"].str != "working" || MonoTime.currTime > deadline)
-                return got;
-            Thread.sleep(1.msecs);
-        }
+            got = sink.take(1)[0];
+            return "error" in got.object || got["result"]["status"].str != "working";
+        }, "the end of the task");
+        return got;
     }
 }
 

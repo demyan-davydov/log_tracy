@@ -7,6 +7,7 @@ module ui.attachment_text_read;
 
 import domain.attachments : AttachmentBytes;
 import ui.attachment_job : AttachmentJob;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! A read running or ended. Started by the constructor; join() once it ended (ended()), or
 //! after cancel()
@@ -79,16 +80,11 @@ version (unittest)
 {
     import ui.attachment_job : FakeBytes;
     import core.atomic : atomicLoad, atomicStore;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
 
-    //! Waits for `read` to end, 5 s at most
+    //! Waits for `read` to end
     package void waitEnd(AttachmentTextRead read)
     {
-        const until = MonoTime.currTime + 5.seconds;
-        while (!read.ended && MonoTime.currTime < until)
-            Thread.sleep(1.msecs);
-        assert(read.ended, "it ends");
+        waitUntil(() => read.ended, "its end");
         read.join();
     }
 }

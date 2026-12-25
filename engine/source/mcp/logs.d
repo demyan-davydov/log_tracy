@@ -42,6 +42,7 @@ import mcp.store_thread : StoreThread;
 import mcp.investigation_id : InvestigationId;
 import log_core.stream_address : isStreamAddress, sourceStamp;
 import utils.file_stamp : FileStamp, fileStamp;
+version (unittest) import utils.test_wait : testWaitLimit, waitUntil;
 
 //! Opens the document of a log file (throws for a file it can't open) in the format `choice`, from `origin`: what the
 //! window opens files with too (`main()` gives both the same). MCP gives a format picked as (its id, picked), and
@@ -989,18 +990,8 @@ version (unittest)
     // Pumps the events of the store until the log `id` is loaded
     private LogInfo loaded(DocumentStore store, InvestigationLogs logs, uint id)
     {
-        import core.thread : Thread;
-        import core.time : msecs;
-
-        const deadline = MonoTime.currTime + 3000.msecs;
-        auto info = logs.info(id);
-        while (!info.state.loaded && MonoTime.currTime < deadline)
-        {
-            store.dispatchEvents();
-            Thread.sleep(1.msecs);
-            info = logs.info(id);
-        }
-        return info;
+        waitUntil(() => logs.info(id).state.loaded, "the load", () { store.dispatchEvents(); });
+        return logs.info(id);
     }
 
     private string errorOf(scope void delegate() call)
@@ -1325,13 +1316,8 @@ unittest
         import core.time : msecs;
 
         const missing = logs.open(archiveMemberPath(zip, "none.log"), null, investigationA);
-        const deadline = MonoTime.currTime + 3000.msecs;
-        while (logs.info(missing.id.toInt).state.error.empty && MonoTime.currTime < deadline)
-        {
-            store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-        assert(!logs.info(missing.id.toInt).state.error.empty, "the load failed");
+        waitUntil(() => !logs.info(missing.id.toInt).state.error.empty, "the load failed",
+            () { store.dispatchEvents(); });
     }
     const ofArchive = errorOf(() { logs.open(zip, null, investigationA); });
     assert(ofArchive.canFind("is an archive") && ofArchive.canFind(archiveMemberPath(zip, "dir/trace.dlt")), ofArchive);
@@ -1425,8 +1411,6 @@ unittest
 @("InvestigationLogs.open: a log more lines tell a better format of is not taken as it is shown, but detected anew")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
     import domain.log_document : LogDocument;
     import std.array : replicate;
     import std.file : rmdirRecurse, write;
@@ -1444,13 +1428,8 @@ unittest
     auto shown = new LogDocument(path); // a tab
     const tab = store.add(shown, path);
     appendTo(path, line.replicate(40));
-    const deadline = MonoTime.currTime + 5.seconds;
-    while (!shown.knownFormat.outdone && MonoTime.currTime < deadline)
-    {
-        store.dispatchEvents();
-        Thread.sleep(5.msecs);
-    }
-    assert(shown.knownFormat.outdone && shown.formatChoice.id == "text");
+    waitUntil(() => shown.knownFormat.outdone, "the columns told", () { store.dispatchEvents(); });
+    assert(shown.formatChoice.id == "text");
 
     const opened = logs.open(path, null, investigationA);
     assert(opened.id != tab.docId && opened.format.id == "custom-text");
@@ -1460,8 +1439,6 @@ unittest
 unittest
 {
     import domain.first_bytes : FirstBytes;
-    import core.thread : Thread;
-    import core.time : msecs, seconds;
     import std.array : replicate;
     import std.file : rmdirRecurse, write;
     import std.path : dirName;
@@ -1476,21 +1453,16 @@ unittest
         store.closeAll();
     auto logs = testLogs(store);
     const first = logs.open(path, "custom-text", investigationA);
-    void waitFor(scope bool delegate() done)
+    void waitFor(scope bool delegate() done, string file = __FILE__, size_t line = __LINE__)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
-        while (!done() && MonoTime.currTime < deadline)
-        {
-            store.dispatchEvents();
-            Thread.sleep(5.msecs);
-        }
+        waitUntil(done, "what the store is to come to", () { store.dispatchEvents(); }, file, line);
     }
 
     appendTo(path, line[0 .. $ - 1] ~ "e".replicate(FirstBytes.detectBytes) ~ "\n"); // enough bytes to look at them, one line
     waitFor(() => store.doc(first.id).messageCount == 1);
     appendTo(path, line.replicate(40));
     waitFor(() => store.doc(first.id).knownFormat.outdone);
-    assert(store.doc(first.id).knownFormat.outdone && !store.doc(first.id).formatChoice.lineTemplate.length);
+    assert(!store.doc(first.id).formatChoice.lineTemplate.length);
 
     const anew = logs.open(path, "custom-text", investigationA);
     assert(anew.id != first.id && store.doc(anew.id).formatChoice.lineTemplate.length);
@@ -1605,7 +1577,7 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : msecs, seconds;
+    import core.time : msecs;
     import std.algorithm.searching : canFind;
     import std.file : rmdirRecurse;
     import std.path : dirName;
@@ -1613,7 +1585,8 @@ unittest
     auto store = new DocumentStore;
     scope (exit)
         store.closeAll();
-    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    // This thread is the store's. Its budget outlasts the wait of the test: a call nothing refuses isn't taken for refused
+    auto queue = new QueueStoreThread(2 * testWaitLimit);
     auto logs = new InvestigationLogs(store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const first = writeTextLog("first.log", 3);
@@ -1631,10 +1604,7 @@ unittest
     call.start();
     Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
     logs.refuse();
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(done) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(done), "refused at once, though nobody pumps");
+    waitUntil(() => atomicLoad(done), "refused at once, though nobody pumps");
     call.join();
     assert(error.canFind("stopping"), error);
     queue.pump();
@@ -1685,14 +1655,15 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : msecs, seconds;
+    import core.time : msecs;
     import std.file : rmdirRecurse;
     import std.path : dirName;
 
     auto store = new DocumentStore;
     scope (exit)
         store.closeAll();
-    auto queue = new QueueStoreThread(30.seconds); // this thread is the store's
+    // This thread is the store's. Its budget outlasts the wait of the test: a call nothing refuses isn't taken for refused
+    auto queue = new QueueStoreThread(2 * testWaitLimit);
     auto logs = new InvestigationLogs(store, queue,
         (string path, FormatChoice choice, ChoiceOrigin origin) => cast(Document) new LogDocument(path, choice, origin));
     const path = writeTextLog("cancelled.log", 3);
@@ -1717,10 +1688,7 @@ unittest
     call.start();
     Thread.sleep(20.msecs); // waits for the store thread, which doesn't pump
     atomicStore(cancel, true);
-    const deadline = MonoTime.currTime + 3.seconds;
-    while (!atomicLoad(done) && MonoTime.currTime < deadline)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(done), "refused at once, though nobody pumps");
+    waitUntil(() => atomicLoad(done), "refused at once, though nobody pumps");
     call.join();
     assert(!leased && why == StoreRefusal.cancelled);
     logs.closeAll();
@@ -2471,8 +2439,6 @@ unittest
 @("InvestigationLogs.openAttachedLog: the parent read anew gives its file anew; closeAll removes the copies of the logs")
 unittest
 {
-    import core.thread : Thread;
-    import core.time : MonoTime, msecs;
     import domain.log_document : LogDocument;
     import formats.dlt.testing_utils : buildDltMessage;
     import mcp.tool_testing : nestedLog, ToolFixture;
@@ -2485,12 +2451,7 @@ unittest
     const first = f.logs.openAttachedLog(parent, 0, null, investigationA);
     auto old = f.store.replace(DocumentId(parent), new LogDocument(f.logs.info(parent).path, FormatChoice.init));
     destroy(old);
-    const deadline = MonoTime.currTime + 3000.msecs;
-    while (!f.logs.info(parent).state.loaded && MonoTime.currTime < deadline)
-    {
-        f.store.dispatchEvents();
-        Thread.sleep(1.msecs);
-    }
+    f.waitLoaded(parent);
     const second = f.logs.openAttachedLog(parent, 0, null, investigationA);
     assert(second.id != first.id && second.path != first.path, "another reading of the parent, another file");
     assert(second.attachedFrom.generation == first.attachedFrom.generation + 1);

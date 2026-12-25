@@ -7,6 +7,7 @@
 module utils.posted_work;
 
 import core.time : Duration, msecs;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! Hands `task` to the other thread, which runs it once, later, between its own events; or
 //! never (the thread gone). From any thread
@@ -114,16 +115,10 @@ version (unittest)
             atomicStore(_posted, true);
         }
 
-        // Waits for the task to be posted, at most a second
+        // Waits for the task to be posted
         void delegate() nothrow task()
         {
-            import core.thread : Thread;
-            import core.time : MonoTime, seconds;
-
-            const deadline = MonoTime.currTime + 1.seconds;
-            while (!atomicLoad(_posted) && MonoTime.currTime < deadline)
-                Thread.sleep(1.msecs);
-            assert(atomicLoad(_posted), "posted");
+            waitUntil(() => atomicLoad(_posted), "the task posted");
             return _task;
         }
     }
@@ -148,8 +143,6 @@ unittest
 @("runPosted: a work not taken within its budget is given up and never runs")
 unittest
 {
-    import core.time : seconds;
-
     auto poster = new TestPoster;
     bool workRan;
     assert(!runPosted(&poster.post, { workRan = true; }, 20.msecs), "given up");
@@ -182,7 +175,6 @@ unittest
 {
     import core.atomic : atomicLoad, atomicStore;
     import core.thread : Thread;
-    import core.time : seconds;
 
     auto poster = new TestPoster;
     shared bool started;

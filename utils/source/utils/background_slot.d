@@ -6,6 +6,7 @@ import core.atomic : atomicLoad, atomicStore, MemoryOrder;
 import core.sync.mutex : Mutex;
 
 import std.typecons : scoped;
+version (unittest) import utils.test_wait : waitUntil;
 
 //! @brief Runs a given operation in a background thread.
 //! At most one operation may run at a time; if a task is already running,
@@ -163,21 +164,11 @@ struct BackgroundSlot
 
 version (unittest)
 {
-    import core.time : msecs, Duration;
+    import core.time : msecs;
 
     private void sleepMs(int ms)
     {
         Thread.sleep(ms.msecs);
-    }
-
-    private void waitUntil(scope bool delegate() cond, Duration timeout = 3000.msecs)
-    {
-        import std.datetime.stopwatch : StopWatch;
-
-        auto sw = StopWatch();
-        sw.start();
-        while (!cond() && sw.peek < timeout)
-            sleepMs(5);
     }
 }
 

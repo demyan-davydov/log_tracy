@@ -928,17 +928,7 @@ unittest
     x.put("t", "anew", setOf(reread, x.f.logs.info(reread).generation, [1]));
     auto old = x.f.store.replace(DocumentId(reread), new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init));
     destroy(old);
-    {
-        import core.thread : Thread;
-        import core.time : MonoTime, msecs;
-
-        const deadline = MonoTime.currTime + 3000.msecs;
-        while (!x.f.logs.info(reread).state.loaded && MonoTime.currTime < deadline)
-        {
-            x.f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-    }
+    x.f.waitLoaded(reread);
     const listed = x.call("list_investigations", `{}`);
     assert(listed.text.canFind("log " ~ closing.to!string ~ " is closed"), listed.text);
     assert(listed.text.canFind("log " ~ reread.to!string ~ " was read anew"), listed.text);

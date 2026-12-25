@@ -7,6 +7,7 @@ import log_core.datagram_framer : DatagramFramer;
 import log_core.transport : RetryPace, Transport, TransportState, waitForAttempt, wakeBackstop;
 import utils.wake_signal : WakeSignal;
 import std.socket : InternetAddress, Socket, SocketSet, UdpSocket;
+version (unittest) import utils.test_wait : testWaitLimit;
 
 //! @brief What a UdpTransport listens on (a group of multicast and its interface go here)
 struct UdpEndpoint
@@ -202,10 +203,11 @@ private bool passingError() nothrow @nogc
 version (unittest)
 {
     import core.thread : Thread;
-    import core.time : MonoTime, seconds;
+    import core.time : MonoTime;
     import log_core.stream_source : pollUntil, StreamSource;
 
-    // A port of the loopback no socket has now (the system's choice, let go at once)
+    // A port of the loopback no socket has now (the system's choice, let go at once). A test of another process may
+    // get it meanwhile: the transport tries again till it is let go, so wait for the link before sending
     private ushort freeUdpPort()
     {
         auto probe = new UdpSocket;
@@ -231,7 +233,7 @@ version (unittest)
 
     private void waitForLink(StreamSource source, ByteSource.Link link)
     {
-        const deadline = MonoTime.currTime + 5.seconds;
+        const deadline = MonoTime.currTime + testWaitLimit;
         while (source.state.link != link)
         {
             assert(MonoTime.currTime < deadline, "the link doesn't come");
@@ -275,9 +277,9 @@ unittest
 @("UdpTransport: a port another socket holds is tried again, bound once it is let go")
 unittest
 {
-    const port = freeUdpPort();
     auto holder = new UdpSocket;
-    holder.bind(new InternetAddress("127.0.0.1", port));
+    holder.bind(new InternetAddress("127.0.0.1", InternetAddress.PORT_ANY));
+    const port = (cast(InternetAddress) holder.localAddress).port;
     auto source = listenOn(port);
     scope (exit)
         source.close();

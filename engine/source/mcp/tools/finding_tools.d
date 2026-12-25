@@ -496,17 +496,7 @@ unittest
     const docId = DocumentId(log.to!uint);
     auto old = x.f.store.replace(docId, new LogDocument(buildPath(x.f.folder, "text.log"), FormatChoice.init)); // Retry
     destroy(old);
-    {
-        import core.thread : Thread;
-        import core.time : MonoTime, msecs;
-
-        const deadline = MonoTime.currTime + 3000.msecs; // the new reading loads apart
-        while (!x.f.logs.info(log.to!uint).state.loaded && MonoTime.currTime < deadline)
-        {
-            x.f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
-    }
+    x.f.waitLoaded(log.to!uint);
 
     const added = x.call("add_finding", `{"logId": ` ~ log ~ `, "records": "2", "comment": "after"}`);
     assert(added.text.canFind("read anew") && added.structured["renumbered"].boolean, added.text);

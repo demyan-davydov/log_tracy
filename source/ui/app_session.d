@@ -54,6 +54,7 @@ import utils.interval_set : addJoined, Interval;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
 static import utils.file_manager;
+version (unittest) import utils.test_wait : waitUntil;
 
 
 /// A call of a global function of the script: name(docId), name(docId, json) or name(docId, json, text)
@@ -3139,21 +3140,23 @@ version (unittest)
     import utils.anon_file : testFolder;
     import utils.archive.samples : zipOf;
 
-    // The calls of the script till one named `name` came (5 s at most)
-    private ScriptCall[] callsTill(AppSession session, string name)
+    // The calls of the script till one that `last` tells came
+    private ScriptCall[] callsTill(AppSession session, scope bool delegate(in ScriptCall) last)
     {
-        import core.thread : Thread;
-        import core.time : msecs, seconds, MonoTime;
         import std.algorithm : canFind;
 
         ScriptCall[] all;
-        const until = MonoTime.currTime + 5.seconds;
-        while (!all.canFind!(c => c.name == name) && MonoTime.currTime < until)
-        {
+        waitUntil(() {
             all ~= session.takeScriptCalls();
-            Thread.sleep(1.msecs);
-        }
+            return all.canFind!(c => last(c));
+        }, "the call of the script");
         return all;
+    }
+
+    // The same till one named `name`
+    private ScriptCall[] callsTill(AppSession session, string name)
+    {
+        return callsTill(session, (in ScriptCall c) => c.name == name);
     }
 }
 
@@ -3254,13 +3257,10 @@ unittest
     f.session.openFile(first);
     f.session.openFile(second); // waits for the first
     f.session.cancelArchive(second);
-    auto calls = callsTill(f.session, "onArchiveListed");
-    calls ~= callsTill(f.session, "none: the rest");
-    bool cancelled;
-    foreach (c; calls)
-        if (c.name == "onArchiveListed" && parseJSON(c.json)["archive"].str == second)
-            cancelled = parseJSON(c.json)["cancelled"].boolean;
-    assert(cancelled);
+    // Its end may come with the first's, in one take of the calls
+    bool ofSecond(in ScriptCall c) => c.name == "onArchiveListed" && parseJSON(c.json)["archive"].str == second;
+    const calls = callsTill(f.session, &ofSecond);
+    assert(parseJSON(calls.find!ofSecond[0].json)["cancelled"].boolean);
 }
 
 @("AppSession.columnSettingsJson: custom text with the columns of the active tab")
@@ -4892,18 +4892,14 @@ version (unittest)
     //! The calls of the script telling the end of a read of a text, till one comes (5 s at most)
     private ScriptCall[] textCalls(AppSession session)
     {
-        import core.thread : Thread;
-        import core.time : msecs, seconds, MonoTime;
         import std.algorithm : filter;
         import std.array : array;
 
         ScriptCall[] calls;
-        const until = MonoTime.currTime + 5.seconds;
-        while (!calls.length && MonoTime.currTime < until)
-        {
+        waitUntil(() {
             calls ~= session.takeScriptCalls().filter!(c => c.name == "onAttachmentText").array;
-            Thread.sleep(1.msecs);
-        }
+            return calls.length > 0;
+        }, "the text of the file");
         return calls;
     }
 }
@@ -4954,8 +4950,6 @@ unittest
 unittest
 {
     import core.atomic : atomicLoad;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
     import std.algorithm : canFind;
 
     auto f = Fixture.make();
@@ -4966,10 +4960,7 @@ unittest
     auto opened = doc.opened;
     opened.waitAtGate();
     f.session.closeTab(cast(int) id.toInt());
-    const until = MonoTime.currTime + 5.seconds;
-    while (!atomicLoad(opened.closed) && MonoTime.currTime < until)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(opened.closed), "cancelled: its log let go");
+    waitUntil(() => atomicLoad(opened.closed), "cancelled: its log let go");
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentText"), "not told");
 
     const other = f.session.openFile(testPath("/logs/b.dlt")).docId;
@@ -4986,8 +4977,6 @@ unittest
 unittest
 {
     import core.atomic : atomicLoad;
-    import core.thread : Thread;
-    import core.time : msecs, seconds, MonoTime;
     import std.algorithm : canFind;
 
     auto f = Fixture.make();
@@ -5000,10 +4989,7 @@ unittest
     auto opened = doc.opened;
     opened.waitAtGate();
     assert(f.session.retryDocument(cast(int) id.toInt()) == "");
-    const until = MonoTime.currTime + 5.seconds;
-    while (!atomicLoad(opened.closed) && MonoTime.currTime < until)
-        Thread.sleep(1.msecs);
-    assert(atomicLoad(opened.closed), "cancelled: the old log let go");
+    waitUntil(() => atomicLoad(opened.closed), "cancelled: the old log let go");
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onAttachmentText"), "not told");
 }
 
@@ -5398,23 +5384,17 @@ version (unittest)
 
 version (unittest)
 {
-    //! The calls of the script about the save, till it is told it ended (5 s at most)
+    //! The calls of the script about the save, till it is told it ended
     private ScriptCall[] saveCalls(AppSession session)
     {
-        import core.thread : Thread;
-        import core.time : msecs, seconds, MonoTime;
         import std.algorithm : canFind, filter, startsWith;
         import std.array : array;
 
         ScriptCall[] calls;
-        const until = MonoTime.currTime + 5.seconds;
-        while (MonoTime.currTime < until)
-        {
+        waitUntil(() {
             calls ~= session.takeScriptCalls().filter!(c => c.name.startsWith("onAttachmentSave")).array;
-            if (calls.canFind!(c => c.name == "onAttachmentSaved"))
-                break;
-            Thread.sleep(1.msecs);
-        }
+            return calls.canFind!(c => c.name == "onAttachmentSaved");
+        }, "the end of the save");
         return calls;
     }
 }
