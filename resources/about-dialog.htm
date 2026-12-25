@@ -4,7 +4,8 @@
 <!-- About (the application menu of macOS, the menu button elsewhere), opened modal by
      openAboutAction() of script.js: the program, its version and its license, the third-party
      components with their notices, Sciter (its text as its license asks, © for "copyright") and PCRE2
-     (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution), and the author last.
+     (the full licenses are in THIRD-PARTY-NOTICES.txt of the distribution), and the author with their
+     address last.
      "Check for Updates" asks GitHub for the latest release (update-check.js), only when pressed.
      Parameters: { theme, catalog, version (see backend.appVersion) }. Closes with null. -->
 
@@ -134,7 +135,8 @@
                 (<span class="text-link" url="https://github.com/PCRE2Project/pcre2">github.com/PCRE2Project/pcre2</span>)<span
                 class="nowrap" data-tr=", © University of Cambridge and Philip Hazel">, © University of Cambridge and Philip Hazel</span></div>
         </section>
-        <div id="author" data-tr="Demian Davidov, 2026">Demian Davidov, 2026</div>
+        <div id="author"><span data-tr="Demian Davidov, 2026">Demian Davidov, 2026</span> —
+            <span class="text-link" url="mailto:demian.davidov@proton.me?subject=Log%20Tracy">demian.davidov@proton.me</span></div>
     </main>
     <footer>
         <button id="btn-check-updates" data-tr="Check for Updates">Check for Updates</button>
