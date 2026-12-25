@@ -28,6 +28,9 @@ a:hover { color: var(--ink); }
 :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 code { font: .88em/1.5 Mono, ui-monospace, monospace; background: #f3e1bb; padding: .1em .35em; border-radius: .2em; overflow-wrap: anywhere; }
 b { font-weight: 600; }
+/* Long words of German are parted, but not in the carved letters, nor a name of a file or a command: a hyphen would seem its own */
+:lang(de) :is(p, li):not(.caption) { hyphens: auto; hyphenate-limit-chars: 12 4 4; }
+code, .button { hyphens: manual; }
 
 /* ── The bar ── */
 
@@ -178,4 +181,10 @@ footer a:hover { color: var(--gold); }
   nav { gap: .6rem; }
   nav a { font-size: .82rem; }
   .top { padding-inline: .8rem; }
+}
+/* The words of the German menu are longer: on a narrow phone it needs the room between them */
+@media (max-width: 25rem) { .top:lang(de) nav { gap: .6rem; } }
+@media (max-width: 21rem) {
+  .top:lang(de) { gap: .5rem; }
+  .top:lang(de) nav { gap: .4rem; }
 }

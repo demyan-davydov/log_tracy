@@ -11,6 +11,8 @@
 <meta property="og:site_name" content="Log Tracy">
 <meta property="og:title" content="Log Tracy: there's a bug in the log">
 <meta property="og:description" content="A free DLT viewer, and a viewer for SOME/IP, Android logcat and other logs of many gigabytes. macOS, Linux and Windows.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
 <meta property="og:url" content="https://demyan-davydov.github.io/log_tracy/">
 <meta property="og:image" content="https://demyan-davydov.github.io/log_tracy/media/card.jpg">
 <meta property="og:image:width" content="1200">
@@ -18,6 +20,9 @@
 <meta property="og:image:alt" content="A detective with a magnifying glass before a huge log, its rings are lines of a log file: there's a bug in the log">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://demyan-davydov.github.io/log_tracy/">
+<link rel="alternate" hreflang="en" href="https://demyan-davydov.github.io/log_tracy/">
+<link rel="alternate" hreflang="de" href="https://demyan-davydov.github.io/log_tracy/de.html">
+<link rel="alternate" hreflang="x-default" href="https://demyan-davydov.github.io/log_tracy/">
 <link rel="icon" href="hat.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/tracy-cut.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -92,7 +97,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
 
 <canvas id="stage" aria-hidden="true"></canvas>
 
-<main>
+<main data-play="Play the film" data-pause="Pause the film">
   <section class="act" data-act="log" style="--long: 260vh">
     <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="A detective with a magnifying glass before a cut log as big as a house; its rings are lines of a log file, and something looks out of a hole in it" loading="lazy"></picture>
     <div class="title">

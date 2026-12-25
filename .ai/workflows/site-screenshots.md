@@ -6,11 +6,12 @@ The user asks to change the web page (`site/`), to retake its pictures and films
 
 | File | What it is | Made by |
 |---|---|---|
-| `site/index.html`, `site/style.css`, `site/page.js` | the page; the script plays the films in view and grows the gallery in the margin | by hand |
-| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll | by hand |
-| `site/media/act-*.webp`, `site/media/card.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link | `stills.mjs` |
+| `site/index.html`, `site/de.html` | the page in English and in German: the same markup, each with its own texts | by hand |
+| `site/style.css`, `site/page.js` | shared by the pages; the script plays the films in view and grows the gallery in the margin | by hand |
+| `site/story/` | the detective story behind the page: `engine.js` draws (WebGL2, a woodcut), `actors.js` has the figures, `cases.js` the bugs of the last wall, `acts.js` the seven acts, `rings.js` what is written in the rings and on the slips, `story.js` ties them to the scroll, `follow.js` evens out its jumps | by hand |
+| `site/media/act-*.webp`, `site/media/card.jpg`, `site/media/card-de.jpg` | a still of each act for a page that doesn't play it (`-tall` for an upright screen), the card of a link for each language | `stills.mjs` |
 | `site/media/<scene>.mp4`, `.webp` | the films of the program with their posters, `main.webp` the picture | `film.mjs`, `cut.mjs` |
-| `site/fonts/tracy-cut.woff2` | the display face: capitals (small letters are capitals too), digits, `. , : ! ? ' & / - + %`, no brackets, quotes or dashes | `scripts/utils/site-font/make.mjs` |
+| `site/fonts/tracy-cut.woff2` | the display face: capitals (small letters are capitals too), Ä Ö Ü ß, digits, `. , : ! ? ' & / - + %`, no brackets, quotes or dashes | `scripts/utils/site-font/make.mjs` |
 
 The scripts are in `scripts/utils/site-shots/`. A push of `site/` to `master` publishes the page (`.github/workflows/pages.yml`):
 commit and push only when the user says.
@@ -28,6 +29,21 @@ commit and push only when the user says.
   (no `OffscreenCanvas`) the acts are stills, and a film is its poster with a link.
 - The outcome in the alley is not shown.
 
+## Languages
+
+- A change of the English page is made in `site/de.html` in the same change. `tests/js/site-pages.test.mjs` compares the markup,
+  the links, the code quoted, the scripts of the head and what the pages tell search engines (the words of it only by their
+  number); it doesn't see that a sentence was reworded in one of them only.
+- The texts are written anew in the language, not word for word; the reader is "du". The headline is a pun of its own: "Im Log
+  ist der Wurm drin" (something is wrong with it, literally the worm is in it), so the bug is "er".
+- The program has no German: its controls are named as it shows them (Find Similar, Settings), its pictures and films stay
+  English. So do the slips on the last wall: German programmers say these words too, and each slip is cut to its word.
+- A caption longer than the English one may cover the next: look at every act, wide and upright.
+- Every page names itself as `canonical` and all of them as `hreflang`. A new language: its page, its `hreflang` and `og:locale:alternate`
+  in every other page, its card in `stills.mjs`, its letters in `scripts/utils/site-font/make.mjs`, its entry in the test. With
+  a third one think of building the pages from one markup (`docs/backlog.md`).
+- No page links to the other yet and none is chosen by the language of the browser (the user, 2026-12-25).
+
 ## Films and Pictures
 
 Needs ffmpeg, Chrome and a release build with the debug channel (`node scripts/build.mjs --release --debug-channel`).
@@ -36,7 +52,7 @@ Needs ffmpeg, Chrome and a release build with the debug channel (`node scripts/b
 node scripts/utils/site-shots/make-demo-log.mjs build/demo/headunit-media.dlt   # once: the log, its marks, ticket-4711.zip
 node scripts/utils/site-shots/film.mjs                                          # all scenes, or their names: search like anchors archive mcp main
 node scripts/utils/site-shots/cut.mjs                                           # the same names; all at once
-node scripts/utils/site-shots/stills.mjs                                        # after a change of site/story/
+node scripts/utils/site-shots/stills.mjs                                        # after a change of site/story/; or only the pictures named: card-de.jpg
 ```
 
 `film.mjs` plays a scene in the window and keeps its pictures with the script of the pointer and the camera
@@ -44,7 +60,7 @@ node scripts/utils/site-shots/stills.mjs                                        
 the film. A change of what is drawn over needs only `cut.mjs`. The client named in the `mcp` scene and its version are in
 `mcp-demo.mjs`. To look at a film as a sheet: `ffmpeg -i site/media/search.mp4 -vf "fps=1,scale=640:-1,tile=4x3" -frames:v 1 sheet.png`.
 
-The `alt` texts and the legend under the main picture (`site/index.html`) say what the pictures show: check they still do.
+The `alt` texts and the legend under the main picture (in every page) say what the pictures show: check they still do.
 
 ## Looking at the Page
 
