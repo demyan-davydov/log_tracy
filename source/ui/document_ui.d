@@ -1,6 +1,6 @@
 //! The UI side of one open document: the machines of its main and search
 //! views, the views they show (sent to the script from the idle loop), its
-//! filter sets, and the mark of its tab if it is a stream (ui/stream_indicator).
+//! filters (the sets and the quick ones), what of it the script is to be told, and the mark of its tab if it is a stream (ui/stream_indicator).
 module ui.document_ui;
 
 import domain.document_store : DocumentStore;
@@ -37,7 +37,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     SearchViewModel searchViewShown; // likewise for the search view
     UntoldView searchViewUntold;
     bool attachmentsChanged; // the files sent in the log changed since it was last told to JS
-    bool fileInfoChanged; // what File Info shows of it (its format, descriptions, time range, order) changed since it was last told to JS
+    bool fileInfoChanged; // what File Info shows of it (its format, descriptions, time range, order, the records by level) changed since it was last told to JS
     SearchColors searchColors; // the match colors of the chips of each search of the document (ui/search_chips)
     StreamMark streamMark; // what the tab shows if it is a stream: told to JS when changed
     // The order its views show is another one since its tables were told (AppSession.takeScriptCalls): set from the
@@ -172,7 +172,7 @@ final class DocumentUi : MainViewSink, MainViewCommands, SearchViewSink, SearchV
     /// is built: the start of a filter asked since may come next in the same turn
     void eventsProcessed()
     {
-        if (_built && _filters !is null && !_filters.markAsked(_documents.doc(_docId).viewFilter)
+        if (_built && _filters !is null && !_filters.markShownBy(_documents.doc(_docId).viewFilter)
             && isComplete(mainViewShown))
             _filters.markShown();
         _built = false;

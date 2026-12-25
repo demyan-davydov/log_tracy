@@ -1,6 +1,6 @@
 //! The recent files: the list the placeholder shows (recentFilesMax files, the
 //! latest first; the open files past them are kept too, not shown) and what is kept for each of them (the format it was opened
-//! with, when it was used, its filter sets, its search history, its anchors), the
+//! with, when it was used, its filter sets and quick filters, its search history, its anchors), the
 //! operations on the list and how the settings keep it in JSON. The operations take any such list: the session keeps a
 //! second one, neither shown nor saved (AppSession._copies).
 module ui.recent_files;
@@ -11,6 +11,7 @@ import log_core.log_format : FormatChoice, FormatInfo;
 import log_core.rule_filter : FilterRule;
 import log_core.search_filter : ChipKind, SearchChip;
 import log_core.text_encoding : encodingByName, encodingName, TextEncoding;
+import ui.quick_filters : QuickFilters, quickFiltersOf, quickFiltersToJson;
 import ui.search_chips : queriesFromJson, queriesToJson;
 
 import log_core.stream_address : isStreamAddress, sourceDisplayName, sourceExists, sourceKey, StreamAddress,
@@ -49,13 +50,25 @@ struct SavedFilter
     FilterRule[] rules; /// in the order of the file
 }
 
+/// The filters of a log, as they are kept for it: whoever keeps, restores or compares them takes them together
+struct KeptFilters
+{
+    SavedFilter[] sets; /// in the order loaded
+    QuickFilters quick; /// set by the controls of the interface
+
+    bool any() const pure nothrow @nogc @safe
+    {
+        return sets.length > 0 || quick.any;
+    }
+}
+
 /// A file of the recent list
 struct RecentFile
 {
     string path;
     FormatChoice format; /// the format it was opened with last time; unset if never opened
     long lastUsed; /// when it was worked with last: ms since the Unix epoch (UTC); 0 if unknown
-    SavedFilter[] filters; /// loaded for it, in the order loaded
+    KeptFilters filters;
     SearchChip[][] searches; /// the queries searched in it, the latest first (withSearch keeps so many)
     size_t[] anchors; /// the messages anchored in it (DocumentItem.realIndex), sorted
 }
@@ -67,7 +80,8 @@ enum searchHistoryMax = 30;
 RecentFile copyOf(const RecentFile file)
 {
     return RecentFile(file.path, file.format, file.lastUsed,
-        file.filters.map!(f => SavedFilter(f.name, f.source, f.enabled, copyOf(f.rules))).array,
+        KeptFilters(file.filters.sets.map!(f => SavedFilter(f.name, f.source, f.enabled, copyOf(f.rules))).array,
+            file.filters.quick),
         file.searches.map!(q => q.dup).array, file.anchors.dup);
 }
 
@@ -86,19 +100,19 @@ RecentFile[] copyOf(const RecentFile[] list)
     return list.map!(f => copyOf(f)).array;
 }
 
-/// Returns: the filters loaded for `path` last time, null if it isn't in the list
-SavedFilter[] savedFilters(const RecentFile[] list, string path)
+/// Returns: the filters `path` had last time, none if it isn't in the list
+KeptFilters savedFilters(const RecentFile[] list, string path)
 {
     path = recentFilePath(path);
     foreach (file; list)
         if (filenameCmp(file.path, path) == 0)
             return copyOf(file).filters;
-    return null;
+    return KeptFilters.init;
 }
 
 /// Returns the recent list with the filters of `path` replaced, in place; a
 /// file not in the list isn't added
-RecentFile[] withFilters(const RecentFile[] list, string path, SavedFilter[] filters)
+RecentFile[] withFilters(const RecentFile[] list, string path, KeptFilters filters)
 {
     path = recentFilePath(path);
     RecentFile[] result = copyOf(list);
@@ -231,7 +245,7 @@ private RecentFile[] putOnTop(const RecentFile[] list, RecentFile file)
                 file.format = saved.format;
             if (file.lastUsed == 0)
                 file.lastUsed = saved.lastUsed;
-            if (file.filters is null)
+            if (!file.filters.any)
                 file.filters = saved.filters;
             if (file.searches is null)
                 file.searches = saved.searches;
@@ -384,7 +398,7 @@ string recentFilesJson(const RecentFile[] list, const string[] openPaths = null,
 }
 
 /// The recent list as the settings keep it: [{"path", "format", "variant",
-/// "encoding", "template", "descriptions", "lastUsed", "filterSets", "searches", "anchors"}], the keys without a
+/// "encoding", "template", "descriptions", "lastUsed", "filterSets", "quickFilters", "searches", "anchors"}], the keys without a
 /// value left out
 JSONValue recentFilesToJson(const RecentFile[] list)
 {
@@ -406,13 +420,15 @@ JSONValue recentFilesToJson(const RecentFile[] list)
             fv.object["descriptions"] = JSONValue(f.format.descriptions);
         if (f.lastUsed > 0)
             fv.object["lastUsed"] = JSONValue(f.lastUsed);
-        if (f.filters.length)
-            fv.object["filterSets"] = JSONValue(f.filters.map!(filter => JSONValue([
+        if (f.filters.sets.length)
+            fv.object["filterSets"] = JSONValue(f.filters.sets.map!(filter => JSONValue([
                 "name": JSONValue(filter.name),
                 "source": JSONValue(filter.source),
                 "enabled": JSONValue(filter.enabled),
                 "rules": rulesToJson(filter.rules),
             ])).array);
+        if (f.filters.quick.any)
+            fv.object["quickFilters"] = quickFiltersToJson(f.filters.quick);
         if (f.searches.length)
             fv.object["searches"] = queriesToJson(f.searches);
         if (f.anchors.length)
@@ -440,7 +456,7 @@ RecentFile[] recentFilesFromJson(const JSONValue json)
             const filePath = "path" in val;
             if (filePath !is null && filePath.type == JSONType.string)
                 list = putOnTop(list,
-                    RecentFile(filePath.str, formatOf(val), lastUsedOf(val), filtersOf(val), searchesOf(val), anchorsOf(val)));
+                    RecentFile(filePath.str, formatOf(val), lastUsedOf(val), keptFiltersOf(val), searchesOf(val), anchorsOf(val)));
         }
     }
     return list;
@@ -477,6 +493,13 @@ private FormatChoice formatOf(const JSONValue entry)
     if (lineTemplate !is null && lineTemplate.type == JSONType.string)
         choice.lineTemplate = lineTemplate.str;
     return choice;
+}
+
+/// The filters saved in a recent file entry: {"filterSets", "quickFilters"}
+private KeptFilters keptFiltersOf(const JSONValue entry)
+{
+    const quick = "quickFilters" in entry;
+    return KeptFilters(filtersOf(entry), quick is null ? QuickFilters.init : quickFiltersOf(*quick));
 }
 
 /// The filter sets saved in a recent file entry: {"filterSets": [{"name",
@@ -592,11 +615,11 @@ unittest
 {
     auto list = [RecentFile(testPath("/a.dlt"), FormatChoice("dlt"), 10), RecentFile(testPath("/b.dlt"), FormatChoice("logcat"), 20),
         RecentFile(testPath("/c.dlt"))];
-    list[1].filters = [SavedFilter("f")];
+    list[1].filters = KeptFilters([SavedFilter("f")]);
     const removed = withoutRecentFile(list, testPath("/logs/../b.dlt"));
     assert(removed.pathsOf == [testPath("/a.dlt"), testPath("/c.dlt")], "the same file spelled otherwise");
     assert(removed[0] == list[0] && removed[1] == list[2], "the others as they were");
-    assert(savedFilters(removed, testPath("/b.dlt")).length == 0);
+    assert(savedFilters(removed, testPath("/b.dlt")).sets.length == 0);
     assert(withoutRecentFile(list, testPath("/other.dlt")).pathsOf == [testPath("/a.dlt"), testPath("/b.dlt"), testPath("/c.dlt")], "not in the list");
 }
 
@@ -884,17 +907,22 @@ unittest
 @("withFilters: a file's filters are kept when it is opened again or the window is closed, changed in place without reordering the list")
 unittest
 {
-    auto filters = [SavedFilter("one.dlf", testPath("/f/one.dlf"))];
-    auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"), FormatChoice("dlt"), 100, filters.dup)];
+    import log_core.log_level : LogLevel;
+    import ui.quick_filters : LevelSet;
+
+    const filters = KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"))],
+        QuickFilters(LevelSet(LogLevel.Fatal, LogLevel.Warn)));
+    KeptFilters another() { return KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"))], filters.quick); }
+    auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"), FormatChoice("dlt"), 100, another)];
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].filters == filters);
     assert(withFilesUsed(list, [testPath("/a.log")], 300, null)[0].filters == filters);
 
     assert(savedFilters(list, testPath("/logs/../a.log")) == filters);
-    assert(savedFilters(list, testPath("/c.log")) is null);
+    assert(!savedFilters(list, testPath("/c.log")).any);
 
-    auto changed = withFilters(list, testPath("/a.log"), []);
-    assert(changed[1].path == testPath("/a.log") && changed[1].filters.length == 0, "in place");
-    assert(withFilters(list, testPath("/c.log"), filters.dup) == list, "a file not in the list isn't added");
+    auto changed = withFilters(list, testPath("/a.log"), KeptFilters.init);
+    assert(changed[1].path == testPath("/a.log") && !changed[1].filters.any, "in place");
+    assert(withFilters(list, testPath("/c.log"), another) == list, "a file not in the list isn't added");
 }
 
 @("withFormat: the format choice of a file replaced in place, a file not in the list isn't added")

@@ -2,7 +2,7 @@
 //! cancelled, waiting for the pass running, told to the index once none runs; how the last change ended, and a sort
 //! that found no time, or the records in order, remembered until the log has more records (noTimeIn, inOrderIn). The pass of the index that does it is
 //! domain/index/time_sort_run. Also where a change asked is (OrderChangePhase, of OrderState) and the pass of the index
-//! running as the document sees it (PassNow: of the views, or of the order).
+//! running as the document sees it (PassNow: of the order, or any other: of the views, the time summary, the levels).
 module domain.order_request;
 
 import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
@@ -21,7 +21,8 @@ enum OrderChangePhase : ubyte
 enum PassNow : ubyte
 {
     none, //!< cleared when its PassFinished is dispatched (the slot is idle by then)
-    views, //!< of the load, the views and the time summary: the operations of the user, or none (a summary alone)
+    views, //!< of the load, the views, the time summary and the count of the levels: the operations of the user, or none
+           //!< (a summary or a count alone)
     order, //!< of the order of the views only, a sort by time or the way back to the order of the file
            //!< (LogIndex.buildsOrderOnly): what is asked meanwhile waits for it
 }

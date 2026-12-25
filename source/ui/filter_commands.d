@@ -1,6 +1,6 @@
 //! The filters of the main view of a document, apart from the window so they
-//! can be tested: the filter sets of the log, the commands that change them
-//! and their state for the filter panel. A set is a copy: a loaded file (a
+//! can be tested: the commands that change the filter sets of the log and the quick filters (ui/quick_filters),
+//! and their state for the filter panel. The sets, and what a cancel goes back to, are kept by ui/viewed_filters. A set is a copy: a loaded file (a
 //! filter file of Log Tracy, or a .dlf for a DLT log) is
 //! copied, edited in place, remembered in the settings of the log and can be
 //! exported to either kind of file; no file is referred to, so a file loaded
@@ -13,12 +13,15 @@ import utils.tr_text : english, say, TextForUser, trText, trTextOf, TrText;
 import std.algorithm.iteration : map;
 import std.array : array;
 import formats.dlt.dlf : canLoadDlf, fromDlf, readDlf, toDlf, writeDlf;
+import log_core.column_lookup : firstLevelColumn;
 import log_core.filter_file;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo, LogFormat;
 import log_core.log_message : LogMessage;
 import log_core.rule_filter;
-import ui.app_settings : copyOf, SavedFilter;
+import ui.app_settings : copyOf, KeptFilters, SavedFilter;
+import ui.quick_filters : applicable, LevelSet, QuickFilters, quickFiltersToJson, quickSets;
+import ui.viewed_filters : copyOfSets, filteringRules, ViewedFilters;
 
 import std.json : JSONValue;
 
@@ -31,14 +34,10 @@ final class DocumentFilters
     private string _formatId; // FormatInfo.id of the log, written to the filter files
     private void delegate(LogFilter!wchar) _apply;
     private bool delegate() _dropWaiting;
-    private FilterSet[] _sets;
+    private ViewedFilters _viewed; // the sets and the quick filters; a quick one is kept too of a log that has no column for it
     private TrText[RuleId] _problems; // why a rule isn't applied, by its id: found as it comes in
-    private RuleMatcher _matcher; // compiled from _sets by rematch(); null: no rules
+    private RuleMatcher _matcher; // compiled from the sets by rematch(); null: no rules
     private RuleIdGenerator _ruleIds; // the rules get their ids when they come in
-    private uint[] _setIds; // who each set is, by its place in _sets
-    private uint _lastSetId;
-    private ShownSets _shown; // what a cancel of a filter goes back to (restoreShown)
-    private Asked[] _asked; // the filters asked since, in order: which of them the view got to is told by its filter (markAsked)
 
     // The commands return their messages as TrText, the session puts them; what is made as text
     // here (the JSON of the panel, the name of a new set or rule) is put by the TextForUser
@@ -55,12 +54,13 @@ final class DocumentFilters
         _formatId = format is null ? "" : format.info.id;
         _apply = apply;
         _dropWaiting = dropWaiting;
+        _viewed = new ViewedFilters(_columns);
     }
 
 
     const(FilterSet)[] sets() const
     {
-        return _sets;
+        return _viewed.sets;
     }
 
     //! @returns the id of the first rule the record matches (see
@@ -73,7 +73,7 @@ final class DocumentFilters
     //! @returns the color "#rrggbb" of the rule `id`, empty if it has none (or there is no such rule)
     string colorOf(RuleId id) const
     {
-        foreach (ref s; _sets)
+        foreach (ref s; sets)
             foreach (ref rule; s.rules)
                 if (rule.id == id)
                     return rule.rowColor;
@@ -97,7 +97,7 @@ final class DocumentFilters
 
         if (!canFilter())
             return noColumns();
-        if (_sets.canFind!((ref s) => s.source == path))
+        if (sets.canFind!((ref s) => s.source == path))
             return trText("{file} is loaded already: remove it to load it again", "file", baseName(path));
         FilterSet set;
         TrText[] notes;
@@ -127,13 +127,12 @@ final class DocumentFilters
             return trText("Can't load the filter: {reason}", "reason", trTextOf(e));
         set.source = path;
         identify(set);
-        _sets = set ~ _sets; // the newest on top
-        _setIds = ++_lastSetId ~ _setIds;
+        _viewed.addOnTop(set); // the newest on top
         rematch();
         if (filtersView(set))
             apply();
         else
-            putShown(set);
+            _viewed.alsoAdded();
         return noteOf(baseName(path), notes);
     }
 
@@ -144,9 +143,8 @@ final class DocumentFilters
             return noColumns();
         FilterSet set;
         set.name = say(text, trText("New Filter")); // a name of the user's, in the language of now
-        _sets = set ~ _sets;
-        _setIds = ++_lastSetId ~ _setIds;
-        putShown(set);
+        _viewed.addOnTop(set);
+        _viewed.alsoAdded();
         return TrText.init;
     }
 
@@ -158,11 +156,12 @@ final class DocumentFilters
         import std.path : baseName;
         import utils.whole_file : writeWhole;
 
-        if (set >= _sets.length)
+        if (set >= sets.length)
             return noSuchSet();
+        auto exported = &_viewed.sets[set];
         // What filters is written: the rules of a set switched off are off
-        auto written = cast(FilterSet) _sets[set];
-        written.rules = copyOf(_sets[set].rules);
+        auto written = *exported;
+        written.rules = copyOf(exported.rules);
         if (!written.enabled)
             foreach (ref rule; written.rules)
                 rule.enabled = false;
@@ -174,7 +173,7 @@ final class DocumentFilters
                 if (!_canDlf)
                     return trText("DLT filters (.dlf) are for DLT logs only");
                 writeDlf(path, toDlf(written.rules, notes));
-                _sets[set].name = baseName(path); // a .dlf has no name of its own
+                exported.name = baseName(path); // a .dlf has no name of its own
             }
             else
             {
@@ -184,31 +183,49 @@ final class DocumentFilters
         }
         catch (Exception e)
             return trText("Can't export the filter: {reason}", "reason", trTextOf(e));
-        _sets[set].source = path;
-        alsoShown(set, (ref FilterSet shown) { shown.name = _sets[set].name; shown.source = path; });
+        exported.source = path;
+        _viewed.alsoChanged(set, (ref FilterSet shown) { shown.name = exported.name; shown.source = path; });
         return noteOf(baseName(path), notes);
     }
 
-    //! The sets as they are saved for the log: copies of their rules, without
-    //! their ids (a rule gets a new one when it is restored)
-    SavedFilter[] saved() const
+    //! The filters as they are saved for the log: copies of the rules of the sets, without
+    //! their ids (a rule gets a new one when it is restored). The quick filters may be ones the view is not filtered
+    //! by (quick): those remembered of the log
+    KeptFilters saved() const
     {
-        SavedFilter[] result;
-        foreach (ref s; _sets)
+        KeptFilters result;
+        result.quick = _viewed.quickToKeep;
+        foreach (ref s; sets)
         {
             auto rules = copyOf(s.rules);
             foreach (ref rule; rules)
                 rule.id = RuleId.init;
-            result ~= SavedFilter(s.name, s.source, s.enabled, rules);
+            result.sets ~= SavedFilter(s.name, s.source, s.enabled, rules);
         }
         return result;
     }
 
-    //! @brief Takes the sets saved for the log and filters the view with them
-    void restore(const(SavedFilter)[] filters)
+    //! The filters for a document opened anew in the same tab: saved, but the quick ones as the view has them or was
+    //! asked to; what is remembered of the log goes after them (inherit)
+    KeptFilters carried() const
+    {
+        auto result = saved();
+        result.quick = _viewed.quick;
+        return result;
+    }
+
+    //! @brief Takes over what `old`, the filters of the document this one is opened anew from, remembers of the log.
+    //! After `restore` or `take` of what it carried
+    void inherit(const DocumentFilters old)
+    {
+        _viewed.inherit(old._viewed);
+    }
+
+    //! @brief Takes the filters saved for the log and filters the view with them
+    void restore(in KeptFilters filters)
     {
         // The view of a log just opened has no filter yet: a cancel of theirs goes back to it, the sets kept, off
-        const opened = !_shown.known;
+        const opened = !_viewed.wasShown;
         const filtering = take(filters);
         if (opened)
             markUnfiltered();
@@ -216,14 +233,16 @@ final class DocumentFilters
             apply();
     }
 
-    //! @brief Takes the sets saved for the log, without filtering the view by them (viewFilter)
+    //! @brief Takes the filters saved for the log, without filtering the view by them (viewFilter). Of a log with no
+    //! columns to filter by the quick ones only are taken, to be saved again
     //! @return whether they filter it
-    bool take(const(SavedFilter)[] filters)
+    bool take(in KeptFilters filters)
     {
+        _viewed.quick = filters.quick;
         if (!canFilter())
             return false;
-        bool changed;
-        foreach (ref saved; filters)
+        bool changed = quickSets(_columns, _viewed.quick).length > 0;
+        foreach (ref saved; filters.sets)
         {
             FilterSet set;
             set.name = saved.name;
@@ -232,51 +251,81 @@ final class DocumentFilters
             set.rules = copyOf(saved.rules);
             identify(set);
             changed |= filtersView(set);
-            _sets ~= set;
-            _setIds ~= ++_lastSetId;
+            _viewed.append(set);
         }
         rematch();
         return changed;
     }
 
-    //! The filter of the view by the sets: null if they filter nothing
+    //! The filter of the view by the sets and the quick filters: null if they filter nothing
     LogFilter!wchar viewFilter() const
     {
-        return RuleFilter.compile(_columns, _sets);
+        return RuleFilter.compile(_columns, filteringSets);
+    }
+
+    //! What the view is filtered by, as sets of rules: those of the quick filters, then every set of the user as it is, with
+    //! what filters nothing too (one switched off, a marker). Copies, for another thread too
+    FilterSet[] filteringSets() const
+    {
+        return quickSets(_columns, _viewed.quick) ~ copyOfSets(sets);
+    }
+
+    //! The quick filters the view is filtered by, or is to be once a filter asked is done
+    QuickFilters quick() const
+    {
+        return applicable(_columns, _viewed.quick);
+    }
+
+    //! The levels they hide
+    LevelSet hiddenLevels() const
+    {
+        return quick.hiddenLevels;
+    }
+
+    //! @brief Hides the records of `levels` and of no others, of those the sets show
+    TrText hideLevels(LevelSet levels)
+    {
+        if (firstLevelColumn(_columns) < 0)
+            return trText("this log has no levels to filter by");
+        if (levels.empty)
+            _viewed.forgetRemembered(); // none asked, also when none is set already
+        auto quick = _viewed.quick;
+        if (levels == quick.hiddenLevels)
+            return TrText.init;
+        quick.hiddenLevels = levels;
+        _viewed.quick = quick;
+        apply();
+        return TrText.init;
     }
 
     //! @brief Removes a set
     TrText remove(size_t set)
     {
-        import std.algorithm.mutation : remove;
-
-        if (set >= _sets.length)
+        if (set >= sets.length)
             return noSuchSet();
-        const changed = filtersView(_sets[set]);
-        foreach (ref r; _sets[set].rules)
+        const changed = filtersView(sets[set]);
+        foreach (ref r; sets[set].rules)
             _problems.remove(r.id);
-        const id = _setIds[set];
-        _sets = _sets.remove(set);
-        _setIds = _setIds.remove(set);
+        const id = _viewed.remove(set);
         rematch();
         if (changed)
             apply();
         else
-            eachShown((ref ShownSets shown) { shown.remove(id, (ref const FilterSet s) => filtering(s).length == 0); });
+            _viewed.alsoRemoved(id);
         return TrText.init;
     }
 
     //! @brief Switches a whole set on or off
     TrText enableSet(size_t set, bool enabled)
     {
-        if (set >= _sets.length)
+        if (set >= sets.length)
             return noSuchSet();
-        _sets[set].enabled = enabled;
+        _viewed.sets[set].enabled = enabled;
         rematch();
-        if (filtersView(_sets[set], true))
+        if (filtersView(sets[set], true))
             apply();
         else
-            alsoShown(set, (ref FilterSet shown) { shown.enabled = enabled; });
+            _viewed.alsoChanged(set, (ref FilterSet shown) { shown.enabled = enabled; });
         return TrText.init;
     }
 
@@ -286,12 +335,12 @@ final class DocumentFilters
     {
         import std.string : strip;
 
-        if (set >= _sets.length)
+        if (set >= sets.length)
             return noSuchSet();
         if (name.strip.length)
         {
-            _sets[set].name = name.strip;
-            alsoShown(set, (ref FilterSet shown) { shown.name = name.strip; });
+            _viewed.sets[set].name = name.strip;
+            _viewed.alsoChanged(set, (ref FilterSet shown) { shown.name = name.strip; });
         }
         return TrText.init;
     }
@@ -299,128 +348,66 @@ final class DocumentFilters
     //! @brief Switches one rule of a set on or off
     TrText enableRule(size_t set, size_t rule, bool enabled)
     {
-        if (set >= _sets.length || rule >= _sets[set].rules.length)
+        if (set >= sets.length || rule >= sets[set].rules.length)
             return noSuchSet();
-        auto target = &_sets[set].rules[rule];
+        auto target = &_viewed.sets[set].rules[rule];
         target.enabled = enabled;
         rematch();
-        if (_sets[set].enabled && filters(*target, true)) // markers don't change what is shown
+        if (sets[set].enabled && filters(*target, true)) // markers don't change what is shown
             apply();
         else
-            alsoShown(set, (ref FilterSet shown) { changeRule(shown, target.id, (ref r) { r.enabled = enabled; }); });
+            _viewed.alsoChanged(set, (ref FilterSet shown) { changeRule(shown, target.id, (ref r) { r.enabled = enabled; }); });
         return TrText.init;
     }
 
-    //! Remembers the sets as the view shows them: they are what it shows, complete
+    //! Remembers the sets and the quick filters as the view shows them: they are what it shows, complete
     void markShown()
     {
-        _shown = setsNow();
-        _asked = null;
+        _viewed.markShown();
     }
 
-    //! Remembers the sets the complete view is filtered by: those of the time its filter `shown` (Document.viewFilter) was
+    //! Remembers the sets and the quick filters the complete view is filtered by: those of the time its filter `shown` (Document.viewFilter) was
     //! asked, another may have been asked since.
     //! @returns false, nothing done, if it was not asked here (a document taken with it)
-    bool markAsked(const(LogFilter!wchar) shown)
+    bool markShownBy(const(LogFilter!wchar) shown)
     {
-        foreach_reverse (i, ref asked; _asked)
-            if (asked.filter is shown)
-            {
-                _shown = asked.sets;
-                _asked = _asked[i + 1 .. $];
-                return true;
-            }
-        return false;
+        return _viewed.markShownBy(shown);
     }
 
-    private ShownSets setsNow() const
-    {
-        return ShownSets(true, copyOfSets(_sets), _setIds.dup);
-    }
-
-    // The sets a cancel goes back to, now or once a filter asked since is what the view shows
-    private void eachShown(scope void delegate(ref ShownSets shown) change)
-    {
-        change(_shown);
-        foreach (ref asked; _asked)
-            change(asked.sets);
-    }
-
-    // A set that filters nothing came on top
-    private void putShown(FilterSet set)
-    {
-        eachShown((ref ShownSets shown) { shown.put(set, _lastSetId); });
-    }
-
-    //! Remembers the sets as a view with no filter shows them: those that filter off, their rules with their boxes (switched on
-    //! again, a set filters as it did), the others as they are. For sets taken whose filter is only asked for yet
+    //! Remembers the sets as a view with no filter shows them, no quick filter set: those that filter off, their rules with their boxes (switched on
+    //! again, a set filters as it did), the others as they are. For sets taken whose filter is only asked for yet. The
+    //! quick filters taken are remembered: a cancel takes them off the view, not off the log
     void markUnfiltered()
     {
-        markShown();
-        foreach (ref set; _shown.sets)
-            if (filtering(set).length)
-                set.enabled = false;
+        _viewed.markUnfiltered();
     }
 
-    //! A command changed the set `set` and filtered nothing anew: the view shows that already, so the sets a cancel goes back
-    //! to take it too (`change`, given their copy of the set). Not what would make them filter otherwise than the view they are
-    //! of: its filter may be another than the one asked since
-    private void alsoShown(size_t set, scope void delegate(ref FilterSet shown) change)
-    {
-        import std.algorithm.searching : countUntil;
-
-        eachShown((ref ShownSets shown) {
-            const at = shown.ids.countUntil(_setIds[set]);
-            if (at < 0)
-                return;
-            auto changed = copyOfSets(shown.sets[at .. at + 1])[0];
-            change(changed);
-            if (filtering(changed) == filtering(shown.sets[at]))
-                shown.sets[at] = changed;
-        });
-    }
-
-    //! The rules of a set that filter the view. Not by _problems: those are of the rules as they are now
-    private const(FilterRule)[] filtering(ref const(FilterSet) set) const
-    {
-        import std.algorithm.iteration : filter;
-
-        if (!set.enabled)
-            return null;
-        return set.rules.filter!((ref r) => r.enabled && r.kind != RuleKind.Marker && ruleError(_columns, r).empty).array;
-    }
-
-    //! Whether the sets filter as they did when the view was complete (markShown): their boxes and their rules,
+    //! Whether the sets and the quick filters filter as they did when the view was complete (markShown): their boxes and their rules,
     //! the names and the files of the sets aside. The view shows their filter. False before it was ever complete
     bool asShown() const
     {
-        import std.algorithm.comparison : equal;
-
-        static bool same(ref const(FilterSet) a, ref const(FilterSet) b) => a.enabled == b.enabled && a.rules == b.rules;
-        return _shown.known && equal!same(_sets, _shown.sets);
+        return _viewed.asShown;
     }
 
-    //! Puts the sets back as the view shows them: as they were when it was complete (markShown), with what was changed
-    //! since that filters nothing (a marker, a name, a file: alsoShown); filters nothing. For a filter the user cancelled
+    //! Puts the sets and the quick filters back as the view shows them: as they were when it was complete (markShown), with what was changed
+    //! since that filters nothing (a marker, a name, a file: alsoAdded, alsoChanged, alsoRemoved of ViewedFilters); filters nothing. For a filter the user cancelled
     //! while it waited (Document.CancelOutcome.dropped), which never touched the view. Before the view was ever
     //! complete (sets taken and nothing marked, take) they stay: the cancel leaves them as they are
     void restoreShown()
     {
-        if (!_shown.known)
+        if (!_viewed.restoreShown())
             return;
-        _sets = copyOfSets(_shown.sets);
-        _setIds = _shown.ids.dup;
         _problems = null;
-        foreach (ref set; _sets)
+        foreach (ref set; sets)
             findProblems(set);
         rematch();
     }
 
-    //! Puts the sets back (restoreShown) and filters the view anew: for a running
+    //! Puts the filters back (restoreShown) and filters the view anew: for a running
     //! filter the user cancelled (Document.CancelOutcome.stopped), which left the view incomplete
     TrText restoreShownAndFilter()
     {
-        if (!_shown.known)
+        if (!_viewed.wasShown)
             return TrText.init;
         restoreShown();
         apply();
@@ -438,15 +425,15 @@ final class DocumentFilters
     //! A rule for the editor, as a filter file has it; null if there is no such rule
     JSONValue ruleJson(size_t set, size_t rule) const
     {
-        if (set >= _sets.length || rule >= _sets[set].rules.length)
+        if (set >= sets.length || rule >= sets[set].rules.length)
             return JSONValue(null);
-        return rulesToJson(_sets[set].rules[rule .. rule + 1])[0];
+        return rulesToJson(sets[set].rules[rule .. rule + 1])[0];
     }
 
     //! @brief Appends a rule (as a filter file has it) to a set
     TrText addRule(size_t set, string json)
     {
-        if (set >= _sets.length)
+        if (set >= sets.length)
             return noSuchSet();
         return edit(set, json, RuleId.init);
     }
@@ -454,9 +441,9 @@ final class DocumentFilters
     //! @brief Replaces a rule of a set, as addRule takes it
     TrText updateRule(size_t set, size_t rule, string json)
     {
-        if (set >= _sets.length || rule >= _sets[set].rules.length)
+        if (set >= sets.length || rule >= sets[set].rules.length)
             return noSuchSet();
-        return edit(set, json, _sets[set].rules[rule].id);
+        return edit(set, json, sets[set].rules[rule].id);
     }
 
     //! @brief Checks a rule for the editor, as addRule takes it
@@ -491,21 +478,22 @@ final class DocumentFilters
     {
         import std.algorithm.mutation : remove;
 
-        if (set >= _sets.length || rule >= _sets[set].rules.length)
+        if (set >= sets.length || rule >= sets[set].rules.length)
             return noSuchSet();
-        const changed = _sets[set].enabled && filters(_sets[set].rules[rule]);
-        const id = _sets[set].rules[rule].id;
+        const changed = sets[set].enabled && filters(sets[set].rules[rule]);
+        const id = sets[set].rules[rule].id;
         _problems.remove(id);
-        _sets[set].rules = _sets[set].rules.remove(rule);
+        _viewed.sets[set].rules = _viewed.sets[set].rules.remove(rule);
         rematch();
         if (changed)
             apply();
         else
-            alsoShown(set, (ref FilterSet shown) { shown.rules = shown.rules.remove!(r => r.id == id); });
+            _viewed.alsoChanged(set, (ref FilterSet shown) { shown.rules = shown.rules.remove!(r => r.id == id); });
         return TrText.init;
     }
 
-    //! The state of the filter panel: {canFilter, canDlf, active, sets: [{name,
+    //! The state of the filter panel: {canFilter, canDlf, active, quick: the quick filters that filter the log
+    //! (quickFiltersToJson), sets: [{name,
     //! source, fileName, enabled, rules: [{name, kind, enabled, color,
     //! error, id}]}]}. canFilter tells whether the log has columns to filter by,
     //! canDlf whether .dlf files apply to it; fileName is the file to offer
@@ -516,7 +504,7 @@ final class DocumentFilters
     JSONValue toJson(TextForUser text = null) const
     {
         JSONValue[] sets;
-        foreach (ref s; _sets)
+        foreach (ref s; this.sets)
         {
             JSONValue[] rules;
             foreach (ref rule; s.rules)
@@ -540,6 +528,7 @@ final class DocumentFilters
             "canFilter": JSONValue(canFilter()),
             "canDlf": JSONValue(_canDlf),
             "active": JSONValue(active()),
+            "quick": quickFiltersToJson(quick),
             "sets": JSONValue(sets),
         ]);
     }
@@ -600,14 +589,14 @@ final class DocumentFilters
                 target.rules ~= own;
         }
 
-        const before = filtering(_sets[set]);
-        put(_sets[set], rule);
+        const before = filteringRules(_columns, sets[set]);
+        put(_viewed.sets[set], rule);
         findProblem(rule);
         rematch();
-        if (filtering(_sets[set]) != before) // a marker beside the rules that filter doesn't change what is shown
+        if (filteringRules(_columns, sets[set]) != before) // a marker beside the rules that filter doesn't change what is shown
             apply();
         else
-            alsoShown(set, (ref FilterSet shown) { put(shown, copyOf([rule])[0]); });
+            _viewed.alsoChanged(set, (ref FilterSet shown) { put(shown, copyOf([rule])[0]); });
         return TrText.init;
     }
 
@@ -645,7 +634,8 @@ final class DocumentFilters
     }
 
     //! @returns true if the rule filters the view (or would, when `anyState`,
-    //! were it switched on): an include or exclude rule that can be applied
+    //! were it switched on): an include or exclude rule that can be applied. Of a rule of now only, whose problem is
+    //! found already; of any other, as those the view shows, filteringRules (ui/viewed_filters) asks anew
     private bool filters(ref const(FilterRule) rule, bool anyState = false) const
     {
         return (anyState || rule.enabled) && rule.kind != RuleKind.Marker && problemOf(rule).empty;
@@ -659,12 +649,12 @@ final class DocumentFilters
             && rule.rowColor.length && problemOf(rule).empty);
     }
 
-    //! @returns true if any rule of a set switched on works on the log
+    //! @returns true if any rule of a set switched on works on the log, or a quick filter does
     private bool active() const
     {
         import std.algorithm.searching : any;
 
-        return _sets.any!(set => set.enabled && set.rules.any!(r => works(r)));
+        return quick.any || sets.any!(set => set.enabled && set.rules.any!(r => works(r)));
     }
 
     //! @returns true if the set filters the view (or would, when `anyState`,
@@ -691,7 +681,7 @@ final class DocumentFilters
     //! Compiles the matcher of the records from the rules, after a change of them
     private void rematch()
     {
-        _matcher = RuleMatcher.compile(_columns, _sets);
+        _matcher = RuleMatcher.compile(_columns, sets);
     }
 
     //! Filters the view with the enabled rules
@@ -700,55 +690,9 @@ final class DocumentFilters
         if (asShown() && _dropWaiting())
             return;
         auto filter = viewFilter;
-        _asked ~= Asked(filter, setsNow());
+        _viewed.filterAsked(filter);
         _apply(filter);
     }
-}
-
-// A copy of `sets` whose rules (their conditions) the copy doesn't share: the ids of the rules kept
-private FilterSet[] copyOfSets(const(FilterSet)[] sets)
-{
-    FilterSet[] result;
-    foreach (ref set; sets)
-        result ~= FilterSet(set.name, set.source, set.enabled, copyOf(set.rules));
-    return result;
-}
-
-// The filter sets as the view shows them: copies of their own, their rules with their ids, each set with who it is
-private struct ShownSets
-{
-    bool known; // the view was complete once: before that there is nothing to go back to
-    FilterSet[] sets;
-    uint[] ids; // by the place in `sets`
-
-    // A set that came on top
-    void put(FilterSet set, uint id)
-    {
-        if (!known)
-            return;
-        sets = copyOfSets([set]) ~ sets;
-        ids = id ~ ids;
-    }
-
-    // Removes the set `id` if `mayGo`
-    void remove(uint id, scope bool delegate(ref const FilterSet) mayGo)
-    {
-        import std.algorithm.mutation : remove;
-        import std.algorithm.searching : countUntil;
-
-        const at = ids.countUntil(id);
-        if (at < 0 || !mayGo(sets[at]))
-            return;
-        sets = sets.remove(at);
-        ids = ids.remove(at);
-    }
-}
-
-// A filter asked and the sets it was made of
-private struct Asked
-{
-    const(LogFilter!wchar) filter; // null: none
-    ShownSets sets;
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
@@ -1005,7 +949,7 @@ unittest
 unittest
 {
     auto fx = new Fixture();
-    fx.filters.restore(null); // a log just opened, with no filters
+    fx.filters.restore(KeptFilters.init); // a log just opened, with no filters
     fx.filters.markShown();
     assert(fx.filters.newSet().empty);
     assert(fx.filters.addRule(0, markerRule("One", "APP1")).empty);
@@ -1037,7 +981,7 @@ unittest
 unittest
 {
     auto fx = new Fixture();
-    fx.filters.restore(null);
+    fx.filters.restore(KeptFilters.init);
     assert(fx.filters.newSet().empty && fx.filters.addRule(0, appRule("Only", "APP1")).empty);
     fx.filters.markShown();
     assert(fx.filters.enableRule(0, 0, false).empty); // filters: the view is built anew
@@ -1162,7 +1106,7 @@ unittest
     assert(fx.filters.newSet().empty);
     assert(fx.filters.renameSet(0, "  Errors of APP1 ").empty);
     assert(fx.filters.sets[0].name == "Errors of APP1", fx.filters.sets[0].name);
-    assert(fx.filters.saved()[0].name == "Errors of APP1", "kept for the log");
+    assert(fx.filters.saved().sets[0].name == "Errors of APP1", "kept for the log");
     assert(fx.filters.renameSet(0, "").empty && fx.filters.sets[0].name == "Errors of APP1");
     assert(fx.filters.renameSet(0, " \t ").empty && fx.filters.sets[0].name == "Errors of APP1");
     assert(!fx.filters.renameSet(3, "Other").empty, "no such set");
@@ -1324,8 +1268,8 @@ unittest
     assert(fx.filters.enableRule(0, 1, false).empty && fx.filters.enableSet(1, false).empty);
     assert(fx.filters.addRule(0, appRule("Four", "APP4")).empty);
     const saved = fx.filters.saved();
-    assert(saved.length == 2 && saved[0].name == "filters_save_1.dlf" && saved[0].source == first);
-    assert(saved[0].rules.length == 3 && !saved[0].rules[1].enabled && !saved[1].enabled);
+    assert(saved.sets.length == 2 && saved.sets[0].name == "filters_save_1.dlf" && saved.sets[0].source == first);
+    assert(saved.sets[0].rules.length == 3 && !saved.sets[0].rules[1].enabled && !saved.sets[1].enabled);
 
     remove(first);
     remove(second); // a copy doesn't need them
@@ -1543,7 +1487,7 @@ unittest
 unittest
 {
     auto fx = new Fixture();
-    fx.filters.restore(null);
+    fx.filters.restore(KeptFilters.init);
     assert(fx.applyCount == 0, "nothing to filter by");
 
     // A set switched off and a set of markers filter nothing
@@ -1570,7 +1514,7 @@ unittest
     const saved = made.filters.saved;
 
     auto fx = new Fixture();
-    assert(!fx.filters.take(null) && fx.filters.viewFilter is null, "none: nothing filters");
+    assert(!fx.filters.take(KeptFilters.init) && fx.filters.viewFilter is null, "none: nothing filters");
     assert(fx.filters.take(saved) && fx.filters.sets.length == 1, "they filter the view");
     assert(fx.filters.viewFilter !is null && fx.applyCount == 0, "the view is filtered by whoever took them");
 }
@@ -1698,4 +1642,246 @@ unittest
     auto fx = new Fixture();
     assert(fx.filters.loadFile(path).empty);
     assert(!fx.filters.problemOf(fx.filters.sets[0].rules[0]).empty, "the rule says it");
+}
+
+version (unittest)
+{
+    import log_core.log_level : LogLevel;
+
+    private enum calmLevels = LevelSet(LogLevel.None, LogLevel.Info, LogLevel.Debug, LogLevel.Verbose);
+
+    //! Whether a record of the app and the level is shown by the filter applied last
+    private bool showsLevel(Fixture fx, string appId, LogLevel level)
+    {
+        LogMessage!wchar msg;
+        msg.beginDltRecord("ECU1", appId, "CTX1");
+        msg.level = level;
+        return fx.applied is null || fx.applied.matches(msg);
+    }
+}
+
+@("DocumentFilters.hideLevels: the levels narrow what the sets show; none hidden again filters by the sets alone")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.newSet();
+    fx.filters.addRule(0, appRule("One", "APP1"));
+    assert(fx.filters.hideLevels(calmLevels).empty && fx.filters.hiddenLevels == calmLevels);
+    assert(fx.applyCount == 2 && fx.showsLevel("APP1", LogLevel.Error));
+    assert(!fx.showsLevel("APP1", LogLevel.Info) && !fx.showsLevel("APP1", LogLevel.None), "hidden, no level too");
+    assert(!fx.showsLevel("APP2", LogLevel.Error), "the sets filter still");
+
+    assert(fx.filters.hideLevels(calmLevels).empty && fx.applyCount == 2, "shown already: nothing is filtered anew");
+    assert(fx.filters.hideLevels(LevelSet.init).empty && fx.applyCount == 3);
+    assert(fx.showsLevel("APP1", LogLevel.Info) && !fx.showsLevel("APP2", LogLevel.Info));
+}
+
+@("DocumentFilters.hideLevels: a log with no level says so and stays")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto fx = new Fixture(new PlainTextFormat());
+    assert(!fx.filters.hideLevels(calmLevels).empty && fx.filters.hiddenLevels.empty && fx.applyCount == 0);
+}
+
+@("DocumentFilters.toJson: the quick filters apart from the sets; the panel is active by them")
+unittest
+{
+    import std.json : parseJSON;
+
+    auto fx = new Fixture();
+    assert(fx.filters.toJson()["quick"] == parseJSON("{}") && !fx.filters.toJson()["active"].boolean);
+    fx.filters.hideLevels(calmLevels);
+    const json = fx.filters.toJson();
+    assert(json["quick"] == parseJSON(`{"hiddenLevels": ["none", "info", "debug", "verbose"]}`));
+    assert(json["active"].boolean && json["sets"].array.length == 0);
+}
+
+@("DocumentFilters.saved: the levels are kept for the log and filter it when it is opened again; a log with no level keeps them unused")
+unittest
+{
+    import formats.plain_text : PlainTextFormat;
+
+    auto fx = new Fixture();
+    fx.filters.hideLevels(calmLevels);
+    const saved = fx.filters.saved;
+    auto again = new Fixture();
+    again.filters.restore(saved);
+    assert(again.applyCount == 1 && !again.showsLevel("APP1", LogLevel.Info) && again.filters.saved == saved);
+
+    auto other = new Fixture(new PlainTextFormat());
+    other.filters.restore(saved);
+    assert(other.applyCount == 0 && other.filters.hiddenLevels.empty && other.filters.saved == saved);
+}
+
+@("DocumentFilters.restoreShown: a cancel of the filter by levels goes back to the levels the view shows")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.restore(KeptFilters.init);
+    fx.filters.hideLevels(calmLevels);
+    fx.filters.markShown();
+    fx.filters.hideLevels(LevelSet(LogLevel.Error));
+    assert(!fx.filters.asShown);
+    fx.filters.restoreShownAndFilter();
+    assert(fx.filters.hiddenLevels == calmLevels && fx.filters.asShown && !fx.showsLevel("APP1", LogLevel.Info));
+}
+
+@("DocumentFilters.restore: a cancel of the levels kept for a log just opened leaves it unfiltered")
+unittest
+{
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+    auto fx = new Fixture();
+    fx.filters.restore(made.filters.saved);
+    fx.filters.restoreShownAndFilter();
+    assert(fx.filters.hiddenLevels.empty && fx.showsLevel("APP1", LogLevel.Info));
+}
+
+@("DocumentFilters.filteringSets: what the view shows with the levels, as rules")
+unittest
+{
+    auto fx = new Fixture();
+    fx.filters.newSet();
+    fx.filters.addRule(0, appRule("One", "APP1"));
+    fx.filters.hideLevels(calmLevels);
+    const sets = fx.filters.filteringSets;
+    assert(sets.length == 2 && sets[1].name == fx.filters.sets[0].name);
+    assert(sets[0].rules.map!(r => r.kind).array == [RuleKind.Exclude, RuleKind.Exclude]);
+}
+
+@("DocumentFilters: a cancel of the restored filter keeps the levels hidden for the log, the view having none of them")
+unittest
+{
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+
+    auto fx = new Fixture();
+    fx.filters.restore(made.filters.saved);
+    fx.filters.restoreShown();
+    assert(fx.filters.hiddenLevels.empty, "the view shows every level");
+    assert(fx.filters.saved.quick.hiddenLevels == calmLevels, "kept for the next open");
+
+    fx.filters.hideLevels(LevelSet(LogLevel.Info));
+    fx.filters.markShown();
+    assert(fx.filters.saved.quick.hiddenLevels == LevelSet(LogLevel.Info), "a choice of the user takes their place");
+    fx.filters.hideLevels(LevelSet.init);
+    assert(fx.filters.saved.quick.hiddenLevels.empty, "shown all by the user: nothing kept");
+}
+
+@("DocumentFilters.take: a log with no columns to filter by keeps the levels it had")
+unittest
+{
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+
+    auto filters = new DocumentFilters(new NoColumns(), (f) {}, () => false);
+    assert(!filters.canFilter && !filters.take(made.filters.saved));
+    assert(filters.saved.quick.hiddenLevels == calmLevels);
+}
+
+version (unittest)
+{
+    //! A format with no columns to filter by
+    private final class NoColumns : LogFormat
+    {
+        import log_core.log_format : FormatInfo, ScanResult;
+
+        FormatInfo info() const pure nothrow @nogc { return FormatInfo.init; }
+        const(ColumnInfo)[] columns() const pure nothrow @nogc { return null; }
+        ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc { return ScanResult.init; }
+        const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc { return null; }
+        bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc { return false; }
+    }
+}
+
+@("DocumentFilters: the levels of a cancelled restore stay saved through another choice cancelled, till one is shown or all are asked")
+unittest
+{
+    const chosen = LevelSet(LogLevel.Info);
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+
+    Fixture cancelled()
+    {
+        auto fx = new Fixture();
+        fx.filters.restore(made.filters.saved);
+        fx.filters.restoreShown();
+        return fx;
+    }
+
+    auto again = cancelled();
+    again.filters.markShown(); // the view with no filter is complete
+    again.filters.hideLevels(chosen);
+    again.filters.restoreShown();
+    assert(again.filters.saved.quick.hiddenLevels == calmLevels);
+
+    auto shown = cancelled();
+    shown.filters.hideLevels(chosen);
+    shown.filters.markShown();
+    shown.filters.hideLevels(LevelSet.init);
+    shown.filters.restoreShown();
+    assert(shown.filters.saved.quick.hiddenLevels == chosen, "the one shown took their place");
+
+    auto all = cancelled();
+    all.filters.hideLevels(LevelSet.init);
+    assert(all.filters.saved.quick.hiddenLevels.empty, "all asked: nothing kept");
+}
+
+@("DocumentFilters.inherit: a choice no view has shown takes the place of nothing, also through a reopen")
+unittest
+{
+    const shownLevels = LevelSet(LogLevel.Info), chosen = LevelSet(LogLevel.Debug);
+
+    // The levels saved after `old` is reopened before its filter is done, and that filter cancelled
+    LevelSet savedAfterReopenAndCancel(Fixture old)
+    {
+        auto fresh = new Fixture();
+        fresh.filters.restore(old.filters.carried);
+        fresh.filters.inherit(old.filters);
+        fresh.filters.restoreShown();
+        return fresh.filters.saved.quick.hiddenLevels;
+    }
+
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+    auto cancelled = new Fixture();
+    cancelled.filters.restore(made.filters.saved);
+    cancelled.filters.restoreShown();
+    cancelled.filters.hideLevels(chosen);
+    assert(savedAfterReopenAndCancel(cancelled) == calmLevels, "those of the restore cancelled");
+
+    auto shown = new Fixture();
+    shown.filters.hideLevels(shownLevels);
+    shown.filters.markShown();
+    shown.filters.hideLevels(chosen);
+    assert(savedAfterReopenAndCancel(shown) == shownLevels, "those the view showed");
+
+    auto first = new Fixture();
+    first.filters.markShown();
+    first.filters.hideLevels(chosen);
+    assert(savedAfterReopenAndCancel(first).empty, "none before it");
+
+    auto none = new Fixture();
+    none.filters.hideLevels(shownLevels);
+    none.filters.markShown();
+    none.filters.hideLevels(LevelSet.init);
+    assert(savedAfterReopenAndCancel(none).empty, "none asked");
+}
+
+@("DocumentFilters.carried: a document opened anew in the tab is filtered as the view is, and keeps the levels remembered")
+unittest
+{
+    auto made = new Fixture();
+    made.filters.hideLevels(calmLevels);
+    auto old = new Fixture();
+    old.filters.restore(made.filters.saved);
+    old.filters.restoreShown();
+
+    auto fresh = new Fixture();
+    fresh.filters.restore(old.filters.carried);
+    fresh.filters.inherit(old.filters);
+    assert(fresh.filters.hiddenLevels.empty && fresh.applyCount == 0);
+    assert(fresh.filters.saved.quick.hiddenLevels == calmLevels);
 }

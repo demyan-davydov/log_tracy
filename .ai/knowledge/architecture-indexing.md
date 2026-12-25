@@ -524,6 +524,13 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
     reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
     decoding).
+  - the count of the records by level (`LogIndex.countLevels`, `domain/index/level_counts`): a pass of its own, once
+    wanted (`Document.wantLevels`: the File Info page is shown, as the count decodes the whole log) and nothing
+    else is behind (the views, the order, the time summary), so it never holds a load or a filter; in portions
+    (`levelPortion`), told by `PassFinished.levelsChanged` → `LevelCountsChanged`, without an operation; the source is polled between them
+    (`LogDocument.startPassIfBehind`, `levelsOnlyBehind`). What was counted stays when no longer wanted. The counts are kept by spans of
+    records, so a trim of a stream takes whole spans out; another format counts anew (`LevelSummary.State`: `counting` till every record was
+    counted once by the format, `catchingUp` as the log grows after that);
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
     asked (`Document.startTimeSort` / `showFileOrder`, `LogDocument` → `OrderRequest` (`domain/order_request`) → `LogIndex.wantOrder`

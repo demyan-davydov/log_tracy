@@ -118,19 +118,36 @@
 - Our own JSON format (`log_core/filter_file`, `<name>.<format id>.logfilter`, the format is
   also written inside) for any log; a `.dlf` (`formats/dlt/dlf`) for DLT logs
   only, converted to rules and back (`fromDlf`, `toDlf`), naming what is lost.
-- `ui/filter_commands.DocumentFilters` holds the sets of a document and the panel commands. A
+- `ui/filter_commands.DocumentFilters` does the panel commands of a document; its sets, and what the view shows of them,
+  are in `ui/viewed_filters.ViewedFilters`. A
   set is a **copy**: a loaded file is copied into the settings of the log
   (`RecentFile.filters`, rules as in a filter file), edits are remembered at once, and a set
   can be exported. No file is referred to, so a file loaded for two logs doesn't tie them
   together.
 
+- A filter set by a control of the interface, not by rules, is a quick filter (`ui/quick_filters`: `QuickFilters`, now the
+  levels hidden, a `LevelSet`, set on the File Info page by `DocumentFilters.hideLevels`). It is kept as what the control says, next to the sets
+  (`KeptFilters`; the key `quickFilters` of the settings of a log beside `filterSets`), and becomes rules only when the filter is
+  compiled (`quickSets`): rules that exclude, as include rules are joined by "or" and one more would show more. The records
+  with no level are one of the set (`LogLevel.None`, "none"). MCP gets those rules with the sets (`filteringSets`). A log whose format has
+  no level column keeps the set and doesn't filter by it. To add another: a field of `QuickFilters`, its key in
+  `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, and its line with a cross on the
+  Filters page (`filter-panel.js`).
+- Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
+  `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
+- The quick filters saved for a log may differ from those the view is filtered by: a cancel of the filter restored as the
+  log is opened takes them off the view, not off the log (`ViewedFilters._remembered`), so they apply at the next open.
+  They are gone once a view shows another choice, or the user asks to hide none. A document opened anew in the same tab
+  (Retry, another format, a file replaced) is filtered as the view was (`carried`) and keeps them (`inherit`). Sets need
+  none of this: a cancel leaves them listed, switched off.
 - Cancel of a running filter gives back only what started it (`AppSession.cancelMainView`):
-  `DocumentFilters` keeps a copy of its sets as the view shows them (`ShownSets`), taken when a load or a
-  filter ended (`markAsked`, else `markShown`, called by `DocumentUi.eventsProcessed` once the events of the turn are all processed): the
+  `ViewedFilters` keeps a copy of the sets and the quick filters as the view shows them (`_shown`; none before it was ever complete), taken when a load or a
+  filter ended (`markShownBy`, else `markShown`, called by `DocumentUi.eventsProcessed` once the events of the turn are all processed): the
   sets of the time the filter of the view (`Document.viewFilter`) was asked, another may be asked since;
   a command that filters nothing (a name, a marker, a set of markers, a rule switched off) changes the copy too
-  (`alsoShown`), so a cancel keeps it. `restoreShownAndFilter` takes the copy and filters anew, and the search asked
-  last (`Document.searchAsked`) is asked again. Rules are found by id, sets by the id of the set.
+  (`alsoAdded`, `alsoChanged`, `alsoRemoved`), so a cancel keeps it. `restoreShownAndFilter` takes the copy and filters anew, and the search asked
+  last (`Document.searchAsked`) is asked again. Rules are found by id, sets by the id of the set, which a
+  cancel never gives out again.
 - A cancelled or failed search stays told so when the view is filtered (`ui/search_view_fsm`: only a search ends it),
   and the filter doesn't run it again (`LogDocument.stoppedSearch`). The clearing of the search is a search too, of
   nothing: a filter repeats it until it completes (`LogDocument._clearingSearch`), or an empty bar would say "cancelled".

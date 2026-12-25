@@ -11,7 +11,8 @@
 // new RangeSlider(element, { min, max, step, value: [low, high], marks, format, onChange })
 // marks are [{ value, label, className }], format(value) is the text of a
 // value, onChange(value) is called when the user moves it (not by `value =`),
-// initial is the value the faint circle stands at (none if undefined).
+// initial is the value the faint circle stands at (none if undefined). A slider lives as long as its window: its handlers on the
+// document are never removed.
 import { valueAt, fractionOf, keyedValue, nearestKnob, movedRange } from "slider-value.js";
 
 function part(className, parent, tag = "div") {

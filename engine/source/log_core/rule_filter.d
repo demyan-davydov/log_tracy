@@ -88,6 +88,16 @@ struct FilterSet
     string source; // the file the rules were loaded from; "" if none
     bool enabled = true;
     FilterRule[] rules;
+
+    //! A copy that shares nothing that changes: every field, the rules of its own with their ids
+    FilterSet dup() const pure nothrow
+    {
+        auto copy = cast(FilterSet) this;
+        copy.rules = null;
+        foreach (ref rule; rules)
+            copy.rules ~= rule.dup;
+        return copy;
+    }
 }
 
 //! @returns why `rule` can't be applied to a log with `columns` (an unknown

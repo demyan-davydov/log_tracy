@@ -170,4 +170,14 @@
     --log-info: #8fdcab;
     --log-debug: #a7aeb8;
     --log-verbose: #9aa1ac;
+
+    /* The levels in the chart of File Info and its legend. Not the colors of the text of the table: two of
+       them are too close to tell apart side by side */
+    --level-share-fatal: #b3202a;
+    --level-share-error: #ff7b82;
+    --level-share-warn: #ffc65f;
+    --level-share-info: #3d9a63;
+    --level-share-debug: #86b4f0;
+    --level-share-verbose: #726ca3;
+    --level-share-none: #505050;
 }

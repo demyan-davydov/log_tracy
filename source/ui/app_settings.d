@@ -959,7 +959,9 @@ unittest
 @("settings: the filter sets of a file survive a save and a load with their rules; broken entries are skipped, the old DLT-only filters aren't read")
 unittest
 {
+    import log_core.log_level : LogLevel;
     import log_core.rule_filter : Check, Condition, FilterRule, RuleKind;
+    import ui.quick_filters : LevelSet, QuickFilters;
 
     const path = buildPath(tempDir(), "log_tracy_settings_filters_test.json");
     scope (exit) if (exists(path)) remove(path);
@@ -973,8 +975,11 @@ unittest
 
     AppSettings settings;
     settings.recentFiles = [RecentFile(testPath("/a.log"), FormatChoice("logcat"), 100,
-            [SavedFilter("one.dlf", testPath("/f/one.dlf"), true, [errors, off]), SavedFilter("New Filter", "", false, [])]),
-        RecentFile(testPath("/b.dlt"))];
+            KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"), true, [errors, off]),
+                SavedFilter("New Filter", "", false, [])], QuickFilters(LevelSet(LogLevel.Fatal, LogLevel.Warn)))),
+        RecentFile(testPath("/b.dlt")),
+        RecentFile(testPath("/c.log"), FormatChoice("logcat"), 100,
+            KeptFilters(null, QuickFilters(LevelSet(LogLevel.Error, LogLevel.Info))))];
     saveSettings(settings, path);
     assert(loadSettings(path).recentFiles == settings.recentFiles);
 
@@ -982,16 +987,16 @@ unittest
         {"name": "one", "rules": [{"name": "Errors"}, {"kind": "sometimes"}, 7]}]}]}`);
     FilterRule named;
     named.name = "Errors";
-    assert(loadSettings(path).recentFiles[0].filters == [SavedFilter("one", "", true, [named])],
+    assert(loadSettings(path).recentFiles[0].filters.sets == [SavedFilter("one", "", true, [named])],
         "a set without a name and rules that aren't rules are skipped");
 
     std.file.write(path, `{"recentFiles": [{"path": "/a.dlt", "filterSets": [{"name": "a"},
         {"name": "b", "enabled": true}, {"name": "c", "enabled": 0}, {"name": "d", "enabled": null}]}]}`);
-    assert(loadSettings(path).recentFiles[0].filters.map!(f => f.enabled).array == [true, true, false, false],
+    assert(loadSettings(path).recentFiles[0].filters.sets.map!(f => f.enabled).array == [true, true, false, false],
         "on without the key or when true only");
 
     std.file.write(path, `{"recentFiles": [{"path": "/a.dlt", "filters": [{"name": "old", "rules": [{"name": "x"}]}]}]}`);
-    assert(loadSettings(path).recentFiles[0].filters.length == 0);
+    assert(loadSettings(path).recentFiles[0].filters.sets.length == 0);
 }
 
 @("settings: the search history survives a save and a load; a query that can't be read is skipped")
@@ -1001,7 +1006,7 @@ unittest
     scope (exit) if (exists(path)) remove(path);
 
     AppSettings settings;
-    settings.recentFiles = [RecentFile(testPath("/a.dlt"), FormatChoice.init, 0, null,
+    settings.recentFiles = [RecentFile(testPath("/a.dlt"), FormatChoice.init, 0, KeptFilters.init,
         [[SearchChip("x|y", ChipKind.regex, true), SearchChip(" ")], [SearchChip("z")]])];
     saveSettings(settings, path);
     assert(loadSettings(path).recentFiles == settings.recentFiles);

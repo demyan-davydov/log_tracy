@@ -184,7 +184,7 @@ modules stay: without them an agent makes its own.
     saying it (the user's, 2026-12-24).
 21a. **Tables show rows before an operation ends.** A file being loaded shows the records
     found so far (those its filters let through), with no progress and no Cancel by the table:
-    its tab shows the progress, closing the tab stops the load. A filter or a search shows
+    its tab shows the progress (File Info has a wait of its own for the levels, rule 43), closing the tab stops the load. A filter or a search shows
     what it found so far, with its progress and Cancel in a strip under the table
     (`.view-progress`), no row covered; before the first row is found too, the table empty:
     the progress of a filter or a search is always under the table, never over it (a file
@@ -412,7 +412,10 @@ modules stay: without them an agent makes its own.
 
 ## Filters
 
-33. **The filters panel replaces a quick filter.** No per-column quick filter. Filter files are
+33. **The filters of a log live on the Filters page.** Another place may give quick access to one (the
+    levels on the File Info page, rule 43): what it hides is told on the Filters page too, under the buttons,
+    with a cross that removes it and no switch, apart from the sets (user, 2026-12-24). The line names all it
+    hides (the records with no level too). Filter files are
     added on top of the list (no "replace" load); each loaded filter has a delete (×) button. A whole
     filter and each of its rules can be switched on and off. Loaded filters are copied into the
     settings of the log, not referenced by path: a `.dlf` shared by two logs must not tie them
@@ -521,7 +524,7 @@ modules stay: without them an agent makes its own.
     a format that sends none). Something is always selected: a new document, a log opened anew and a file
     gone (the ring of a stream) are on the Summary, silently; each document keeps its own selection in
     memory. The list on a log with no files holds the Summary alone and still takes its width: on purpose,
-    against rules 6 and 8 (asked so). The Summary is three lines with no labels (the pane has room for
+    against rules 6 and 8 (asked so). The facts of the Summary are three lines with no labels (the pane has room for
     them: not squeezed into two, user, 2026-12-15), the values tell what they
     are (only "FIBEX" has its label: its path would read as the log's), at the padding of the right part
     as a file's facts, a piece wider than the part cut, never scrolled. The first line is the path (a stream's address), one line cut in its middle,
@@ -529,6 +532,17 @@ modules stay: without them an agent makes its own.
     and the duration between them; no line while it is not known or the log has no time. Its last piece, one that never breaks, tells whether the times of the log go in order (" · times in order", " · times out of order"; no count: it would depend on the size of the blocks of the summary), only once the time summary tells it, also for a log of one time. The second
     line has the pieces below, separated by commas (user, 2026-12-24), each going to the
     next line whole on a narrow page (the FIBEX path may wrap); a note of the FIBEX goes under it.
+    Under these lines, for a log with levels, one bar of segments, its records by level (as the space of a disk
+    is shown; user, 2026-12-25), with a legend under it. An item of the legend is a checkbox of the color of the level
+    (always filled, a check mark of the contrasting color on it while the level is shown) and the name with a capital, and
+    under the name, in a smaller font, the count and after a comma its share, none for a count of zero (user, 2026-12-25).
+    The records with no level are an item too, while there are some or they are hidden. The checkboxes choose
+    the levels shown, a filter of its own, in force by Apply and taken back to the levels shown by Cancel: icons with
+    tooltips right of the legend, off till a checkbox changes and when it is back as it was. Enter on a checkbox applies,
+    Escape takes back.
+    While the log is loaded for the first time, whatever its filters do, the bar is empty and in place of the legend and
+    the buttons stand the words that the records by level appear once the log is loaded, with a progress bar without a
+    number: no numbers and nothing to choose till then (user, 2026-12-25).
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "N earlier records removed" after it,
     muted, wrapped as one piece; "earlier records removed" with no count for a log opened anew
@@ -540,8 +554,8 @@ modules stay: without them an agent makes its own.
     it can't be), notes under the line: reading, or why it can't be read (the one before stays; in the
     color of an error), and what files of the folder taken were left out and why (one bad file doesn't fail a folder; the
     FIBEX works, so in the color of what is incomplete, and it stays beside a note of another read). No name
-    (the tab shows it). The whole Summary is one selectable text: one selection goes across its lines and
-    pieces, none has a selection of its own (user, 2026-12-24). The list of the files and
+    (the tab shows it). The facts are one selectable text: one selection goes across their lines and
+    pieces, none has a selection of its own (user, 2026-12-24); the block of the levels is no part of it. The list of the files and
     the file selected look as the sections and a section of Settings, but both on the ground of the
     window, as every page of the panel: the list has a line on its right edge. A file of the list: its
     full name as the log gave it (cut in its middle: the end tells files apart), under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
@@ -555,7 +569,8 @@ modules stay: without them an agent makes its own.
     the caption skipped, the file kept in view; at an end nothing moves. Only the arrows. When the part
     that hides holds the keys (a file gone), they go to the list.
 44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
-    leftmost holds New Filter and Load Filter, plain buttons one under the other; it stays in
+    leftmost holds New Filter and Load Filter, plain buttons one under the other, and under them the line
+    of the levels hidden (rule 33); it stays in
     place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
     column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ⚡),
     name). The circle is outlined whatever its color (a white one is seen on the light theme);
@@ -686,7 +701,7 @@ modules stay: without them an agent makes its own.
     ground read worse than the primary color). The two views of the start screen (rule 24a) are
     pills apart, not joined (`.segmented.apart`).
     A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
-    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17). A drop-down stays for long or growing lists (languages, formats).
+    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17); those of the levels of File Info, of the colors of the levels, are the exception (rule 43, user, 2026-12-25). A drop-down stays for long or growing lists (languages, formats).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the

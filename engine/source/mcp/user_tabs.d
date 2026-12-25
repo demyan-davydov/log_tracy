@@ -89,7 +89,7 @@ final class UserTabs
         return true;
     }
 
-    //! @returns the filter sets of the tab of the log `id` as the window has them (SharedTab.filters)
+    //! @returns the filter sets of the tab of the log `id` its window filters by, and those that filter nothing (SharedTab.filters)
     //! @throws ToolError if the user doesn't share the state of the app (NotShared), NoSuchLog if `id` is no tab
     const(FilterSet)[] rules(DocumentId id, scope bool delegate() cancelled = null)
     {

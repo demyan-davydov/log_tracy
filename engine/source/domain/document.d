@@ -11,6 +11,7 @@ import utils.tr_text : TrText;
 import core.time : Duration;
 
 import domain.attachments : Attachment, AttachmentBytes;
+import domain.index.level_counts : LevelTally;
 import domain.index.record_store : RecordsLease;
 public import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
 public import domain.order_request : OrderChangePhase;
@@ -213,6 +214,7 @@ struct DocumentState
     //! went before them is not known
     bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
+    float loadShare = 0; /// of `loading`: the share loaded, 0..1
     size_t attachments; /// the files sent in the log found so far (Document.attachments lists them)
     bool sourceLost; /// its source is lost to it (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (ByteSource.Flow.expectsMore)
@@ -235,6 +237,11 @@ struct DocumentState
     //! Why the document is done for: its load, or a pass over what came later, failed (the
     //! file was lost meanwhile, say); empty if it isn't
     TrText error;
+    //! The log is being loaded for the first time, whatever its filters do: not loaded yet, neither failed nor lost
+    bool loading() const scope pure nothrow @nogc @safe
+    {
+        return !loaded && error.empty && !sourceLost;
+    }
     //! The document is done for: it failed (error), or the bytes of its stream can't be kept
     //! (spoolFailed). Nothing brings it back, its tab could only be closed; one whose source is
     //! lost is not: Retry opens it anew
@@ -397,6 +404,14 @@ interface Document
     //! How far the document has got with its log now: what was loaded, whether the load
     //! is over or failed. Cheap: taken on the thread of the document's store
     DocumentState state();
+
+    //! @brief Whether the records are to be counted by their level (levels): while it is shown, the count costs a read of
+    //! the log. Goes on in the background after the load, the filter, the search and a sort; told by
+    //! LevelCountsChanged. Not wanted any more, what was counted is kept for the next time it is
+    void wantLevels(bool wanted);
+
+    //! The records of the log by level, as far as counted. State.none, of no records, while not wanted (wantLevels)
+    LevelSummary levels();
 
     //! The files sent in the log found so far (domain/attachments): the list grows and
     //! changes while the file loads, AttachmentsChanged tells it. None is still sending once the document is done
@@ -624,6 +639,29 @@ struct TimeSummaryChanged
     enum isOverridable = true;
 }
 
+//! More records are counted by level (Document.levels): not told when only LevelSummary.state changes, when a trim lets some of them go (HeadTrimmed), nor when
+//! they are counted anew (FormatReplaced)
+struct LevelCountsChanged
+{
+    enum isOverridable = true;
+}
+
+//! The records of a log by their level (Document.levels)
+struct LevelSummary
+{
+    enum State : ubyte
+    {
+        none, //!< not counted: its format has no level, or the count is not wanted
+        counting, //!< more records are to be counted, and every one never was: the numbers are of a part of the log
+        catchingUp, //!< more records came since every one was counted: they are counted soon
+        complete, //!< every record found is, the log loaded
+        stopped, //!< no more will be: the log is lost or failed
+    }
+
+    State state;
+    LevelTally tally; //!< the records counted; of a stream whose head was let go, a few of those gone too (LevelCounts.total)
+}
+
 //! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
 //! the same records at other rows, a new version of the data. Told before OrderChangeEnded; not when the rows stay
 //! (records in order already, sorted or shown in the order of the file again). Also while sorted, with no change of
@@ -678,7 +716,7 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor, of the time summary (LogIndex.wantOrder:
+    otherPass, //!< another pass: of the file read further, of an anchor, of the count of the levels, of the time summary (LogIndex.wantOrder:
                //!< a sort waits for it too, it may tell the records go by time already)
 }
 
@@ -901,4 +939,15 @@ unittest
     state.expectsMore = true;
     state.indexed = false;
     assert(streamWaitOf(state) == StreamWait.none, "bytes taken, not split yet: nothing to wait for");
+}
+
+@("DocumentState.loading: till the load reaches the end; not of a log failed or lost")
+unittest
+{
+    import utils.tr_text : trText;
+
+    DocumentState state;
+    assert(state.loading);
+    DocumentState loaded = {loaded: true}, lost = {sourceLost: true}, failed = {error: trText("damaged")};
+    assert(!loaded.loading && !lost.loading && !failed.loading);
 }

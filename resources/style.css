@@ -1491,6 +1491,20 @@ span.text-link {
     width: *;
 }
 
+/* The levels hidden (on the File Info page), under the buttons, wrapped: a filter that is no set, with no switch */
+.filter-levels {
+    flow: horizontal;
+    width: *;
+    max-width: 200dip;
+    padding: 4dip 0 0 4dip;
+    border-spacing: 4dip;
+}
+
+.filter-levels > .filter-name {
+    width: *;
+    white-space: normal;
+}
+
 /* The message of the last command: an error, whole, wrapped, under the columns
    (shown by the script: FilterPanel.render) */
 .filter-message {
@@ -1795,6 +1809,136 @@ input[type=text].filter-name-edit {
 /* The FIBEX works, but not whole: no failure */
 .file-info .descriptions-note.incomplete {
     color: var(--file-incomplete);
+}
+
+/* The Summary: the facts of the file, then the levels of its records. Shown and hidden as one (AttachmentPanel) */
+.file-summary {
+    width: *;
+}
+
+/* The records by level and the filter by them (level-panel.js) */
+.file-levels {
+    width: *;
+    padding-top: 6dip;
+    overflow-x: hidden;
+}
+
+.level-figure {
+    width: *;
+    max-width: 670dip;
+    height: 14dip;
+    margin: 4dip 6dip; /* not a padding: the bar fills its element (chart.js) */
+}
+
+/* The legend, at its right the buttons, at the end of the bar whatever the width of the numbers */
+.level-filter {
+    flow: horizontal;
+    width: *;
+    max-width: 670dip; /* that of the bar */
+    margin: 8dip 6dip 0 6dip; /* at the sides that of the bar; the outline of a focused checkbox has its room */
+    border-spacing: 8dip;
+}
+
+.level-filter > * {
+    vertical-align: top;
+}
+
+/* The items go in the order of the segments, those that don't fit on the next line. The spacing: between the lines, then
+   between the items (Sciter: the other way round from a table's) */
+.level-legend {
+    flow: horizontal-wrap;
+    width: *;
+    border-spacing: 4dip 16dip;
+}
+
+/* A checkbox of the color of the level and the name, under the name the count and the share. All of it is the checkbox */
+.level-item {
+    flow: vertical;
+    width: max-content;
+    vertical-align: top;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.level-item.none {
+    color: var(--text-hint);
+}
+
+.level-name {
+    flow: horizontal;
+    width: max-content;
+    border-spacing: 6dip;
+}
+
+/* In the font of the tables: its digits are of one width, the items don't dance while the records are counted */
+.level-amount {
+    font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
+    font-size: var(--font-small);
+    color: var(--text-hint);
+}
+
+.level-name > color-checkbox {
+    margin: * 0; /* in the middle of the line of the name */
+}
+
+.level-name > color-checkbox[level=fatal] { background-color: var(--level-share-fatal); }
+.level-name > color-checkbox[level=error] { background-color: var(--level-share-error); }
+.level-name > color-checkbox[level=warn] { background-color: var(--level-share-warn); }
+.level-name > color-checkbox[level=info] { background-color: var(--level-share-info); }
+.level-name > color-checkbox[level=debug] { background-color: var(--level-share-debug); }
+.level-name > color-checkbox[level=verbose] { background-color: var(--level-share-verbose); }
+.level-name > color-checkbox[level=none] { background-color: var(--level-share-none); }
+
+/* While the log is loaded: the words of the wait and its bar in place of the legend, the buttons and the count */
+.level-loading {
+    display: none;
+    margin: 8dip 6dip 0 6dip; /* at the sides that of the bar */
+}
+
+.level-loading > progress {
+    width: 200dip;
+    margin-top: 6dip;
+}
+
+.file-levels.loading > .level-loading {
+    display: block;
+}
+
+.file-levels.loading > .level-filter,
+.file-levels.loading > .level-state {
+    display: none;
+}
+
+/* How much is counted, under all of it: nothing moves when it goes */
+.level-state {
+    padding: 4dip 6dip 0 6dip;
+}
+
+/* Icons, their names in the tooltips */
+.level-filter > button {
+    width: 14dip;
+    padding: 4dip 7dip;
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 12dip 12dip;
+}
+
+.level-filter > button:disabled {
+    opacity: 0.4;
+}
+
+.level-filter > .btn-levels-apply {
+    foreground-image: url(icons/check.svg);
+    fill: var(--text-main);
+}
+
+.level-filter > .btn-levels-apply.primary {
+    fill: var(--btn-primary-text);
+}
+
+.level-filter > .btn-levels-cancel {
+    foreground-image: url(icons/back.svg);
+    stroke: var(--text-main);
 }
 
 /* The two buttons of the Summary of File Info with a list, the format and the FIBEX (document-pane.js
@@ -2643,3 +2787,17 @@ body > .notice-layer {
 .notice-layer .notice-plate-text {
     hit-margin: -10000dip;
 }
+
+/* A checkbox of a color of its own, its background-color; the class draws the check mark (color-checkbox.js, which the page
+   imports) */
+color-checkbox {
+    display: block;
+    behavior: check;
+    prototype: ColorCheckbox;
+    size: 14dip;
+    border-radius: 3dip;
+    background-color: var(--border-input);
+    cursor: pointer;
+}
+
+color-checkbox:focus { outline: 2dip solid var(--border-focus) 1dip; }

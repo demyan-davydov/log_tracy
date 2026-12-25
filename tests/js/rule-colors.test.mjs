@@ -27,3 +27,10 @@ test("contrastText: the case of the hex digits doesn't matter", () => {
     assert.equal(contrastText("#FFFF00"), contrastText("#ffff00"));
     assert.equal(contrastText("#0000FF"), "#ffffff");
 });
+
+test("contrastText: a color as a style of an element may give it, rgb() too", () => {
+    assert.equal(contrastText("rgb(255, 255, 0)"), "#000000");
+    assert.equal(contrastText("rgba(128,0,0,1)"), "#ffffff");
+    assert.equal(contrastText("rgb(46 143 94)"), contrastText("#2e8f5e"));
+    assert.equal(contrastText("#ffff00ff"), "#000000", "with its opacity");
+});

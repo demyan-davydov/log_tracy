@@ -1,7 +1,7 @@
 //! A column of a log found by its id, and the ids of the columns a log has: for the error
 //! of a column it hasn't (whoever reads a column a model or a rule names: the conditions,
 //! the time columns, the columns of an answer, the record sets). The columns a log is read by
-//! when none is named: of its time, of its text.
+//! when none is named: of its time, of its level, of its text.
 module log_core.column_lookup;
 
 import log_core.log_format : ColumnInfo;
@@ -47,6 +47,17 @@ ptrdiff_t firstPayloadColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @sa
 
     foreach (i, ref column; columns)
         if (column.kind == ColumnKind.Payload)
+            return i;
+    return -1;
+}
+
+//! @returns the index of the first Level column of `columns`, or -1: a log without one tells no level of its records
+ptrdiff_t firstLevelColumn(const(ColumnInfo)[] columns) pure nothrow @nogc @safe
+{
+    import log_core.log_format : ColumnKind;
+
+    foreach (i, ref column; columns)
+        if (column.kind == ColumnKind.Level)
             return i;
     return -1;
 }
@@ -110,6 +121,15 @@ unittest
     assert(firstPayloadColumn(testColumns) == 2);
     assert(firstPayloadColumn(testColumns[0 .. 2]) == -1);
     assert(firstPayloadColumn(null) == -1);
+}
+
+@("firstLevelColumn: the first column of the level, whatever its id; -1 without one")
+unittest
+{
+    immutable ColumnInfo[] leveled = [ColumnInfo("level", "Text", ColumnKind.Text, 0),
+        ColumnInfo("severity", "Level", ColumnKind.Level), ColumnInfo("other", "Level", ColumnKind.Level)];
+    assert(firstLevelColumn(leveled) == 1);
+    assert(firstLevelColumn(testColumns) == -1 && firstLevelColumn(null) == -1);
 }
 
 @("columnIdsText: the ids in order")

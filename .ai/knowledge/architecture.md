@@ -328,7 +328,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
 - A release build runs one copy per `settings.json` (`utils/single_instance`, a lock on
   `settings.lock` next to it): a second one brings the first forward and exits. Debug builds
   run side by side.
-- A recent file (`ui/recent_files`) keeps its format choice, its filter sets, its search history
+- A recent file (`ui/recent_files`) keeps its format choice, its filter sets and quick filters, its search history
   and its anchors (message indexes: restored when the file is opened or retried, dropped when
   it is opened anew otherwise). The list keeps `recentFilesMax` files and the open ones past them
   (not shown): what is remembered of a log lives in its entry alone. A file Log Tracy removes at its exit (a copy of a file
@@ -446,7 +446,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
   column layouts; `AppSession.setSearchPinned`, `searchHistoryJson`), apart from the history of a file, which lives in its
   `RecentFile` and doesn't count them in its limit (`withSearch`). A key no format gives now is kept.
   Pinned and unpinned only while the format and its columns are told for good (`KnownFormat.forGood`)
-- Filter panel commands: `ui/filter_commands`; search chips: `ui/search_chips`
+- Filter panel commands: `ui/filter_commands`; the sets, what the view shows of them and a cancel goes back to: `ui/viewed_filters`; the filters set by a control (the levels hidden): `ui/quick_filters`; search chips: `ui/search_chips`
 - The menu: `ui/app_menu` (model), `ui/main_menu_loader` (native macOS)
 - Indexes and background work: `domain/log_index`, `domain/index/`, `utils/background_slot`,
   `utils/parallel_scan` (`architecture-indexing.md`)

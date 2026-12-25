@@ -59,6 +59,8 @@ test("JSON results come parsed", () => {
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
     assert.deepEqual(callOf(() => backend.timeRange(3), `{"ms": 5}`),
         { call: ["getTimeRange", 3], value: { ms: 5 } });
+    assert.deepEqual(callOf(() => backend.levels(3), `{"hidden": []}`),
+        { call: ["getLevels", 3], value: { hidden: [] } });
     assert.deepEqual(callOf(() => backend.viewCounts(3), `{"total": 5}`),
         { call: ["getViewCounts", 3], value: { total: 5 } });
     assert.deepEqual(callOf(() => backend.attachments(3), `[{"id": 0}]`),
@@ -131,6 +133,12 @@ test("no answer gives the value of nothing", () => {
     assert.deepEqual(callOf(() => backend.attachments(3), "").value, []);
     assert.equal(callOf(() => backend.settings(), "").value, null);
     assert.equal(callOf(() => backend.workspaceInfo(), undefined).value, null);
+});
+
+test("the levels hidden go by name; the count of the levels is asked for", () => {
+    assert.deepEqual(callOf(() => backend.hideLevels(3, ["info", "none"]), undefined),
+        { call: ["hideLevels", 3, `["info","none"]`], value: "" });
+    assert.deepEqual(callOf(() => backend.wantLevels(3, true)).call, ["wantLevels", 3, true]);
 });
 
 test("JSON arguments are sent as text", () => {
