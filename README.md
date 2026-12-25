@@ -1,11 +1,12 @@
 # Log Tracy
 
-**A modern viewer and investigation tool for DLT and other logs.** Built for digging into a
-failure, not just watching log levels go by.
+**A modern DLT viewer, and a viewer for Android logcat, SOME/IP and other logs.** Built for
+digging into a failure, not just watching log levels go by.
 
 Log Tracy is for automotive and embedded developers, test and integration engineers: anyone
-who gets a DLT capture with a bug report and has to find out what happened. It opens DLT and
-text logs of many gigabytes on macOS, Linux and Windows.
+who gets a DLT capture with a bug report and has to find out what happened. It opens DLT
+(AUTOSAR Diagnostic Log and Trace), Android logcat, syslog and text logs of many gigabytes on
+macOS, Linux and Windows. It is free and open source, an alternative to COVESA DLT Viewer.
 
 [Download the latest release](https://github.com/demyan-davydov/log_tracy/releases/latest)
 
