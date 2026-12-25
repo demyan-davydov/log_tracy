@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log Tracy: DLT Viewer alternative for huge DLT, SOME/IP logs</title>
-<meta name="description" content="Free DLT log viewer for macOS, Linux and Windows. Opens AUTOSAR DLT, SOME/IP, pcap, logcat and text logs of many gigabytes, and lets an AI search them over MCP.">
+<title>Log Tracy: DLT Viewer for huge logs, SOME/IP, Android logcat</title>
+<meta name="description" content="A free DLT Viewer alternative for macOS, Linux and Windows. Opens DLT, SOME/IP, Android logcat, syslog, pcap and text logs of many gigabytes. AI over MCP.">
 <meta name="robots" content="max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="theme-color" content="#15110f">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Log Tracy">
 <meta property="og:title" content="Log Tracy: there's a bug in the log">
-<meta property="og:description" content="A free viewer and investigation tool for DLT, SOME/IP, logcat and other logs of many gigabytes. macOS, Linux and Windows.">
+<meta property="og:description" content="A free DLT viewer, and a viewer for SOME/IP, Android logcat and other logs of many gigabytes. macOS, Linux and Windows.">
 <meta property="og:url" content="https://demyan-davydov.github.io/log_tracy/">
 <meta property="og:image" content="https://demyan-davydov.github.io/log_tracy/media/card.jpg">
 <meta property="og:image:width" content="1200">
@@ -41,8 +41,8 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     "log-tracy",
     "log_tracy"
   ],
-  "description": "A free, open-source DLT log viewer for macOS, Linux and Windows and an investigation tool for AUTOSAR DLT (Diagnostic Log and Trace), SOME/IP, logcat and text logs of many gigabytes, with an MCP server for AI clients.",
-  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, logcat viewer, large log file viewer, automotive log analysis, MCP server for logs, AI log analysis, Claude Code",
+  "description": "A free, open-source DLT viewer and log viewer for macOS, Linux and Windows, an alternative to COVESA DLT Viewer. Opens AUTOSAR DLT (Diagnostic Log and Trace), SOME/IP, Android logcat, syslog, CAN traces and text logs of many gigabytes, with an MCP server for AI clients.",
+  "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, alternative to DLT Viewer, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, Android logcat viewer, syslog viewer, large log file viewer, automotive log analysis, MCP server for logs, AI log analysis, Claude Code",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
@@ -97,9 +97,9 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="A detective with a magnifying glass before a cut log as big as a house; its rings are lines of a log file, and something looks out of a hole in it" loading="lazy"></picture>
     <div class="title">
       <h1><small>Log Tracy, a DLT Viewer and Log Viewer</small> There's a bug <br>in the log.</h1>
-      <p class="lead">A free viewer for digging into a failure, not just watching log levels go by. Opens DLT
-        (Diagnostic Log and Trace, the AUTOSAR logging format), logcat and text logs of many
-        gigabytes on macOS, Linux and Windows.</p>
+      <p class="lead">A free DLT viewer for digging into a failure, not just watching log levels go by. Opens
+        DLT (AUTOSAR Diagnostic Log and Trace), Android logcat and other logs of many gigabytes on
+        macOS, Linux and Windows.</p>
       <p class="buttons"><a class="button" href="#download">Download</a>
         <a class="button ghost" href="https://github.com/demyan-davydov/log_tracy">Source on GitHub</a></p>
       <p class="new"><a href="#mcp">New: ask an AI about your logs</a></p>
@@ -276,12 +276,13 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     <div class="wrap">
       <div class="head">
         <h2>What it reads</h2>
-        <p>The format is detected by the content, not by the name of the file. A text log no format
+        <p>More than a DLT viewer: Android logcat, SOME/IP, syslog, CAN traces and plain text open the
+          same way. The format is detected by the content, not by the name of the file. A text log no format
           knows still gets its columns: the time, the level and the other fields of its lines.</p>
       </div>
 
       <div class="sheet" id="dlt">
-        <h3>DLT log viewer: Diagnostic Log and Trace</h3>
+        <h3>DLT viewer: Diagnostic Log and Trace</h3>
         <ul>
           <li>Binary DLT files (<code>.dlt</code>), protocol versions 1 and 2.</li>
           <li><b>Non-verbose messages decoded.</b> Load the FIBEX of the firmware (a file or a folder
@@ -311,7 +312,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
       </div>
 
       <div class="sheet" id="sources">
-        <h3>Log file viewer: formats and sources</h3>
+        <h3>Log viewer: Android logcat, syslog and the rest</h3>
         <ul>
           <li><b>Formats.</b> DLT, Android logcat, kernel log (dmesg), syslog, web server access logs,
             CAN traces (candump, Vector ASC), packet captures (pcap, pcapng) with SOME/IP and plain
@@ -372,8 +373,8 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     <div class="wrap">
       <div class="head">
         <h2>Got a log of your own?</h2>
-        <p>Log Tracy is a free, open-source DLT and log viewer for macOS (Apple silicon and Intel, one universal
-          build), Linux (x64, arm64) and Windows (x64).</p>
+        <p>Log Tracy is a free, open-source DLT viewer for macOS (Apple silicon and Intel, one
+          universal build), Linux (x64, arm64) and Windows (x64).</p>
       </div>
       <p class="buttons"><a class="button" href="https://github.com/demyan-davydov/log_tracy/releases/latest">Download the latest release</a></p>
       <div class="columns">
@@ -401,8 +402,8 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     <div class="wrap">
       <div class="head">
         <h2>Other detectives in town</h2>
-        <p>Inspired by, and alongside: other DLT viewers. Looking for a DLT Viewer alternative? Here
-          are the tools I know and how Log Tracy relates to them.</p>
+        <p>Came looking for a DLT viewer, or for an alternative to DLT Viewer? Here are the other
+          tools I know and how Log Tracy relates to them.</p>
       </div>
       <div class="columns">
         <article>
