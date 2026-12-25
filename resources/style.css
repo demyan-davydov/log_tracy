@@ -1847,7 +1847,7 @@ input[type=text].filter-name-edit {
 
 .level-figure {
     width: *;
-    max-width: 670dip;
+    max-width: 700dip;
     height: 14dip;
     margin: 4dip 6dip; /* not a padding: the bar fills its element (chart.js) */
 }
@@ -1856,7 +1856,7 @@ input[type=text].filter-name-edit {
 .level-filter {
     flow: horizontal;
     width: *;
-    max-width: 670dip; /* that of the bar */
+    max-width: 700dip; /* that of the bar */
     margin: 8dip 6dip 0 6dip; /* at the sides that of the bar; the outline of a focused checkbox has its room */
     border-spacing: 8dip;
 }
