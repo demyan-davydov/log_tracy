@@ -327,7 +327,7 @@ of the past), else who called last or why it was closed. The page hears the pres
   `zoom-badge.js`: the mouse goes through it (`hit-margin`, `.ai/knowledge/sciter.md`). The native menu of
   macOS sends its commands while a dialog is open too, and they zoom: left so (`docs/backlog.md`).
 - The size is written once it settles: when the plate goes, the script says the settings changed
-  (`backend.settingsChanged`), if the size did (`zoomSettling`), so a turning wheel writes no file.
+  (`backend.settingsChanged`), if the size did (`deferredZoomSave`), so a turning wheel writes no file.
 - What is shown changes in one place, `setShownPane` of `script.js`: the plate goes. The menu enables
   its commands of a document or not by `tellDocumentShown`, at the end of `showDocument`, once what
   is shown is settled.

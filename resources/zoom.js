@@ -41,14 +41,15 @@ export function wheelZooms(evt, mac) {
 // step
 export const wheelZoomWay = 10;
 
-// What the zoom has to save: `note(before, after)` of each step, `settle()` once the steps are over, which calls
-// `write` if a size changed since the last time
-export function zoomSettling(write) {
+// Puts off saving the size until the steps of the zoom are over: `note(before, after)` of each step, and
+// `saveIfChanged()` once they are, which calls `save` if a size changed since the last time. No timer here: the caller
+// tells when
+export function deferredZoomSave(save) {
     let changed = false;
     return {
         note(before, after) { changed = changed || before !== after; },
-        settle() {
-            if (changed) write();
+        saveIfChanged() {
+            if (changed) save();
             changed = false;
         },
     };

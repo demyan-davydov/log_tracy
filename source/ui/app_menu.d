@@ -56,7 +56,7 @@ enum MenuCommand : string
     minimize = "window.minimize",
     goToMessage = "navigation.goToMessage",
     find = "navigation.find",
-    zoomIn = "view.zoomIn", /// the text of the tables of the document larger
+    zoomIn = "view.zoomIn", /// the text of the log tables larger, in every document: the one size of Settings
     zoomOut = "view.zoomOut",
     zoomReset = "view.zoomReset", /// back to the normal size, 100%
     bottomPanel = "view.bottomPanel", /// hides the bottom panel of the documents, or shows it again

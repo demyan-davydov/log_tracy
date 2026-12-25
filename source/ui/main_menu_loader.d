@@ -1,4 +1,5 @@
-//! Puts the main menu of `ui/app_menu` into the window: the native menu on macOS.
+//! Puts the main menu of `ui/app_menu` into the window, the native menu on macOS, and keeps its labels and the commands
+//! that can be chosen up to date.
 module ui.main_menu_loader;
 
 import ui.app_menu;

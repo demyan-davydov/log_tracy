@@ -33,7 +33,7 @@ import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
 import { requestedLocale } from "i18n/languages.js";
 import { hideNotice, showNotice } from "notice.js";
-import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, zoomSettling, zoomTurns } from "zoom.js";
+import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, deferredZoomSave, zoomTurns } from "zoom.js";
 import { hideZoomBadge, showZoomBadge } from "zoom-badge.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
@@ -494,19 +494,19 @@ function setMonospacePayload(on) {
 
 
 // The settings are written once the plate of the zoom is gone, not at each step, and only for a size changed
-const zoomSaving = zoomSettling(() => backend.settingsChanged());
+const zoomSave = deferredZoomSave(() => backend.settingsChanged());
 
 // Changes the size of the text of the tables, the one of the Settings, as `asked`: a step "in" or "out", or "reset"
 // to the normal one; nothing without a document. The plate says the size even when it stays (an end of the range)
 function zoomTables(asked) {
     if (!shownPane) return;
     const size = zoomedSize(tableFontSize, asked);
-    zoomSaving.note(tableFontSize, size);
+    zoomSave.note(tableFontSize, size);
     if (size !== tableFontSize) setTableFontSize(size);
     // what stands by a place of a table that moves
     logTableDismissTips();
     hideNotice();
-    showZoomBadge(size, zoomSaving.settle);
+    showZoomBadge(size, zoomSave.saveIfChanged);
 }
 
 // The zoom by the keys and the wheel, with Cmd on macOS and Ctrl elsewhere
@@ -760,7 +760,8 @@ function setupEvents() {
 
 // The menu of the window, as the backend describes it: its shortcut texts are
 // shown in hints, and on Windows and Linux it is drawn as the list of the menu
-// button (macOS: the native menu)
+// button (macOS: the native menu, for which only the shortcut texts are right here: the
+// backend changes its labels and what can be chosen without telling the script)
 let windowMenu = { drawn: false, platform: "mac", menus: [] };
 let menuSetUp = false; // by setupMainMenu: set up again when the language changes
 

@@ -728,7 +728,7 @@ modules stay: without them an agent makes its own.
 
 ## Zoom of the Tables
 
-80. **The text of the tables zooms as in a browser** (user, 2026-12-24). Cmd (Ctrl elsewhere) with
+81. **The text of the tables zooms as in a browser** (user, 2026-12-24). Cmd (Ctrl elsewhere) with
     plus, minus and zero, anywhere on the page of a document, and with the wheel over a log table
     (the fingers of a trackpad don't zoom); the menu has the three commands. It is a quick way to
     change the one size of Settings, for every file alike, not a size of a file; zero returns to 100%.

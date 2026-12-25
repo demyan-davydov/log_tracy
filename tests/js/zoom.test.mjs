@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fontSizeRange, zoomedSize, zoomOfKey, wheelZooms, zoomSettling, zoomTurns } from "../../resources/zoom.js";
+import { fontSizeRange, zoomedSize, zoomOfKey, wheelZooms, deferredZoomSave, zoomTurns } from "../../resources/zoom.js";
 
 const { min, max, step } = fontSizeRange;
 
@@ -79,14 +79,14 @@ test("the wheel with the modifier zooms only over a table", () => {
 
 test("what the zoom changed is written once its steps are over, nothing when the size stayed", () => {
     let writes = 0;
-    const saving = zoomSettling(() => writes++);
-    saving.note(100, 100);
-    saving.settle();
+    const zoomSave = deferredZoomSave(() => writes++);
+    zoomSave.note(100, 100);
+    zoomSave.saveIfChanged();
     assert.equal(writes, 0, "reset at the normal size, a step at the end of the range");
-    saving.note(100, 105);
-    saving.note(200, 200);
-    saving.settle();
+    zoomSave.note(100, 105);
+    zoomSave.note(200, 200);
+    zoomSave.saveIfChanged();
     assert.equal(writes, 1, "one for all the steps");
-    saving.settle();
+    zoomSave.saveIfChanged();
     assert.equal(writes, 1, "written already");
 });
