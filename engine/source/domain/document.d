@@ -214,6 +214,7 @@ struct DocumentState
     //! went before them is not known
     bool openedTrimmed;
     bool loaded; /// the load reached the end of the log once (a source may grow after)
+    float loadShare = 0; /// of `loading`: the share loaded, 0..1
     size_t attachments; /// the files sent in the log found so far (Document.attachments lists them)
     bool sourceLost; /// its source is lost to it (Document.sourceLost)
     bool expectsMore; /// bytes of the log are on their way (ByteSource.Flow.expectsMore)
@@ -236,6 +237,11 @@ struct DocumentState
     //! Why the document is done for: its load, or a pass over what came later, failed (the
     //! file was lost meanwhile, say); empty if it isn't
     TrText error;
+    //! The log is being loaded for the first time, whatever its filters do: not loaded yet, neither failed nor lost
+    bool loading() const scope pure nothrow @nogc @safe
+    {
+        return !loaded && error.empty && !sourceLost;
+    }
     //! The document is done for: it failed (error), or the bytes of its stream can't be kept
     //! (spoolFailed). Nothing brings it back, its tab could only be closed; one whose source is
     //! lost is not: Retry opens it anew
@@ -933,4 +939,15 @@ unittest
     state.expectsMore = true;
     state.indexed = false;
     assert(streamWaitOf(state) == StreamWait.none, "bytes taken, not split yet: nothing to wait for");
+}
+
+@("DocumentState.loading: till the load reaches the end; not of a log failed or lost")
+unittest
+{
+    import utils.tr_text : trText;
+
+    DocumentState state;
+    assert(state.loading);
+    DocumentState loaded = {loaded: true}, lost = {sourceLost: true}, failed = {error: trText("damaged")};
+    assert(!loaded.loading && !lost.loading && !failed.loading);
 }

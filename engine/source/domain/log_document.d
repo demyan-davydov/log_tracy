@@ -145,6 +145,7 @@ class LogDocument : Document
     private ProgressThrottle _progress; // what of the progress of the running pass was told
     private bool _failed; // the index can't be brought up to date: nothing more is asked of it
     private bool _loadCompleted; // the load reached the end of the source once
+    private float _loadShare = 0; // how far the load got (passProgress)
     private bool _levelsCounted; // every record was counted by level once (LevelSummary.State.complete), by the format it has
     private TrText _failure; // why the document is done for: its load or a later pass failed
     // The user asked to stop it: told when the pass it stopped ends
@@ -950,6 +951,7 @@ class LogDocument : Document
     {
         auto state = _index.state;
         state.loaded = _loadCompleted;
+        state.loadShare = _loadShare;
         state.sourceLost = sourceLost;
         state.error = _failure;
         state.openedTrimmed = _openedTrimmed;
@@ -1300,6 +1302,8 @@ class LogDocument : Document
     private void passProgress(const PassProgress e)
     {
         const values = progressOf(e, Running(_loading, _filtering, _searching));
+        if (_loading)
+            _loadShare = values[Operation.BuildOffsetIndex];
         if (_progress.take(values))
             _events.publish(OperationProgress(values));
         if (loadOver(e))
@@ -8427,6 +8431,22 @@ unittest
     dispatchUntil(doc, () => doc.levels.tally.byLevel[LogLevel.Error] == 2 && told == 2);
     assert(told == 2 && doc.levels.state == LevelSummary.State.complete);
     assert(started == 1, "the load only");
+}
+
+@("LogDocument.state: the share of the load while the log is loaded")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+
+    auto source = new MemorySource(1 << 20);
+    source.write("E/Tag( 1): one\n");
+    source.end();
+    auto doc = new LogDocument(source, new LogcatFormat(LogcatFormat.Variant.Brief));
+    scope (exit)
+        doc.destroy();
+    assert(doc.state.loading && doc.state.loadShare == 0, "nothing of the load is told yet");
+    dispatchUntil(doc, () => doc.state.loaded);
+    assert(!doc.state.loading && doc.state.loadShare == 1);
 }
 
 @("LogDocument.levels: counted whole once, a log that grows catches up; its format replaced, it is counted as at first")

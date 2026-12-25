@@ -125,15 +125,20 @@
   together.
 
 - A filter set by a control of the interface, not by rules, is a quick filter (`ui/quick_filters`: `QuickFilters`, now the
-  range of the levels shown, set on the File Info page by `DocumentFilters.showLevels`). It is kept as what the control says, next to the sets
+  levels hidden, a `LevelSet`, set on the File Info page by `DocumentFilters.hideLevels`). It is kept as what the control says, next to the sets
   (`KeptFilters`; the key `quickFilters` of the settings of a log beside `filterSets`), and becomes rules only when the filter is
-  compiled (`quickSets`): rules that exclude, as include rules are joined by "or" and one more would show more. So a
-  record with no level is hidden by any range (the tooltip of the line on the Filters page says so). MCP gets those rules with the sets (`filteringSets`). A log whose format has
-  no level column keeps the range and doesn't filter by it. To add another: a field of `QuickFilters`, its key in
+  compiled (`quickSets`): rules that exclude, as include rules are joined by "or" and one more would show more. The records
+  with no level are one of the set (`LogLevel.None`, "none"). MCP gets those rules with the sets (`filteringSets`). A log whose format has
+  no level column keeps the set and doesn't filter by it. To add another: a field of `QuickFilters`, its key in
   `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, and its line with a cross on the
   Filters page (`filter-panel.js`).
 - Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
   `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
+- The quick filters saved for a log may differ from those the view is filtered by: a cancel of the filter restored as the
+  log is opened takes them off the view, not off the log (`DocumentFilters._remembered`), so they apply at the next open.
+  They are gone once a view shows another choice, or the user asks to hide none. A document opened anew in the same tab
+  (Retry, another format, a file replaced) is filtered as the view was (`carried`) and keeps them (`inherit`). Sets need
+  none of this: a cancel leaves them listed, switched off.
 - Cancel of a running filter gives back only what started it (`AppSession.cancelMainView`):
   `DocumentFilters` keeps a copy of its sets and its quick filters as the view shows them (`ShownSets`), taken when a load or a
   filter ended (`markAsked`, else `markShown`, called by `DocumentUi.eventsProcessed` once the events of the turn are all processed): the

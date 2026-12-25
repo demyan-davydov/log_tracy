@@ -130,7 +130,7 @@ function renderPane(splitters) {
                     <div class="filter-commands">
                         <button class="btn-new-dlf" data-tr="New Filter..." />
                         <button class="btn-dlf" data-tr="Load Filter..." />
-                        {/* The levels shown, a filter of its own next to the sets (chosen on the File Info page) */}
+                        {/* The levels hidden, a filter of its own next to the sets (chosen on the File Info page) */}
                         <div class="filter-levels" style="display:none;">
                             <span class="filter-name" />
                             <span class="filter-button filter-remove-levels icon-close" />
@@ -512,7 +512,6 @@ export class DocumentPane {
         this.destroyed = true;
         this.follower.cancel();
         this.attachments.destroy();
-        this.levels.destroy();
         for (const table of this.tables) table.logTable.destroy();
         this.searchBar.destroy();
         this.root.remove();
@@ -967,6 +966,7 @@ export class DocumentPane {
         if (sameLog) this.searchBar.rerun();
         else this.searchBar.reset();
         this.filterPanel.reopened();
+        this.levels.reopened();
         this.attachments.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }

@@ -253,8 +253,10 @@ export const orderState = docId => parsed(xcall("getOrderState", docId), null);
 export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 // The records of the document by level for its File Info page: {state: "counting" (never all of them yet) | "catchingUp"
 // (they were, more came since) | "complete" | "stopped" (no more will be counted), counts: {none, fatal, ... verbose},
-// shown: {from, to} the levels asked for last (showLevels), by which its view may still be filtering, null for all};
-// null for a log with no level and while they aren't wanted (wantLevels). onFileInfoChanged tells when more are counted
+// hidden: [the names of the levels asked to be hidden last (hideLevels), by which its view may still be filtering],
+// loadProgress: the share loaded, 0..1, while the log is loaded for the first time, else null};
+// null for a log with no level and while they aren't wanted (wantLevels). onFileInfoChanged tells when more are counted and as the
+// load goes on and ends; onFiltersChanged, when the levels hidden change
 export const levels = docId => parsed(xcall("getLevels", docId), null);
 // The records of the document are to be counted by level (it costs a read of the log: only while they are shown), or no more
 export const wantLevels = (docId, wanted) => { xcall("wantLevels", docId, wanted); };
@@ -309,9 +311,9 @@ export const filterRule = (docId, set, rule) => parsed(xcall("getFilterRule", do
 // What is wrong with a rule being edited: { error, conditions: [...] } as JSON
 // text, parsed by the window of the rule editor
 export const checkFilterRuleJson = (docId, rule) => xcall("checkFilterRule", docId, JSON.stringify(rule));
-// Shows the records of the levels from `from` to `to` only (by name, the graver one first), {from, to}; all of them, those with
-// no level too, for null and for every level. A filter of its own next to the sets (`quick.levels` of filters)
-export const showLevels = (docId, range) => message(xcall("showLevels", docId, range?.from ?? "", range?.to ?? ""));
+// Hides the records of the levels `names` ("none": those with no level) and of no others. A filter of its own next to the sets
+// (`quick.hiddenLevels` of filters)
+export const hideLevels = (docId, names) => message(xcall("hideLevels", docId, JSON.stringify(names)));
 export const loadFilterFile = (docId, path) => message(xcall("loadFilterFile", docId, path));
 export const newFilterSet = docId => message(xcall("newFilterSet", docId));
 export const exportFilterSet = (docId, set, path) => message(xcall("exportFilterSet", docId, set, path));

@@ -20,7 +20,7 @@ import ui.attachment_url : attachmentUrlScheme;
 import ui.app_session : AppSession;
 import ui.app_settings : toJSON;
 import ui.filter_commands : DocumentFilters;
-import ui.quick_filters : levelRange;
+import ui.quick_filters : levelsOf;
 import ui.log_table.log_tables : LogTables, TableAttributes, hearsOf, tableAttributesOf;
 import sciter.element : attributeOf;
 import ui.log_table.log_table : TableSource;
@@ -435,7 +435,7 @@ class MainWindow : SciterWindow
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
         case "getLevels":
-            // getLevels(docId) -> {state, counts, shown}, null with nothing to count, see AppSession.levelsJson
+            // getLevels(docId) -> {state, counts, hidden, loadProgress}, null with nothing to count, see AppSession.levelsJson
             answer(_session.levelsJson(docParam()));
             return true;
         case "wantLevels":
@@ -513,9 +513,11 @@ class MainWindow : SciterWindow
             auto filters = _session.filters(docParam());
             answer(filters is null ? `{"error":"","conditions":[]}` : filters.checkRule(param!string(1), &_session.textForUser).toString());
             return true;
-        case "showLevels":
-            // showLevels(docId, from, to): the levels shown by name; every level, or no names: all of them
-            answer(filterCommand(docParam(), f => f.showLevels(levelRange(param!string(1), param!string(2)))));
+        case "hideLevels":
+            import std.json : parseJSON;
+
+            // hideLevels(docId, json): the names of the levels hidden, "none" for the records with no level; no others are
+            answer(filterCommand(docParam(), f => f.hideLevels(levelsOf(parseJSON(param!string(1))))));
             return true;
         case "loadFilterFile":
             answer(filterCommand(docParam(), f => f.loadFile(pathOfFileUrl(param!string(1)))));

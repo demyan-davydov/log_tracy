@@ -961,7 +961,7 @@ unittest
 {
     import log_core.log_level : LogLevel;
     import log_core.rule_filter : Check, Condition, FilterRule, RuleKind;
-    import ui.quick_filters : LevelRange, QuickFilters;
+    import ui.quick_filters : LevelSet, QuickFilters;
 
     const path = buildPath(tempDir(), "log_tracy_settings_filters_test.json");
     scope (exit) if (exists(path)) remove(path);
@@ -976,10 +976,10 @@ unittest
     AppSettings settings;
     settings.recentFiles = [RecentFile(testPath("/a.log"), FormatChoice("logcat"), 100,
             KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"), true, [errors, off]),
-                SavedFilter("New Filter", "", false, [])], QuickFilters(LevelRange(LogLevel.Fatal, LogLevel.Warn)))),
+                SavedFilter("New Filter", "", false, [])], QuickFilters(LevelSet(LogLevel.Fatal, LogLevel.Warn)))),
         RecentFile(testPath("/b.dlt")),
         RecentFile(testPath("/c.log"), FormatChoice("logcat"), 100,
-            KeptFilters(null, QuickFilters(LevelRange(LogLevel.Error, LogLevel.Info))))];
+            KeptFilters(null, QuickFilters(LevelSet(LogLevel.Error, LogLevel.Info))))];
     saveSettings(settings, path);
     assert(loadSettings(path).recentFiles == settings.recentFiles);
 

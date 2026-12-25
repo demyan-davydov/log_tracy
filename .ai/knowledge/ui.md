@@ -433,7 +433,10 @@ of the past), else who called last or why it was closed. The page hears the pres
   MCP section); the font size is a `Slider`
   (`slider.js`, the values in `slider-value.js`, the look `.slider` in `style.css`): a reusable
   flat slider (a thin track, a white knob), with marks under it, a faint circle at the value it opened with (`initial`); its `RangeSlider` (two knobs) sets the
-  levels of a rule (`rule-editor.htm`) and the levels shown (`level-panel.js`); the places to levels are `levels.js`
+  levels of a rule (`rule-editor.htm`); the places to levels are `levels.js`
+- A checkbox of a color of its own: the element `<color-checkbox>` (`color-checkbox.js`, which the page imports; `color-checkbox` in
+  `style.css`): Sciter's `behavior: check` with a class by `prototype` that draws the check mark. Its color is its `background-color`,
+  the mark is black or white by it (`contrastText`)
 - A chart of a few values: `Chart` (`chart.js`, the geometry in `chart-shapes.js`), reusable, of a `kind`, `pie`, `stacked` (one bar of segments) or `bars` (a new one: a painter in `painters`, its shapes with tests): it takes values with the names of theme colors and
   knows nothing of what they are; the legend is its owner's. Painted (`paintBackground`), the colors read at each paint
 - The MCP Server page of the bottom panel: `mcp-page.js` (one for the window, put into the
@@ -459,8 +462,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   `timeRangeText` of `backend.timeRange`, `AppSession.timeRangeJson`: the earliest and the latest time of its first Time
   column, as its tables write them (a moment to the second, a time since the boot with its fraction), and the duration, then "times in order" or "times out of order" (`inOrder` of the answer, absent while the time summary doesn't tell it);
   no line while it isn't known), rendered in place by `DocumentPane.updateFileInfo` while the page
-  is shown (not on a collapsed panel: filled when expanded), also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. Under it the block of the levels (`level-panel.js` `LevelPanel`: the bar of segments, its legend, the slider with Apply and
-  Cancel; what it shows and the range not applied yet, `level-summary.js`; `backend.levels`, `backend.showLevels`); the pane tells
+  is shown (not on a collapsed panel: filled when expanded), also while a file hides it (up to date when selected again), refreshed by `onFileInfoChanged`. Under it the block of the levels (`level-panel.js` `LevelPanel`: the bar of segments, its legend of checkboxes, Cancel and
+  Apply, or a wait while the log is loaded (`blockView`, by `loadProgress` of `backend.levels`, not by the status of the main view); what it shows and the choice not applied yet, `level-summary.js`; `backend.levels`, `backend.hideLevels`); the pane tells
   the backend to count while the page is shown (`DocumentPane.tellLevelsWanted`). The files
   sent in the log (`attachment-panel.js` renders `attachment-list.js`: the rows, the selection
   kept by id; the state of a file by a mark, `mark` and `stateTip` of its row; its type on a plate

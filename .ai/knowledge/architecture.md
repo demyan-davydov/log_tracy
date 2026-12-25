@@ -446,7 +446,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
   column layouts; `AppSession.setSearchPinned`, `searchHistoryJson`), apart from the history of a file, which lives in its
   `RecentFile` and doesn't count them in its limit (`withSearch`). A key no format gives now is kept.
   Pinned and unpinned only while the format and its columns are told for good (`KnownFormat.forGood`)
-- Filter panel commands: `ui/filter_commands`; the filters set by a control (the levels shown): `ui/quick_filters`; search chips: `ui/search_chips`
+- Filter panel commands: `ui/filter_commands`; the filters set by a control (the levels hidden): `ui/quick_filters`; search chips: `ui/search_chips`
 - The menu: `ui/app_menu` (model), `ui/main_menu_loader` (native macOS)
 - Indexes and background work: `domain/log_index`, `domain/index/`, `utils/background_slot`,
   `utils/parallel_scan` (`architecture-indexing.md`)

@@ -1,11 +1,11 @@
-//! What the block of the levels of the File Info page (level-panel.js) shows: the records counted by level and the range of
-// levels chosen but not applied yet. Without Sciter: tests/js/level-summary.test.mjs.
+//! What the block of the levels of the File Info page (level-panel.js) shows: the records counted by level and the
+// levels the user hides, not applied yet too. Without Sciter: tests/js/level-summary.test.mjs.
 import { groupDigits } from "./file-info.js";
 import { levelNames, levelTitle } from "./levels.js";
 import { tr } from "./i18n/i18n.js";
 
-const everyLevel = { from: levelNames[0], to: levelNames.at(-1) };
-const same = (a, b) => a.from === b.from && a.to === b.to;
+const inOrder = names => [...levelNames, "none"].filter(name => names.includes(name)); // of the legend
+const same = (a, b) => a.join() === b.join(); // both in order
 const sumOf = counts => Object.values(counts).reduce((all, count) => all + count, 0);
 
 // The share of `part` in `whole`, whole percent, the fraction dropped (as in the headers of the tables, view-counts.js); "" of none
@@ -15,16 +15,23 @@ function shareText(part, whole) {
     return percent ? tr("{percent}%", { percent }) : tr("< 1%");
 }
 
-// The items of the legend for the counts of backend.levels, [{ level, name, count, amount }]: the levels from the gravest,
-// then the records with no level ("none"), if there are any. `name` is as the user sees it, `amount` is the count and its share of the records counted
-export function legendItems(counts) {
+// What the block shows for backend.levels: "none" for a log with no level, "loading" (a wait, no numbers and nothing to
+// choose) while the log is loaded for the first time, "levels" after
+export function blockView(levels) {
+    if (!levels) return "none";
+    return levels.loadProgress === null ? "levels" : "loading";
+}
+
+// The items of the legend for backend.levels, [{ level, name, count, amount }]: the levels from the gravest,
+// then the records with no level ("none"), if there are any or they are
+// hidden: to be shown again. `name` is as the user sees it, `amount` is the count and its share of the records counted
+export function legendItems({ counts, hidden }) {
     const whole = sumOf(counts);
-    const item = (level, name) => {
+    const item = level => {
         const count = counts[level], share = shareText(count, whole);
-        return { level, name, count, amount: groupDigits(count) + (share && `, ${share}`) };
+        return { level, name: levelTitle(level), count, amount: groupDigits(count) + (share && `, ${share}`) };
     };
-    const items = levelNames.map(level => item(level, levelTitle(level)));
-    return counts.none ? [...items, item("none", tr("No level"))] : items;
+    return (counts.none || hidden.includes("none") ? [...levelNames, "none"] : levelNames).map(item);
 }
 
 // How much of the log the counts are of (backend.levels), "" for all of it, and while they catch up with a log that grew since
@@ -36,26 +43,28 @@ export function stateText({ state, counts }) {
     return counted ? tr("Counting... {count}", { count: groupDigits(counted) }) : tr("Counting...");
 }
 
-// The range of levels of the slider: the one asked for (the view may still be filtering by it) till the user chooses another, which waits to be applied or
-// dropped. A range is { from, to } by name (levels.js)
+// The levels hidden, by name: those asked to be last (the view may still be filtering by them) till the user chooses others,
+// which wait to be applied or dropped
 export class LevelChoice {
     constructor() {
-        this.shown = everyLevel; // applied last
+        this.applied = [];
         this.chosen = null; // not applied yet; null: none
     }
 
-    // The levels applied are `shown`, null for all of them (backend.levels). Others than before: whoever changed
-    // them, the range not applied was chosen over the old ones and goes
-    take(shown) {
-        const now = shown ?? everyLevel;
-        if (same(now, this.shown)) return;
-        this.shown = now;
+    // The levels asked to be hidden last are `hidden` (backend.levels). Others than before: whoever changed them, the choice not
+    // applied was made over the old ones and goes
+    take(hidden) {
+        const now = inOrder(hidden);
+        if (same(now, this.applied)) return;
+        this.applied = now;
         this.chosen = null;
     }
 
-    // The user moved the slider to `range`
-    choose(range) {
-        this.chosen = same(range, this.shown) ? null : range;
+    // The user shows or hides a level
+    setShown(level, shown) {
+        const others = this.hidden.filter(name => name !== level);
+        const hidden = inOrder(shown ? others : [...others, level]);
+        this.chosen = same(hidden, this.applied) ? null : hidden;
     }
 
     // The user takes the choice back
@@ -66,9 +75,6 @@ export class LevelChoice {
     // There is something to apply or to drop
     get changed() { return this.chosen !== null; }
 
-    // Where the slider stands
-    get range() { return this.chosen ?? this.shown; }
-
-    // The range as backend.showLevels takes it: null for every level
-    get filter() { return same(this.range, everyLevel) ? null : this.range; }
+    // As the checkboxes stand, in the order of the legend
+    get hidden() { return this.chosen ?? this.applied; }
 }

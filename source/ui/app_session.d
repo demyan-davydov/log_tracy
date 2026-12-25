@@ -824,9 +824,11 @@ final class AppSession
         const held = formatId == had.id ? DocumentId.init : heldToJoin(path, request);
         if (held.isValid)
         {
-            const filters = savedFiltersOf(docId);
+            const left = filters(docId);
             replaceTab(docId, _documents.hold(held), DocumentUi.joined(_documents, held));
-            filterJoined(held, filters, null);
+            filterJoined(held, left is null ? KeptFilters.init : left.carried, null);
+            if (left !is null)
+                filters(held).inherit(left);
             formatChanged(path, held);
             writeln("Reopened document ", idOf(docId), " as document ", idOf(held), " held already: ", path);
             return ReopenResult(held);
@@ -848,22 +850,25 @@ final class AppSession
         }
 
         // Other records: another document in the place of the tab
-        const filters = savedFiltersOf(docId);
+        const left = filters(docId);
         const hold = _documents.add(fresh, path);
         _loadStarted[hold.docId] = openStart; // its load goes on (BuildOffsetIndex)
         replaceTab(docId, hold, new DocumentUi(_documents, hold.docId));
-        _documentUis[hold.docId].filters.restore(filters);
+        restoreCarried(hold.docId, left);
         formatChanged(path, hold.docId);
         writeln("Reopened document ", idOf(docId), " as document ", idOf(hold.docId), ": ", path, " (open: ",
             MonoTime.currTime - openStart, ")");
         return ReopenResult(hold.docId);
     }
 
-    /// The filters the tab of `docId` has, as saved for its file; none if it has no UI side
-    private KeptFilters savedFiltersOf(DocumentId docId)
+    /// Gives the document `docId`, opened anew in a tab, the filters `left` had there (null: none): the view is
+    /// filtered as the one before it was
+    private void restoreCarried(DocumentId docId, const DocumentFilters left)
     {
-        auto ui = _documentUis.get(docId, null);
-        return ui is null ? KeptFilters.init : ui.filters.saved();
+        auto filters = _documentUis[docId].filters;
+        filters.restore(left is null ? KeptFilters.init : left.carried);
+        if (left !is null)
+            filters.inherit(left);
     }
 
     /// The file at `path` is shown in another format, by the document `docId`: the anchors of the file
@@ -980,7 +985,7 @@ final class AppSession
             const destroyStart = MonoTime.currTime;
             // The filters the old document had, for the new one
             auto oldUi = _documentUis.get(docId, null);
-            const filters = oldUi is null ? KeptFilters.init : oldUi.filters.saved();
+            const left = oldUi is null ? null : oldUi.filters;
             auto old = _documents.replace(docId, fresh);
             taken = true;
             // The files of the new log are numbered anew: a read of a text of the old one is no one's, and
@@ -1011,7 +1016,7 @@ final class AppSession
             else
                 toSave = forgetAnchors(path);
             if (tab)
-                _documentUis[docId].filters.restore(filters);
+                restoreCarried(docId, left);
             toSave = rememberFormat(docId) || toSave;
             if (toSave)
                 settingsChanged();
@@ -1824,15 +1829,16 @@ final class AppSession
         return ui is null ? null : ui.filters;
     }
 
-    /// The records of the document by level, for its File Info page: {"state": a LevelSummary.State by its name, "counts": {a level by its name, "none" too: the records counted}, "shown": {"from", "to"} of the
-    /// levels chosen (DocumentFilters.levels), which the view may still be filtering by, null for all}; null for a log with no level, one not
-    /// open, and one whose count is not wanted (wantLevels). LevelCountsChanged is told as a change of the file info
+    /// The records of the document by level, for its File Info page: {"state": a LevelSummary.State by its name, "counts": {a level by its name, "none" too: the records counted}, "hidden": [the
+    /// names of the levels asked to be hidden (DocumentFilters.hiddenLevels), which the view may still be filtering by], "loadProgress": the share
+    /// loaded, 0..1, while the log is loaded for the first time, else null}; null for a log with no level, one not
+    /// open, and one whose count is not wanted (wantLevels). LevelCountsChanged, the progress and the end of the load are told as a change of the file info
     string levelsJson(DocumentId docId)
     {
         import domain.document : LevelSummary;
         import log_core.rule_filter : levelNames;
         import std.conv : to;
-        import ui.quick_filters : levelRangeToJson;
+        import ui.quick_filters : levelsToJson;
 
         auto filters = filters(docId);
         if (filters is null)
@@ -1840,11 +1846,13 @@ final class AppSession
         const levels = _documents.doc(docId).levels;
         if (levels.state == LevelSummary.State.none)
             return "null";
+        const state = _documents.doc(docId).state;
         auto counts = JSONValue.emptyObject;
         foreach (level, count; levels.tally.byLevel)
             counts.object[levelNames[level]] = JSONValue(count);
         return JSONValue(["state": JSONValue(levels.state.to!string), "counts": counts,
-            "shown": levelRangeToJson(filters.levels)]).toString();
+            "hidden": levelsToJson(filters.hiddenLevels),
+            "loadProgress": state.loading ? JSONValue(state.loadShare) : JSONValue(null)]).toString();
     }
 
     /// The File Info page of the document is shown, its records are to be counted by level (Document.wantLevels), or no more
@@ -1865,8 +1873,9 @@ final class AppSession
         if (filters is null)
             return "";
         const before = filters.saved();
+        const quickBefore = filters.quick; // a cancel may take the levels off the view and leave them saved
         const message = textForUser(command(filters));
-        if (filters.saved() != before)
+        if (filters.saved() != before || filters.quick != quickBefore)
         {
             if (auto path = sourcePathOf(docId))
                 rememberedIn(path) = withFilters(rememberedIn(path), path, filters.saved());
@@ -2328,6 +2337,10 @@ final class AppSession
         });
         events.subscribe((const DocumentEvent!OperationProgress e) {
             processDocumentEvent(e.docId, e.event);
+            // File Info shows the wait for the load: also while the main view says nothing of it (its filter failed)
+            if (e.event.has(Document.Operation.BuildOffsetIndex))
+                if (auto ui = _documentUis.get(e.docId, null))
+                    ui.fileInfoChanged = true;
         });
         events.subscribe((const DocumentEvent!ContentGrown e) {
             processDocumentEvent(e.docId, e.event);
@@ -2424,6 +2437,9 @@ final class AppSession
                     _loadStarted.remove(e.docId);
                 }
             processDocumentEvent(e.docId, e.event);
+            if (e.event.operation == Document.Operation.BuildOffsetIndex)
+                if (auto ui = _documentUis.get(e.docId, null))
+                    ui.fileInfoChanged = true;
         });
     }
 
@@ -7584,7 +7600,7 @@ unittest
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
 }
 
-@("AppSession.levelsJson: the records by level by the names of the levels, with the levels shown; null with nothing to count")
+@("AppSession.levelsJson: the records by level by the names of the levels, with the levels hidden; null with nothing to count")
 unittest
 {
     import domain.document : LevelSummary;
@@ -7600,10 +7616,36 @@ unittest
     levels.tally.byLevel[LogLevel.None] = 3;
     levels.tally.byLevel[LogLevel.Verbose] = 40;
     f.docOf(path).levelsNow = levels;
+    f.docOf(path).shownState.loaded = true;
     const json = parseJSON(f.session.levelsJson(id));
-    assert(json["state"].str == "counting" && json["shown"].isNull);
+    assert(json["state"].str == "counting" && json["hidden"].array.length == 0);
+    assert(json["loadProgress"].isNull, "the log is loaded");
     assert(json["counts"]["none"].integer == 3 && json["counts"]["verbose"].integer == 40
         && json["counts"]["fatal"].integer == 0);
+    f.docOf(path).shownState.loaded = false;
+    f.docOf(path).shownState.loadShare = 0.25;
+    assert(parseJSON(f.session.levelsJson(id))["loadProgress"].floating == 0.25);
+}
+
+@("AppSession: the script is told as the load gets further and ends: File Info shows the wait for it")
+unittest
+{
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    const told = ScriptCall("onFileInfoChanged", cast(int) id.toInt());
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+
+    float[Document.Operation.max + 1] values;
+    values[Document.Operation.BuildOffsetIndex] = 0.5;
+    f.docOf(path).bus.publish(OperationProgress(values));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(told));
+
+    f.docOf(path).bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex, OperationFinished.Result.Completed));
+    f.session.dispatchEvents();
+    assert(f.session.takeScriptCalls().canFind(told));
 }
 
 @("AppSession.wantLevels: asked of the document till its tab lets it go")
@@ -7647,25 +7689,98 @@ unittest
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onFiltersChanged"));
 }
 
-@("AppSession: the levels shown are remembered of the file, told with its levels and restored when it is opened again")
+@("AppSession: the levels hidden are remembered of the file, told with its levels and restored when it is opened again")
 unittest
 {
     import domain.document : LevelSummary;
     import formats.logcat : LogcatFormat;
     import log_core.log_level : LogLevel;
-    import ui.quick_filters : LevelRange;
+    import ui.quick_filters : LevelSet;
 
-    const graveOnes = LevelRange(LogLevel.Fatal, LogLevel.Warn);
+    const calmOnes = LevelSet(LogLevel.Info, LogLevel.Debug);
     auto f = Fixture.make();
     f.records.format = new LogcatFormat(LogcatFormat.Variant.Brief);
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
-    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.showLevels(graveOnes)) == "");
-    assert(savedFilters(f.session.settings.recentFiles, path).quick.levels == graveOnes);
+    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.hideLevels(calmOnes)) == "");
+    assert(savedFilters(f.session.settings.recentFiles, path).quick.hiddenLevels == calmOnes);
     f.docOf(path).levelsNow.state = LevelSummary.State.complete;
-    assert(parseJSON(f.session.levelsJson(id))["shown"]["to"].str == "warn");
+    assert(parseJSON(f.session.levelsJson(id))["hidden"] == parseJSON(`["info", "debug"]`));
 
     f.session.closeDocument(id);
     const again = f.session.openFile(path).docId;
-    assert(f.session.filters(again).levels == graveOnes);
+    assert(f.session.filters(again).hiddenLevels == calmOnes);
+}
+
+@("AppSession: the restored levels cancelled: the script is told the view hides none, the settings keep them")
+unittest
+{
+    import domain.document : OperationWaits;
+    import formats.logcat : LogcatFormat;
+    import log_core.log_level : LogLevel;
+    import ui.quick_filters : LevelSet, QuickFilters;
+
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.log");
+    const quick = QuickFilters(LevelSet(LogLevel.Info));
+    auto file = RecentFile(path, FormatChoice.init, 1);
+    file.filters = KeptFilters(null, quick);
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    auto held = new FakeDocument;
+    held.shownState.loaded = true;
+    held.rebuildsAnew = true;
+    held.shown = new LogcatFormat(LogcatFormat.Variant.Brief); // with levels
+    const agent = f.store.add(held, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const id = f.session.openFile(path).docId;
+    held.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    assert(f.session.filters(id).hiddenLevels == quick.hiddenLevels, "asked");
+    held.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(f.session.filters(id).hiddenLevels.empty);
+    assert(f.session.takeScriptCalls().canFind(ScriptCall("onFiltersChanged", cast(int) id.toInt())));
+    assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
+}
+
+@("AppSession.reopenAs: the levels cancelled don't come back to the tab, the settings keep them")
+unittest
+{
+    import domain.document : OperationWaits;
+    import formats.logcat : LogcatFormat;
+    import log_core.log_level : LogLevel;
+    import ui.quick_filters : LevelSet, QuickFilters;
+
+    auto settings = AppSettings.init;
+    const path = testPath("/logs/a.log");
+    const quick = QuickFilters(LevelSet(LogLevel.Info));
+    auto file = RecentFile(path, FormatChoice("plain-text", 0), 1);
+    file.filters = KeptFilters(null, quick);
+    settings.recentFiles = [file];
+    auto f = Fixture.make(settings);
+    f.records.format = new LogcatFormat(LogcatFormat.Variant.Brief); // with levels
+
+    auto doc = new FakeDocument;
+    doc.shownState.loaded = true;
+    doc.rebuildsAnew = true;
+    doc.shown = f.records.format;
+    const agent = f.store.add(doc, path);
+    scope (exit)
+        f.store.release(agent);
+
+    const id = f.session.openFile(path).docId;
+    doc.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
+    f.session.dispatchEvents();
+    doc.cancelled = Document.CancelOutcome.dropped;
+    f.session.cancelMainView(id);
+    assert(f.session.filters(id).hiddenLevels.empty);
+
+    const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
+    assert(f.session.filters(moved).hiddenLevels.empty, "as the view was");
+    assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
+    assert(f.session.filters(moved).saved.quick == quick, "and after the next command");
 }

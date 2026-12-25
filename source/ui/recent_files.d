@@ -908,10 +908,10 @@ unittest
 unittest
 {
     import log_core.log_level : LogLevel;
-    import ui.quick_filters : LevelRange;
+    import ui.quick_filters : LevelSet;
 
     const filters = KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"))],
-        QuickFilters(LevelRange(LogLevel.Fatal, LogLevel.Warn)));
+        QuickFilters(LevelSet(LogLevel.Fatal, LogLevel.Warn)));
     KeptFilters another() { return KeptFilters([SavedFilter("one.dlf", testPath("/f/one.dlf"))], filters.quick); }
     auto list = [RecentFile(testPath("/b.log")), RecentFile(testPath("/a.log"), FormatChoice("dlt"), 100, another)];
     assert(withRecentFile(list, RecentFile(testPath("/a.log"), FormatChoice("dlt"), 200))[0].filters == filters);

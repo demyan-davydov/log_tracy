@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { levelAt, levelTitle, knobsOfRange, levelSlider, rangeOfKnobs } from "../../resources/levels.js";
+import { levelAt, levelsText, levelTitle, knobsOfRange, levelSlider, rangeOfKnobs } from "../../resources/levels.js";
 
 test("the levels of a row on the slider: verbose at the left, fatal at the right", () => {
     assert.deepEqual(knobsOfRange({ from: "fatal", to: "verbose" }), [0, 5]);
@@ -25,4 +25,11 @@ test("the names of the places of the slider: verbose at the left, fatal at the r
 test("a slider of the levels has a place for each of them", () => {
     assert.deepEqual([levelSlider.min, levelSlider.max, levelSlider.marks.length], [0, 5, 6]);
     assert.deepEqual(rangeOfKnobs([levelSlider.min, levelSlider.max]), { from: "fatal", to: "verbose" });
+});
+
+test("some levels in words: three and more in a row as the first and the last, no level after them", () => {
+    assert.equal(levelsText(["none", "info", "debug", "verbose"]), "Info – Verbose, No level");
+    assert.equal(levelsText(["warn", "fatal", "error", "verbose"]), "Fatal – Warn, Verbose");
+    assert.equal(levelsText(["info", "debug"]), "Info, Debug");
+    assert.equal(levelsText(["none"]), "No level");
 });

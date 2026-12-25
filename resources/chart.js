@@ -67,32 +67,35 @@ function paintPie(gfx, [width, height], parts, color) {
     }
 }
 
-// The bar fills the element, its ends are rounded, the ground is seen between the segments
+// The bar fills the element, its ends are rounded, the ground is seen between the segments. The segments are rectangles
+// clipped by the shape of the whole bar, so an end is as round however narrow the segments at it are
 function paintStacked(gfx, [width, height], parts, color) {
     const gap = height / 10; // both follow the height of the bar
-    const rounding = height / 3;
-    const segment = (left, right, { first, last }, fill) => {
-        const atLeft = first ? Math.min(rounding, right - left) : 0;
-        const atRight = last ? Math.min(rounding, right - left - atLeft) : 0;
-        const path = new Graphics.Path();
-        path.moveTo(left + atLeft, 0);
-        path.lineTo(right - atRight, 0);
-        if (atRight) path.arc(right - atRight, atRight, atRight, -turn / 4, 0);
-        path.lineTo(right, height - atRight);
-        if (atRight) path.arc(right - atRight, height - atRight, atRight, 0, turn / 4);
-        path.lineTo(left + atLeft, height);
-        if (atLeft) path.arc(left + atLeft, height - atLeft, atLeft, turn / 4, turn / 2);
-        path.lineTo(left, atLeft);
-        if (atLeft) path.arc(left + atLeft, atLeft, atLeft, turn / 2, turn * 3 / 4);
-        path.close();
-        fillPath(gfx, path, fill);
+    const rounding = Math.min(height / 3, width / 2);
+    const bar = new Graphics.Path();
+    bar.moveTo(rounding, 0);
+    bar.lineTo(width - rounding, 0);
+    bar.arc(width - rounding, rounding, rounding, -turn / 4, 0);
+    bar.lineTo(width, height - rounding);
+    bar.arc(width - rounding, height - rounding, rounding, 0, turn / 4);
+    bar.lineTo(rounding, height);
+    bar.arc(rounding, height - rounding, rounding, turn / 4, turn / 2);
+    bar.lineTo(0, rounding);
+    bar.arc(rounding, rounding, rounding, turn / 2, turn * 3 / 4);
+    bar.close();
+    const segment = (left, right, fill) => {
+        gfx.fillStyle = fill;
+        gfx.fillRect(left, 0, right - left, height);
     };
+    gfx.pushLayer(bar);
     const segments = barSegments(parts.map(part => part.value));
-    if (!segments.length) segment(0, width, { first: true, last: true }, color(emptyColor));
+    if (!segments.length) segment(0, width, color(emptyColor));
     segments.forEach(({ index, start, end }, i) => {
-        const first = i === 0, last = i === segments.length - 1;
-        segment(start * width, end * width - (last ? 0 : gap), { first, last }, color(parts[index].color));
+        const left = start * width, right = end * width - (i === segments.length - 1 ? 0 : gap);
+        // In a narrow window the smallest one is narrower than the gap: a hair of it stays
+        segment(left, Math.max(right, left + gap / 2), color(parts[index].color));
     });
+    gfx.popLayer();
 }
 
 function paintBars(gfx, [width, height], parts, color) {

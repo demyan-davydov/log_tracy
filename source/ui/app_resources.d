@@ -120,6 +120,7 @@ private enum string[] builtIn = [
     "level-panel.js",
     "level-summary.js",
     "chart.js",
+    "color-checkbox.js",
     "chart-shapes.js",
     "slider-value.js",
     "slider.js",

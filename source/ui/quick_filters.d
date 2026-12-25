@@ -1,5 +1,5 @@
-//! QuickFilters: the filters of a log set by a control of the interface, not by the rules of a filter set: the range of
-//! the levels shown (LevelRange). They narrow what the sets show: a record is shown if they and the sets all let it.
+//! QuickFilters: the filters of a log set by a control of the interface, not by the rules of a filter set: the levels
+//! hidden (LevelSet). They narrow what the sets show: a record is shown if they and the sets all let it.
 //! Kept as what the control says; the rules they filter by are made when the view is filtered (quickSets), and are
 //! neither shown nor saved as rules. The settings keep them of a file as an object, a key each.
 module ui.quick_filters;
@@ -11,43 +11,38 @@ import log_core.rule_filter : FilterSet;
 
 import std.json : JSONValue;
 
-//! The levels shown, both ends too: `from` the graver one. Records with no level are hidden then. Made by levelRange: a
-//! range of every level is the one not set
-struct LevelRange
+//! Some of the levels; None among them stands for the records with no level. A new one is empty
+struct LevelSet
 {
-    LogLevel from; //!< None: every record is shown, with a level or not
-    LogLevel to; //!< ditto
+    private bool[LogLevel.max + 1] _has;
 
-    //! It hides something
-    bool isSet() const pure nothrow @nogc @safe
+    this(const(LogLevel)[] levels...) pure nothrow @nogc @safe
     {
-        return from != LogLevel.None;
+        foreach (level; levels)
+            _has[level] = true;
+    }
+
+    bool opBinaryRight(string op : "in")(LogLevel level) const pure nothrow @nogc @safe
+    {
+        return _has[level];
+    }
+
+    bool empty() const pure nothrow @nogc @safe
+    {
+        return this == LevelSet.init;
     }
 }
 
 //! The quick filters of a log, a field each; one not set hides nothing
 struct QuickFilters
 {
-    LevelRange levels;
+    LevelSet hiddenLevels;
 
     //! Any of them hides something
     bool any() const pure nothrow @nogc @safe
     {
-        return levels.isSet;
+        return !hiddenLevels.empty;
     }
-}
-
-//! @returns the range of the levels named (rule_filter.levelByName), in any order; not set for every level, and for a
-//!   name of none
-LevelRange levelRange(string from, string to) pure @safe
-{
-    import log_core.rule_filter : levelByName;
-    import std.algorithm.comparison : max, min;
-
-    const a = levelByName(from), b = levelByName(to);
-    if (a <= LogLevel.None || b <= LogLevel.None || (min(a, b) == LogLevel.Fatal && max(a, b) == LogLevel.Verbose))
-        return LevelRange.init;
-    return LevelRange(cast(LogLevel) min(a, b), cast(LogLevel) max(a, b));
 }
 
 //! @returns the sets of rules that filter a log of `columns` as `quick` does, to be compiled with those of the user;
@@ -57,12 +52,12 @@ FilterSet[] quickSets(const(ColumnInfo)[] columns, QuickFilters quick)
     import log_core.rule_filter : Check, Condition, FilterRule, levelNames, RuleKind;
 
     const level = firstLevelColumn(columns);
-    if (level < 0 || !quick.levels.isSet)
+    if (level < 0)
         return null;
 
-    // Rules that hide: the include rules of the sets are joined by "or", one more would show more. The levels past the
-    // range and those before it, no level among them
-    FilterRule hidden(LogLevel first, LogLevel last)
+    // Rules that hide: the include rules of the sets are joined by "or", one more would show more. One for each run of
+    // levels hidden
+    FilterRule hiding(LogLevel first, LogLevel last)
     {
         FilterRule rule;
         rule.name = "level";
@@ -73,35 +68,64 @@ FilterSet[] quickSets(const(ColumnInfo)[] columns, QuickFilters quick)
     }
 
     auto set = FilterSet("Levels");
-    set.rules ~= hidden(LogLevel.None, cast(LogLevel)(quick.levels.from - 1));
-    if (quick.levels.to < LogLevel.max)
-        set.rules ~= hidden(cast(LogLevel)(quick.levels.to + 1), LogLevel.max);
-    return [set];
+    for (int first = LogLevel.min; first <= LogLevel.max; ++first)
+    {
+        int end = first; // past the run
+        while (end <= LogLevel.max && cast(LogLevel) end in quick.hiddenLevels)
+            ++end;
+        if (end == first)
+            continue;
+        set.rules ~= hiding(cast(LogLevel) first, cast(LogLevel)(end - 1));
+        first = end; // which is shown
+    }
+    return set.rules.length ? [set] : null;
 }
 
 //! @returns those of `quick` that a log of `columns` is filtered by: one it has no column for is not set
 QuickFilters applicable(const(ColumnInfo)[] columns, QuickFilters quick) pure nothrow @nogc @safe
 {
     if (firstLevelColumn(columns) < 0)
-        quick.levels = LevelRange.init;
+        quick.hiddenLevels = LevelSet.init;
     return quick;
 }
 
-//! {"levels": {"from", "to"}}: the levels by name; the keys of those not set left out
+//! {"hiddenLevels": [...]}: the levels by name; the keys of those not set left out
 JSONValue quickFiltersToJson(QuickFilters quick)
 {
     auto json = JSONValue.emptyObject;
-    if (quick.levels.isSet)
-        json.object["levels"] = levelRangeToJson(quick.levels);
+    if (!quick.hiddenLevels.empty)
+        json.object["hiddenLevels"] = levelsToJson(quick.hiddenLevels);
     return json;
 }
 
-//! {"from", "to"}: the levels by name; null if not set
-JSONValue levelRangeToJson(LevelRange range)
+//! The names of the levels, the gravest first, "none" for no level before them
+JSONValue levelsToJson(LevelSet levels)
 {
     import log_core.rule_filter : levelNames;
 
-    return range.isSet ? JSONValue(["from": levelNames[range.from], "to": levelNames[range.to]]) : JSONValue(null);
+    auto names = JSONValue.emptyArray;
+    foreach (level; LogLevel.min .. LogLevel.max + 1)
+        if (cast(LogLevel) level in levels)
+            names.array ~= JSONValue(levelNames[level]);
+    return names;
+}
+
+//! levelsToJson read; what is no name of a level is skipped
+LevelSet levelsOf(in JSONValue json)
+{
+    import log_core.rule_filter : levelByName;
+    import std.json : JSONType;
+
+    LevelSet levels;
+    if (json.type == JSONType.array)
+        foreach (name; json.array)
+            if (name.type == JSONType.string)
+            {
+                const level = levelByName(name.str);
+                if (level >= LogLevel.None)
+                    levels._has[level] = true;
+            }
+    return levels;
 }
 
 //! quickFiltersToJson read; what can't be read is not set
@@ -109,19 +133,10 @@ QuickFilters quickFiltersOf(in JSONValue json)
 {
     import std.json : JSONType;
 
-    static const(JSONValue)* member(return ref const(JSONValue) of, string key, JSONType type)
-    {
-        const value = of.type == JSONType.object ? key in of : null;
-        return value !is null && value.type == type ? value : null;
-    }
-
     QuickFilters quick;
-    if (const levels = member(json, "levels", JSONType.object))
-    {
-        const from = member(*levels, "from", JSONType.string), to = member(*levels, "to", JSONType.string);
-        if (from !is null && to !is null)
-            quick.levels = levelRange(from.str, to.str);
-    }
+    if (json.type == JSONType.object)
+        if (const levels = "hiddenLevels" in json)
+            quick.hiddenLevels = levelsOf(*levels);
     return quick;
 }
 
@@ -152,24 +167,15 @@ version (unittest)
     }
 }
 
-@("levelRange: by the names of the levels, in any order; every level or a name of none: not set")
-unittest
-{
-    assert(levelRange("error", "info") == LevelRange(LogLevel.Error, LogLevel.Info));
-    assert(levelRange("info", "error") == LevelRange(LogLevel.Error, LogLevel.Info));
-    assert(levelRange("warn", "warn") == LevelRange(LogLevel.Warn, LogLevel.Warn));
-    assert(!levelRange("fatal", "verbose").isSet);
-    assert(!levelRange("loud", "info").isSet && !levelRange("fatal", "").isSet && !levelRange("none", "info").isSet);
-}
-
-@("quickSets: the levels of the range are shown, the others and no level hidden")
+@("quickSets: the levels hidden and no others, no level is one of them")
 unittest
 {
     with (LogLevel)
     {
-        assert(shownBy(QuickFilters(LevelRange(Fatal, Warn))) == [Fatal, Error, Warn]);
-        assert(shownBy(QuickFilters(LevelRange(Error, Error))) == [Error]);
-        assert(shownBy(QuickFilters(LevelRange(Info, Verbose))) == [Info, Debug, Verbose]);
+        assert(shownBy(QuickFilters(LevelSet(None, Info, Debug, Verbose))) == [Fatal, Error, Warn]);
+        assert(shownBy(QuickFilters(LevelSet(Info))) == [None, Fatal, Error, Warn, Debug, Verbose]);
+        assert(shownBy(QuickFilters(LevelSet(Fatal, Warn, Info, Verbose))) == [None, Error, Debug]);
+        assert(shownBy(QuickFilters(LevelSet(None, Fatal, Error, Warn, Info, Debug, Verbose))).length == 0);
     }
     assert(quickSets(leveled, QuickFilters.init).length == 0);
 }
@@ -177,9 +183,9 @@ unittest
 @("quickSets, applicable: a log with no level is not filtered by levels")
 unittest
 {
-    const grave = QuickFilters(LevelRange(LogLevel.Fatal, LogLevel.Warn));
-    assert(applicable(leveled, grave) == grave && !applicable(leveled[1 .. $], grave).any);
-    assert(quickSets(leveled[1 .. $], QuickFilters(LevelRange(LogLevel.Fatal, LogLevel.Warn))).length == 0);
+    const calm = QuickFilters(LevelSet(LogLevel.Info, LogLevel.Debug));
+    assert(applicable(leveled, calm) == calm && !applicable(leveled[1 .. $], calm).any);
+    assert(quickSets(leveled[1 .. $], calm).length == 0);
 }
 
 @("quickFiltersOf: what quickFiltersToJson wrote; what can't be read is not set")
@@ -187,11 +193,11 @@ unittest
 {
     import std.json : parseJSON;
 
-    const quick = QuickFilters(LevelRange(LogLevel.Fatal, LogLevel.Warn));
-    assert(quickFiltersToJson(quick) == parseJSON(`{"levels": {"from": "fatal", "to": "warn"}}`));
+    const quick = QuickFilters(LevelSet(LogLevel.Verbose, LogLevel.None, LogLevel.Info));
+    assert(quickFiltersToJson(quick) == parseJSON(`{"hiddenLevels": ["none", "info", "verbose"]}`));
     assert(quickFiltersOf(quickFiltersToJson(quick)) == quick);
     assert(quickFiltersToJson(QuickFilters.init) == JSONValue.emptyObject);
-    foreach (broken; [`5`, `{}`, `{"levels": 1}`, `{"levels": {"from": "fatal"}}`, `{"levels": {"from": 1, "to": "warn"}}`,
-        `{"levels": {"from": "loud", "to": "warn"}}`])
+    foreach (broken; [`5`, `{}`, `{"hiddenLevels": 1}`, `{"hiddenLevels": {"from": "fatal"}}`, `{"hiddenLevels": [1, "loud", ""]}`])
         assert(!quickFiltersOf(parseJSON(broken)).any, broken);
+    assert(quickFiltersOf(parseJSON(`{"hiddenLevels": ["loud", "warn"]}`)).hiddenLevels == LevelSet(LogLevel.Warn));
 }
