@@ -9,7 +9,7 @@ text logs of many gigabytes on macOS, Linux and Windows.
 
 [Download the latest release](https://github.com/demyan-davydov/log_tracy/releases/latest)
 
-![Log Tracy: a DLT log searched for three words, an anchored message among the results](docs/images/screenshot.png)
+![Log Tracy: a DLT log searched for four expressions, each in a color of its own; found messages are tinted, anchored ones are marked in the log and in the results](docs/images/screenshot.png)
 
 ## Ask an AI About Your Logs (MCP)
 

@@ -57,82 +57,12 @@ itself on macOS 27, more often with the story: a crash there says nothing of the
 
 ## The Picture of the README
 
-`docs/images/screenshot.png`: three tabs (two DLT, one text), a search of chips with `&`, its highlights, anchors in both
-tables, a selected record. 2592×1972: a window of 1184×874 with its title bar and the macOS shadow, on a 2x display. macOS
-only. It is of a real log, and its lines name the customer (`daimler.HU_…`): the user has published them; say so again in
-the report. Other `docs/images/screenshot-*.png` in the working copy are the user's: leave them.
-
-- Anchors are to be seen in the upper table, not only in the results.
-- No fixed long sleeps: look at the window (`shot`) and go on. The scroll after `reveal` is a glide: take the next picture a
-  few seconds later.
-
-The log is `The-big-bad-15GB.dlt` (15 GB, 84 504 731 records, on the user's machine, next to the repository). The records
-below are of that log; with another one, change the anchors and the query in `prepare.mjs` and the records here.
+`docs/images/screenshot.png` is the main picture of the site in a drawn window with a title bar and a shadow, 2592×1972. After
+the scene `main` was taken anew:
 
 ```sh
-node scripts/utils/site-shots/make-demo-log.mjs build/demo/headunit-media.dlt
-node scripts/utils/site-shots/prepare.mjs ../The-big-bad-15GB.dlt
-node scripts/utils/app.mjs start --release --settings build/demo/shot/settings.json --open build/demo/headunit-media.dlt --open build/demo/shot/cluster-kernel.log --open ../The-big-bad-15GB.dlt
+node scripts/utils/site-shots/readme.mjs
 ```
 
-`--open` sets the order of the tabs and shows the last one. Indexing the big log takes about a minute: `Total:` at the right
-of the header stops growing.
-
-### The Shot
-
-Every command is `node scripts/utils/app.mjs eval '<code>'`.
-
-1. The big log's tab first (its id is the third):
-
-   ```js
-   Window.this.xcall("reorderTab",3,0); onDocumentOpened(3); 1
-   ```
-
-2. Open the history of searches (it opens on `mousedown`):
-
-   ```js
-   document.$$(".btn-chip-history").filter(e=>e.state.box("width")>0)[0].dispatchEvent(new Event("mousedown",{bubbles:true})); 1
-   ```
-
-3. Take the query (`el.click()` does not reach these handlers, a dispatched event does):
-
-   ```js
-   document.$$(".btn-chip-history").filter(e=>e.state.box("width")>0)[0].$(".history-item .history-chips").dispatchEvent(new Event("click",{bubbles:true})); 1
-   ```
-
-4. Search, then wait until the count at the right reads `7 789 600`:
-
-   ```js
-   document.$$(".btn-chip-search").filter(e=>e.state.box("width")>0)[0].click(); 1
-   ```
-
-5. Scroll both tables to the anchors, select record 70304269 and give the upper table the focus
-   (its selection is blue then):
-
-   ```js
-   const shown=s=>document.$$(".log-table-view").filter(e=>e.getAttribute("search")==s && e.state.box("width")>0)[0]; const [m,f]=[shown("0"),shown("1")].map(e=>(n,...a)=>Window.this.xcall("logTableCall",Number(e.getAttribute("table")),n,...a)); m("reveal",70304275,1); m("pickRow",70304269); f("reveal",f("rowOf",70304269,0)+6,1); shown("0").state.focus=true; 1
-   ```
-
-6. After the glide, fine-tune: the upper table starts with the wrapped row of 70304265, the lower
-   one too. `pan` moves by pixels, positive goes down the log:
-
-   ```js
-   const shown=s=>document.$$(".log-table-view").filter(e=>e.getAttribute("search")==s && e.state.box("width")>0)[0]; for (const [s,dy] of [["0",89],["1",-58]]) { const t=Number(shown(s).getAttribute("table")); Window.this.xcall("logTableCall",t,"pan",dy,0); Window.this.xcall("logTableCall",t,"panEnd"); } 1
-   ```
-
-### Capture
-
-`app.mjs shot` renders the content only. The window with its title bar and shadow is captured by
-the system (the terminal needs the Screen Recording permission); it has to be the active one, or
-its buttons are gray. `build/tools/window-list` is compiled by the first run of
-`scripts/utils/screenshot.mjs`.
-
-```sh
-node scripts/utils/app.mjs eval 'Window.this.activate(true); 1'
-build/tools/window-list $(node -p 'require("./build/app/state.json").pid')
-screencapture -x -l<id> build/demo/shot/main.png
-```
-
-`<id>` is of the window with `"onscreen": true` and the width 1184; do not add `-o` (it drops
-the shadow). Check the size with `sips -g pixelWidth -g pixelHeight`, look at the picture, then
-copy it to `docs/images/screenshot.png`, stop the copy (`node scripts/utils/app.mjs stop`).
+The `alt` text in `README.md` says what it shows. Other `docs/images/screenshot-*.png` in the working copy are the user's: leave
+them.
