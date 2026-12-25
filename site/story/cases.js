@@ -145,11 +145,13 @@ const outline = cast('outline', [
 const ghost = paint('#c7d3f3', '#7486bd');
 const hiding = cast('hiding', [[BALL, ghost, at(0, 0, 0, .215, .190, .050)], ...both(s => [[BEAD, white, at(s * .078, .045, .040, .062, .074, .016)], [line(.011, [s * .06, .16, .01], [s * .11, .26, .015], [s * .19, .29, .015]), black]])]);
 const glance = cast('glance', both(s => [[BEAD, ink, at(s * .078, .040, .055, .028, .035, .010)]])), finger = cast('finger', [[BEAD, ghost, at(0, 0, 0, .027, .050, .026)]]);
-function drawHeisenbug(put, t, [x, y]) { // x, y: the edge of the log, which it hides behind
+// x, y: the edge of the log. It ducks behind it but doesn't let go of it. There is little room between the log and the wall,
+// so it is flattened there: what sticks out to the front shows through the cut
+function drawHeisenbug(put, t, [x, y]) {
   for (const p of outline) put(p);
-  const k = (t * .13 + .12) % 1, up = ease(.10, .17, k) * (1 - ease(.70, .73, k)), edge = M.mul(M.t(x, y, 0), M.rz(Math.atan2(y, x) - Math.PI / 2)), m = M.mul(edge, M.t(0, -.24 + .285 * up, -.085), M.rz(-.42));
+  const k = (t * .13 + .12) % 1, up = ease(.10, .17, k) * (1 - ease(.70, .73, k)), edge = M.mul(M.t(x, y, 0), M.rz(Math.atan2(y, x) - Math.PI / 2)), m = M.mul(edge, M.t(0, -.24 + .285 * up, -.110), M.rz(-.42), M.s(1, 1, .8));
   for (const p of hiding) put(p, m); for (const p of glance) put(p, M.mul(m, M.t(.018 * sin(t * 1.9), 0, 0)));
-  if (up > .5) for (const s of [-.285, -.225, .225, .285]) for (const p of finger) put(p, M.mul(edge, at(s, -.040, .020, (up - .5) * 2)));
+  for (const s of [-.285, -.225, .225, .285]) for (const p of finger) put(p, M.mul(edge, at(s, -.040, .020)));
 }
 
 // ---- Not a bug: a drake, hung up by mistake among them, feet up
