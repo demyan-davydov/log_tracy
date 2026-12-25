@@ -3,14 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log Tracy: DLT Viewer alternative, SOME/IP and log viewer for huge logs</title>
-<meta name="description" content="Log Tracy is a modern DLT log viewer, a DLT Viewer alternative for Diagnostic Log and Trace (AUTOSAR DLT) files, SOME/IP in DLT and pcap captures, logcat and other logs of many gigabytes, with an MCP server for AI clients that saves tokens. Free, for macOS, Linux and Windows.">
+<title>Log Tracy: DLT Viewer alternative for huge DLT, SOME/IP logs</title>
+<meta name="description" content="Free DLT log viewer for macOS, Linux and Windows. Opens AUTOSAR DLT, SOME/IP, pcap, logcat and text logs of many gigabytes, and lets an AI search them over MCP.">
+<meta name="robots" content="max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="theme-color" content="#15110f">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Log Tracy">
 <meta property="og:title" content="Log Tracy: there's a bug in the log">
 <meta property="og:description" content="A free viewer and investigation tool for DLT, SOME/IP, logcat and other logs of many gigabytes. macOS, Linux and Windows.">
 <meta property="og:url" content="https://demyan-davydov.github.io/log_tracy/">
 <meta property="og:image" content="https://demyan-davydov.github.io/log_tracy/media/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A detective with a magnifying glass before a huge log, its rings are lines of a log file: there's a bug in the log">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://demyan-davydov.github.io/log_tracy/">
 <link rel="icon" href="hat.svg" type="image/svg+xml">
@@ -31,14 +36,44 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Log Tracy",
-  "alternateName": ["LogTracy", "log-tracy", "log_tracy"],
-  "description": "A DLT Viewer and Log Viewer, an investigation tool for DLT and other logs of many gigabytes.",
+  "alternateName": [
+    "LogTracy",
+    "log-tracy",
+    "log_tracy"
+  ],
+  "description": "A free, open-source DLT log viewer for macOS, Linux and Windows and an investigation tool for AUTOSAR DLT (Diagnostic Log and Trace), SOME/IP, logcat and text logs of many gigabytes, with an MCP server for AI clients.",
   "keywords": "DLT viewer, DLT log viewer, DLT Viewer alternative, Diagnostic Log and Trace, AUTOSAR DLT, .dlt file viewer, SOME/IP viewer, SOME/IP decoder, pcap viewer, pcapng, logcat viewer, large log file viewer, automotive log analysis, MCP server for logs, AI log analysis, Claude Code",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
   "url": "https://demyan-davydov.github.io/log_tracy/",
-  "image": "https://demyan-davydov.github.io/log_tracy/media/main.webp",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  "sameAs": "https://github.com/demyan-davydov/log_tracy",
+  "downloadUrl": "https://github.com/demyan-davydov/log_tracy/releases/latest",
+  "softwareHelp": {
+    "@type": "CreativeWork",
+    "url": "https://github.com/demyan-davydov/log_tracy#readme"
+  },
+  "license": "https://github.com/demyan-davydov/log_tracy/blob/master/LICENSE",
+  "isAccessibleForFree": true,
+  "image": "https://demyan-davydov.github.io/log_tracy/media/card.jpg",
+  "screenshot": "https://demyan-davydov.github.io/log_tracy/media/main.webp",
+  "featureList": [
+    "Opens binary DLT files (.dlt), protocol versions 1 and 2, of 20 GB and more, and shows records while the log is still being indexed",
+    "Decodes non-verbose DLT messages with a FIBEX file",
+    "Shows the files carried by the DLT File Transfer service",
+    "Reads SOME/IP and Service Discovery in DLT network traces, pcap and pcapng, with payloads decoded by a FIBEX",
+    "Reads Android logcat, dmesg, syslog, web server access logs, CAN traces (candump, Vector ASC) and plain text",
+    "Opens logs straight from zip, tar, tar.gz and gz archives",
+    "Searches several expressions at once, each in a color of its own, and finds messages similar to a given one",
+    "Keeps anchored messages in the results of every search",
+    "Filters and colors messages by rules, takes .dlf filter files",
+    "Follows live logs and streams over TCP, UDP and a serial port",
+    "Has an MCP server: Claude Code, Codex, Gemini CLI, VS Code and other AI clients investigate the open logs without reading them into the chat"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
 }
 </script>
 </head>
@@ -59,10 +94,10 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
 
 <main>
   <section class="act" data-act="log" style="--long: 260vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-log-tall.webp"><img class="still" src="media/act-log.webp" alt="A detective with a magnifying glass before a cut log as big as a house; its rings are lines of a log file, and something looks out of a hole in it" loading="lazy"></picture>
     <div class="title">
       <h1><small>Log Tracy, a DLT Viewer and Log Viewer</small> There's a bug <br>in the log.</h1>
-      <p class="lead">Built for digging into a failure, not just watching log levels go by. Opens DLT
+      <p class="lead">A free viewer for digging into a failure, not just watching log levels go by. Opens DLT
         (Diagnostic Log and Trace, the AUTOSAR logging format), logcat and text logs of many
         gigabytes on macOS, Linux and Windows.</p>
       <p class="buttons"><a class="button" href="#download">Download</a>
@@ -99,7 +134,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="trail" style="--long: 180vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-trail-tall.webp"><img class="still" src="media/act-trail.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-trail-tall.webp"><img class="still" src="media/act-trail.webp" alt="The detective follows the winding trail of a bark beetle" loading="lazy"></picture>
     <div class="frame">
       <p class="caption right" data-from="0.16" data-to="1" style="right: 7%; top: 20%">It left a trail.</p>
       <p class="caption right" data-from="0.46" data-to="1" style="right: 7%; top: 38%">They always do.</p>
@@ -134,7 +169,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="evidence" style="--long: 230vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-evidence-tall.webp"><img class="still" src="media/act-evidence.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-evidence-tall.webp"><img class="still" src="media/act-evidence.webp" alt="Three flags with anchors mark the evidence, and the bug has come back to laugh at the detective" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.06" data-to="0.35" style="left: 5%; top: 18%">I marked the spots.</p>
       <p class="caption" data-from="0.55" data-to="0.8" style="left: 38%; top: 20%">It came back for a laugh.</p>
@@ -158,7 +193,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="archive" style="--long: 200vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-archive-tall.webp"><img class="still" src="media/act-archive.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-archive-tall.webp"><img class="still" src="media/act-archive.webp" alt="A pile of fifteen logs, the bug could be in any of them" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.1" data-to="0.48" style="left: 5%; top: 42%">Fifteen logs in one pile.</p>
       <p class="caption" data-from="0.52" data-to="1" style="left: 5%; top: 42%">It could be in any of them.</p>
@@ -181,7 +216,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="shootout" style="--long: 260vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-shootout-tall.webp"><img class="still" src="media/act-shootout.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-shootout-tall.webp"><img class="still" src="media/act-shootout.webp" alt="The detective has fired six shots at the pile of logs in the rain, the bug is on top of it unharmed" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.13" data-to="1" style="left: 5%; top: 14%">Six shots.</p>
       <p class="caption right-tilt" data-from="0.62" data-to="1" style="left: 5%; top: 28%">No bug.</p>
@@ -230,7 +265,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="alley" style="--long: 230vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-alley-tall.webp"><img class="still" src="media/act-alley.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-alley-tall.webp"><img class="still" src="media/act-alley.webp" alt="The bug in a dark dead end, frightened" loading="lazy"></picture>
     <div class="frame">
       <p class="caption right" data-from="0.14" data-to="0.5" style="right: 6%; top: 24%">A dead end. For one of us.</p>
       <p class="caption right" data-from="0.66" data-to="1" style="right: 6%; top: 34%">What happened next was not logged.</p>
@@ -327,7 +362,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
   </section>
 
   <section class="act" data-act="wall" style="--long: 200vh">
-    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-wall-tall.webp"><img class="still" src="media/act-wall.webp" alt="" loading="lazy"></picture>
+    <picture><source media="(max-aspect-ratio: 19/20)" srcset="media/act-wall-tall.webp"><img class="still" src="media/act-wall.webp" alt="A cut log with pinned bugs of every kind: 1947, race, leak, deadlock, reopened, loop, heisenbug, feature, and a duck that is not a bug; the detective tips his hat" loading="lazy"></picture>
     <div class="frame">
       <p class="caption" data-from="0.56" data-to="1" style="left: 6%; top: 16%">Case closed.</p>
     </div>
@@ -337,7 +372,7 @@ if (classList.contains("live")) import("./story/story.js").catch(error => { cons
     <div class="wrap">
       <div class="head">
         <h2>Got a log of your own?</h2>
-        <p>Log Tracy is free and open source. For macOS (Apple silicon and Intel, one universal
+        <p>Log Tracy is a free, open-source DLT and log viewer for macOS (Apple silicon and Intel, one universal
           build), Linux (x64, arm64) and Windows (x64).</p>
       </div>
       <p class="buttons"><a class="button" href="https://github.com/demyan-davydov/log_tracy/releases/latest">Download the latest release</a></p>
