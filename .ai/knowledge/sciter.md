@@ -473,9 +473,9 @@ was removed with the move to 6.0.5.7.
 
 ## CSS and Layout
 
-- There is no `pointer-events`. An element the mouse goes through: a negative `hit-margin` of half its size, on its
-  children too (`.zoom-badge` of `style.css`, 6.0.5.9, macOS, 2026-12-24: the wheel over it scrolls the table under it,
-  checked by hand). Handlers answering `false` don't do it: an event goes to the ancestors, not to what lies under.
+- There is no `pointer-events`. An element the mouse goes through: a negative `hit-margin` of half its size or more, in a
+  length, on its children too; a percentage does nothing (`.notice-layer` of `style.css`, 6.0.5.9, macOS, 2026-12-25, by
+  the hit test of the document; with half of the size the wheel scrolled the table under it, checked by hand). Handlers answering `false` don't do it: an event goes to the ancestors, not to what lies under.
 
 - `:has()` matches (`element.matches` says so) but is not restyled when a class changes inside the element, and
   `:focus-within` is not known (6.0.5.8, 2026-12-17: the frame of the search field around its editor): the script sets

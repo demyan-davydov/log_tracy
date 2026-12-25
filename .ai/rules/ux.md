@@ -165,7 +165,13 @@ modules stay: without them an agent makes its own.
 
 19. **Notices disappear by themselves.** An informational notice ("copied N of M rows") is a
     non-modal popup near the element it is about that hides itself after a few seconds; a
-    modal message box only when a popup isn't feasible.
+    modal message box only when a popup isn't feasible. One notice is shown at a time, whatever
+    its kind: a new one makes the one shown go at once (user, 2026-12-25).
+19a. **A truncated paste is told, not marked in the text** (user, 2026-12-25). A text pasted into the
+    search field and cut gets no "…" at its end, which would be searched for: a plate in the
+    middle of the main table says it was cut, on the usual background of the theme (not inverted, as
+    the other notices are), and fades by itself; the mouse goes through it. It is as wide as its
+    text. A table too low for it cuts it: accepted (user, 2026-12-25).
 20. **Comfort margins yield to small panels.** A margin kept for context (rows above a row
     scrolled to) is given only while the panel has room; in a low panel the target itself
     must stay visible.

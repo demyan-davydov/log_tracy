@@ -278,7 +278,8 @@ export class DocumentPane {
             theme: () => host.theme(),
             setActive: active => this.markTab("filters", active),
         });
-        this.searchBar = new SearchBar(this.root.$(".search-bar"), docId, active => this.markTab("search", active));
+        this.searchBar = new SearchBar(this.root.$(".search-bar"), docId, active => this.markTab("search", active),
+            $(".main-content > .tab-content"));
         this.attachments = new AttachmentPanel(this.root.$(".file-info-page"), docId, {
             shown: () => this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info")),
             goToMessage: index => this.goToMessage(index),

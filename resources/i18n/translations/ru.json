@@ -316,6 +316,11 @@
     "The stream has ended, what came is kept": "Поток закончен, принятое сохранено",
     "The stream is no longer available": "Поток больше недоступен",
     "The stream was closed or reopened": "Поток закрыт или переоткрыт",
+    "The text was cut to {n} character": {
+      "one": "Текст обрезан до {n} символа",
+      "few": "Текст обрезан до {n} символов",
+      "many": "Текст обрезан до {n} символов"
+    },
     "The time from the first call to the end of the latest, pauses included; in brackets, the work of the server. Tokens: estimated by the characters of the arguments and results of the tools, the model spends more": "Время от первого вызова до конца последнего, с паузами; в скобках — работа сервера. Токены оценены по символам аргументов и результатов инструментов, модель тратит больше",
     "Theme": "Тема",
     "Third-party components": "Сторонние компоненты",

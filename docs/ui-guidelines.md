@@ -33,7 +33,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **App name** | `var(--font-app-name)` (15pt) | `600` | `var(--text-main)` | `h1` окна About |
 | **Title** | `var(--font-title)` (13pt; compact status: `var(--font-body)`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
-| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.zoom-badge` `var(--text-notice)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.zoom-badge` (плашка масштаба) |
+| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.notice-plate.zoom` `var(--text-notice)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.notice-plate` (плашки масштаба и сообщения) |
 | **Base Body / Controls** | `var(--font-body)` (10pt) | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
 | **Secondary / Hints** | `var(--font-small)` (9pt) | `400` (Opened: `600`) | `var(--text-hint)`; у `.recent-files-header` `var(--text-label)` | `.hint` (пояснения, пустые состояния), `.details` (сведения о файле: размер, формат, дата, папка), подписи ползунка, `.recent-files-header` (`600`) |
 | **Micro / Badges** | `var(--font-tiny)` (8pt) | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.flag-mark` (`.*` и `Aa` чипа и истории), `.recent-file-badge` |
@@ -64,7 +64,7 @@
 | :--- | :--- | :--- |
 | **Micro** | `2dip` | Мелкое: пункты истории поиска |
 | **Control** | `4dip` | Переключатели чипа `.chip-toggle` (с 2dip соседние сливались), кнопки, поля, списки, поле поиска `.search-field` и его чипы, список истории, строки правил `.filter-rule`, заголовки наборов, `<kbd>`, `.swatch`, крайние кнопки сегментов `.segmented` (внутренние без скругления) |
-| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек, плашка масштаба `.zoom-badge` |
+| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек, плашки `.notice-plate` |
 | **Group Box** | `8dip` | Карточки `.group` (`rule-editor.htm`), карточка вызова MCP `.mcp-call-plate`, пункты меню |
 | **Popup** | `12dip` | Меню и открытые списки |
 | **Circular** | половина размера | Круглые элементы: `.tab-close` (16/8), `#btn-add-tab` и кнопка меню (26/13), `.btn-bottom-panel` (24/12), ручка слайдера (16/8), его дорожка (4/2); «таблетки» выбора вида на стартовом экране `.segmented.apart` (`2em`/`1em`). Не подчиняются шкале |
@@ -92,7 +92,7 @@
 | Линии | `--border-color` внутри поверхности, `--border-strong` между поверхностями и вокруг того, что лежит сверху; `--border-input` у контролов | |
 | Включённый переключатель чипа, нажатая кнопка в списке истории поиска | `--chip-toggle-on`, `--chip-toggle-on-text`: тёмная плашка в светлой теме, светлая в тёмной | `.*` и `Aa` чипа поиска; крестик и булавка запроса, пока нажаты |
 | Состояние | `--success-tint`, `--danger-tint` (бледные фоны), `--log-error` (текст ошибки) | Знак состояния вызова MCP, строка ошибки |
-| Уведомление | `--bg-notice`, `--text-notice`: тёмная плашка в обеих темах | `popup.notice`, `.zoom-badge` |
+| Уведомление | `--bg-notice`, `--text-notice`: тёмная плашка в обеих темах | `popup.notice`, `.notice-plate.zoom`; сообщение `.notice-plate.message` — на обычном фоне темы (`--bg-main`, `--border-popup`) |
 
 ---
 

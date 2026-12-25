@@ -119,17 +119,18 @@ export function parseQuery(text) {
 }
 
 // The most characters of plain text a paste puts into a chip: pasting a whole
-// log is a mistake, the cut text with an ellipsis shows it
+// log is a mistake, a notice tells the text was truncated (search-bar.js)
 export const pasteLimit = 200;
 
-// Plain text pasted into the search editor (not a query): one line, at most
-// pasteLimit characters and an ellipsis after them if it was longer. Into a
-// regex chip it isn't cut: long patterns are real, and a piece of a log pasted
+// Plain text pasted into the search editor (not a query), as {text, truncated}:
+// one line, at most pasteLimit characters; `truncated` if it was longer. Into a
+// regex chip it isn't truncated: long patterns are real, and a piece of a log pasted
 // into a regex shows itself anyway, as an invalid one mostly. Nor into a like
-// chip: it is a whole message, cut it would find none.
+// chip: it is a whole message, a part of it would find none.
 export function pastedText(text, { kind = "text" } = {}) {
     const line = text.replace(/\r\n|\r|\n/g, " ");
-    if (kind !== "text") return line;
+    if (kind !== "text") return { text: line, truncated: false };
     const chars = [...line]; // by characters: a surrogate pair is never cut in two
-    return chars.length > pasteLimit ? chars.slice(0, pasteLimit).join("") + "…" : line;
+    const truncated = chars.length > pasteLimit;
+    return { text: truncated ? chars.slice(0, pasteLimit).join("") : line, truncated };
 }

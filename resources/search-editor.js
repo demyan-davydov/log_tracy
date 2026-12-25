@@ -37,16 +37,19 @@ export class SearchEditor {
     // @param likeValues(text) -> [{from, to}] of the values in the text of a like chip (they may be others in a message found)
     // @param onEdited() - the chips changed
     // @param onCommit() - Enter: run the search
+    // @param onPasteTruncated() - a plain text pasted was longer than a paste puts into a chip (pasteLimit of search-query.js):
+    //   its first pasteLimit characters were put in
     // @param pastQueries - {button, queries, setPinned, remove}: the list of the queries to search by again, as
     //   SearchHistoryList takes them
     // @param frame - the element drawn as the field around the editor, the editor itself by default: it
     //   gets .focused with the editor (Sciter restyles no :has() or :focus-within on a change inside)
-    constructor(root, { checkRegex, likeValues, onEdited, onCommit, pastQueries, frame }) {
+    constructor(root, { checkRegex, likeValues, onEdited, onCommit, onPasteTruncated, pastQueries, frame }) {
         this.root = root;
         this.checkRegexBy = checkRegex;
         this.likeValuesBy = likeValues;
         this.onEdited = onEdited;
         this.onCommit = onCommit;
+        this.onPasteTruncated = onPasteTruncated;
         this.frame = frame ?? root;
         this.caretBlink = null; // {gap, hidden} of the caret blinking (blinkCaret)
         this.state = { chips: [], pos: { gap: 0 } };
@@ -662,16 +665,18 @@ export class SearchEditor {
             // in the chip, instead of its selected text: not the edit's own paste,
             // which would keep the line breaks and the whole text
             const i = synced.pos.chip;
-            const text = pastedText(raw, synced.chips[i]); // a regex chip isn't cut
+            const { text, truncated } = pastedText(raw, synced.chips[i]); // a regex chip isn't truncated
             const edit = this.chipEdit(i).edit;
             const from = Math.min(edit.selectionStart, edit.selectionEnd), to = Math.max(edit.selectionStart, edit.selectionEnd);
             this.go(replaceInChip(synced, i, from, to, text));
+            if (truncated) this.onPasteTruncated();
             return true;
         }
-        const text = pastedText(raw); // a new chip is a text one
+        const { text, truncated } = pastedText(raw); // a new chip is a text one
         const inserted = insertChips(synced, [makeChip(text)]);
         const i = inserted.pos.gap - 1;
         this.go({ chips: inserted.chips, pos: { chip: i, offset: text.length } });
+        if (truncated) this.onPasteTruncated();
         return true;
     }
 

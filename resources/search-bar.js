@@ -1,17 +1,21 @@
 // The search bar of a document panel (the toolbar of its search page): the
 // chips of the query being edited, the search the results were found by, the
-// mark of a query not searched yet and the message of the last run.
+// mark of a query not searched yet, the message of the last run and the notice
+// of a text truncated by a paste.
 
 import { SearchEditor } from "search-editor.js";
-import { makeChip } from "search-query.js";
+import { makeChip, pasteLimit } from "search-query.js";
+import { showMessagePlate } from "notice-plate.js";
 import * as backend from "backend.js";
 import { keptSearch, noSearch, rerunSearch, runSearch, searchActive, searchPending } from "pane-commands.js";
+import { trn } from "i18n/i18n.js";
 
 export class SearchBar {
     // @param root - the element of the bar (.search-bar of the search page), its events bound here
     // @param docId - the id of the document in the backend
     // @param setActive - setActive(active): whether a query is run (searchActive)
-    constructor(root, docId, setActive) {
+    // @param noticeArea - the element its notices are shown in the middle of (showMessagePlate)
+    constructor(root, docId, setActive, noticeArea) {
         this.root = root;
         this.docId = docId;
         this.setActive = setActive;
@@ -23,6 +27,8 @@ export class SearchBar {
             likeValues: text => backend.likeValues(text),
             onEdited: () => this.updatePending(),
             onCommit: () => this.run(),
+            onPasteTruncated: () => showMessagePlate(noticeArea,
+                trn("The text was cut to {n} character", "The text was cut to {n} characters", pasteLimit)),
             pastQueries: {
                 button: root.$(".btn-chip-history"),
                 queries: () => backend.searchHistory(this.docId),

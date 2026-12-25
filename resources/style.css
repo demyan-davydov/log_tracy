@@ -2580,37 +2580,66 @@ button.toggle-switch > .knob {
 
 button.toggle-switch:checked > .knob { margin-left: 16dip; }
 
-/* The zoom of the tables while it changes (zoom-badge.js), in the middle of the window, over everything: inverted as a
-   notice. Of one size, so centred by its margins */
-.zoom-badge {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    width: 4.4em;
-    height: 1.8em;
-    margin: -0.9em 0 0 -2.2em;
-    z-index: 30; /* over the menu button and a dragged tab too */
+/* A notice in the middle of what it is about (notice-plate.js): the layer covers the whole area, a table or the window, and
+   the plate in it is centred by flexible margins, whatever its size */
+.notice-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    size: auto; /* by the four edges */
     flow: vertical;
-    font-size: var(--font-title);
-    background-color: var(--bg-notice);
-    color: var(--text-notice);
-    border-radius: 6dip;
-    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
-    transition: opacity linear 300ms; /* fadeMs of zoom-badge.js */
+    z-index: 2; /* over the strips under the table (.view-progress) */
 }
 
-.zoom-badge > .zoom-badge-text {
+body > .notice-layer {
+    position: fixed;
+    z-index: 30; /* over the menu button and a dragged tab too */
+}
+
+.notice-plate {
+    margin: *;
+    flow: vertical;
+    font-size: var(--font-title);
+    border-radius: 6dip;
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
+    transition: opacity linear 300ms; /* fadeMs of notice-plate.js */
+}
+
+.notice-plate > .notice-plate-text {
+    width: *;
     margin: * 0;
     text-align: center;
 }
 
-.zoom-badge.fading {
+.notice-plate.fading {
     opacity: 0;
 }
 
-/* The mouse goes through the plate to the page: the area each catches it in is shrunk by half of the plate from every
-   side, to nothing (.ai/knowledge/sciter.md, hit-margin) */
-.zoom-badge,
-.zoom-badge > .zoom-badge-text {
-    hit-margin: -0.9em -2.2em;
+/* The zoom of the tables while it changes: inverted as a notice, of one size whatever the number */
+.notice-plate.zoom {
+    width: 4.4em;
+    height: 1.8em;
+    background-color: var(--bg-notice);
+    color: var(--text-notice);
+}
+
+/* A message, on the background of the theme: as wide as its text, a long one wraps */
+.notice-plate.message {
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 36em;
+    padding: 8dip 16dip;
+    background-color: var(--bg-main);
+    color: var(--text-main);
+    border: 1dip solid var(--border-popup);
+}
+
+/* The mouse goes through to the page: the area each element catches it in is shrunk from every side by more than half of
+   any window, to nothing (.ai/knowledge/sciter.md, hit-margin) */
+.notice-layer,
+.notice-layer .notice-plate,
+.notice-layer .notice-plate-text {
+    hit-margin: -10000dip;
 }

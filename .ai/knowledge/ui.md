@@ -324,11 +324,11 @@ of the past), else who called last or why it was closed. The page hears the pres
 - The input is all in `script.js` (`setupZoomInput`, `zoomTables`): the keys the menu doesn't run
   itself, the wheel on the document, before the table scrolls by it, only over a log table
   (`wheelZooms`; the fingers of a trackpad don't zoom). The steps and what a key asks are `zoom.js` (pure), the plate
-  `zoom-badge.js`: the mouse goes through it (`hit-margin`, `.ai/knowledge/sciter.md`). The native menu of
+  `showZoomPlate` of `notice-plate.js`: the mouse goes through it (`hit-margin`, `.ai/knowledge/sciter.md`). The native menu of
   macOS sends its commands while a dialog is open too, and they zoom: left so (`docs/backlog.md`).
 - The size is written once it settles: when the plate goes, the script says the settings changed
   (`backend.settingsChanged`), if the size did (`deferredZoomSave`), so a turning wheel writes no file.
-- What is shown changes in one place, `setShownPane` of `script.js`: the plate goes. The menu enables
+- What is shown changes in one place, `setShownPane` of `script.js`: the plates go. The menu enables
   its commands of a document or not by `tellDocumentShown`, at the end of `showDocument`, once what
   is shown is settled.
 
@@ -476,9 +476,12 @@ of the past), else who called last or why it was closed. The page hears the pres
   while the page has no text of the file and its read runs past `textReadDelay`, by a timer, not a CSS animation;
   Copy takes the text from the element, `copyRefusal`), or a note ("Binary file"). The width of the list is the
   same on every page (the module's `listWidth`, `attachmentListWidth` of the settings)
-- Zoom of the tables: `zoom.js` (the sizes, the keys, the wheel), `zoom-badge.js` (the plate); the slider of Settings
+- Zoom of the tables: `zoom.js` (the sizes, the keys, the wheel), `notice-plate.js` (the plate); the slider of Settings
   takes its range from `zoom.js` (`fontSizeRange`)
-- Notices: `notice.js`; a popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
+- Notices: by an element `notice.js`; with no element to stand by, a plate that fades (`notice-plate.js`): the zoom in the
+  middle of the window, a message in the middle of a table (a paste into the search field truncated, `SearchBar`). One is
+  shown at a time in a window, whatever shows it: `takeTurn` of `notice-turn.js` (pure; `FadingNotice`, the life of a
+  plate, too), which a new kind of notice goes through as well. A popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a column title: the full name of a short one (`hint` of `getColumns`), or the order of the date stuck over it
   (`hint` of the event: `Table.stuckHead`, `ui.row_cells.datePattern` beside `putTime`; no tip on the dates between rows):
   `column-tip.js` (when it shows and hides, pure), shown by

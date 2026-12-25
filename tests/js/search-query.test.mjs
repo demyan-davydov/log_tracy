@@ -68,26 +68,28 @@ test("parseQuery: a malformed query is not a query", () => {
 });
 
 test("pastedText: a short line is pasted as it is", () => {
-    assert.equal(pastedText("timeout after 30s"), "timeout after 30s");
-    assert.equal(pastedText(""), "");
+    assert.deepEqual(pastedText("timeout after 30s"), { text: "timeout after 30s", truncated: false });
+    assert.deepEqual(pastedText(""), { text: "", truncated: false });
 });
 
 test("pastedText: line breaks become spaces", () => {
-    assert.equal(pastedText("a\nb\r\nc\rd"), "a b c d");
+    assert.deepEqual(pastedText("a\nb\r\nc\rd"), { text: "a b c d", truncated: false });
 });
 
-test("pastedText: a long text is cut, an ellipsis shows it was", () => {
-    const long = "x".repeat(pasteLimit + 10);
-    assert.equal(pastedText(long), "x".repeat(pasteLimit) + "…");
-    assert.equal(pastedText("x".repeat(pasteLimit)), "x".repeat(pasteLimit), "exactly the limit is kept whole");
-    assert.equal(pastedText("😀".repeat(pasteLimit + 1)), "😀".repeat(pasteLimit) + "…", "by characters, not halves of them");
-    assert.equal(pastedText("a\n".repeat(pasteLimit)), "a ".repeat(pasteLimit / 2) + "…", "the breaks first, then the cut");
+test("pastedText: a long text is truncated, nothing is added to it", () => {
+    const whole = "x".repeat(pasteLimit);
+    assert.deepEqual(pastedText(whole + "y"), { text: whole, truncated: true });
+    assert.deepEqual(pastedText(whole), { text: whole, truncated: false }, "exactly the limit is kept whole");
+    assert.deepEqual(pastedText("😀".repeat(pasteLimit + 1)), { text: "😀".repeat(pasteLimit), truncated: true },
+        "by characters, not halves of them");
+    assert.deepEqual(pastedText("a\n".repeat(pasteLimit)), { text: "a ".repeat(pasteLimit / 2), truncated: true },
+        "the breaks first, then the limit");
 });
 
-test("pastedText: a regex is not cut, its line breaks become spaces", () => {
-    const pattern = "(" + "alpha|".repeat(20) + "omega)";
-    assert.equal(pastedText(pattern, { kind: "regex" }), pattern);
-    assert.equal(pastedText("a\nb", { kind: "regex" }), "a b");
+test("pastedText: a regex is not truncated, its line breaks become spaces", () => {
+    const pattern = "(" + "alpha|".repeat(pasteLimit) + "omega)";
+    assert.deepEqual(pastedText(pattern, { kind: "regex" }), { text: pattern, truncated: false });
+    assert.deepEqual(pastedText("a\nb", { kind: "regex" }), { text: "a b", truncated: false });
 });
 
 test("formatQuery, parseQuery: chips joined with the previous one by '&'", () => {
@@ -120,8 +122,8 @@ test("formatQuery, parseQuery: a like chip is the word and its text in quotes, w
         assert.equal(parseQuery(`${queryPrefix} ${bad}`), null, bad);
 });
 
-test("pastedText: the text of a like chip is not cut: the whole message counts", () => {
+test("pastedText: the text of a like chip is not truncated: the whole message counts", () => {
     const long = "x".repeat(pasteLimit + 10);
-    assert.equal(pastedText(long, { kind: "like" }), long);
-    assert.equal(pastedText("a\nb", { kind: "like" }), "a b");
+    assert.deepEqual(pastedText(long, { kind: "like" }), { text: long, truncated: false });
+    assert.deepEqual(pastedText("a\nb", { kind: "like" }), { text: "a b", truncated: false });
 });

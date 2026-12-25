@@ -32,9 +32,9 @@ import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
 import { requestedLocale } from "i18n/languages.js";
-import { hideNotice, showNotice } from "notice.js";
+import { showNotice } from "notice.js";
 import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, deferredZoomSave, zoomTurns } from "zoom.js";
-import { hideZoomBadge, showZoomBadge } from "zoom-badge.js";
+import { hidePlates, showZoomPlate } from "notice-plate.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
 import { liveJumps } from "go-to-message.js";
@@ -503,10 +503,9 @@ function zoomTables(asked) {
     const size = zoomedSize(tableFontSize, asked);
     zoomSave.note(tableFontSize, size);
     if (size !== tableFontSize) setTableFontSize(size);
-    // what stands by a place of a table that moves
+    // What stands by a place of a table that moves goes: the tips, and a notice, which the plate replaces
     logTableDismissTips();
-    hideNotice();
-    showZoomBadge(size, zoomSave.saveIfChanged);
+    showZoomPlate(size, zoomSave.saveIfChanged);
 }
 
 // The zoom by the keys and the wheel, with Cmd on macOS and Ctrl elsewhere
@@ -999,7 +998,7 @@ let splitters = { rows: defaultRows, rowsState: null };
 function setShownPane(pane) {
     shownPane = pane;
     logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
-    hideZoomBadge(); // it was said of the page left
+    hidePlates(); // said of the page left; a notice by an element (a tab) may stay
 }
 
 let toldDocumentShown = false; // what the backend heard last (setDocumentShown)
