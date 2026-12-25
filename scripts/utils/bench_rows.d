@@ -35,7 +35,7 @@ import domain.document;
 import domain.document_item;
 import domain.log_document;
 import log_core.log_message : LogMessage;
-import log_core.search_filter : MatchRange, maxMatchRanges, ChipKind, SearchChip, SearchFilter;
+import log_core.search_filter : MatchRange, maxMatchRanges, SearchChip, SearchFilter;
 
 enum rounds = 5;
 
@@ -146,7 +146,8 @@ SearchChip[] chipsOf(string query, bool ignoreCase)
     foreach (group; query.split("||"))
         foreach (i, text; group.split("&&"))
         {
-            auto chip = SearchChip(text, ChipKind.text, ignoreCase);
+            auto chip = SearchChip(text); // a text one by default, however the side tells the kinds
+            chip.ignoreCase = ignoreCase;
             static if (__traits(hasMember, SearchChip, "withPrevious"))
                 chip.withPrevious = i > 0;
             chips ~= chip;
