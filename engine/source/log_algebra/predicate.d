@@ -141,6 +141,26 @@ private struct Node
         }
     }
 
+    // Whether `matches` may read the payload of a record: some condition of the tree does
+    bool needsPayload() const pure nothrow @nogc
+    {
+        final switch (kind)
+        {
+        case PredicateKind.condition:
+        case PredicateKind.regex:
+            return condition.needsPayload;
+        case PredicateKind.and:
+        case PredicateKind.or:
+        case PredicateKind.not:
+            foreach (ref child; children)
+                if (child.needsPayload)
+                    return true;
+            return false;
+        case PredicateKind.rules:
+            return rules !is null && rules.needsPayload;
+        }
+    }
+
     // A copy apart from it: its children are copied too
     Node copy() const pure
     {
@@ -350,10 +370,12 @@ private ColumnCondition translated(string where, scope ColumnCondition delegate(
 final class CompiledPredicate : LogFilter!wchar
 {
     private Node _root;
+    private bool _needsPayload; // a condition of the tree reads it
 
     private this(Node root) pure
     {
         _root = root;
+        _needsPayload = root.needsPayload;
     }
 
     override bool matches(scope ref const(LogMessage!wchar) item) const
@@ -366,8 +388,7 @@ final class CompiledPredicate : LogFilter!wchar
         return matches(item) ? Nullable!uint(0) : Nullable!uint.init;
     }
 
-    // The tree of conditions isn't looked through for one on the payload
-    override bool needsPayload() const pure nothrow @nogc => true;
+    override bool needsPayload() const pure nothrow @nogc => _needsPayload;
 
     override immutable(LogFilter!wchar) idup() const pure
     {
@@ -595,4 +616,36 @@ unittest
     marker.kind = RuleKind.Marker;
     assert(t.matched(Predicate.rules([FilterSet("a", "", true, [marker])])) == [0, 1, 2, 3],
         "a marker filters nothing: not asked either");
+}
+
+@("CompiledPredicate: needs the payload if a condition of it, however deep, reads it")
+unittest
+{
+    import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleKind;
+
+    auto t = TestRecords.make();
+    bool needs(const Predicate p) => compile(p, t.columns).needsPayload;
+
+    const tag = Predicate.condition("tag", Check.Equals, text("Net"));
+    const tagRegex = Predicate.matching("tag", re(`^N`));
+    const level = Predicate.range("level", text("error"), text("warn"));
+    const inText = Predicate.condition("payload", Check.Contains, text("id="));
+    foreach (p; [tag, tagRegex, level, Predicate.not(tag), Predicate.allOf(tag, level), Predicate.anyOf(tagRegex,
+            Predicate.matching("tag", re(`k$`)), level), Predicate.allOf(), Predicate.anyOf()])
+        assert(!needs(p));
+    foreach (p; [inText, Predicate.condition(null, Check.Contains, text("id=")), Predicate.matching(null, re(`id`)),
+            Predicate.matching("payload", re(`id`)), Predicate.not(inText), Predicate.allOf(tag, inText),
+            Predicate.anyOf(level, Predicate.not(Predicate.allOf(tag, inText))),
+            Predicate.anyOf(Predicate.matching(null, re(`a`)), Predicate.matching(null, re(`b`)))])
+        assert(needs(p));
+
+    Predicate rules(string column, string value)
+    {
+        auto rule = FilterRule("r", RuleKind.Exclude, true, "", [Condition(column, Check.Equals, value)]);
+        return Predicate.rules([FilterSet("a", "", true, [rule])]);
+    }
+
+    assert(!needs(rules("tag", "Net")) && needs(rules("payload", "x")));
+    assert(!needs(Predicate.rules(null)), "a tab of no rules reads nothing");
+    assert(!compile(tag, t.columns).dup.needsPayload && compile(inText, t.columns).dup.needsPayload);
 }

@@ -152,6 +152,19 @@ final class CompiledGrouping
         return _fields;
     }
 
+    //! @returns whether keyOf may read the payload of a record (LogMessage.needsPayload)
+    bool needsPayload() const pure nothrow @nogc
+    {
+        final switch (_kind)
+        {
+        case GroupingKind.columns:
+        case GroupingKind.extract:
+            return _key.needsPayload;
+        case GroupingKind.templates:
+            return true;
+        }
+    }
+
     //! @returns true and the bytes of the key of `msg` in `key` (cleared first); false if it has
     //!   none (a group of an expression not found)
     bool keyOf(ref const(LogMessage!wchar) msg, ref KeyBytes key) const
@@ -349,6 +362,21 @@ unittest
     assert(per.fields == [Field("template", CellType.text), Field("values.channel", CellType.text)]);
     const cells = keyCells(y.get);
     assert(cells.length == 2 && textOf(cells[1]) == "can1");
+}
+
+@("CompiledGrouping: needs the payload as its key does, a template always")
+unittest
+{
+    import domain.index.test_store : AppLines;
+
+    const columns = new AppLines().columns;
+    bool needs(const Grouping grouping) => compile(grouping, columns, LogClock.init, "groupBy").needsPayload;
+
+    assert(!needs(Grouping.byColumns(["app"])));
+    assert(needs(Grouping.byColumns(["payload"])));
+    assert(!needs(Grouping.byExtract(PortableRegex.parse(`a(\d)`), 1, "app")));
+    assert(needs(Grouping.byExtract(PortableRegex.parse(`line (\d+)`), 1)));
+    assert(needs(Grouping.byTemplate(["app"])));
 }
 
 @("compile: a column not there, or a template of a log without a text column, a wrong argument of the operation")

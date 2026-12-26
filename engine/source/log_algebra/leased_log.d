@@ -380,6 +380,7 @@ final class LeasedLog : LogSource
         import log_algebra.core_error : internalFault;
         import log_algebra.log_ref : sharedReading;
         import log_core.log_message : LogMessage;
+        import std.algorithm.searching : any;
 
         if (filters.length > 32)
             throw internalFault(where, "more than 32 filters to mark records by");
@@ -430,7 +431,8 @@ final class LeasedLog : LogSource
                     }
                     rows ~= acc.rows;
                     return grown(where, 0, roomBytes(rows) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress, _resources.turns))
+                }, _resources.pool, _resources.progress, _resources.turns,
+                key.needsPayload || filters.any!(f => f.needsPayload)))
             throw stoppedReading(records, where);
         return MarkedRecords(reading, rows);
     }
@@ -492,7 +494,7 @@ final class LeasedLog : LogSource
                     merged = done;
                     keylessCount += acc.keylessCount;
                     return grown(where, all.length, all.memoryBytes + roomBytes(map) + roomBytes(groupAt));
-                }, _resources.pool, _resources.progress, _resources.turns))
+                }, _resources.pool, _resources.progress, _resources.turns, grouping.needsPayload))
             throw stoppedReading(records, where);
         auto groups = new RecordGroup[all.length];
         foreach (i, ref g; groups)
@@ -566,6 +568,7 @@ final class LeasedLog : LogSource
         RecordRow[] rows;
         rows.reserve(numbers.length);
         size_t cellBytes; // of the cells of the rows: their texts not counted
+        // With the payload: what `rowOf` reads isn't known here
         if (!foldRecords!(RecordRow[])(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref RecordRow[] acc, size_t record, ref const(LogMessage!wchar) msg) {
                     if (acc.capacity == 0) // a block at once: not one allocation a record from every thread
@@ -611,6 +614,7 @@ final class LeasedLog : LogSource
         size_t keptBytes; // of the keys kept
         // What the pass builds besides them, weighed with them against the budget as its growth tells it
         const besides = asked.memoryBytes + roomBytes(numbersOf) + roomBytes(summed) + roomBytes(bytesOf);
+        // With the payload, whatever the grouping needs: the places are of the text of the records
         if (!foldRecordsAt!KeyedPlacesFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref KeyedPlacesFold acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                     uint id;
@@ -683,7 +687,7 @@ final class LeasedLog : LogSource
                 }, stopOf, (size_t, ref KeysAtFold acc) {
                     bytes += acc.bytes;
                     return grown(where, 0, roomBytes(keys) + bytes);
-                }, _resources.pool, _resources.progress, _resources.turns))
+                }, _resources.pool, _resources.progress, _resources.turns, grouping.needsPayload))
             throw stoppedReading(log, where);
         return keys;
     }
@@ -726,7 +730,7 @@ final class LeasedLog : LogSource
                         one.key = ids[one.key];
                     keyed ~= acc.rows;
                     return grown(where, 0, roomBytes(keyed) + roomBytes(map) + keys.memoryBytes);
-                }, _resources.pool, _resources.progress, _resources.turns))
+                }, _resources.pool, _resources.progress, _resources.turns, key.needsPayload))
             throw stoppedReading(records, where);
         return keyed;
     }
@@ -2272,4 +2276,51 @@ unittest
     t.log.close();
     e = collectException!CoreException(t.log.willBuild("changes", 1));
     assert(e !is null && e.error.kind == CoreErrorKind.logClosed);
+}
+
+@("LeasedLog: a pass over the records decodes their payload only if its key or a filter of it reads it")
+unittest
+{
+    import domain.index.test_store : AppLines;
+    import log_algebra.grouping : compileGrouping = compile, Grouping;
+    import log_algebra.key : compile, Key;
+    import log_algebra.predicate : compilePredicate = compile, Predicate;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+    import utils.portable_regex : PortableRegex;
+
+    enum lines = 1000;
+    auto format = new AppLines;
+    auto t = TestLog(storeOf(format, lines));
+    const all = allOf(t.log);
+    const clock = t.log.reading.clock;
+    const seven = PortableRegex.parse(`(seven)`);
+    const byApp = compileGrouping(Grouping.byColumns(["app"]), t.log.columns, clock, "x");
+    const bySeven = compileGrouping(Grouping.byExtract(seven, 1), t.log.columns, clock, "x");
+    const appKey = compile(Key.byColumns(["app"]), t.log.columns, clock, "x");
+    const sevenKey = compile(Key.byExtract(seven, seven, 1), t.log.columns, clock, "x");
+    const ofApp = compilePredicate(Predicate.condition("app", Check.Equals, ModelValue("a1")), t.log.columns);
+    const withSeven = compilePredicate(Predicate.matching(null, seven), t.log.columns);
+    enum sevenLines = 143, appLines = 333; // of 1000: divisible by 7, of a1
+    format.takePayloads();
+
+    assert(t.log.group(all, byApp, GroupKeep.counts, "x").groups.length == 3 && format.takePayloads() == 0);
+    assert(t.log.group(all, bySeven, GroupKeep.counts, "x").groups[0].count == sevenLines
+        && format.takePayloads() == lines);
+
+    assert(t.log.keysAt(byApp, [uint(1), 2], "x")[0].found && format.takePayloads() == 0);
+    assert(t.log.keysAt(bySeven, [uint(0), 7], "x")[1].found && format.takePayloads() == 2);
+
+    assert(t.log.keyedTimesOf(all, appKey, "x").length == lines && format.takePayloads() == 0);
+    assert(t.log.keyedTimesOf(all, sevenKey, "x").length == sevenLines && format.takePayloads() == lines);
+
+    KeyTable!() keys;
+    assert(t.log.mark(all, [ofApp], appKey, keys, "x").rows.length == appLines && format.takePayloads() == 0);
+    assert(t.log.mark(all, [ofApp, withSeven], appKey, keys, "x").rows.length > appLines
+        && format.takePayloads() == lines, "one of the filters reads it");
+    KeyTable!() sevenKeys;
+    size_t keyed;
+    foreach (ref row; t.log.mark(all, [ofApp], sevenKey, sevenKeys, "x").rows)
+        keyed += row.openKeyed;
+    assert(keyed > 0 && format.takePayloads() == lines, "the key reads it");
 }

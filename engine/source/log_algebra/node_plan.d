@@ -78,6 +78,12 @@ package struct Plan
     Term[] terms; // each of those before it; the first two say yes and no
     size_t candidates; // the step that tells them
     size_t root; // the term that checks them
+    // some filter may read the payload of a record: a record is decoded once for them all, so with it then
+    bool needsPayload;
+    // true: the check reads the record of every candidate, in whatever order its parts are told, so their bytes are
+    // read ahead (BlockRun). False is not certain: the sets alone may tell some, and what is read of them would be for
+    // nobody, or every one is read and planOf can't see it (surelyReads)
+    bool readsEveryCandidate;
 }
 
 package enum SetOp
@@ -115,7 +121,7 @@ package struct Term
     size_t a; // member: its set; negation: the term negated
     const(size_t)[] of; // both, either: the terms joined, those that read nothing first
     Rebindable!(const BoundNode) node; // filter
-    bool reads; // it has a filter: telling it may read the record
+    bool mayRead; // it has a filter: telling it may read the record
     bool shared_; // of a node built on more than once: told once a record, so not taken apart
 }
 
@@ -128,7 +134,46 @@ package Plan planOf(const BoundNode root)
     planner.plan.terms = [Term(TermKind.yes), Term(TermKind.no)];
     planner.plan.candidates = planner.setOf(root);
     planner.plan.root = planner.termOf(root, true);
+    planner.plan.readsEveryCandidate = surelyReads(planner.plan.terms, planner.plan.root);
     return planner.plan;
+}
+
+// Whether telling the term `root` of `terms` reads the record for sure, in whatever order the parts of a join are told
+// (Term.mayRead says only that it may). A join is settled by one part (both: by one that doesn't hold), which may be
+// told first, or else all of them are told. The parts are judged apart, so false is not certain: `(set and a) or (b and
+// not set)` reads every record, by one filter or the other, and is told false
+private bool surelyReads(in Term[] terms, size_t root)
+{
+    import std.algorithm.searching : all, any;
+
+    // Whether telling a term reads the record for sure, by what the term comes to
+    static struct ReadsWhen
+    {
+        bool holds, not;
+    }
+
+    auto reads = new ReadsWhen[terms.length];
+    foreach (i, ref term; terms) // each is of those before it
+        final switch (term.kind)
+        {
+        case TermKind.yes:
+        case TermKind.no:
+        case TermKind.member:
+            break;
+        case TermKind.filter:
+            reads[i] = ReadsWhen(true, true);
+            break;
+        case TermKind.negation:
+            reads[i] = ReadsWhen(reads[term.a].not, reads[term.a].holds);
+            break;
+        case TermKind.both:
+            reads[i] = ReadsWhen(term.of.any!(part => reads[part].holds), term.of.all!(part => reads[part].not));
+            break;
+        case TermKind.either:
+            reads[i] = ReadsWhen(term.of.all!(part => reads[part].holds), term.of.any!(part => reads[part].not));
+            break;
+        }
+    return reads[root].holds && reads[root].not;
 }
 
 private struct Planner
@@ -269,6 +314,7 @@ private struct Planner
         if (auto made = node in _filters)
             return *made;
         plan.terms ~= Term(TermKind.filter, 0, null, rebindable(node), true);
+        plan.needsPayload = plan.needsPayload || node.filter.needsPayload;
         return _filters[node] = plan.terms.length - 1;
     }
 
@@ -290,7 +336,7 @@ private struct Planner
     {
         if (a == yes || a == no)
             return a == yes ? no : yes;
-        plan.terms ~= Term(TermKind.negation, a, null, Rebindable!(const BoundNode).init, plan.terms[a].reads);
+        plan.terms ~= Term(TermKind.negation, a, null, Rebindable!(const BoundNode).init, plan.terms[a].mayRead);
         return plan.terms.length - 1;
     }
 
@@ -354,18 +400,18 @@ private struct Planner
                 of ~= t;
         }
         foreach (t; others)
-            if (!plan.terms[t].reads)
+            if (!plan.terms[t].mayRead)
                 of ~= t;
-        bool reads;
+        bool mayRead;
         foreach (t; others)
-            if (plan.terms[t].reads)
+            if (plan.terms[t].mayRead)
             {
                 of ~= t;
-                reads = true;
+                mayRead = true;
             }
         if (of.length < 2)
             return of.length ? of[0] : drops;
-        plan.terms ~= Term(kind, 0, of, Rebindable!(const BoundNode).init, reads);
+        plan.terms ~= Term(kind, 0, of, Rebindable!(const BoundNode).init, mayRead);
         return plan.terms.length - 1;
     }
 }
@@ -450,4 +496,36 @@ unittest
         const root = plan.terms[plan.root];
         assert(root.kind == TermKind.filter || root.of.length <= 3, kind.to!string ~ " " ~ root.of.length.to!string);
     }
+}
+
+@("planOf: every candidate is read if no part of the check may be told by a set alone and settle it, whatever is told first")
+unittest
+{
+    auto records = storeOf(1000).records;
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const sevens = RecordNode.where(everything, has("seven"));
+    const ones = RecordNode.where(everything, has("line 1"));
+    const some = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(100, 300)])));
+    const late = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(200, 600)])));
+
+    bool reads(const RecordNode node) => planOf(bind(node, reading, records.columns, "test")).readsEveryCandidate;
+
+    foreach (i, node; [
+            sevens, RecordNode.intersect(some, sevens), RecordNode.subtract(some, sevens),
+            RecordNode.unite(sevens, ones), RecordNode.intersect(sevens, ones), RecordNode.subtract(sevens, ones),
+            RecordNode.subtract(everything, RecordNode.unite(sevens, ones)),
+            // The set rules out a filter, never both
+            RecordNode.subtract(ones, RecordNode.intersect(some, sevens)),
+            RecordNode.intersect(ones, RecordNode.unite(some, sevens)),
+        ])
+        assert(reads(node), i.to!string);
+    foreach (i, node; [
+            everything, some, RecordNode.unite(some, sevens),
+            RecordNode.intersect(RecordNode.unite(some, ones), RecordNode.unite(late, sevens)),
+            RecordNode.subtract(everything, RecordNode.intersect(some, sevens)),
+            // Each is read, by one filter or the other: not seen
+            RecordNode.unite(RecordNode.intersect(some, ones), RecordNode.subtract(sevens, some)),
+        ])
+        assert(!reads(node), i.to!string);
 }

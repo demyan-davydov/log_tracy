@@ -1,6 +1,7 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
 //! grows and may be lost, one read as a file is that tells its reads (Reads), one that keeps only its last bytes (a stream's ring), a store of lines
-//! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes). Compiled for the unittests only.
+//! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes), one that counts the
+//! payloads it decodes (AppLines); and a block of a scan alone (inABlock). Compiled for the unittests only.
 module domain.index.test_store;
 
 version (unittest):
@@ -9,6 +10,19 @@ import domain.index.record_store : RecordStore;
 import domain.index.time_summary : TimeSummaryOptions;
 import log_core.byte_source : ByteSource, ReadableSource, RingSource;
 import log_core.log_format : LogFormat;
+import utils.parallel_scan : ScanStop;
+
+//! @brief Runs `block` as the one block of a scan: it is given what only a scan makes, the stop. Returns
+//! once it is done; what it throws reaches the caller
+void inABlock(scope void delegate(ScanStop stop) block)
+{
+    import utils.parallel_scan : parallelFold;
+
+    parallelFold!size_t(1, 1, (size_t lo, size_t hi, ScanStop stop) {
+        block(stop);
+        return size_t(0);
+    }, (size_t done, ref size_t part) => true);
+}
 
 //! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
 //! is written later goes to a new array, the old one is kept by the GC
@@ -257,6 +271,79 @@ final class UnreadableLines : imported!"log_core.text.text_format".TextFormat
         msg.beginRecord();
         return !text.startsWith("unreadable") && decodeAsPlainText(msg, text);
     }
+}
+
+//! Lines "<seconds> <app> <text>", which leave the payload empty for a message that needs none (LogMessage.needsPayload)
+//! and count the payloads decoded: a reader of the payload that told it needs none finds no text
+final class AppLines : imported!"log_core.text.text_format".TextFormat
+{
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import log_core.log_message : LogMessage, TimeKind;
+
+    private static immutable ColumnInfo[] _columns = [
+        ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.Absolute),
+        ColumnInfo("app", "App", ColumnKind.Text, 0),
+        ColumnInfo("payload", "Text", ColumnKind.Payload),
+    ];
+    private shared(size_t)* _payloads;
+
+    this() pure nothrow @safe
+    {
+        super(false);
+        _payloads = new shared size_t;
+    }
+
+    //! @returns how many payloads were decoded since the last call
+    size_t takePayloads()
+    {
+        import core.atomic : atomicExchange;
+
+        return atomicExchange(_payloads, size_t(0));
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => FormatInfo("app-lines", "App lines", "TXT");
+
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        size_t digits;
+        for (; digits < line.length && line[digits] >= '0' && line[digits] <= '9'; ++digits)
+            ns = ns * 10 + (line[digits] - '0');
+        ns *= 1_000_000_000;
+        if (digits)
+            kind = TimeKind.Absolute;
+        return digits > 0;
+    }
+
+    protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+    {
+        import core.atomic : atomicOp;
+        import std.string : indexOf;
+
+        msg.beginRecord();
+        timeOfText(text, msg.timeNs, msg.timeKind);
+        const app = text[text.indexOf(' ') + 1 .. $];
+        const end = app.indexOf(' ');
+        msg.setText(0, app[0 .. end]);
+        if (!msg.needsPayload)
+            return true;
+        atomicOp!"+="(*cast(shared(size_t)*) _payloads, 1);
+        return decodeAsPlainText(msg, app[end + 1 .. $]);
+    }
+}
+
+//! @returns a store of `lines` lines of `format`: the seconds from 1, the apps a0, a1, a2 by turns, the text "line <i>",
+//!   " seven" after those divisible by 7
+RecordStore storeOf(AppLines format, size_t lines)
+{
+    import std.array : appender;
+    import std.format : formattedWrite;
+
+    auto text = appender!string;
+    foreach (i; 0 .. lines)
+        text.formattedWrite("%s a%s line %s%s\n", i + 1, i % 3, i, i % 7 == 0 ? " seven" : "");
+    return storeOf(new TestSource(text[]), format);
 }
 
 //! @returns a store of `lines` lines as storeOf(size_t) writes them, but those of a number ending in 3 unreadable

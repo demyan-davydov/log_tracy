@@ -2,8 +2,9 @@
 //! to its columns (log_algebra/node_bind), then scanned for the numbers it holds (scanNode: all of them, or the first or last few) or
 //! counted (countNode). A `where` of a `where` is bound as one filter. The numbers are cut into blocks of
 //! domain/index/block_loop's length, scanned in utils/parallel_scan's turns by a loop of their own (blockNumbers: a
-//! stop or progress changed in block_loop is changed here too), so a limit stops the scan after the block that
-//! reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
+//! progress changed in block_loop is changed here too, and so is the stop, asked here before each batch; what is asked,
+//! and the rest of the places it is asked in, are in log_algebra/node_block), so a limit stops the scan after the block
+//! that reached it; the tree is planned once (log_algebra/node_plan) and each block runs the plan (log_algebra/node_block).
 //! A set asked for by a program is run by runNode: what it computes is kept for the run (TreeCache). A node more than
 //! one node was built on (log_algebra/node_uses.NodeUses: told by the program, or counted of the trees asked) is
 //! computed once for them all (computed), unless the binding leaves it in the tree (node_bind Binder). A tree of no filter is told by
@@ -324,17 +325,18 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
 }
 
 // The numbers of the tree in [lo, hi), ascending, put in the start of `room` (room for them all, or for a batch when
-// they are only counted) and how many: the block is run a batch at a time. At each batch the block
-// gives up if the scan has stopped (a cancel, the records lost, a stopped scan): nothing it found is delivered then
+// they are only counted) and how many: the block is run a batch at a time. Before each batch the
+// block gives up if the scan has stopped (a cancel, the records lost, a stopped scan); within a batch BlockContext gives
+// up by itself (`stopped`). Nothing the block found is delivered then
 private size_t blockNumbers(ref NodeScanEnv env, in Plan plan, uint lo, uint hi, uint[] room, ScanStop stop,
     bool onlyCount = false)
 {
-    auto block = BlockContext(env.records, env.cancel);
+    auto block = BlockContext(env.records, env.cancel, stop);
     auto run = BlockRun(plan, &block, lo, hi);
     size_t n, total;
     for (;;)
     {
-        if (env.records.givesUp(env.cancel) || stop())
+        if (block.givesUp)
             break;
         auto batch = onlyCount ? room : room[n .. n + (room.length - n < stopCheckRecords ? room.length - n
                     : stopCheckRecords)];
@@ -532,6 +534,41 @@ unittest
         assert(env.scan(node, reading) == expected, "the records of the tree " ~ i.to!string);
         assert(env.count(node, reading) == expected.length, "the count of the tree " ~ i.to!string);
     }
+}
+
+@("scanNode: the payload is decoded only for a tree some filter of which reads it, its records the same")
+unittest
+{
+    import domain.index.test_store : AppLines;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    enum lines = 1000;
+    auto format = new AppLines;
+    auto records = storeOf(format, lines).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    RecordNode app(string name) => RecordNode.where(everything, Predicate.condition("app", Check.Equals, ModelValue(name)));
+    const sevens = RecordNode.where(everything, has("seven"));
+
+    // The payloads decoded for the scan of `node`, its records checked
+    size_t payloads(const RecordNode node)
+    {
+        const expected = naive(node, records, reading);
+        assert(expected.length);
+        format.takePayloads();
+        assert(env.scan(node, reading) == expected);
+        const scanned = format.takePayloads();
+        assert(env.count(node, reading) == expected.length && format.takePayloads() == scanned);
+        return scanned;
+    }
+
+    foreach (node; [app("a1"), RecordNode.unite(app("a1"), app("a2")), RecordNode.subtract(everything, app("a1"))])
+        assert(payloads(node) == 0);
+    foreach (node; [sevens, RecordNode.intersect(app("a1"), sevens), RecordNode.unite(app("a1"), sevens),
+            RecordNode.subtract(app("a1"), sevens), RecordNode.where(app("a1"), has("seven"))])
+        assert(payloads(node) == lines, "a record is decoded once for all the filters: with it for them all");
 }
 
 @("scanNode: a limit takes the first records from the start, the last from the end, each in order")
@@ -854,9 +891,10 @@ version (unittest)
 {
     import std.random : Mt19937, uniform;
 
-    // Random trees over the records of `reading`: sets few and long, filters common and rare, ranges, and the trees
-    // made before taken again (shared nodes); with `slices`, slices too
-    private struct RandomTrees
+    // Random trees over a log of `bigLog` records, no other, read by `reading` (all of it or a part): sets few and
+    // long, filters common and rare, ranges, and the trees made before taken again (shared nodes); with `slices`,
+    // slices too
+    package struct RandomTrees
     {
         LogReading reading;
         Mt19937 rng;

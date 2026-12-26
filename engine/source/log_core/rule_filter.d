@@ -168,6 +168,9 @@ struct ColumnCondition
         }
     }
 
+    //! Whether `matches` reads the payload of a record (LogFilter.needsPayload)
+    bool needsPayload() const pure nothrow @nogc => kind == ColumnKind.Payload;
+
     bool matches(scope ref const(LogMessage!wchar) item) const
     {
         if (ofControls(check)) // of a record without the field too
@@ -597,8 +600,8 @@ final class ColumnFilter : LogFilter!wchar
 
         _includes = includes;
         _excludes = excludes;
-        static bool readsPayload(Rule rule) => rule.any!(c => c.kind == ColumnKind.Payload);
-        _needsPayload = includes.any!readsPayload || excludes.any!readsPayload;
+        static bool needs(Rule rule) => rule.any!(c => c.needsPayload);
+        _needsPayload = includes.any!needs || excludes.any!needs;
     }
 
     //! @returns null if there is no enabled include or exclude rule to apply

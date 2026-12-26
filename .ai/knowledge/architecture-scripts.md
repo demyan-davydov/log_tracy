@@ -152,7 +152,9 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   `node_plan` (a bound tree, `BoundNode`, planned once: the candidates, the numbers it can have by its sets
   alone, and the check of a candidate, one formula of its filters and of membership of sets; joins of one
   kind are one term and their sets one set) and `node_block` (a block computes its candidates and runs the
-  check on each, `BlockRun`: a record is read only if no set rules it out, and decoded once; of the filters
+  check on each, `BlockRun`: a record is read only if no set rules it out, and decoded once, with its payload if
+  one of the filters needs it (`Plan.needsPayload`), the bytes of the next candidates read ahead (`ReadAhead`) if the
+  check reads each of them whatever it is told first, not if a set may tell it alone (`Plan.readsEveryCandidate`); of the filters
   of a join the one that settles it more often is run first; a check of one filter, or of a set or a filter,
   is a loop of its own). In `node_scan`
   `runNode` / `countRun` are what a run asks (the tree bound and what is computed apart decided by `node_bind`'s
