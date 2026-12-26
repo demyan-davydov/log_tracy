@@ -37,8 +37,7 @@ second once the log is loaded.
 
 ## Connect a Client
 
-1. Settings, MCP Server: **Turn On**. The server listens on this machine only (`127.0.0.1`) and
-   asks every client for a token; release builds keep it off until you turn it on.
+1. Settings, MCP Server: **Turn On**. Release builds keep it off until you do.
 2. Under **Connect a Client** pick Claude Code, Codex, Gemini CLI or VS Code, copy the command and
    run it in a terminal once (any of them works whatever model it runs: Claude Code on DeepSeek
    too). For Claude Code it looks like this:
