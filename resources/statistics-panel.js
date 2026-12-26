@@ -27,7 +27,7 @@ class StatisticsBlock {
         this.choice = new StatisticsChoice; // by the keys of its items
         this.items = []; // of the legend
         this.boxes = []; // the checkbox of each of them
-        root.append(<div class="statistics-title hint"><div class="statistics-name">{name}</div></div>);
+        root.append(<div class="statistics-title"><div class="statistics-name">{name}</div></div>);
         root.append(<div class="statistics-figure" />);
         root.append(<div class="statistics-legend" />);
         this.chart = new Chart(root.$(".statistics-figure"), { kind: "stacked" });

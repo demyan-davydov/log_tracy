@@ -16,7 +16,7 @@ html {
 
 /* The sizes of the text of every window, in points (a size of text, not of a space around it): the name of the
    program in About, the titles (of the windows, the sections of Settings, the status views, the goal and the
-   subheadings of the MCP page), the text itself (the controls and the menus too), the secondary text (.hint, .error-note, .details, the
+   subheadings of the MCP page, the names of the bars of File Info), the text itself (the controls and the menus too), the secondary text (.hint, .error-note, .details, the
    captions of a slider) and the marks of a few letters (the switches of a chip, the format on a plate of a recent
    file). The log tables have sizes of their own (source/ui/log_table/log_look.d) */
 :root {
@@ -1866,16 +1866,18 @@ input[type=text].filter-name-edit {
     margin: 4dip 0 4dip var(--statistics-side); /* not a padding: the bar fills its element (chart.js) */
 }
 
-/* What a bar is of, while there are several */
+/* What a bar is of, while there are several: a subheading, set apart from the names of the legends */
 .statistics-title {
     display: none;
     margin: 0 6dip;
+    font-size: var(--font-title);
 }
 
 .log-statistics.several > .statistics-blocks > .statistics-block > .statistics-title {
     display: block;
     flow: horizontal;
     border-spacing: 12dip;
+    vertical-align: baseline; /* the name and the smaller line of how much is counted */
 }
 
 .statistics-name {

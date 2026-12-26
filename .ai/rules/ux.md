@@ -685,7 +685,7 @@ modules stay: without them an agent makes its own.
 62. **Text sizes in points, by meaning.** A size of text is in points, not in em: em is for a
     space or a size that follows the text around it (a key in a line of a title). Every
     size is a variable of `style.css`, one of a short list: the name of the app (About), a
-    title (the subheadings of the MCP page too), the body (the text, the controls, the menus),
+    title (subheadings too: of the MCP page, of the bars of File Info), the body (the text, the controls, the menus),
     small, tiny. Two hard requirements of the user: the list stays short, so that sizes and
     their variety don't spread, and it is not changed at random: no size of its own for one case,
     no step added or value moved in passing, only on purpose, as a change of the scale. The

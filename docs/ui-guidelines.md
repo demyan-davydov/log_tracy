@@ -33,7 +33,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **App name** | `var(--font-app-name)` (15pt) | `600` | `var(--text-main)` | `h1` окна About |
 | **Title** | `var(--font-title)` (13pt; compact status: `var(--font-body)`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
-| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.notice-plate.zoom` `var(--text-notice)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.notice-plate` (плашки масштаба и сообщения) |
+| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.notice-plate.zoom` `var(--text-notice)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.statistics-title` (названия полосок File Info), `.notice-plate` (плашки масштаба и сообщения) |
 | **Base Body / Controls** | `var(--font-body)` (10pt) | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
 | **Secondary / Hints** | `var(--font-small)` (9pt) | `400` (Opened: `600`) | `var(--text-hint)`; у `.recent-files-header` `var(--text-label)` | `.hint` (пояснения, пустые состояния), `.details` (сведения о файле: размер, формат, дата, папка), подписи ползунка, `.recent-files-header` (`600`) |
 | **Micro / Badges** | `var(--font-tiny)` (8pt) | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.flag-mark` (`.*` и `Aa` чипа и истории), `.recent-file-badge` |
