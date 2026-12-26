@@ -1,13 +1,13 @@
-// What the summary of the records on the File Info page shows, see resources/log-summary.js.
+// What the statistics of the records on the File Info page shows, see resources/log-statistics.js.
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { levelItems, stateText, summaryView, ValueItems } from "../../resources/log-summary.js";
-import { noValue, others, SummaryChoice } from "../../resources/summary-choice.js";
+import { levelItems, stateText, statisticsView, ValueItems } from "../../resources/log-statistics.js";
+import { noValue, others, StatisticsChoice } from "../../resources/statistics-choice.js";
 
 const counts = { none: 0, fatal: 0, error: 3, warn: 200, info: 799, debug: 0, verbose: 0 };
 
-const noChoice = new SummaryChoice;
+const noChoice = new StatisticsChoice;
 
 test("an item for each level from the gravest, its records and after a comma its share of those counted", () => {
     const items = levelItems({ counts, quick: {} }, noChoice);
@@ -43,10 +43,10 @@ test("a log counted whole once and growing since doesn't say it counts: the line
     assert.equal(stateText({ state: "catchingUp", counts }), "");
 });
 
-test("the summary: nothing for a log with no level, a wait while the log is loaded, the counts after", () => {
-    assert.equal(summaryView(null), "nothing");
-    assert.equal(summaryView({ state: "counting", loadProgress: 0, counts, quick: {} }), "loading", "from the very start");
-    assert.equal(summaryView({ state: "counting", loadProgress: null, counts, quick: {} }), "counts", "counted after the load");
+test("the statistics: nothing for a log with no level, a wait while the log is loaded, the counts after", () => {
+    assert.equal(statisticsView(null), "nothing");
+    assert.equal(statisticsView({ state: "counting", loadProgress: 0, counts, quick: {} }), "loading", "from the very start");
+    assert.equal(statisticsView({ state: "counting", loadProgress: null, counts, quick: {} }), "counts", "counted after the load");
 });
 
 const column = (values, missing = 0, rest = 0) =>
@@ -62,7 +62,7 @@ test("the values as the backend orders them, then no value though no record is w
 });
 
 test("the others hidden have their item though there are none: to be shown again", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     choice.take({ only: ["A"] });
     assert.ok(keysOf(new ValueItems().update(column({ A: 1 }), false, choice)).includes(others));
 });
@@ -103,7 +103,7 @@ test("the places are given again to a log opened anew and to one counted from th
 });
 
 test("no item goes while a choice waits to be applied", () => {
-    const items = new ValueItems, choice = new SummaryChoice;
+    const items = new ValueItems, choice = new StatisticsChoice;
     items.update(column({ A: 5, B: 4 }), false, choice);
     choice.setShown("B", false, ["A", "B", noValue]);
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), false, choice)), ["A", "B", "C", noValue]);
@@ -112,13 +112,13 @@ test("no item goes while a choice waits to be applied", () => {
 });
 
 test("the item of no level stays while hiding it waits, though there are none by now", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     choice.setShown("none", false, []);
     assert.equal(levelItems({ counts, quick: {} }, choice).at(-1).key, "none");
 });
 
 test("the others stay too while a choice waits, though there are none by now", () => {
-    const items = new ValueItems, choice = new SummaryChoice;
+    const items = new ValueItems, choice = new StatisticsChoice;
     choice.take({ only: ["A"] });
     const legend = keysOf(items.update(column({ A: 5 }), false, choice));
     choice.setShown(others, true, legend);
@@ -128,7 +128,7 @@ test("the others stay too while a choice waits, though there are none by now", (
 });
 
 test("a value pushed out while a choice waits is not counted twice: what it shows is taken from the others", () => {
-    const items = new ValueItems, choice = new SummaryChoice;
+    const items = new ValueItems, choice = new StatisticsChoice;
     items.update(column({ A: 50, X: 10 }, 0, 9), false, choice);
     choice.setShown("A", false, ["A", "X", noValue, others]);
     const countsOf = shown => Object.fromEntries(shown.map(({ key, count }) => [key, count]));
@@ -139,7 +139,7 @@ test("a value pushed out while a choice waits is not counted twice: what it show
 });
 
 test("nor while the log is counted for the first time; the places are given by frequency once the choice is settled", () => {
-    const items = new ValueItems, choice = new SummaryChoice;
+    const items = new ValueItems, choice = new StatisticsChoice;
     items.update(column({ A: 5, B: 4 }), true, choice);
     choice.setShown("B", false, ["A", "B", noValue]);
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), true, choice)), ["A", "B", "C", noValue]);

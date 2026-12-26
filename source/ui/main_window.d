@@ -434,13 +434,13 @@ class MainWindow : SciterWindow
             // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
-        case "getSummary":
-            // getSummary(docId) -> {state, counts, columns, quick, loadProgress}, null with nothing to count, see ui/summary_json
-            answer(_session.summaryJson(docParam()));
+        case "getStatistics":
+            // getStatistics(docId) -> {state, counts, columns, quick, loadProgress}, null with nothing to count, see ui/log_statistics_json
+            answer(_session.logStatisticsJson(docParam()));
             return true;
-        case "wantSummary":
-            // wantSummary(docId, wanted): the records are to be counted for the summary, or no more
-            _session.wantSummary(docParam(), param!bool(1));
+        case "wantStatistics":
+            // wantStatistics(docId, wanted): the records are to be counted for the statistics, or no more
+            _session.wantStatistics(docParam(), param!bool(1));
             return true;
         case "loadDescriptions":
             // loadDescriptions(docId, path) -> error message, "" if asked (read in the background)

@@ -12,7 +12,7 @@
 //! which waits for the filter and the search and is waited for by them (domain/order_request). Sorted, it decides
 //! when the records not shown yet (LogIndex.Unshown) are merged a batch at a time (domain/batch_wait: polled, not while the
 //! user's filter or search runs or the views are held, holdMerges). While wanted, its records are counted by
-//! level and by value once nothing else is to be done (wantSummary, summary: LogIndex counts, it tells how far that is).
+//! level and by value once nothing else is to be done (wantStatistics, statistics: LogIndex counts, it tells how far that is).
 module domain.log_document;
 
 import domain.document;
@@ -146,7 +146,7 @@ class LogDocument : Document
     private bool _failed; // the index can't be brought up to date: nothing more is asked of it
     private bool _loadCompleted; // the load reached the end of the source once
     private float _loadShare = 0; // how far the load got (passProgress)
-    private bool _summaryCounted; // every record was counted once (LogSummary.State.complete), by the format it has
+    private bool _statisticsCounted; // every record was counted once (LogStatistics.State.complete), by the format it has
     private TrText _failure; // why the document is done for: its load or a later pass failed
     // The user asked to stop it: told when the pass it stopped ends
     private bool _cancelFilter;
@@ -960,22 +960,22 @@ class LogDocument : Document
         return state;
     }
 
-    override void wantSummary(bool wanted)
+    override void wantStatistics(bool wanted)
     {
-        _index.wantSummary(wanted);
+        _index.wantStatistics(wanted);
     }
 
-    override LogSummary summary()
+    override LogStatistics statistics()
     {
-        LogSummary summary;
-        if (!_index.countsSummary)
-            return summary;
+        LogStatistics statistics;
+        if (!_index.statisticsOn)
+            return statistics;
         bool ofFound; // every record found is counted; of the log only once it is loaded, as allCounted tells
-        summary.records = _index.countedRecords(ofFound);
-        summary.state = _loadCompleted && ofFound ? LogSummary.State.complete
-            : _failed || sourceLost ? LogSummary.State.stopped
-            : _summaryCounted ? LogSummary.State.catchingUp : LogSummary.State.counting;
-        return summary;
+        statistics.records = _index.countedRecords(ofFound);
+        statistics.state = _loadCompleted && ofFound ? LogStatistics.State.complete
+            : _failed || sourceLost ? LogStatistics.State.stopped
+            : _statisticsCounted ? LogStatistics.State.catchingUp : LogStatistics.State.counting;
+        return statistics;
     }
 
     //! Every record the log has is counted, wanted now or not, the log loaded
@@ -1122,7 +1122,7 @@ class LogDocument : Document
         if (_pendingFormat !is null)
         {
             _index.replaceFormat(_pendingFormat);
-            _summaryCounted = false; // they are counted from the start
+            _statisticsCounted = false; // they are counted from the start
             _pendingFormat = null;
             applyPendingChoice();
             rebuildViews(true);
@@ -1163,8 +1163,8 @@ class LogDocument : Document
                 start(Operation.BuildSearchIndex);
             _clearingSearch = filter is null && _searching;
         }
-        // The count for the summary tells the end of no operation: one with nothing to build doesn't wait for it
-        if (_index.summaryOnlyBehind && !_loading)
+        // The count for the statistics tells the end of no operation: one with nothing to build doesn't wait for it
+        if (_index.statisticsOnlyBehind && !_loading)
             endWithNoPass();
         startPassIfBehind();
         if (passRunning)
@@ -1238,8 +1238,8 @@ class LogDocument : Document
             return;
         if (_reopenWanted || detectPending || _offerRounds)
             return; // not split by the format its name tells, while its bytes may tell another
-        // The passes that count for the summary follow one another: the new bytes are asked for between them
-        if (pollDue && _index.summaryOnlyBehind)
+        // The passes that count for the statistics follow one another: the new bytes are asked for between them
+        if (pollDue && _index.statisticsOnlyBehind)
             return;
         if (!_index.runPass())
             return;
@@ -1338,8 +1338,8 @@ class LogDocument : Document
         // First, however it ended: the blocks it built before a stop are kept
         if (e.timesChanged)
             _events.publish(TimeSummaryChanged());
-        if (e.summaryChanged)
-            _events.publish(LogSummaryChanged());
+        if (e.statisticsChanged)
+            _events.publish(LogStatisticsChanged());
         if (ofOrder)
             return orderPassFinished(e);
         // First: HeadTrimmed goes before the ends of the operations this pass ends with
@@ -1401,7 +1401,7 @@ class LogDocument : Document
         }
         // Also if the count is wanted no more by now. An empty log has nothing counted
         if (allCounted && _index.messageCount)
-            _summaryCounted = true;
+            _statisticsCounted = true;
 
         applyPending();
         tellOrderPending();
@@ -5418,11 +5418,11 @@ version (Posix)
         assert(!doc.mainView.fetchItem(1000, item), "a message read as zeros is not returned");
         assert(doc.sourceLost);
 
-        doc.wantSummary(true);
+        doc.wantStatistics(true);
         doc.dispatchEvents();
         doc.dispatchEvents();
         assert(lostEvents == 1, "reported once");
-        assert(doc.summary.state == LogSummary.State.stopped, "no more records are counted");
+        assert(doc.statistics.state == LogStatistics.State.stopped, "no more records are counted");
 
         doc.applySearchFilter(new ConstFilter(true));
         doc.dispatchEvents();
@@ -8374,7 +8374,7 @@ unittest
     assert(wanted == 1);
 }
 
-@("LogDocument.summary: counted while wanted, told by LogSummaryChanged, the log polled meanwhile; no operation")
+@("LogDocument.statistics: counted while wanted, told by LogStatisticsChanged, the log polled meanwhile; no operation")
 unittest
 {
     import formats.logcat : LogcatFormat;
@@ -8387,19 +8387,19 @@ unittest
     scope (exit)
         doc.destroy();
     size_t told, started;
-    doc.events.subscribe((const LogSummaryChanged e) { ++told; });
+    doc.events.subscribe((const LogStatisticsChanged e) { ++told; });
     doc.events.subscribe((const OperationStarted e) { ++started; });
     waitIdle(doc);
-    assert(doc.summary == LogSummary.init && told == 0, "not wanted");
+    assert(doc.statistics == LogStatistics.init && told == 0, "not wanted");
 
-    doc.wantSummary(true);
-    assert(doc.summary.state == LogSummary.State.counting);
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete && told == 1);
-    assert(doc.summary.records.levels.byLevel[LogLevel.Error] == 1 && doc.summary.records.levels.byLevel[LogLevel.Info] == 1);
+    doc.wantStatistics(true);
+    assert(doc.statistics.state == LogStatistics.State.counting);
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete && told == 1);
+    assert(doc.statistics.records.levels.byLevel[LogLevel.Error] == 1 && doc.statistics.records.levels.byLevel[LogLevel.Info] == 1);
 
     source.write("E/Tag( 1): three\n");
-    dispatchUntil(doc, () => doc.summary.records.levels.byLevel[LogLevel.Error] == 2 && told == 2);
-    assert(told == 2 && doc.summary.state == LogSummary.State.complete);
+    dispatchUntil(doc, () => doc.statistics.records.levels.byLevel[LogLevel.Error] == 2 && told == 2);
+    assert(told == 2 && doc.statistics.state == LogStatistics.State.complete);
     assert(started == 1, "the load only");
 }
 
@@ -8419,10 +8419,10 @@ unittest
     assert(!doc.state.loading && doc.state.loadShare == 1);
 }
 
-@("LogDocument.summary: counted whole once, a log that grows catches up; its format replaced, it is counted as at first")
+@("LogDocument.statistics: counted whole once, a log that grows catches up; its format replaced, it is counted as at first")
 unittest
 {
-    import domain.index.summary_counts : LevelTally;
+    import domain.index.statistics_counts : LevelTally;
     import formats.logcat : LogcatFormat;
 
     auto source = new MemorySource(1 << 20);
@@ -8432,24 +8432,24 @@ unittest
     scope (exit)
         doc.destroy();
     waitIdle(doc);
-    doc.wantSummary(true);
-    assert(doc.summary.state == LogSummary.State.counting);
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete);
+    doc.wantStatistics(true);
+    assert(doc.statistics.state == LogStatistics.State.counting);
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete);
 
-    doc.wantSummary(false); // the next record is found and not counted
+    doc.wantStatistics(false); // the next record is found and not counted
     source.write("E/Tag( 1): two\n");
     dispatchUntil(doc, () => doc.messageCount == 2);
-    doc.wantSummary(true);
-    assert(doc.summary.state == LogSummary.State.catchingUp);
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete);
+    doc.wantStatistics(true);
+    assert(doc.statistics.state == LogStatistics.State.catchingUp);
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete);
     waitIdle(doc); // the pass that counted told its end: the format is replaced at once
 
     doc.replaceFormat(new LogcatFormat(LogcatFormat.Variant.Brief), "");
-    assert(doc.summary.state == LogSummary.State.counting && doc.summary.records.levels == LevelTally.init, "not as if they were all");
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete);
+    assert(doc.statistics.state == LogStatistics.State.counting && doc.statistics.records.levels == LevelTally.init, "not as if they were all");
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete);
 }
 
-@("LogDocument.summary: a poll due as a portion is counted goes before the next one: the new bytes don't wait for the whole count")
+@("LogDocument.statistics: a poll due as a portion is counted goes before the next one: the new bytes don't wait for the whole count")
 unittest
 {
     import log_core.log_level : LogLevel;
@@ -8458,7 +8458,7 @@ unittest
     import std.path : buildPath;
 
     enum line = "E/T( 1): a\n";
-    enum portion = LogIndex.summaryPortion;
+    enum portion = LogIndex.statisticsPortion;
     const path = buildPath(tempDir(), "log_document_levels_poll.log"); // a file: its new bytes are told by a poll alone
     write(path, line.replicate(portion + 1));
     scope (exit)
@@ -8468,18 +8468,18 @@ unittest
         doc.destroy();
     waitIdle(doc);
     ulong[] counted; // as each pass that counted told
-    doc.events.subscribe((const LogSummaryChanged e) { counted ~= doc.summary.records.levels.byLevel[LogLevel.Error]; });
+    doc.events.subscribe((const LogStatisticsChanged e) { counted ~= doc.statistics.records.levels.byLevel[LogLevel.Error]; });
 
-    doc.wantSummary(true);
+    doc.wantStatistics(true);
     doc.dispatchEvents(); // the first portion is being counted
     assert(doc.passRunning);
     appendTo(path, line);
     testNow += pastPoll;
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete && counted.length > 1);
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete && counted.length > 1);
     assert(counted == [portion, portion + 2], "read before the rest was counted");
 }
 
-@("LogDocument.summary: a search with nothing to look in ends at once, not with the count for the summary")
+@("LogDocument.statistics: a search with nothing to look in ends at once, not with the count for the statistics")
 unittest
 {
     import formats.logcat : LogcatFormat;
@@ -8493,8 +8493,8 @@ unittest
     waitIdle(doc);
     doc.applyViewFilter(new ConstFilter(false));
     waitIdle(doc);
-    doc.wantSummary(true); // behind from now on
+    doc.wantStatistics(true); // behind from now on
     doc.applySearchFilter(new ConstFilter(true));
     assert(!doc._searching && doc.passRunning, "the count runs, the search is over");
-    dispatchUntil(doc, () => doc.summary.state == LogSummary.State.complete);
+    dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete);
 }

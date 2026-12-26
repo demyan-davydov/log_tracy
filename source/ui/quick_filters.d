@@ -113,7 +113,7 @@ FilterSet[] quickSets(const(ColumnInfo)[] columns, QuickFilters quick)
 }
 
 //! @returns those of `quick` that a log of `columns` is filtered by: the levels if it has a column of the level, the values of a
-//!   column if it has that column and it is one summed up (ColumnInfo.inSummary); the others are not set
+//!   column if it has that column and it is one summed up (ColumnInfo.inStatistics); the others are not set
 QuickFilters applicable(const(ColumnInfo)[] columns, QuickFilters quick) pure nothrow @safe
 {
     import std.algorithm.searching : any;
@@ -122,7 +122,7 @@ QuickFilters applicable(const(ColumnInfo)[] columns, QuickFilters quick) pure no
         quick.hiddenLevels = LevelSet.init;
     immutable(ColumnValues)[] values;
     foreach (ref chosen; quick.values)
-        if (columns.any!((ref c) => c.inSummary && c.id == chosen.columnId))
+        if (columns.any!((ref c) => c.inStatistics && c.id == chosen.columnId))
             values ~= chosen;
     quick.values = values;
     return quick;
@@ -307,8 +307,8 @@ version (unittest)
 {
     import log_core.log_message : TimeKind;
 
-    private immutable ColumnInfo[] summed = [ColumnInfo("app", "App", ColumnKind.Text, 0, inSummary: true),
-        ColumnInfo("type", "Type", ColumnKind.Enum, 1, TimeKind.None, 0, ["LOG", "CTRL"], inSummary: true),
+    private immutable ColumnInfo[] summed = [ColumnInfo("app", "App", ColumnKind.Text, 0, inStatistics: true),
+        ColumnInfo("type", "Type", ColumnKind.Enum, 1, TimeKind.None, 0, ["LOG", "CTRL"], inStatistics: true),
         ColumnInfo("ctx", "Ctx", ColumnKind.Text, 2), ColumnInfo("payload", "Message", ColumnKind.Payload)];
 
     private QuickFilters ofJson(string json)

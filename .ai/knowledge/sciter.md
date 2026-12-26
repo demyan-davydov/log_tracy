@@ -478,13 +478,13 @@ was removed with the move to 6.0.5.7.
   the hit test of the document; with half of the size the wheel scrolled the table under it, checked by hand). Handlers answering `false` don't do it: an event goes to the ancestors, not to what lies under.
   Its children are out of reach too: a layer over the page can't let the mouse through and keep its buttons.
 - Buttons over a page that scrolls, the mouse reaching both: a line in the flow before the page with `position: relative` and
-  `height: 0`, the buttons in it `position: absolute`; they are found outside its box and placed at once (`.summary-buttons` of
+  `height: 0`, the buttons in it `position: absolute`; they are found outside its box and placed at once (`.statistics-buttons` of
   `style.css`). What fails: the line absolute (the buttons stand where the layout before put them); the line moved down by
   `margin-top` with the same `margin-bottom` negative (everything above it gets no mouse); a `transform` of the buttons (drawn in
   one place, pressed in another). By element from point in a hidden window of scapp 6.0.5.7 and 6.0.6.9, macOS, 2026-12-26.
 - A `calc()` with a `var()` in a margin of the CSS is not counted again when the script changes the variable, on the element or
   on its parent; a margin or a border set by the script is taken at once (6.0.5.7, scapp in a
-  hidden window, macOS, 2026-12-26). So the room of the scroll bar at `.summary-buttons` is its transparent border.
+  hidden window, macOS, 2026-12-26). So the room of the scroll bar at `.statistics-buttons` is its transparent border.
 - `min()` and `max()` don't work in `left`, `top` and margins; `clamp(0dip, 100%, X)` does, X a plain length or a variable
   of one: no `calc()`, no sum (the same versions).
 

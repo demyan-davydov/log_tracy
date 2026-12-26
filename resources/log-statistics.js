@@ -1,8 +1,8 @@
-//! What the summary of the records on the File Info page (summary-panel.js) shows for backend.summary: the items of its legends, by level
-// and by the values of each column summed up (the app, the ECU, the type of DLT). Without Sciter: tests/js/log-summary.test.mjs.
+//! What the statistics of the records on the File Info page (statistics-panel.js) shows for backend.statistics: the items of its legends, by level
+// and by the values of each column summed up (the app, the ECU, the type of DLT). Without Sciter: tests/js/log-statistics.test.mjs.
 import { groupDigits } from "./file-info.js";
 import { levelNames, levelTitle } from "./levels.js";
-import { noValue, others } from "./summary-choice.js";
+import { noValue, others } from "./statistics-choice.js";
 import { tr } from "./i18n/i18n.js";
 
 const sumOf = counts => Object.values(counts).reduce((all, count) => all + count, 0);
@@ -21,14 +21,14 @@ function legendItem(key, name, count, whole, color) {
     return { key, name, count, amount: groupDigits(count) + (share && `, ${share}`), color };
 }
 
-// What is shown for backend.summary: "nothing" for a log with no level, "loading" (a wait, no numbers and nothing to
+// What is shown for backend.statistics: "nothing" for a log with no level, "loading" (a wait, no numbers and nothing to
 // choose) while the log is loaded for the first time, "counts" after
-export function summaryView(summary) {
-    if (!summary) return "nothing";
-    return summary.loadProgress === null ? "counts" : "loading";
+export function statisticsView(statistics) {
+    if (!statistics) return "nothing";
+    return statistics.loadProgress === null ? "counts" : "loading";
 }
 
-// How much of the log the counts are of (backend.summary), "" for all of it, and while they catch up with a log that grew since
+// How much of the log the counts are of (backend.statistics), "" for all of it, and while they catch up with a log that grew since
 // it was counted whole: soon done, a line that comes and goes would only blink
 export function stateText({ state, counts }) {
     if (state === "stopped") return tr("Not all records are counted");
@@ -37,8 +37,8 @@ export function stateText({ state, counts }) {
     return counted ? tr("Counting... {count}", { count: groupDigits(counted) }) : tr("Counting...");
 }
 
-// The items of the legend of the levels for backend.summary, `key` the name of the level: from the gravest, then the records with no
-// level (named "none" by the backend), if there are any or they are hidden, by the filter or by `choice` (SummaryChoice) not applied
+// The items of the legend of the levels for backend.statistics, `key` the name of the level: from the gravest, then the records with no
+// level (named "none" by the backend), if there are any or they are hidden, by the filter or by `choice` (StatisticsChoice) not applied
 // yet: to be shown again
 export function levelItems({ counts, quick: { hiddenLevels = [] } }, choice) {
     const whole = sumOf(counts);
@@ -47,7 +47,7 @@ export function levelItems({ counts, quick: { hiddenLevels = [] } }, choice) {
 }
 
 // --value-share-1 and on of the themes: in this order neighbours are told apart. More than the values the backend tells by itself
-// (mostNamed of ui/summary_json): room for a few chosen by the filter
+// (mostNamed of ui/log_statistics_json): room for a few chosen by the filter
 const colors = 8;
 
 // A value of a column as the user sees it
@@ -67,9 +67,9 @@ export class ValueItems {
         this.pinned = false; // the places are given: the log was counted whole once
     }
 
-    // @param column - of `columns` of backend.summary
+    // @param column - of `columns` of backend.statistics
     // @param counting - the log was never counted whole: the places are by the counts of now
-    // @param choice - SummaryChoice of the column, which has taken the filter told with `column` (take): the others hidden by it have
+    // @param choice - StatisticsChoice of the column, which has taken the filter told with `column` (take): the others hidden by it have
     //   their item. While it waits to be applied no item goes, nor are the places given: what was unchecked is seen
     // @returns the items (legendItem): the values, then no value, always, then the others, while there are some or they are hidden
     update(column, counting, choice) {

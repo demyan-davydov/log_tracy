@@ -12,7 +12,7 @@ import log_core.log_filter;
 import log_core.log_format;
 import log_core.byte_source;
 
-import domain.index.summary_counts : CountedRecords, LevelTally, SummaryCounts, SummaryTally;
+import domain.index.statistics_counts : CountedRecords, LevelTally, StatisticsCounts, StatisticsTally;
 import domain.index.match_scan : Found, RecordsOf, recordsArePositions, scanMatches;
 import domain.index.order_growth : inOrderEnd, mergeIntoTail, MergedTail;
 import domain.index.time_sort_run : OrderChangeEnd, OrderRun, orderOf,
@@ -74,8 +74,8 @@ struct PassFinished
     //! The time summary changed in the pass, however it ended: it got blocks, or stopped being usable
     //! (RecordStore.timesUsable)
     bool timesChanged;
-    //! Records were counted for the summary of the File Info page in the pass, however it ended (LogIndex.wantSummary)
-    bool summaryChanged;
+    //! Records were counted for the statistics of the File Info page in the pass, however it ended (LogIndex.wantStatistics)
+    bool statisticsChanged;
 }
 
 //! @brief The indexes of a log and the passes that bring them up to date.
@@ -112,9 +112,9 @@ struct LogIndex
     //! while their pages are in the cache. A trial value
     enum followRecords = 16 * scanBlockLength;
 
-    //! Records a pass counts for the summary (wantSummary) at most: between two of them the source is polled and a sort asked
+    //! Records a pass counts for the statistics (wantStatistics) at most: between two of them the source is polled and a sort asked
     //! meanwhile starts, neither of which stops a pass. A trial value
-    enum summaryPortion = 64 * scanBlockLength;
+    enum statisticsPortion = 64 * scanBlockLength;
 
     alias Operation = Document.Operation;
 
@@ -137,8 +137,8 @@ struct LogIndex
     //! the UI thread while no pass runs, cleared by the pass that merges them and by what changes the views
     private bool _batchDue;
     private Duration _lastMergeTime; // how long the last merge of a batch took (lastMergeTime): of the worker
-    private SummaryCounts _counts; // the records by level and by value, as far as counted: of the worker, under the mutex
-    private bool _summaryWanted; // wantSummary: of the UI thread
+    private StatisticsCounts _counts; // the records by level and by value, as far as counted: of the worker, under the mutex
+    private bool _statisticsWanted; // wantStatistics: of the UI thread
 
     private BackgroundSlot _backgroundSlot;
     private ScopedMutex _mutex; // guards what a pass appends to the parts, against the UI thread
@@ -210,12 +210,12 @@ struct LogIndex
         }
     }
 
-    // The records are counted for the summary anew, from the first one left
+    // The records are counted for the statistics anew, from the first one left
     private void restartCounts()
     {
         const format = _store.format;
         // A stream lets its earliest records go (trim), a file never does
-        _counts = SummaryCounts(format is null ? null : format.columns, _store.isStream, _store.first);
+        _counts = StatisticsCounts(format is null ? null : format.columns, _store.isStream, _store.first);
     }
 
     //! Asks the running pass to stop: it ends as cancelled, and what it brought
@@ -290,22 +290,22 @@ struct LogIndex
         _batchDue = true;
     }
 
-    //! @brief Whether the records are to be counted for the summary of the File Info page (not the time summary, which is always
-    //! built): by their level and by the values of the columns of ColumnInfo.inSummary (countedRecords), of a format with a
-    //! column of the level only. Passes of their own count them, summaryPortion records each, once nothing else is behind, so
+    //! @brief Whether the records are to be counted for the statistics of the File Info page (the time summary is always
+    //! built): by their level and by the values of the columns of ColumnInfo.inStatistics (countedRecords), of a format with a
+    //! column of the level only. Passes of their own count them, statisticsPortion records each, once nothing else is behind, so
     //! that a filter, a search or a sort never waits for more than the end of the one running. Not wanted any more, what was
     //! counted stays and is gone on from. Told at any time
-    void wantSummary(bool wanted) pure nothrow @nogc
+    void wantStatistics(bool wanted) pure nothrow @nogc
     {
-        _summaryWanted = wanted;
+        _statisticsWanted = wanted;
     }
 
     //! The records are counted: wanted, and the format has a level
-    bool countsSummary() const pure nothrow @nogc
+    bool statisticsOn() const pure nothrow @nogc
     {
         import log_core.column_lookup : firstLevelColumn;
 
-        return _summaryWanted && _store.format !is null && firstLevelColumn(_store.format.columns) >= 0;
+        return _statisticsWanted && _store.format !is null && firstLevelColumn(_store.format.columns) >= 0;
     }
 
     //! The records counted so far, by level and by the values of the columns summed up; none once the format is replaced.
@@ -331,16 +331,16 @@ struct LogIndex
         return _counts.covered >= _store.length;
     }
 
-    //! Only records not counted are behind (wantSummary). While no pass runs
-    bool summaryOnlyBehind()
+    //! Only records not counted are behind (wantStatistics). While no pass runs
+    bool statisticsOnlyBehind()
     {
-        return !_store.lost && !viewsBehind && !orderBehind && !timesBehind && summaryBehind;
+        return !_store.lost && !viewsBehind && !orderBehind && !timesBehind && statisticsBehind;
     }
 
     // Asked while no pass runs
-    private bool summaryBehind() const pure nothrow @nogc
+    private bool statisticsBehind() const pure nothrow @nogc
     {
-        return countsSummary && _counts.covered < _store.length;
+        return statisticsOn && _counts.covered < _store.length;
     }
 
     //! How long the last merge of a batch into the sorted order took, its work off the lock and its putting in under
@@ -545,14 +545,14 @@ struct LogIndex
     //! split into records, records held for the parts of a message that its
     //! end lets out, a load no byte will end (only of a source that is filling it waits for the next ones), an
     //! index doesn't cover what it is built over, the time summary doesn't cover the full blocks of the records, or
-    //! records wanted counted (wantSummary) aren't
+    //! records wanted counted (wantStatistics) aren't
     bool behind()
     {
         assert(!busy, "a pass is running");
-        return viewsBehind || !_store.lost && (orderBehind || timesBehind || summaryBehind);
+        return viewsBehind || !_store.lost && (orderBehind || timesBehind || statisticsBehind);
     }
 
-    //! behind() without the order, the time summary and the count for the summary: what the views and the load need. Not while a pass runs
+    //! behind() without the order, the time summary and the count for the statistics: what the views and the load need. Not while a pass runs
     bool viewsBehind()
     {
         assert(!busy, "a pass is running");
@@ -598,7 +598,7 @@ struct LogIndex
     //! no pass of its own; a pass with only the time summary behind runs that stage alone, no operation. Sorted by time,
     //! the first stage of each round grows the order (growOrder: the records in time appended, a batch due merged
     //! into its tail). A change of the order asked for (wantOrder) runs as a pass of its own once nothing else is
-    //! behind (buildsOrderOnly: decided as it starts), and records are counted for the summary of the File Info page (wantSummary) by passes of their
+    //! behind (buildsOrderOnly: decided as it starts), and records are counted for the statistics of the File Info page (wantStatistics) by passes of their
     //! own after that. Reports
     //! its own facts only, which operations they are of is the document's to say:
     //! PassProgress* (how far it got: throttled, and every time the load reaches the end
@@ -617,7 +617,7 @@ struct LogIndex
         // Decided before it starts: the worker reads it
         // The order after the views and the time summary (wantOrder): a time summary behind them alone is built first
         const ordersOnly = !viewsBehind && !timesBehind && orderBehind;
-        const summaryOnly = summaryOnlyBehind;
+        const statisticsOnly = statisticsOnlyBehind;
         _orderRun.passStarts(ordersOnly);
 
         // Stays Failed unless the pass returns normally: an Error a test caught (utils/fatal) is a failure
@@ -633,14 +633,14 @@ struct LogIndex
             const timesBefore = _store.timesCovered, usableBefore = _store.timesUsable;
             const countedBefore = _counts.covered;
             scope (exit)
-                finished.summaryChanged = _counts.covered != countedBefore;
+                finished.statisticsChanged = _counts.covered != countedBefore;
             scope (exit)
                 finished.timesChanged = _store.timesCovered != timesBefore || _store.timesUsable != usableBefore;
             try
             {
                 if (ordersOnly)
                     orderPass();
-                finished.result = ordersOnly || (summaryOnly ? countSummary(ctx) : pass(ctx, progress, stage))
+                finished.result = ordersOnly || (statisticsOnly ? countStatistics(ctx) : pass(ctx, progress, stage))
                     ? OperationFinished.Result.Completed : OperationFinished.Result.Cancelled;
                 finished.error = TrText.init;
             }
@@ -1402,21 +1402,21 @@ struct LogIndex
         return done || full;
     }
 
-    //! @brief Counts the next records not counted (wantSummary), summaryPortion at most: what a block counted is added
+    //! @brief Counts the next records not counted (wantStatistics), statisticsPortion at most: what a block counted is added
     //! under the mutex as soon as it and those before it are done, and stays after a cancel
     //! @return false if the pass was cancelled or the index is closing
-    private bool countSummary(BackgroundSlot.Ctx* ctx)
+    private bool countStatistics(BackgroundSlot.Ctx* ctx)
     {
         import domain.index.record_fold : foldRecords;
 
         const records = _store.records; // the worker: no record is being appended
         const from = _counts.covered;
-        const to = records.length - from > summaryPortion ? from + summaryPortion : records.length;
+        const to = records.length - from > statisticsPortion ? from + statisticsPortion : records.length;
         const columns = _counts.columns;
-        const done = foldRecords!SummaryTally(records, from, to, (size_t position) => position,
-            (ref SummaryTally tally, size_t record, ref const(LogMessage!wchar) msg) { tally.add(columns, msg); },
+        const done = foldRecords!StatisticsTally(records, from, to, (size_t position) => position,
+            (ref StatisticsTally tally, size_t record, ref const(LogMessage!wchar) msg) { tally.add(columns, msg); },
             () => ctx.cancelled,
-            (size_t end, ref SummaryTally tally) {
+            (size_t end, ref StatisticsTally tally) {
                 synchronized (mutex)
                     _counts.add(end, tally);
                 return true;
@@ -1789,7 +1789,7 @@ version (unittest)
         OperationFinished.Result result;
         PassProgress last; // the last positions it reported (an event that overrides the earlier ones)
         bool timesChanged; // PassFinished.timesChanged
-        bool summaryChanged; // PassFinished.summaryChanged
+        bool statisticsChanged; // PassFinished.statisticsChanged
     }
 
     //! @return how the last pass the events of `events` tell of ended, with its last positions
@@ -1800,7 +1800,7 @@ version (unittest)
         auto finished = events.subscribe((const PassFinished e) {
             ending.result = e.result;
             ending.timesChanged = e.timesChanged;
-            ending.summaryChanged = e.summaryChanged;
+            ending.statisticsChanged = e.statisticsChanged;
             seen = true;
         });
         auto progress = events.subscribe((const PassProgress e) { ending.last = e; });
@@ -4324,7 +4324,7 @@ unittest
     failsOn("the anchors alone", null, (ref LogIndex index) => index.runBuildSearchIndex(null, anchors));
 }
 
-// ─── The records counted for the summary ───────────────────────────────────────────────────
+// ─── The records counted for the statistics ───────────────────────────────────────────────────
 
 version (unittest)
 {
@@ -4357,7 +4357,7 @@ version (unittest)
     }
 }
 
-@("LogIndex.wantSummary: the records are counted once wanted, by a pass of their own after the others, and as the log grows")
+@("LogIndex.wantStatistics: the records are counted once wanted, by a pass of their own after the others, and as the log grows")
 unittest
 {
     import formats.logcat : LogcatFormat;
@@ -4370,26 +4370,26 @@ unittest
     endingOf(events);
     assert(!index.behind && index.counted.levels == LevelTally.init && !index.foundCounted, "not wanted: not counted");
 
-    index.wantSummary(true);
-    assert(index.behind && index.summaryOnlyBehind && !index.viewsBehind);
-    assert(index.runPass() && endingOf(events).summaryChanged);
+    index.wantStatistics(true);
+    assert(index.behind && index.statisticsOnlyBehind && !index.viewsBehind);
+    assert(index.runPass() && endingOf(events).statisticsChanged);
     assert(index.counted.levels == ofEach(10) && index.foundCounted && !index.behind);
     bool all;
     assert(index.countedRecords(all).levels == ofEach(10) && all);
 
     source.write(leveledLines(6));
-    assert(index.behind && !index.summaryOnlyBehind, "the load first");
-    assert(index.runPass() && !endingOf(events).summaryChanged);
-    assert(index.counted.levels == ofEach(10) && !index.foundCounted && index.summaryOnlyBehind);
+    assert(index.behind && !index.statisticsOnlyBehind, "the load first");
+    assert(index.runPass() && !endingOf(events).statisticsChanged);
+    assert(index.counted.levels == ofEach(10) && !index.foundCounted && index.statisticsOnlyBehind);
     assert(index.countedRecords(all).levels == ofEach(10) && !all, "more came");
-    index.wantSummary(false);
+    index.wantStatistics(false);
     assert(!index.behind);
-    index.wantSummary(true);
-    assert(index.runPass() && endingOf(events).summaryChanged);
+    index.wantStatistics(true);
+    assert(index.runPass() && endingOf(events).statisticsChanged);
     assert(index.counted.levels == ofEach(12) && index.foundCounted, "gone on from what was counted");
 }
 
-@("LogIndex.wantSummary: a pass takes a part of the records, the next one goes on")
+@("LogIndex.wantStatistics: a pass takes a part of the records, the next one goes on")
 unittest
 {
     import formats.logcat : LogcatFormat;
@@ -4397,23 +4397,23 @@ unittest
     import utils.event_bus.event_bus_async : EventBusAsync;
 
     enum over = 5;
-    auto text = new char[]((LogIndex.summaryPortion + over) * 8);
-    foreach (i; 0 .. LogIndex.summaryPortion + over)
+    auto text = new char[]((LogIndex.statisticsPortion + over) * 8);
+    foreach (i; 0 .. LogIndex.statisticsPortion + over)
         text[i * 8 .. (i + 1) * 8] = "E/T(1):\n";
     auto events = new EventBusAsync();
     auto index = LogIndex(new GrowingSource(cast(string) text), new LogcatFormat(LogcatFormat.Variant.Brief), events);
     endingOf(events);
-    assert(index.messageCount == LogIndex.summaryPortion + over);
-    index.wantSummary(true);
+    assert(index.messageCount == LogIndex.statisticsPortion + over);
+    index.wantStatistics(true);
     index.runPass();
     endingOf(events);
-    assert(index.counted.levels.byLevel[].sum == LogIndex.summaryPortion && !index.foundCounted && index.summaryOnlyBehind);
+    assert(index.counted.levels.byLevel[].sum == LogIndex.statisticsPortion && !index.foundCounted && index.statisticsOnlyBehind);
     index.runPass();
     endingOf(events);
-    assert(index.counted.levels.byLevel[].sum == LogIndex.summaryPortion + over && index.foundCounted);
+    assert(index.counted.levels.byLevel[].sum == LogIndex.statisticsPortion + over && index.foundCounted);
 }
 
-@("LogIndex.wantSummary: a format with no level has nothing to count")
+@("LogIndex.wantStatistics: a format with no level has nothing to count")
 unittest
 {
     import formats.plain_text : PlainTextFormat;
@@ -4422,8 +4422,8 @@ unittest
     auto events = new EventBusAsync();
     auto index = LogIndex(new GrowingSource("a line\n"), new PlainTextFormat(), events);
     endingOf(events);
-    index.wantSummary(true);
-    assert(!index.countsSummary && !index.behind);
+    index.wantStatistics(true);
+    assert(!index.statisticsOn && !index.behind);
 }
 
 @("LogIndex.replaceFormat: the records are counted by level anew: the descriptions of a format may tell it")
@@ -4435,7 +4435,7 @@ unittest
     auto events = new EventBusAsync();
     auto index = LogIndex(new GrowingSource(leveledLines(9)), new LogcatFormat(LogcatFormat.Variant.Brief), events);
     endingOf(events);
-    index.wantSummary(true);
+    index.wantStatistics(true);
     index.runPass();
     endingOf(events);
     assert(index.counted.levels == ofEach(3) && index.foundCounted);
@@ -4446,7 +4446,7 @@ unittest
 @("LogIndex.countedRecords: the records of DLT by ECU, app and type with the levels, those of no app apart; what a stream let go taken out")
 unittest
 {
-    import domain.index.summary_counts : ColumnCounts, inOrder, ValueCount;
+    import domain.index.statistics_counts : ColumnCounts, inOrder, ValueCount;
     import formats.dlt.format : DltFormat;
     import formats.dlt.testing_utils : BuildV1;
     import std.algorithm : map, sum;
@@ -4457,7 +4457,7 @@ unittest
     control.appId = "DA1\0";
     control.type = 3;
     bare.extended = false;
-    enum span = SummaryCounts.spanLength;
+    enum span = StatisticsCounts.spanLength;
     const head = log.bytes().replicate(span);
     auto source = new RingGrowing(1 << 24);
     source.write(cast(string) head.idup);
@@ -4474,7 +4474,7 @@ unittest
     }
 
     ColumnCounts[] told() => index.counted.columns.map!(column => inOrder(column)).array;
-    index.wantSummary(true);
+    index.wantStatistics(true);
     countAll();
     assert(told[1] == ColumnCounts("app", 0, 0, [ValueCount("APP1", span)]));
     source.write(cast(string)(control.bytes().replicate(span) ~ bare.bytes().replicate(2)).idup);
@@ -4492,7 +4492,7 @@ unittest
 @("LogIndex.replaceFormat: the records are counted by value anew: the descriptions tell the app of a record without one")
 unittest
 {
-    import domain.index.summary_counts : ValueCount;
+    import domain.index.statistics_counts : ValueCount;
     import formats.dlt.format : DltFormat;
     import formats.dlt.fibex : fibexOf, logFrame, parseFibex, textPdu;
     import formats.dlt.testing_utils : BuildV1, bytesOf;
@@ -4505,7 +4505,7 @@ unittest
     auto events = new EventBusAsync();
     auto index = LogIndex(new GrowingSource(cast(string) bare.bytes().replicate(3).idup), new DltFormat(), events);
     endingOf(events);
-    index.wantSummary(true);
+    index.wantStatistics(true);
     index.runPass();
     endingOf(events);
     assert(index.counted.columns[1].noValue == 3 && index.counted.columns[1].values.length == 0);
@@ -4531,7 +4531,7 @@ unittest
     endingOf(events);
     index.trim(text.length);
     assert(index.firstMessage == 9);
-    index.wantSummary(true);
+    index.wantStatistics(true);
     index.runPass();
     endingOf(events);
     assert(index.counted.levels == ofEach(10_000) && index.foundCounted);

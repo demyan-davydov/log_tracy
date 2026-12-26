@@ -6,7 +6,7 @@
   threads at once (the blocks of `utils/parallel_scan` and the UI thread): a filter doesn't
   change once built. `needsPayload()` tells whether it reads the payload (`ColumnFilter`: if a condition of its rules is on
   it; the others: always, which is safe, true meaning only that it may) and goes with the scan to the message (`LogMessage.needsPayload`): false, DLT leaves the payload
-  undecoded, the fields being the same; other formats decode it as ever. The count for the summary asks for none either.
+  undecoded, the fields being the same; other formats decode it as ever. The count for the statistics asks for none either.
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
@@ -139,7 +139,7 @@
   `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, its part of `inPlaceOf`, the refusal of one the log
   can't be filtered by in `DocumentFilters.setQuick`, and its line with a cross on the Filters page (`quickLines` of
   `quick-filters.js`). `backend.setQuickFilters` replaces them all, so a page sends back those it doesn't show as it got them
-  (`SummaryPanel.apply`). A saved label the enum column no longer has is passed over, the others of the rule work.
+  (`StatisticsPanel.apply`). A saved label the enum column no longer has is passed over, the others of the rule work.
 - Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
   `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
 - The quick filters saved for a log may differ from those the view is filtered by: a cancel of the filter restored as the

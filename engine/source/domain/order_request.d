@@ -2,7 +2,7 @@
 //! cancelled, waiting for the pass running, told to the index once none runs; how the last change ended, and a sort
 //! that found no time, or the records in order, remembered until the log has more records (noTimeIn, inOrderIn). The pass of the index that does it is
 //! domain/index/time_sort_run. Also where a change asked is (OrderChangePhase, of OrderState) and the pass of the index
-//! running as the document sees it (PassNow: of the order, or any other: of the views, the time summary, the summary of File Info).
+//! running as the document sees it (PassNow: of the order, or any other: of the views, the time summary, the statistics of File Info).
 module domain.order_request;
 
 import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;

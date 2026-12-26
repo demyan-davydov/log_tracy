@@ -1,13 +1,13 @@
-// What the user chooses to see by a legend of the summary, see resources/summary-choice.js.
+// What the user chooses to see by a legend of the statistics, see resources/statistics-choice.js.
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { noValue, others, SummaryChoice } from "../../resources/summary-choice.js";
+import { noValue, others, StatisticsChoice } from "../../resources/statistics-choice.js";
 
 const legend = ["A", "B", noValue, others];
 
 test("items hidden and shown again are no change, whatever the order; no value is hidden as any other", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     assert.deepEqual([choice.changed, choice.filter], [false, {}]);
     choice.setShown("B", false, legend);
     choice.setShown(noValue, false, legend);
@@ -19,7 +19,7 @@ test("items hidden and shown again are no change, whatever the order; no value i
 });
 
 test("those hidden stand till others are chosen; dropped, the choice goes back to them", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     choice.take({ hidden: ["debug"] });
     assert.deepEqual([choice.filter, choice.changed], [{ hidden: ["debug"] }, false]);
     choice.setShown("debug", false, []);
@@ -31,7 +31,7 @@ test("those hidden stand till others are chosen; dropped, the choice goes back t
 });
 
 test("the others hidden: the values shown are named, a new one is hidden; shown again, those hidden are", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     choice.setShown("B", false, legend);
     choice.setShown(others, false, legend);
     assert.deepEqual(choice.filter, { only: ["", "A"] });
@@ -44,7 +44,7 @@ test("the others hidden: the values shown are named, a new one is hidden; shown 
 });
 
 test("a choice stays while the same filter is told, whatever its order, and goes when another is", () => {
-    const choice = new SummaryChoice;
+    const choice = new StatisticsChoice;
     choice.take({ hidden: ["B", ""] });
     choice.setShown("A", false, legend);
     choice.take({ hidden: ["", "B"] });

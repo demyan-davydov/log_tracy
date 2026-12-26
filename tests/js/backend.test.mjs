@@ -59,8 +59,8 @@ test("JSON results come parsed", () => {
         { call: ["getDocumentInfo", 3], value: { records: 5 } });
     assert.deepEqual(callOf(() => backend.timeRange(3), `{"ms": 5}`),
         { call: ["getTimeRange", 3], value: { ms: 5 } });
-    assert.deepEqual(callOf(() => backend.summary(3), `{"quick": {}}`),
-        { call: ["getSummary", 3], value: { quick: {} } });
+    assert.deepEqual(callOf(() => backend.statistics(3), `{"quick": {}}`),
+        { call: ["getStatistics", 3], value: { quick: {} } });
     assert.deepEqual(callOf(() => backend.viewCounts(3), `{"total": 5}`),
         { call: ["getViewCounts", 3], value: { total: 5 } });
     assert.deepEqual(callOf(() => backend.attachments(3), `[{"id": 0}]`),
@@ -135,10 +135,10 @@ test("no answer gives the value of nothing", () => {
     assert.equal(callOf(() => backend.workspaceInfo(), undefined).value, null);
 });
 
-test("the quick filters go as one; the count for the summary is asked for", () => {
+test("the quick filters go as one; the count for the statistics is asked for", () => {
     assert.deepEqual(callOf(() => backend.setQuickFilters(3, { hiddenLevels: ["info"] }), undefined),
         { call: ["setQuickFilters", 3, `{"hiddenLevels":["info"]}`], value: "" });
-    assert.deepEqual(callOf(() => backend.wantSummary(3, true)).call, ["wantSummary", 3, true]);
+    assert.deepEqual(callOf(() => backend.wantStatistics(3, true)).call, ["wantStatistics", 3, true]);
 });
 
 test("JSON arguments are sent as text", () => {

@@ -1050,17 +1050,17 @@ unittest
 unittest
 {
     import std.algorithm : count;
-    import domain.index.summary_counts : maxSummaryColumns;
+    import domain.index.statistics_counts : maxStatisticsColumns;
     import log_core.column_lookup : firstLevelColumn;
     import log_core.log_format : ColumnInfo, ColumnKind;
 
     void check(const(ColumnInfo)[] columns, string which)
     {
-        const summed = columns.count!(c => c.inSummary);
-        assert(summed <= maxSummaryColumns, which);
+        const summed = columns.count!(c => c.inStatistics);
+        assert(summed <= maxStatisticsColumns, which);
         assert(summed == 0 || firstLevelColumn(columns) >= 0, which ~ ": nothing is counted without a level");
         foreach (ref column; columns)
-            assert(!column.inSummary || column.kind == ColumnKind.Text || column.kind == ColumnKind.Enum, which ~ ": " ~ column.id);
+            assert(!column.inStatistics || column.kind == ColumnKind.Text || column.kind == ColumnKind.Enum, which ~ ": " ~ column.id);
     }
 
     foreach (detector; detectors())

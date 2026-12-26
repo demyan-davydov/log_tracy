@@ -59,14 +59,14 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   or an archive: `ScanWindow` then serves from `data()` as before) and lets its buffer go at the end of
   a pass. A format that decides by bytes that the window moves out (more than `lead` before the place
   of the scan, bytes of a file rewritten in place) would break it: a log only grows. The other
-  stages read through the mapping. The scans that decode (the filter, the search, the count for the summary, the folds of an agent's
+  stages read through the mapping. The scans that decode (the filter, the search, the count for the statistics, the folds of an agent's
   program: all by `eachDecoded` of `domain/index/block_loop`; not the scans of trees, `log_algebra/node_scan`) first read the bytes of their records in big pieces and drop them
   (`ReadAhead`, `domain/index/read_ahead`): the pages are in the cache of the system by the time the records are
   decoded. Only a source that reads for several threads at once
   is read so (`ReadableSource.readsInParallel`): a file on Windows isn't, its handle does the reads one by one and the poll of the
   UI thread would wait among them. It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
   shows few) are not read ahead, and past the records asked for it reads only once they go on from those read before
-  (a few left out between don't matter), in pieces that grow with what was read so, up to 1 MB. A stop of the scan is
+  (a few left out between don't matter), in pieces that grow with what was read so, up to 512 KB (`ReadAhead.defaultPiece`). A stop of the scan is
   asked before each piece and gives the block up at once, so a piece is no bigger than the speed asks. On a log that is in the cache already
   it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
   the load just read being in the cache. A read that fails (its medium is gone) gives zeros and
@@ -533,17 +533,17 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
     reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
     decoding).
-  - the count of the records for the summary of the File Info page, by level and by the values of the columns a format marks
-    `ColumnInfo.inSummary` (the ECU, the app and the type of DLT) (`LogIndex.countSummary`, `domain/index/summary_counts`): a pass of its own, once
-    wanted (`Document.wantSummary`: the File Info page is shown, as the count decodes the whole log) and nothing
+  - the count of the records for the statistics of the File Info page, by level and by the values of the columns a format marks
+    `ColumnInfo.inStatistics` (the ECU, the app and the type of DLT) (`LogIndex.countStatistics`, `domain/index/statistics_counts`): a pass of its own, once
+    wanted (`Document.wantStatistics`: the File Info page is shown, as the count decodes the whole log) and nothing
     else is behind (the views, the order, the time summary), so it never holds a load or a filter; in portions
-    (`summaryPortion`), told by `PassFinished.summaryChanged` → `LogSummaryChanged`, without an operation; the source is polled between them
-    (`LogDocument.startPassIfBehind`, `summaryOnlyBehind`). What was counted stays when no longer wanted. The levels and the values are of the same
-    records always: one `SummaryCounts`, read by one call (`Document.summary`), every value of a column told (`ColumnCounts`): the few named on the page are chosen by `ui/summary_json`. A block counts into a `SummaryTally` (a `KeyTable` a
+    (`statisticsPortion`), told by `PassFinished.statisticsChanged` → `LogStatisticsChanged`, without an operation; the source is polled between them
+    (`LogDocument.startPassIfBehind`, `statisticsOnlyBehind`). What was counted stays when no longer wanted. The levels and the values are of the same
+    records always: one `StatisticsCounts`, read by one call (`Document.statistics`), every value of a column told (`ColumnCounts`): the few named on the page are chosen by `ui/log_statistics_json`. A block counts into a `StatisticsTally` (a `KeyTable` a
     column); the sum knows at most `maxValues` values a column, each by a number, the records of the rest counted with no name. Of
     a stream the counts are kept by spans of records too, arrays by those numbers with no names of their own, so a trim takes whole
     spans out and frees the numbers of the values gone; a file lets nothing go and keeps none. No value is a value too, told by
-    `log_core/value_presence`, for the count and the filter alike. Another format counts anew (`LogSummary.State`: `counting` till every record was
+    `log_core/value_presence`, for the count and the filter alike. Another format counts anew (`LogStatistics.State`: `counting` till every record was
     counted once by the format, `catchingUp` as the log grows after that);
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once

@@ -1,8 +1,8 @@
-//! SummaryCounts: how many records of a log have each level, and each value of the columns summed up on the File Info
-//! page (ColumnInfo.inSummary: the app, the ECU, the type of DLT), counted by passes of LogIndex as they are asked for
-//! (LogIndex.countSummary): the records covered so far, what the ring of a stream let go taken out again. SummaryTally:
+//! StatisticsCounts: how many records of a log have each level, and each value of the columns summed up on the File Info
+//! page (ColumnInfo.inStatistics: the app, the ECU, the type of DLT), counted by passes of LogIndex as they are asked for
+//! (LogIndex.countStatistics): the records covered so far, what the ring of a stream let go taken out again. StatisticsTally:
 //! the records of a block, a block a thread. CountedRecords: what was counted, to be read off the lock;
-//! which values the page tells by name is the window's to choose (ui/summary_json).
+//! which values the page tells by name is the window's to choose (ui/log_statistics_json).
 //!
 //! A value may be any text, so the values told apart are bounded (maxValues a column): a record of one more is counted
 //! too, but with no name (unnamed). The sums are exact whatever the log. The name of a value is lost if it is first met
@@ -10,7 +10,7 @@
 //! empty one, which always has room.
 //!
 //! Not thread-safe: the worker of a pass adds to it under the mutex of the index, the UI thread reads it so.
-module domain.index.summary_counts;
+module domain.index.statistics_counts;
 
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_level : LogLevel;
@@ -21,8 +21,8 @@ import utils.key_table : KeyTable;
 //! The values of a column told apart, at most, besides no value
 enum size_t maxValues = 1024;
 
-//! The columns of a format summed up, at most (ColumnInfo.inSummary)
-enum size_t maxSummaryColumns = 4;
+//! The columns of a format summed up, at most (ColumnInfo.inStatistics)
+enum size_t maxStatisticsColumns = 4;
 
 //! The records of a range by their level: LogLevel.None, those with none
 struct LevelTally
@@ -49,7 +49,7 @@ struct LevelTally
 }
 
 //! A column summed up
-struct SummaryColumn
+struct StatisticsColumn
 {
     string id;
     private ValuePresence _presence;
@@ -69,17 +69,17 @@ struct SummaryColumn
     }
 }
 
-//! @returns the columns of `columns` summed up (ColumnInfo.inSummary), in their order
-SummaryColumn[] summaryColumns(const(ColumnInfo)[] columns) pure
+//! @returns the columns of `columns` summed up (ColumnInfo.inStatistics), in their order
+StatisticsColumn[] statisticsColumns(const(ColumnInfo)[] columns) pure
 {
-    SummaryColumn[] result;
+    StatisticsColumn[] result;
     foreach (ref column; columns)
-        if (column.inSummary)
+        if (column.inStatistics)
         {
             assert(column.kind == ColumnKind.Text || column.kind == ColumnKind.Enum && column.labels.length <= wchar.max);
-            result ~= SummaryColumn(column.id, ValuePresence(column), column.labels);
+            result ~= StatisticsColumn(column.id, ValuePresence(column), column.labels);
         }
-    assert(result.length <= maxSummaryColumns);
+    assert(result.length <= maxStatisticsColumns);
     return result;
 }
 
@@ -94,7 +94,7 @@ private struct ValueTally
     ulong unnamed;
     private uint _last; // the value added last, if there is any: records in a row often have one
 
-    void add(ref const SummaryColumn column, scope ref const(LogMessage!wchar) msg) nothrow @nogc
+    void add(ref const StatisticsColumn column, scope ref const(LogMessage!wchar) msg) nothrow @nogc
     {
         if (!column._presence.of(msg))
             count(null);
@@ -127,13 +127,13 @@ private struct ValueTally
 }
 
 //! The records of a block, by level and by the values of the columns summed up
-struct SummaryTally
+struct StatisticsTally
 {
     private LevelTally _levels;
-    private ValueTally[maxSummaryColumns] _values; // by column
+    private ValueTally[maxStatisticsColumns] _values; // by column
 
-    //! @param columns - SummaryCounts.columns, the same ones for every record
-    void add(scope const(SummaryColumn)[] columns, scope ref const(LogMessage!wchar) msg) nothrow @nogc
+    //! @param columns - StatisticsCounts.columns, the same ones for every record
+    void add(scope const(StatisticsColumn)[] columns, scope ref const(LogMessage!wchar) msg) nothrow @nogc
     {
         _levels.add(msg.level);
         foreach (i, ref column; columns)
@@ -164,7 +164,7 @@ struct CountedRecords
     ColumnCounts[] columns; //!< those summed up, in their order in the log
 }
 
-struct SummaryCounts
+struct StatisticsCounts
 {
     //! The records a span keeps its own counts of, at least (one `add` is never split): the ring of a stream lets them go
     //! together
@@ -181,14 +181,14 @@ struct SummaryCounts
     // The records of a column
     private struct ColumnTotal
     {
-        Value[] values; // the first is no value, there for good: put by the constructor of SummaryCounts, as one written here
+        Value[] values; // the first is no value, there for good: put by the constructor of StatisticsCounts, as one written here
             // would be one array that every column shares
         uint[wstring] numbers; // of the values that are there, by their keys; no value left out
         uint[] free; // the numbers no value has
         ulong unnamed; // of the values that found no room
 
         // The number of the value of `key`, a new one's too; false: there is no room for it
-        bool numberOf(ref const SummaryColumn column, scope const(wchar)[] key, out uint number)
+        bool numberOf(ref const StatisticsColumn column, scope const(wchar)[] key, out uint number)
         {
             if (key.length == 0)
                 return true; // the first
@@ -242,7 +242,7 @@ struct SummaryCounts
         Column[] columns;
     }
 
-    private SummaryColumn[] _columns;
+    private StatisticsColumn[] _columns;
     private bool _letsGo;
     private LevelTally _levels;
     private ColumnTotal[] _totals; // by column
@@ -254,7 +254,7 @@ struct SummaryCounts
     //! @param first - the first record to count
     this(const(ColumnInfo)[] columns, bool letsGo, size_t first) pure
     {
-        _columns = summaryColumns(columns);
+        _columns = statisticsColumns(columns);
         _letsGo = letsGo;
         foreach (ref column; _columns)
             _totals ~= ColumnTotal([Value.init]);
@@ -262,7 +262,7 @@ struct SummaryCounts
     }
 
     //! What the tally of a block is filled by
-    const(SummaryColumn)[] columns() const pure nothrow @nogc
+    const(StatisticsColumn)[] columns() const pure nothrow @nogc
     {
         return _columns;
     }
@@ -274,7 +274,7 @@ struct SummaryCounts
     }
 
     //! The records [covered, end) are counted: `block`
-    void add(size_t end, ref const SummaryTally block)
+    void add(size_t end, ref const StatisticsTally block)
     {
         assert(end >= _covered);
         // A growing log is counted a few records at a time: they join the last span till it is long enough
@@ -292,7 +292,7 @@ struct SummaryCounts
         _covered = end;
     }
 
-    private static void addColumn(ref const SummaryColumn column, ref const ValueTally tally, ref ColumnTotal total,
+    private static void addColumn(ref const StatisticsColumn column, ref const ValueTally tally, ref ColumnTotal total,
         Span.Column* span)
     {
         ulong unnamed = tally.unnamed;
@@ -362,14 +362,14 @@ version (unittest)
     import log_core.log_message : TimeKind;
 
     private immutable ColumnInfo[] testColumns = [ColumnInfo("time", "Time", ColumnKind.Time),
-        ColumnInfo("app", "App", ColumnKind.Text, 0, inSummary: true, noneText: "-"),
+        ColumnInfo("app", "App", ColumnKind.Text, 0, inStatistics: true, noneText: "-"),
         ColumnInfo("ctx", "Ctx", ColumnKind.Text, 1),
-        ColumnInfo("type", "Type", ColumnKind.Enum, 2, TimeKind.None, 0, ["LOG", "CTRL"], inSummary: true)];
+        ColumnInfo("type", "Type", ColumnKind.Enum, 2, TimeKind.None, 0, ["LOG", "CTRL"], inStatistics: true)];
 
     //! Adds a block of a record for each of `apps`, an Error of the type LOG; null: neither an app, nor a type, nor a level
-    private void addBlock(ref SummaryCounts counts, const(string)[] apps)
+    private void addBlock(ref StatisticsCounts counts, const(string)[] apps)
     {
-        SummaryTally block;
+        StatisticsTally block;
         foreach (app; apps)
         {
             LogMessage!wchar msg;
@@ -405,12 +405,12 @@ version (unittest)
         return counts;
     }
 
-    private ColumnCounts appsOf(ref const SummaryCounts counts)
+    private ColumnCounts appsOf(ref const StatisticsCounts counts)
     {
         return inOrder(counts.countedRecords.columns[0]);
     }
 
-    private ulong errorsOf(ref const SummaryCounts counts)
+    private ulong errorsOf(ref const StatisticsCounts counts)
     {
         return counts.countedRecords.levels.byLevel[LogLevel.Error];
     }
@@ -427,10 +427,10 @@ unittest
     assert(tally.byLevel[LogLevel.Warn] == 2 && tally.byLevel[LogLevel.None] == 2);
 }
 
-@("SummaryCounts: blocks make one sum, each value by its name, no value apart")
+@("StatisticsCounts: blocks make one sum, each value by its name, no value apart")
 unittest
 {
-    auto counts = SummaryCounts(testColumns, false, 0);
+    auto counts = StatisticsCounts(testColumns, false, 0);
     addBlock(counts, ["rare1", "B", "A", "A", null]);
     addBlock(counts, ["rare2", "A", "B", "-"]);
     assert(counts.covered == 9 && errorsOf(counts) == 8 && counts.countedRecords.levels.byLevel[LogLevel.None] == 1);
@@ -440,10 +440,10 @@ unittest
     assert(counts.countedRecords.columns[1] == ColumnCounts("type", 1, 0, [ValueCount("LOG", 8)]));
 }
 
-@("SummaryCounts: past the bound a new value has no name, its records are counted; one known goes on, after any others of a block")
+@("StatisticsCounts: past the bound a new value has no name, its records are counted; one known goes on, after any others of a block")
 unittest
 {
-    auto counts = SummaryCounts(testColumns, false, 0);
+    auto counts = StatisticsCounts(testColumns, false, 0);
     addBlock(counts, ["known"] ~ manyApps(maxValues + 5));
     addBlock(counts, manyApps(2 * maxValues, "b") ~ ["late", "late", "known", null]);
     const apps = appsOf(counts);
@@ -452,15 +452,15 @@ unittest
     assert(apps.noValue == 1, "no value always has room");
 }
 
-@("SummaryCounts: a block of long texts, each of its own, takes a bounded memory; every record is counted")
+@("StatisticsCounts: a block of long texts, each of its own, takes a bounded memory; every record is counted")
 unittest
 {
     import std.array : replicate;
 
     enum apps = 4000;
     const names = manyApps(apps, "x".replicate(250));
-    SummaryTally block;
-    auto counts = SummaryCounts(testColumns, false, 0);
+    StatisticsTally block;
+    auto counts = StatisticsCounts(testColumns, false, 0);
     foreach (name; names)
     {
         LogMessage!wchar msg;
@@ -474,22 +474,22 @@ unittest
     assert(counted.unnamed + counted.values.length == apps, "each of one record");
 }
 
-@("SummaryCounts: a log that lets nothing go keeps no counts but the sum, however long it is")
+@("StatisticsCounts: a log that lets nothing go keeps no counts but the sum, however long it is")
 unittest
 {
-    auto counts = SummaryCounts(testColumns, false, 0);
+    auto counts = StatisticsCounts(testColumns, false, 0);
     foreach (i; 0 .. 4)
-        addBlock(counts, manyApps(SummaryCounts.spanLength));
+        addBlock(counts, manyApps(StatisticsCounts.spanLength));
     assert(counts._spans.length == 0);
 }
 
-@("SummaryCounts.dropBefore: the spans gone whole are taken out, the levels and the values alike, one gone in part stays")
+@("StatisticsCounts.dropBefore: the spans gone whole are taken out, the levels and the values alike, one gone in part stays")
 unittest
 {
     import std.array : replicate;
 
-    enum span = SummaryCounts.spanLength;
-    auto counts = SummaryCounts(testColumns, true, 0);
+    enum span = StatisticsCounts.spanLength;
+    auto counts = StatisticsCounts(testColumns, true, 0);
     addBlock(counts, ["A"].replicate(3)); // a growing log: they join
     addBlock(counts, ["A"].replicate(span - 3));
     addBlock(counts, ["B"].replicate(span));
@@ -504,11 +504,11 @@ unittest
     assert(errorsOf(counts) == 1 && appsOf(counts).values == [ValueCount("A", 1)] && counts.covered == 2 * span + 1);
 }
 
-@("SummaryCounts.dropBefore: a value gone frees its room for another; the records with no name are taken out too")
+@("StatisticsCounts.dropBefore: a value gone frees its room for another; the records with no name are taken out too")
 unittest
 {
-    enum span = SummaryCounts.spanLength;
-    auto counts = SummaryCounts(testColumns, true, 0);
+    enum span = StatisticsCounts.spanLength;
+    auto counts = StatisticsCounts(testColumns, true, 0);
     addBlock(counts, manyApps(span)); // more than the bound: some with no name
     addBlock(counts, ["new", "new"]);
     assert(appsOf(counts).values.length == maxValues && appsOf(counts).unnamed == span - maxValues + 2, "no room for it");
@@ -519,10 +519,10 @@ unittest
     assert(counts._totals[0].values.length == maxValues + 1, "the numbers are given again");
 }
 
-@("SummaryCounts.dropBefore: records gone before they were counted are not waited for")
+@("StatisticsCounts.dropBefore: records gone before they were counted are not waited for")
 unittest
 {
-    auto counts = SummaryCounts(testColumns, true, 7);
+    auto counts = StatisticsCounts(testColumns, true, 7);
     assert(counts.covered == 7);
     addBlock(counts, ["A", "A"]);
     counts.dropBefore(25);

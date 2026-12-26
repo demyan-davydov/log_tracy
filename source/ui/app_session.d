@@ -1830,24 +1830,24 @@ final class AppSession
         return ui is null ? null : ui.filters;
     }
 
-    /// The records of the document summed up, for its File Info page, as ui/summary_json writes them, "null" if it isn't open or
-    /// has nothing to tell. LogSummaryChanged, the progress and the end of the load are told as a change of the file info
-    string summaryJson(DocumentId docId)
+    /// The records of the document summed up, for its File Info page, as ui/log_statistics_json writes them, "null" if it isn't open or
+    /// has nothing to tell. LogStatisticsChanged, the progress and the end of the load are told as a change of the file info
+    string logStatisticsJson(DocumentId docId)
     {
-        import ui.summary_json : summaryJson;
+        import ui.log_statistics_json : logStatisticsJson;
 
         auto filters = filters(docId);
         if (filters is null)
             return "null";
         auto document = _documents.doc(docId);
-        return summaryJson(document.summary, document.state, filters.columns, filters.quick);
+        return logStatisticsJson(document.statistics, document.state, filters.columns, filters.quick);
     }
 
-    /// The File Info page of the document is shown, its records are to be counted for the summary (Document.wantSummary), or no more
-    void wantSummary(DocumentId docId, bool wanted)
+    /// The File Info page of the document is shown, its records are to be counted for the statistics (Document.wantStatistics), or no more
+    void wantStatistics(DocumentId docId, bool wanted)
     {
         if (docId in _documentUis)
-            _documents.doc(docId).wantSummary(wanted);
+            _documents.doc(docId).wantStatistics(wanted);
     }
 
     /// Runs a command on the filters of the document; the sets and the quick filters are remembered
@@ -2395,7 +2395,7 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
-        events.subscribe((const DocumentEvent!LogSummaryChanged e) {
+        events.subscribe((const DocumentEvent!LogStatisticsChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
@@ -2592,7 +2592,7 @@ final class AppSession
         {
             _documents.doc(docId).filterAnew(null, null);
             _documents.doc(docId).showFileOrder(); // a sort that runs is cancelled so
-            _documents.doc(docId).wantSummary(false);
+            _documents.doc(docId).wantStatistics(false);
         }
         _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
@@ -2884,10 +2884,10 @@ version (unittest)
         void loadDescriptions(string path) { loads ~= path; }
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
-        bool summaryWanted; // told by wantSummary
-        void wantSummary(bool wanted) { summaryWanted = wanted; }
-        LogSummary summaryNow; // what summary() tells
-        LogSummary summary() { return summaryNow; }
+        bool statisticsWanted; // told by wantStatistics
+        void wantStatistics(bool wanted) { statisticsWanted = wanted; }
+        LogStatistics statisticsNow; // what statistics() tells
+        LogStatistics statistics() { return statisticsNow; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
         string[] orderCalls; // the calls of the order, by name
         OrderState sortState; // what orderState tells
@@ -7567,10 +7567,10 @@ unittest
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
 }
 
-@("AppSession.summaryJson: of an open document with something counted, with its load and the filter asked of it; else null")
+@("AppSession.logStatisticsJson: of an open document with something counted, with its load and the filter asked of it; else null")
 unittest
 {
-    import domain.document : ColumnCounts, LogSummary, ValueCount;
+    import domain.document : ColumnCounts, LogStatistics, ValueCount;
     import formats.dlt.format : DltFormat;
     import ui.quick_filters : quickFiltersOf;
 
@@ -7578,15 +7578,15 @@ unittest
     f.records.format = new DltFormat();
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
-    assert(f.session.summaryJson(id) == "null" && f.session.summaryJson(DocumentId.init) == "null");
+    assert(f.session.logStatisticsJson(id) == "null" && f.session.logStatisticsJson(DocumentId.init) == "null");
 
-    f.docOf(path).summaryNow.state = LogSummary.State.counting;
-    f.docOf(path).summaryNow.records.columns = [ColumnCounts("app", 0, 0, [ValueCount("A", 3)])];
+    f.docOf(path).statisticsNow.state = LogStatistics.State.counting;
+    f.docOf(path).statisticsNow.records.columns = [ColumnCounts("app", 0, 0, [ValueCount("A", 3)])];
     f.docOf(path).shownState.loaded = false;
     f.docOf(path).shownState.loadShare = 0.25;
     const quick = `{"values": {"app": {"hidden": ["B"]}}}`;
     assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.setQuick(quickFiltersOf(parseJSON(quick)))) == "");
-    const json = parseJSON(f.session.summaryJson(id));
+    const json = parseJSON(f.session.logStatisticsJson(id));
     assert(json["loadProgress"].floating == 0.25 && json["quick"] == parseJSON(quick));
     assert(json["columns"].array[0]["title"].str == "App" && json["columns"].array[0]["values"].array.length == 2);
 }
@@ -7612,7 +7612,7 @@ unittest
     assert(f.session.takeScriptCalls().canFind(told));
 }
 
-@("AppSession.wantSummary: asked of the document till its tab lets it go")
+@("AppSession.wantStatistics: asked of the document till its tab lets it go")
 unittest
 {
     auto f = Fixture.make();
@@ -7621,22 +7621,22 @@ unittest
     const agent = f.store.hold(id); // an AI session, say
     scope (exit)
         f.store.release(agent);
-    f.session.wantSummary(id, true);
-    assert(f.docOf(path).summaryWanted);
+    f.session.wantStatistics(id, true);
+    assert(f.docOf(path).statisticsWanted);
     f.session.closeDocument(id);
-    assert(!f.docOf(path).summaryWanted, "nobody sees them");
-    f.session.wantSummary(DocumentId.init, true); // not open: nothing
+    assert(!f.docOf(path).statisticsWanted, "nobody sees them");
+    f.session.wantStatistics(DocumentId.init, true); // not open: nothing
 }
 
 @("AppSession: the script is told when more records are counted: File Info shows them")
 unittest
 {
-    import domain.document : LogSummaryChanged;
+    import domain.document : LogStatisticsChanged;
 
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
-    f.docOf(testPath("/logs/a.log")).bus.publish(LogSummaryChanged());
+    f.docOf(testPath("/logs/a.log")).bus.publish(LogStatisticsChanged());
     f.session.dispatchEvents();
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
 }
@@ -7656,7 +7656,7 @@ unittest
 @("AppSession: the levels hidden are remembered of the file, told with its levels and restored when it is opened again")
 unittest
 {
-    import domain.document : LogSummary;
+    import domain.document : LogStatistics;
     import formats.logcat : LogcatFormat;
     import log_core.log_level : LogLevel;
     import ui.quick_filters : LevelSet, QuickFilters;
@@ -7668,8 +7668,8 @@ unittest
     const id = f.session.openFile(path).docId;
     assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.setQuick(QuickFilters(calmOnes))) == "");
     assert(savedFilters(f.session.settings.recentFiles, path).quick.hiddenLevels == calmOnes);
-    f.docOf(path).summaryNow.state = LogSummary.State.complete;
-    assert(parseJSON(f.session.summaryJson(id))["quick"] == parseJSON(`{"hiddenLevels": ["info", "debug"]}`));
+    f.docOf(path).statisticsNow.state = LogStatistics.State.complete;
+    assert(parseJSON(f.session.logStatisticsJson(id))["quick"] == parseJSON(`{"hiddenLevels": ["info", "debug"]}`));
 
     f.session.closeDocument(id);
     const again = f.session.openFile(path).docId;

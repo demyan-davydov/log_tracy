@@ -13,9 +13,9 @@ import log_core.byte_source : ReadableSource;
 //! ReadableSource), or not on several threads at once (a file on Windows), is left to its mapping. Not copyable: it holds a buffer, taken at the first read
 struct ReadAhead
 {
-    //! The bytes read at a time, at most: what a stop of the scan waits for here, on every thread of it. A bigger piece reads
-    //! a file not in the cache faster (4 MB by 10 to 25 %)
-    enum size_t defaultPiece = 1024 * 1024;
+    //! The bytes read at a time, at most: what a stop of the scan, and so the window that closes a tab, waits for here, on
+    //! every thread of it. A bigger piece reads the whole of a file not in the cache faster (1 MB by 10 %)
+    enum size_t defaultPiece = 512 * 1024;
     //! Records are nearly one after another while they lie among this many times as many of the log. A trial
     private enum size_t spread = 4;
     //! How many times what was read since the last new place is read at once while the runs go on. Smaller, long bursts take

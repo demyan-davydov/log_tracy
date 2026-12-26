@@ -251,7 +251,7 @@ export const orderState = docId => parsed(xcall("getOrderState", docId), null);
 // doesn't); null if it isn't known or the document isn't open. Asks for nothing: the passes of a file build its
 // time summary as they load it, and onFileInfoChanged tells when it grew (source/ui/app_session.d, timeRangeJson)
 export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
-// The records of the document summed up, by level and by the values of some columns, for its File Info page (source/ui/summary_json.d):
+// The records of the document summed up, by level and by the values of some columns, for its File Info page (source/ui/log_statistics_json.d):
 // {state: "counting" (never all of them yet) | "catchingUp" (they were, more came since) | "complete" | "stopped" (no more will be
 // counted),
 // counts: {a level by its name, "none" for no level: its records},
@@ -259,11 +259,11 @@ export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 // first, then those of its filter however rare, noValue: the records with no value, others: those of the values not in `values`}],
 // quick: the quick filters asked last, as in `filters`; the view may still be filtering by them,
 // loadProgress: the share loaded, 0..1, while the log is loaded for the first time, else null};
-// null for a log with no level and while they aren't wanted (wantSummary). onFileInfoChanged tells when more are counted and as the
+// null for a log with no level and while they aren't wanted (wantStatistics). onFileInfoChanged tells when more are counted and as the
 // load goes on and ends; onFiltersChanged, when the quick filters change
-export const summary = docId => parsed(xcall("getSummary", docId), null);
-// The records of the document are to be counted for `summary` (it costs a read of the log: only while they are shown), or no more
-export const wantSummary = (docId, wanted) => { xcall("wantSummary", docId, wanted); };
+export const statistics = docId => parsed(xcall("getStatistics", docId), null);
+// The records of the document are to be counted for `statistics` (it costs a read of the log: only while they are shown), or no more
+export const wantStatistics = (docId, wanted) => { xcall("wantStatistics", docId, wanted); };
 
 // The numbers the tables say in their headers: {total, filtered, shown, searched, found}, null if the document isn't open
 export const viewCounts = docId => parsed(xcall("getViewCounts", docId), null);

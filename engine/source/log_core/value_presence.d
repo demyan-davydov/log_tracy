@@ -1,5 +1,5 @@
 //! ValuePresence: whether a record has a value in a text or an enum column. The one place that tells it, for the count of the
-//! records by value (domain/index/summary_counts) and for the filter by those values (log_core/rule_filter): what is
+//! records by value (domain/index/statistics_counts) and for the filter by those values (log_core/rule_filter): what is
 //! counted as no value is what the filter hides as such.
 module log_core.value_presence;
 

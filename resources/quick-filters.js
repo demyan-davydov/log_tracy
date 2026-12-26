@@ -1,7 +1,7 @@
 //! The quick filters of a log, those chosen on the File Info page (`quick` of backend.filters), as the lines of the Filters page
 // (filter-panel.js). Without Sciter: tests/js/quick-filters.test.mjs.
 import { levelsText } from "./levels.js";
-import { valueTitle } from "./log-summary.js";
+import { valueTitle } from "./log-statistics.js";
 import { tr } from "./i18n/i18n.js";
 
 // A line for the levels and for each column with a filter, [{ text, title: what its cross does, without: the quick filters with this

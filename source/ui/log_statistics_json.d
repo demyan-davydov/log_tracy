@@ -1,40 +1,40 @@
-//! The records of a log summed up (domain/document LogSummary) as JSON for the script (the File Info page), free of Sciter: the few
+//! The records of a log summed up (domain/document LogStatistics) as JSON for the script (the File Info page), free of Sciter: the few
 //! values of a column told by name are chosen here (namedValues), the rest are told together.
-module ui.summary_json;
+module ui.log_statistics_json;
 
-import domain.document : ColumnCounts, DocumentState, LogSummary, ValueCount;
+import domain.document : ColumnCounts, DocumentState, LogStatistics, ValueCount;
 import log_core.log_format : ColumnInfo;
 import ui.quick_filters : QuickFilters, quickFiltersToJson;
 
 import std.json : JSONValue;
 
-// The most frequent values of a column told by name: resources/log-summary.js has a color for each and two more, for those of the filter
+// The most frequent values of a column told by name: resources/log-statistics.js has a color for each and two more, for those of the filter
 private enum size_t mostNamed = 6;
 
 //! @param state - of the same document
 //! @param columns - of its log, for the titles
 //! @param quick - the quick filters asked of it last: the view may still be filtering by them
-//! @returns {"state": a LogSummary.State by its name,
+//! @returns {"state": a LogStatistics.State by its name,
 //!   "counts": {a level by its name, "none" for no level: its records},
 //!   "columns": the same records by the values of each column summed up, [{"id", "title", "values": [{"value", "count"}] as
 //!     NamedValues.named, "noValue", "others"}],
 //!   "quick": quickFiltersToJson,
 //!   "loadProgress": the share loaded, 0..1, while the log is loaded for the first time, else null};
-//!   "null" if nothing is counted (LogSummary.State.none)
-string summaryJson(const LogSummary summary, const DocumentState state, const(ColumnInfo)[] columns, QuickFilters quick)
+//!   "null" if nothing is counted (LogStatistics.State.none)
+string logStatisticsJson(const LogStatistics statistics, const DocumentState state, const(ColumnInfo)[] columns, QuickFilters quick)
 {
     import log_core.rule_filter : levelNames;
     import std.conv : to;
 
-    if (summary.state == LogSummary.State.none)
+    if (statistics.state == LogStatistics.State.none)
         return "null";
     auto counts = JSONValue.emptyObject;
-    foreach (level, count; summary.records.levels.byLevel)
+    foreach (level, count; statistics.records.levels.byLevel)
         counts.object[levelNames[level]] = JSONValue(count);
     auto summed = JSONValue.emptyArray;
-    foreach (ref column; summary.records.columns)
+    foreach (ref column; statistics.records.columns)
         summed.array ~= columnJson(column, columns, quick);
-    return JSONValue(["state": JSONValue(summary.state.to!string), "counts": counts, "columns": summed,
+    return JSONValue(["state": JSONValue(statistics.state.to!string), "counts": counts, "columns": summed,
         "quick": quickFiltersToJson(quick),
         "loadProgress": state.loading ? JSONValue(state.loadShare) : JSONValue(null)]).toString();
 }
@@ -113,7 +113,7 @@ unittest
     assert(namedValues(counts, 1, ["C"]) == NamedValues([ValueCount("A", 3), ValueCount("C", 1)], 3));
 }
 
-@("summaryJson: the levels by their names, the columns with their titles, the filters asked; null with nothing counted")
+@("logStatisticsJson: the levels by their names, the columns with their titles, the filters asked; null with nothing counted")
 unittest
 {
     import log_core.log_format : ColumnKind;
@@ -121,18 +121,18 @@ unittest
     import std.json : parseJSON;
     import ui.quick_filters : quickFiltersOf;
 
-    const columns = [ColumnInfo("app", "App", ColumnKind.Text, 0, inSummary: true)];
+    const columns = [ColumnInfo("app", "App", ColumnKind.Text, 0, inStatistics: true)];
     DocumentState state;
     state.loaded = true;
-    LogSummary summary;
-    assert(summaryJson(summary, state, columns, QuickFilters.init) == "null");
+    LogStatistics statistics;
+    assert(logStatisticsJson(statistics, state, columns, QuickFilters.init) == "null");
 
-    summary.state = LogSummary.State.complete;
-    summary.records.levels.byLevel[LogLevel.None] = 3;
-    summary.records.levels.byLevel[LogLevel.Verbose] = 40;
-    summary.records.columns = [ColumnCounts("app", 2, 7, [ValueCount("A", 3)]), ColumnCounts("ecu", 12)];
+    statistics.state = LogStatistics.State.complete;
+    statistics.records.levels.byLevel[LogLevel.None] = 3;
+    statistics.records.levels.byLevel[LogLevel.Verbose] = 40;
+    statistics.records.columns = [ColumnCounts("app", 2, 7, [ValueCount("A", 3)]), ColumnCounts("ecu", 12)];
     const quick = `{"values": {"app": {"hidden": ["", "B"]}}}`;
-    const json = parseJSON(summaryJson(summary, state, columns, quickFiltersOf(parseJSON(quick))));
+    const json = parseJSON(logStatisticsJson(statistics, state, columns, quickFiltersOf(parseJSON(quick))));
     assert(json["state"].str == "complete" && json["loadProgress"].isNull && json["quick"] == parseJSON(quick));
     assert(json["counts"]["none"].integer == 3 && json["counts"]["verbose"].integer == 40 && json["counts"]["fatal"].integer == 0);
     assert(json["columns"] == parseJSON(`[

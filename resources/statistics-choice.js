@@ -1,5 +1,5 @@
-//! What the user chooses to see by one legend of the summary on the File Info page (summary-panel.js), not applied yet too: some
-// levels, or some values of a column. Without Sciter: tests/js/summary-choice.test.mjs.
+//! What the user chooses to see by one legend of the statistics on the File Info page (statistics-panel.js), not applied yet too: some
+// levels, or some values of a column. Without Sciter: tests/js/statistics-choice.test.mjs.
 
 // The keys of the items of a legend that are no value of their own: a record with no value (as the backend writes it), and all the
 // values not told by name (no value has this text)
@@ -8,7 +8,7 @@ export const others = "\0";
 
 // The items hidden, or the only ones shown once the others are hidden, as a filter { hidden: [...] }, { only: [...] } or {}: those
 // asked last (the view may still be filtering by them) till the user chooses, then those wait to be applied or dropped
-export class SummaryChoice {
+export class StatisticsChoice {
     constructor() {
         this.applied = stateOf({});
         this.chosen = null; // not applied yet; null: nothing waits
