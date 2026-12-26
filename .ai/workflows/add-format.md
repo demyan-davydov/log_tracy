@@ -61,6 +61,9 @@ records (`scanRecords`, resumable, leaving an incomplete last record for a later
 a window of the file: `from` near the start is the start of the file, nothing is seen further back than
 `ScanWindow.lead`, see `.ai/rules/d.md`; add a log of the format to the corpus of `domain/index/scan_window`) and
 decode one into a `LogMessage` without allocating. See `formats/dlt/` and `formats/can/`.
+Where the payload costs much to decode, `decode` may leave it empty for a message with `needsPayload` false (a filter or a count that
+reads none of it): the fields, the time and the level must be the same as with it, those read from the payload too. Test the two
+against each other (`formats/dlt/parser`, `formats/dlt/parts`). `decodeParts` keeps to the same. A format that decodes it always is right too.
 With a Time column it is a `TimedFormat` too: `timeOf` reads the time of a record the scan
 found by its headers, the same rule as `decode` (one function for both, as
 `formats/dlt/parser.recordTime`), and a sample in `timedSamples` of `formats/registry`. With times of a day and no date

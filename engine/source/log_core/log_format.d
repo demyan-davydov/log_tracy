@@ -266,7 +266,8 @@ interface PartedFormat : MarkedFormat
     //! the fields of the first and the texts of all; ranges came in any order, the format lays
     //! them out by their places. Its time is the time
     //! of the first part (TimedFormat.timeOf of it): the time summary of the index takes a
-    //! joined message by its head
+    //! joined message by its head. With `msg.needsPayload` false it may leave the payload empty, as LogFormat.decode: the
+    //! fields, the time and the level are the same, those read from the payload too
     //! @returns false if the first part is not a valid record
     bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc;
 }

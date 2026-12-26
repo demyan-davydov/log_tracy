@@ -432,8 +432,9 @@ was removed with the move to 6.0.5.7.
 - Text cut with `text-overflow: ellipsis/path-ellipsis` gets an automatic tooltip
   `popup[role=overflow-tooltip]` (besides `title` → `popup[role=tooltip]`). Tooltip popups
   can't be found with `$$()`; give them a `prototype:` class (registered on `globalThis`) to
-  track them, close with `popup.state.popup = false`. `path-ellipsis` cuts in the middle only
-  text with `/`.
+  track them, close with `popup.state.popup = false`. `path-ellipsis` cuts the end, as
+  `ellipsis` does, a path with `/` too (6.0.5.9 on macOS, seen in the window 2026-12-26): what must keep its end is cut in the
+  script, whole in `title` (`cutName` of `log-statistics.js`).
 - Suspected, not checked with a real press (6.0.5.5, 2026-11-21): the mouse events of a context
   menu (`evt.source` of "contextmenu") go through the element the menu was asked for and its
   ancestors, so a capturing `mousedown` listener there that takes the press kills the item's

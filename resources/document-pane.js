@@ -720,7 +720,7 @@ export class DocumentPane {
         backend.wantStatistics(this.docId, wanted);
     }
 
-    // The filters of the document changed, on the Filters page, by the statistics of File Info or by a cancel: each
+    // The filters of the document changed, on the Filters page, by the checkboxes of File Info or by a cancel: each
     // place that shows them reads them again
     filtersChanged() {
         if (!this.visible) return this.filterPanel.invalidate(); // read when shown (refresh)

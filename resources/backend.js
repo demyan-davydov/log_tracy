@@ -256,7 +256,8 @@ export const timeRange = docId => parsed(xcall("getTimeRange", docId), null);
 // counted),
 // counts: {a level by its name, "none" for no level: its records},
 // columns: the same records by the values of each column summed up, [{id, title, values: [{value, count}] the few most frequent
-// first, then those of its filter however rare, noValue: the records with no value, others: those of the values not in `values`}],
+// first, then those of its filter however rare (count null: not known), noValue: the records with no value,
+// others: those of the values not in `values`, and of those in it whose count is null}],
 // quick: the quick filters asked last, as in `filters`; the view may still be filtering by them,
 // loadProgress: the share loaded, 0..1, while the log is loaded for the first time, else null};
 // null for a log with no level and while they aren't wanted (wantStatistics). onFileInfoChanged tells when more are counted and as the

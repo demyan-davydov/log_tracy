@@ -115,7 +115,8 @@ const(char)[] ecuIdOf(ref const HeaderV2 header, ref const StorageInfo storage) 
     return header.hasEcuId ? header.ecuId : storage.ecuId;
 }
 
-//! @brief Decodes a DLT message into `msg`, reusing its buffer
+//! @brief Decodes a DLT message into `msg`, reusing its buffer. With `msg.needsPayload` false the payload is left empty, all
+//! else is the same (LogFormat.decode)
 //! @note `msg` is `ref`, not `out`: `out` resets it to .init without its
 //! destructor, which leaks the buffer and allocates a new one on every call.
 bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasStorageHeader = true,

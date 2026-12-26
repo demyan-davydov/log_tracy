@@ -911,7 +911,8 @@ struct Records
         return _store._offsets[record].offset;
     }
 
-    //! Where the bytes of the records before `record` <= length end: at its offset, or where those split do
+    //! Where the bytes of the records before `record` <= length end: at the offset of `record`; for `record` == length, where the
+    //! bytes split into records so far do
     size_t endBefore(size_t record) const pure nothrow @nogc
     {
         assert(record >= _first && record <= _length);

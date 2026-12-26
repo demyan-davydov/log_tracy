@@ -405,8 +405,9 @@ interface Document
     //! is over or failed. Cheap: taken on the thread of the document's store
     DocumentState state();
 
-    //! @brief Whether the records are to be counted for `statistics`: while it is shown, the count costs a read of the log. Goes on in the background after the load, the filter, the search and a sort; told by
-    //! LogStatisticsChanged. Not wanted any more, what was counted is kept for the next time it is
+    //! @brief Whether the records are to be counted for `statistics`: only while it is shown, the count costs a read of the log.
+    //! It goes on in the background after the load, the filter, the search and a sort; told by LogStatisticsChanged. Not wanted
+    //! any more, what was counted is kept for the next time it is
     void wantStatistics(bool wanted);
 
     //! The records of the log by level and by the values of the columns of ColumnInfo.inStatistics, as far as counted: all of

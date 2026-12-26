@@ -2,15 +2,15 @@
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { levelItems, stateText, statisticsView, ValueItems } from "../../resources/log-statistics.js";
-import { noValue, others, StatisticsChoice } from "../../resources/statistics-choice.js";
+import { cutName, levelItems, stateText, statisticsView, ValueItems } from "../../resources/log-statistics.js";
+import { noValue, others, LegendChoice } from "../../resources/legend-choice.js";
 
 const counts = { none: 0, fatal: 0, error: 3, warn: 200, info: 799, debug: 0, verbose: 0 };
 
-const noChoice = new StatisticsChoice;
+const noChoice = new LegendChoice;
 
 test("an item for each level from the gravest, its records and after a comma its share of those counted", () => {
-    const items = levelItems({ counts, quick: {} }, noChoice);
+    const items = levelItems({ counts }, noChoice, []);
     assert.deepEqual(items.map(r => r.key), ["fatal", "error", "warn", "info", "debug", "verbose"]);
     assert.deepEqual(items[2], { key: "warn", name: "Warn", count: 200, amount: "200, 19%", color: "level-share-warn" });
     assert.equal(items[1].amount, "3, <1%", "some of them: not none");
@@ -18,13 +18,15 @@ test("an item for each level from the gravest, its records and after a comma its
 });
 
 test("the records with no level have an item of their own, the last, while there are some", () => {
-    const items = levelItems({ counts: { ...counts, none: 1_002_000 }, quick: {} }, noChoice);
+    const items = levelItems({ counts: { ...counts, none: 1_002_000 } }, noChoice, []);
     assert.deepEqual(items.at(-1), { key: "none", name: "No level", count: 1_002_000, amount: "1\u00a0002\u00a0000, 99%", color: "level-share-none" });
-    assert.equal(levelItems({ counts, quick: { hiddenLevels: ["none"] } }, noChoice).at(-1).key, "none", "or while they are hidden: they can be shown again");
+    const hidden = new LegendChoice;
+    hidden.take({ hidden: ["none"] });
+    assert.equal(levelItems({ counts }, hidden, []).at(-1).key, "none", "or while they are hidden: they can be shown again");
 });
 
 test("nothing counted yet: the items of the levels with no share", () => {
-    const items = levelItems({ counts: { none: 0, fatal: 0, error: 0, warn: 0, info: 0, debug: 0, verbose: 0 }, quick: {} }, noChoice);
+    const items = levelItems({ counts: { none: 0, fatal: 0, error: 0, warn: 0, info: 0, debug: 0, verbose: 0 } }, noChoice, []);
     assert.equal(items.length, 6);
     assert.ok(items.every(r => r.amount === "0"));
 });
@@ -62,7 +64,7 @@ test("the values as the backend orders them, then no value though no record is w
 });
 
 test("the others hidden have their item though there are none: to be shown again", () => {
-    const choice = new StatisticsChoice;
+    const choice = new LegendChoice;
     choice.take({ only: ["A"] });
     assert.ok(keysOf(new ValueItems().update(column({ A: 1 }), false, choice)).includes(others));
 });
@@ -103,7 +105,7 @@ test("the places are given again to a log opened anew and to one counted from th
 });
 
 test("no item goes while a choice waits to be applied", () => {
-    const items = new ValueItems, choice = new StatisticsChoice;
+    const items = new ValueItems, choice = new LegendChoice;
     items.update(column({ A: 5, B: 4 }), false, choice);
     choice.setShown("B", false, ["A", "B", noValue]);
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), false, choice)), ["A", "B", "C", noValue]);
@@ -112,13 +114,25 @@ test("no item goes while a choice waits to be applied", () => {
 });
 
 test("the item of no level stays while hiding it waits, though there are none by now", () => {
-    const choice = new StatisticsChoice;
+    const choice = new LegendChoice;
     choice.setShown("none", false, []);
-    assert.equal(levelItems({ counts, quick: {} }, choice).at(-1).key, "none");
+    assert.equal(levelItems({ counts }, choice, []).at(-1).key, "none");
+});
+
+test("the item of no level stays while a choice of another level waits, if it was seen", () => {
+    const choice = new LegendChoice;
+    const shown = levelItems({ counts: { ...counts, none: 1 } }, choice, []);
+    choice.setShown("info", false, []);
+    const waiting = levelItems({ counts }, choice, shown);
+    assert.equal(waiting.at(-1).key, "none", "the last record with no level went");
+    assert.equal(levelItems({ counts }, choice, waiting).at(-1).key, "none", "and stays");
+    assert.equal(levelItems({ counts }, choice, []).at(-1).key, "verbose", "not seen: it doesn't come");
+    choice.drop();
+    assert.equal(levelItems({ counts }, choice, waiting).at(-1).key, "verbose", "nothing waits: it goes");
 });
 
 test("the others stay too while a choice waits, though there are none by now", () => {
-    const items = new ValueItems, choice = new StatisticsChoice;
+    const items = new ValueItems, choice = new LegendChoice;
     choice.take({ only: ["A"] });
     const legend = keysOf(items.update(column({ A: 5 }), false, choice));
     choice.setShown(others, true, legend);
@@ -128,7 +142,7 @@ test("the others stay too while a choice waits, though there are none by now", (
 });
 
 test("a value pushed out while a choice waits is not counted twice: what it shows is taken from the others", () => {
-    const items = new ValueItems, choice = new StatisticsChoice;
+    const items = new ValueItems, choice = new LegendChoice;
     items.update(column({ A: 50, X: 10 }, 0, 9), false, choice);
     choice.setShown("A", false, ["A", "X", noValue, others]);
     const countsOf = shown => Object.fromEntries(shown.map(({ key, count }) => [key, count]));
@@ -138,8 +152,28 @@ test("a value pushed out while a choice waits is not counted twice: what it show
         { A: 50, X: 4, Y: 30, [noValue]: 0, [others]: 0 }, "a ring let records go: never more than there are");
 });
 
+test("a value whose records are not known: no number, no share, not told as one of no records; they are among the others", () => {
+    const items = new ValueItems, choice = new LegendChoice;
+    choice.take({ hidden: ["late"] });
+    const told = { values: [{ value: "A", count: 60 }, { value: "late", count: null }], noValue: 10, others: 30 };
+    const sum = shown => shown.reduce((all, { count }) => all + (count ?? 0), 0);
+    const legend = items.update(told, false, choice);
+    const late = legend.find(({ key }) => key === "late");
+    assert.equal(late.count, null, "not 0: the item isn't dimmed");
+    assert.equal(late.amount, "?");
+    assert.ok(late.note, "why, for the tooltip");
+    assert.ok(legend.filter(item => item !== late).every(item => !item.note));
+    assert.equal(sum(legend), 100);
+    assert.equal(legend.find(({ key }) => key === "A").amount, "60, 60%", "the shares are of all the records");
+
+    choice.setShown("late", true, keysOf(legend));
+    const gone = items.update({ ...told, values: told.values.slice(0, 1) }, false, choice);
+    assert.equal(gone.find(({ key }) => key === "late").amount, "?", "kept while the choice waits, not known still");
+    assert.equal(sum(gone), 100);
+});
+
 test("nor while the log is counted for the first time; the places are given by frequency once the choice is settled", () => {
-    const items = new ValueItems, choice = new StatisticsChoice;
+    const items = new ValueItems, choice = new LegendChoice;
     items.update(column({ A: 5, B: 4 }), true, choice);
     choice.setShown("B", false, ["A", "B", noValue]);
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), true, choice)), ["A", "B", "C", noValue]);
@@ -147,4 +181,11 @@ test("nor while the log is counted for the first time; the places are given by f
     choice.drop();
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), false, choice)), ["C", "A", noValue]);
     assert.deepEqual(keysOf(items.update(column({ A: 20, C: 9 }), false, choice)), ["C", "A", noValue], "from then on they stay");
+});
+
+test("a long name is cut in its middle: names that begin the same are told apart by their ends", () => {
+    assert.equal(cutName("com.vendor.navigation.service.routing"), "com.vendor.nav…service.routing");
+    assert.equal(cutName("com.vendor.navigation.service.traffic"), "com.vendor.nav…service.traffic");
+    assert.equal(cutName("a".repeat(30)), "a".repeat(30), "one that has room is whole");
+    assert.equal(cutName("😀".repeat(40)), "😀".repeat(14) + "…" + "😀".repeat(15), "no character is cut in two");
 });

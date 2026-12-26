@@ -116,13 +116,13 @@ private struct ValueTally
     {
         const key = cast(const(ubyte)[]) text;
         if (_last < values.length && values.bytes(_last) == key)
-            return values.addTo(_last, 0);
+            return values.addTo(_last, item: 0); // only the counts are used, not which record it was
         uint id;
         bool fresh;
         if (key.length && values.memoryBytes >= maxBytes && !values.find(key, id))
             ++unnamed;
         else
-            _last = values.add(key, 0, fresh);
+            _last = values.add(key, item: 0, fresh: fresh);
     }
 }
 
@@ -153,8 +153,9 @@ struct ColumnCounts
 {
     string columnId;
     ulong noValue; //!< the records with no value
-    ulong unnamed; //!< those of values that found no room (maxValues): which ones is not known
-    ValueCount[] values; //!< the values told apart, each with some records, in no order
+    ulong unnamed; //!< those counted with no name: which values they had is not known. Those of a value met when there was no
+                   //!< room for one more (maxValues), or in a block of too many long texts (ValueTally.maxBytes)
+    ValueCount[] values; //!< the values told apart, each with some records, in no order. More of their records may be `unnamed`
 }
 
 //! The records counted: a copy, which goes on after the lock is let go

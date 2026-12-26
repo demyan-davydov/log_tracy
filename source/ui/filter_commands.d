@@ -20,7 +20,7 @@ import log_core.log_format : ColumnInfo, LogFormat;
 import log_core.log_message : LogMessage;
 import log_core.rule_filter;
 import ui.app_settings : copyOf, KeptFilters, SavedFilter;
-import ui.quick_filters : applicable, inPlaceOf, LevelSet, QuickFilters, quickFiltersToJson, quickSets;
+import ui.quick_filters : applicable, QuickFilters, quickFiltersToJson, quickSets;
 import ui.viewed_filters : copyOfSets, filteringRules, ViewedFilters;
 
 import std.json : JSONValue;
@@ -190,7 +190,7 @@ final class DocumentFilters
 
     //! The filters as they are saved for the log: copies of the rules of the sets, without
     //! their ids (a rule gets a new one when it is restored). The quick filters may be ones the view is not filtered
-    //! by (quick): those remembered of the log
+    //! by (quick): those a cancel took off it (ViewedFilters.quickToKeep)
     KeptFilters saved() const
     {
         KeptFilters result;
@@ -206,7 +206,7 @@ final class DocumentFilters
     }
 
     //! The filters for a document opened anew in the same tab: saved, but the quick ones as the view has them or was
-    //! asked to; what is remembered of the log goes after them (inherit)
+    //! asked to; those only kept for the log go after them (inherit)
     KeptFilters carried() const
     {
         auto result = saved();
@@ -214,7 +214,7 @@ final class DocumentFilters
         return result;
     }
 
-    //! @brief Takes over what `old`, the filters of the document this one is opened anew from, remembers of the log.
+    //! @brief Takes over what `old`, the filters of the document this one is opened anew from, keeps for the log.
     //! After `restore` or `take` of what it carried
     void inherit(const DocumentFilters old)
     {
@@ -238,7 +238,7 @@ final class DocumentFilters
     //! @return whether they filter it
     bool take(in KeptFilters filters)
     {
-        _viewed.quick = filters.quick;
+        _viewed.takeQuick(filters.quick);
         if (!canFilter())
             return false;
         bool changed = quickSets(_columns, _viewed.quick).length > 0;
@@ -282,12 +282,6 @@ final class DocumentFilters
         return applicable(_columns, _viewed.quick);
     }
 
-    //! The levels they hide
-    LevelSet hiddenLevels() const
-    {
-        return quick.hiddenLevels;
-    }
-
     //! @brief Filters the view by the quick filters `chosen` in place of those of now (quick), of what the sets show. Those
     //! the log can't be filtered by (`applicable`; ViewedFilters.quick has them, of another format of it) stay as they are
     //! @return why nothing changed: `chosen` has one that is not `applicable` to the log; empty if it is done
@@ -301,13 +295,8 @@ final class DocumentFilters
         foreach (ref values; chosen.values)
             if (taken.values.countUntil!((ref v) => v.columnId == values.columnId) < 0)
                 return trText("no column \"{column}\" in this log", "column", values.columnId);
-        if (!chosen.any)
-            _viewed.forgetRemembered(); // none asked, also when none is set already
-        const all = inPlaceOf(_columns, _viewed.quick, chosen);
-        if (all == _viewed.quick)
-            return TrText.init;
-        _viewed.quick = all;
-        apply();
+        if (_viewed.chooseQuick(chosen))
+            apply();
         return TrText.init;
     }
 
@@ -389,7 +378,7 @@ final class DocumentFilters
 
     //! Remembers the sets as a view with no filter shows them, no quick filter set: those that filter off, their rules with their boxes (switched on
     //! again, a set filters as it did), the others as they are. For sets taken whose filter is only asked for yet. The
-    //! quick filters taken are remembered: a cancel takes them off the view, not off the log
+    //! quick filters taken stay kept for the log: a cancel takes them off the view only
     void markUnfiltered()
     {
         _viewed.markUnfiltered();
@@ -1666,6 +1655,7 @@ unittest
 version (unittest)
 {
     import log_core.log_level : LogLevel;
+    import ui.quick_filters : LevelSet;
 
     private enum calmLevels = LevelSet(LogLevel.None, LogLevel.Info, LogLevel.Debug, LogLevel.Verbose);
 
@@ -1685,7 +1675,7 @@ unittest
     auto fx = new Fixture();
     fx.filters.newSet();
     fx.filters.addRule(0, appRule("One", "APP1"));
-    assert(fx.filters.setQuick(QuickFilters(calmLevels)).empty && fx.filters.hiddenLevels == calmLevels);
+    assert(fx.filters.setQuick(QuickFilters(calmLevels)).empty && fx.filters.quick.hiddenLevels == calmLevels);
     assert(fx.applyCount == 2 && fx.showsLevel("APP1", LogLevel.Error));
     assert(!fx.showsLevel("APP1", LogLevel.Info) && !fx.showsLevel("APP1", LogLevel.None), "hidden, no level too");
     assert(!fx.showsLevel("APP2", LogLevel.Error), "the sets filter still");
@@ -1701,7 +1691,7 @@ unittest
     import formats.plain_text : PlainTextFormat;
 
     auto fx = new Fixture(new PlainTextFormat());
-    assert(!fx.filters.setQuick(QuickFilters(calmLevels)).empty && fx.filters.hiddenLevels.empty && fx.applyCount == 0);
+    assert(!fx.filters.setQuick(QuickFilters(calmLevels)).empty && fx.filters.quick.hiddenLevels.empty && fx.applyCount == 0);
 }
 
 @("DocumentFilters.setQuick: values of the columns summed up narrow the view, told with the titles of the columns; of a column the log hasn't: said so")
@@ -1733,8 +1723,138 @@ unittest
     auto logcat = new Fixture(new LogcatFormat(LogcatFormat.Variant.Brief)); // it has levels, and no column "app"
     logcat.filters.restore(dlt.filters.saved);
     assert(logcat.filters.quick.values.length == 0);
-    assert(logcat.filters.setQuick(QuickFilters(calmLevels)).empty && logcat.filters.hiddenLevels == calmLevels);
+    assert(logcat.filters.setQuick(QuickFilters(calmLevels)).empty && logcat.filters.quick.hiddenLevels == calmLevels);
     assert(logcat.filters.saved.quick.values == [ColumnValues("app", false, ["APP2"])]);
+}
+
+@("DocumentFilters.restoreShown: the filter by a column the log hasn't stays through a cancel, with the levels kept till others are shown")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.json : parseJSON;
+    import ui.quick_filters : quickFiltersOf;
+
+    auto dlt = new Fixture();
+    dlt.filters.setQuick(quickFiltersOf(parseJSON(`{"hiddenLevels": ["error"], "values": {"app": {"hidden": ["APP2"]}}}`)));
+    const made = dlt.filters.saved;
+    auto logcat = new Fixture(new LogcatFormat(LogcatFormat.Variant.Brief)); // it has levels, and no column "app"
+    logcat.filters.restore(made);
+    logcat.filters.restoreShown();
+    assert(!logcat.filters.quick.any && logcat.filters.saved == made, "off the view, not off the log");
+    logcat.filters.markShown(); // the view with no filter is complete
+    assert(logcat.filters.saved == made, "it shows no levels chosen");
+
+    logcat.filters.setQuick(QuickFilters(calmLevels));
+    logcat.filters.restoreShown();
+    assert(logcat.filters.saved == made, "cancelled once more");
+
+    logcat.filters.setQuick(QuickFilters(calmLevels));
+    logcat.filters.markShown();
+    assert(logcat.filters.saved.quick == QuickFilters(calmLevels, made.quick.values));
+    auto back = new Fixture();
+    back.filters.restore(logcat.filters.carried);
+    assert(!back.showsLevel("APP2", LogLevel.Fatal) && back.showsLevel("APP1", LogLevel.Fatal), "DLT again");
+}
+
+@("DocumentFilters.inherit: a choice asked last in a format that has its column is the one kept in a format that hasn't")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.json : parseJSON;
+    import ui.quick_filters : quickFiltersOf;
+
+    // A regression guard: it held before a format without the column kept other filters beside the choice
+    auto dlt = new Fixture();
+    dlt.filters.setQuick(quickFiltersOf(parseJSON(`{"values": {"app": {"hidden": ["APP1"]}}}`)));
+    dlt.filters.markShown();
+    const asked = quickFiltersOf(parseJSON(`{"values": {"app": {"hidden": ["APP2"]}}}`));
+    dlt.filters.setQuick(asked);
+    auto logcat = new Fixture(new LogcatFormat(LogcatFormat.Variant.Brief));
+    logcat.filters.restore(dlt.filters.carried);
+    logcat.filters.inherit(dlt.filters);
+    assert(logcat.filters.saved.quick == asked);
+}
+
+@("DocumentFilters.inherit: the levels a cancel took off the view stay kept for the log through its other format, filtered by the values")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.json : parseJSON;
+    import ui.quick_filters : quickFiltersOf;
+
+    auto made = new Fixture();
+    made.filters.setQuick(quickFiltersOf(parseJSON(`{"hiddenLevels": ["info"], "values": {"app": {"hidden": ["APP2"]}}}`)));
+    const all = made.filters.saved;
+    auto logcat = new Fixture(new LogcatFormat(LogcatFormat.Variant.Brief)); // it has levels, and no column "app"
+    logcat.filters.restore(all);
+    logcat.filters.restoreShown();
+
+    auto dlt = reopened(logcat);
+    assert(!dlt.showsLevel("APP2", LogLevel.Info) && dlt.showsLevel("APP1", LogLevel.Info), "the app was not cancelled, the levels were");
+    assert(dlt.filters.saved == all);
+    dlt.filters.markShownBy(dlt.applied);
+    assert(dlt.filters.saved == all, "shown, it is no choice of the user");
+
+    dlt.filters.setQuick(QuickFilters(LevelSet(LogLevel.Error)));
+    assert(dlt.filters.saved.quick == QuickFilters(LevelSet(LogLevel.Error)), "a choice is in place of all of them");
+}
+
+@("DocumentFilters.inherit: a filter by a column cancelled stays kept for the log while the levels are chosen in a format without it")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.json : parseJSON;
+    import ui.quick_filters : quickFiltersOf;
+
+    auto made = new Fixture();
+    made.filters.setQuick(quickFiltersOf(parseJSON(`{"values": {"app": {"hidden": ["APP2"]}}}`)));
+    const app = made.filters.saved.quick.values;
+    foreach (chosen; [QuickFilters(calmLevels), QuickFilters.init])
+    {
+        auto dlt = new Fixture();
+        dlt.filters.restore(made.filters.saved);
+        dlt.filters.restoreShown();
+        auto logcat = reopened(dlt, new LogcatFormat(LogcatFormat.Variant.Brief));
+        logcat.filters.setQuick(chosen);
+        assert(logcat.filters.saved.quick == QuickFilters(chosen.hiddenLevels, app));
+        logcat.filters.markShown();
+        assert(logcat.filters.saved.quick == QuickFilters(chosen.hiddenLevels, app));
+
+        auto back = reopened(logcat);
+        back.filters.markShown();
+        assert(back.filters.quick == chosen, "it was cancelled: the view has none of it");
+        assert(back.filters.saved.quick == QuickFilters(chosen.hiddenLevels, app));
+    }
+}
+
+@("DocumentFilters.inherit: levels the user shows again, choosing values in their place, are not kept hidden by a format without the column")
+unittest
+{
+    import formats.logcat : LogcatFormat;
+    import std.json : parseJSON;
+    import ui.quick_filters : quickFiltersOf;
+
+    auto dlt = new Fixture();
+    dlt.filters.setQuick(QuickFilters(LevelSet(LogLevel.Error)));
+    dlt.filters.markShown();
+    const asked = quickFiltersOf(parseJSON(`{"values": {"app": {"hidden": ["APP2"]}}}`));
+    dlt.filters.setQuick(asked);
+    auto logcat = reopened(dlt, new LogcatFormat(LogcatFormat.Variant.Brief));
+    assert(logcat.filters.saved.quick == asked);
+    logcat.filters.markShown();
+    assert(logcat.filters.saved.quick == asked);
+}
+
+version (unittest)
+{
+    //! The log of `old` opened anew in its tab, by `format` (DLT if null), as AppSession.restoreCarried does
+    private Fixture reopened(Fixture old, LogFormat format = null)
+    {
+        auto fresh = format is null ? new Fixture() : new Fixture(format);
+        fresh.filters.restore(old.filters.carried);
+        fresh.filters.inherit(old.filters);
+        return fresh;
+    }
 }
 
 @("DocumentFilters.toJson: the quick filters apart from the sets; the panel is active by them")
@@ -1764,7 +1884,7 @@ unittest
 
     auto other = new Fixture(new PlainTextFormat());
     other.filters.restore(saved);
-    assert(other.applyCount == 0 && other.filters.hiddenLevels.empty && other.filters.saved == saved);
+    assert(other.applyCount == 0 && other.filters.quick.hiddenLevels.empty && other.filters.saved == saved);
 }
 
 @("DocumentFilters.restoreShown: a cancel of the filter by levels goes back to the levels the view shows")
@@ -1777,7 +1897,7 @@ unittest
     fx.filters.setQuick(QuickFilters(LevelSet(LogLevel.Error)));
     assert(!fx.filters.asShown);
     fx.filters.restoreShownAndFilter();
-    assert(fx.filters.hiddenLevels == calmLevels && fx.filters.asShown && !fx.showsLevel("APP1", LogLevel.Info));
+    assert(fx.filters.quick.hiddenLevels == calmLevels && fx.filters.asShown && !fx.showsLevel("APP1", LogLevel.Info));
 }
 
 @("DocumentFilters.restore: a cancel of the levels kept for a log just opened leaves it unfiltered")
@@ -1788,7 +1908,7 @@ unittest
     auto fx = new Fixture();
     fx.filters.restore(made.filters.saved);
     fx.filters.restoreShownAndFilter();
-    assert(fx.filters.hiddenLevels.empty && fx.showsLevel("APP1", LogLevel.Info));
+    assert(fx.filters.quick.hiddenLevels.empty && fx.showsLevel("APP1", LogLevel.Info));
 }
 
 @("DocumentFilters.filteringSets: what the view shows with the levels, as rules")
@@ -1812,7 +1932,7 @@ unittest
     auto fx = new Fixture();
     fx.filters.restore(made.filters.saved);
     fx.filters.restoreShown();
-    assert(fx.filters.hiddenLevels.empty, "the view shows every level");
+    assert(fx.filters.quick.hiddenLevels.empty, "the view shows every level");
     assert(fx.filters.saved.quick.hiddenLevels == calmLevels, "kept for the next open");
 
     fx.filters.setQuick(QuickFilters(LevelSet(LogLevel.Info)));
@@ -1934,6 +2054,6 @@ unittest
     auto fresh = new Fixture();
     fresh.filters.restore(old.filters.carried);
     fresh.filters.inherit(old.filters);
-    assert(fresh.filters.hiddenLevels.empty && fresh.applyCount == 0);
+    assert(fresh.filters.quick.hiddenLevels.empty && fresh.applyCount == 0);
     assert(fresh.filters.saved.quick.hiddenLevels == calmLevels);
 }

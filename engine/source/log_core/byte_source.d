@@ -295,8 +295,8 @@ final class FileSource : ByteSource, PolledSource, ReadableSource
 
     override bool readsInParallel() const pure nothrow @nogc
     {
-        // The file is opened for synchronous reads on Windows: the system does them one by one, whatever thread asks, and
-        // poll() of the UI thread would stand in that queue
+        // The file is opened for synchronous reads on Windows: the system does them one by one, whatever thread asks, so
+        // the threads of a scan would wait for each other, and poll() for them
         version (Windows)
             return false;
         else

@@ -3,20 +3,19 @@
 // Apply and Cancel are of all the blocks: the log is filtered once. They stay beside the first bar while the page is scrolled.
 // While the log is loaded for the first time, an empty bar and a wait stand in place of the blocks.
 // This is the DOM side only: the backend counts and filters (backend.statistics, setQuickFilters), log-statistics.js tells what a legend
-// shows, statistics-choice.js keeps the choice not applied yet.
+// shows, legend-choice.js keeps the choice not applied yet.
 
 import * as backend from "backend.js";
 import { Chart } from "chart.js";
 import "color-checkbox.js";
 import { topUnscrolled } from "geometry.js";
-import { levelItems, stateText, statisticsView, ValueItems } from "log-statistics.js";
+import { LegendChoice } from "legend-choice.js";
+import { cutName, levelItems, stateText, statisticsView, ValueItems } from "log-statistics.js";
 import { showNotice } from "notice.js";
 import { pressedKey } from "pressed-key.js";
+import { withChosen } from "quick-filters.js";
 import { percent } from "status-view.js";
-import { StatisticsChoice } from "statistics-choice.js";
 import { tr, trc } from "i18n/i18n.js";
-
-const longName = 30; // characters: an item of the legend with more is cut (style.css), about as wide as the cut
 
 // One bar and its legend. What it shows is given
 class StatisticsBlock {
@@ -24,7 +23,7 @@ class StatisticsBlock {
     // @param name - over the bar, as the column of the table has it
     constructor(root, name) {
         this.root = root;
-        this.choice = new StatisticsChoice; // by the keys of its items
+        this.choice = new LegendChoice; // by the keys of its items
         this.items = []; // of the legend
         this.boxes = []; // the checkbox of each of them
         root.append(<div class="statistics-title"><div class="statistics-name">{name}</div></div>);
@@ -35,10 +34,10 @@ class StatisticsBlock {
 
     get keys() { return this.items.map(item => item.key); }
 
-    // The items [{ key, name, count, amount, color }], in the order of the segments: the legend is made anew when there are other ones; else
-    // only the texts that changed
+    // The items [{ key, name, count, amount, note, color }] (legendItem of log-statistics.js), in the order of the segments:
+    // the legend is made anew when there are other ones; else only the texts that changed
     render(items) {
-        this.chart.parts = items.map(({ count, color }) => ({ value: count, color }));
+        this.chart.parts = items.map(({ count, color }) => ({ value: count ?? 0, color }));
         const legendOf = list => JSON.stringify(list.map(({ key, name, color }) => [key, name, color]));
         const anew = legendOf(items) !== legendOf(this.items);
         const focused = this.items[this.boxes.findIndex(box => box.state.focus)]?.key;
@@ -47,10 +46,12 @@ class StatisticsBlock {
             const legend = this.root.$(".statistics-legend");
             legend.innerHTML = "";
             items.forEach(({ name, color }, i) => {
+                const shown = cutName(name);
                 legend.append(<div class="statistics-item" item={i}>
-                    <div class="statistics-item-name"><color-checkbox share={color} /><span class={name.length > longName ? "statistics-item-text long" : "statistics-item-text"}>{name}</span></div>
+                    <div class="statistics-item-name"><color-checkbox share={color} /><span class="statistics-item-text">{shown}</span></div>
                     <div class="statistics-amount" />
                 </div>);
+                if (shown !== name) legend.lastElementChild.$(".statistics-item-text").setAttribute("title", name);
             });
             this.boxes = [...legend.$$("color-checkbox")];
             if (focused !== undefined) (this.boxes[this.keys.indexOf(focused)] ?? this.boxes[0]).state.focus = true;
@@ -59,6 +60,10 @@ class StatisticsBlock {
             element.classList.toggle("zero", items[i].count === 0);
             const amount = element.$(".statistics-amount");
             if (amount.innerText !== items[i].amount) amount.innerText = items[i].amount;
+            const note = items[i].note ?? "";
+            if ((amount.getAttribute("title") ?? "") === note) return; // written only when it changes, as the text: a tooltip open stays
+            if (note) amount.setAttribute("title", note);
+            else amount.removeAttribute("title");
         });
     }
 
@@ -170,7 +175,7 @@ export class StatisticsPanel {
             this.hidingKeys(this.root.$(".statistics-blocks"), () => this.makeBlocks(columns));
         this.keepingScroll(() => { // a legend made anew gives the focus back to its checkbox
             this.levelBlock.choice.take({ hidden: quick.hiddenLevels });
-            this.levelBlock.render(levelItems(statistics, this.levelBlock.choice));
+            this.levelBlock.render(levelItems(statistics, this.levelBlock.choice, this.levelBlock.items));
             this.valueBlocks.forEach(({ id, items, block }, i) => {
                 block.choice.take(quick.values?.[id] ?? {}); // before the items: they are by the choice
                 block.render(items.update(columns[i], statistics.state === "counting", block.choice));
@@ -252,12 +257,11 @@ export class StatisticsPanel {
         if (focused && !changed) this.keepingScroll(() => { this.blockChanged.lastBox.state.focus = true; });
     }
 
-    // The filters of all the blocks at once: the log is filtered one time. Those of no block stay: what is left out goes
+    // The filters of all the blocks at once: the log is filtered one time. Those of no block stay (withChosen)
     apply() {
         if (!this.changed) return;
-        const values = {};
-        for (const { id, block } of this.valueBlocks) values[id] = block.choice.filter;
-        const error = backend.setQuickFilters(this.docId, { ...this.quick, hiddenLevels: this.levelBlock.choice.filter.hidden ?? [], values });
+        const values = Object.fromEntries(this.valueBlocks.map(({ id, block }) => [id, block.choice.filter]));
+        const error = backend.setQuickFilters(this.docId, withChosen(this.quick, this.levelBlock.choice.filter, values));
         if (error) showNotice(this.buttons.$(".statistics-pair"), error, { at: "under" });
         this.update(); // what is hidden is that now
     }

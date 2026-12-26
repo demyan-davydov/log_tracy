@@ -1846,7 +1846,7 @@ input[type=text].filter-name-edit {
     color: var(--file-incomplete);
 }
 
-/* The Summary: the facts of the file, then the levels of its records. Shown and hidden as one (AttachmentPanel) */
+/* The Summary: the facts of the file, then the statistics of its records. Shown and hidden as one (AttachmentPanel) */
 .file-summary {
     width: *;
 }
@@ -1898,7 +1898,7 @@ input[type=text].filter-name-edit {
     border-spacing: 4dip 16dip;
 }
 
-/* A checkbox of the color of the level and the name, under the name the count and the share. All of it is the checkbox */
+/* A checkbox of the color of its segment and the name, under the name the count and the share. All of it is the checkbox */
 .statistics-item {
     flow: vertical;
     width: max-content;
@@ -1915,15 +1915,6 @@ input[type=text].filter-name-edit {
     flow: horizontal;
     width: max-content;
     border-spacing: 6dip;
-}
-
-/* A long name (of DLT v2, up to 255 characters) is cut, whole in the tooltip Sciter gives a cut text. Of a class of its own: a max-width on every name
-   would make each item as wide as it (Sciter: max-content counts a child's max-width, not its text) */
-.statistics-item-text.long {
-    width: 200dip;
-    overflow-x: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
 }
 
 /* In the font of the tables: its digits are of one width, the items don't dance while the records are counted */

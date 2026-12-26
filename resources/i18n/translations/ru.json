@@ -344,6 +344,7 @@
     "This finding was removed": "Эта находка удалена",
     "This log has no columns to filter by": "В этом журнале нет колонок для фильтрации",
     "Threads": "Потоки",
+    "Too many different values: the records with this one, if any, are counted in Rest": "Слишком много разных значений: записи с этим значением, если они есть, посчитаны в пункте «Остальные»",
     "Total: {count}": "Всего: {count}",
     "Turn Off": "Выключить",
     "Turn On": "Включить",

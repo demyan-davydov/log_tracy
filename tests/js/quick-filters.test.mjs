@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quickLines } from "../../resources/quick-filters.js";
+import { quickLines, withChosen } from "../../resources/quick-filters.js";
 
 test("a line for the levels and for each column, the cross of one leaves the others", () => {
     const quick = { hiddenLevels: ["info"], values: { app: { only: ["A"] }, type: { hidden: ["LOG"] } } };
@@ -30,8 +30,17 @@ test("no line for nothing hidden; the values alone have theirs", () => {
 });
 
 test("the words tell what is hidden from what alone is shown, no value and none shown too", () => {
-    const texts = [{ hidden: ["A", ""] }, { only: ["A", ""] }, { only: [] }]
+    // The backend gives the values in the order of their texts: no value, which is empty, first
+    const texts = [{ hidden: ["", "A"] }, { only: ["", "A"] }, { only: [] }]
         .map(app => quickLines({ quick: { values: { app } }, quickColumns: { app: "App" } })[0].text);
     assert.equal(new Set(texts).size, 3);
-    assert.ok(texts.slice(0, 2).every(text => text.includes("A, No value")));
+    assert.ok(texts.slice(0, 2).every(text => text.includes("A, No value")), "no value stands last, as in the legend");
+});
+
+test("what the legends choose takes the place of their own filters, those with no legend stay", () => {
+    const quick = { hiddenLevels: ["info"], values: { app: { hidden: ["A"] }, ecu: { only: ["E"] }, type: { hidden: ["LOG"] } }, another: 5 };
+    const chosen = withChosen(quick, { hidden: ["debug"] }, { app: { only: ["B"] }, type: {} });
+    assert.deepEqual(chosen, { hiddenLevels: ["debug"], values: { app: { only: ["B"] }, ecu: { only: ["E"] } }, another: 5 });
+    assert.deepEqual(withChosen({}, {}, { app: {} }), { hiddenLevels: [], values: {} }, "nothing was set, nothing is");
+    assert.deepEqual(quick.values.app, { hidden: ["A"] }, "what was given is as it was");
 });

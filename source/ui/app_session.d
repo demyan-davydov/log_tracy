@@ -7653,7 +7653,7 @@ unittest
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onFiltersChanged"));
 }
 
-@("AppSession: the levels hidden are remembered of the file, told with its levels and restored when it is opened again")
+@("AppSession: the levels hidden are remembered of the file, told with its statistics and restored when it is opened again")
 unittest
 {
     import domain.document : LogStatistics;
@@ -7673,7 +7673,7 @@ unittest
 
     f.session.closeDocument(id);
     const again = f.session.openFile(path).docId;
-    assert(f.session.filters(again).hiddenLevels == calmOnes);
+    assert(f.session.filters(again).quick.hiddenLevels == calmOnes);
 }
 
 @("AppSession: the restored levels cancelled: the script is told the view hides none, the settings keep them")
@@ -7703,10 +7703,10 @@ unittest
     held.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(f.session.filters(id).hiddenLevels == quick.hiddenLevels, "asked");
+    assert(f.session.filters(id).quick.hiddenLevels == quick.hiddenLevels, "asked");
     held.cancelled = Document.CancelOutcome.dropped;
     f.session.cancelMainView(id);
-    assert(f.session.filters(id).hiddenLevels.empty);
+    assert(f.session.filters(id).quick.hiddenLevels.empty);
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFiltersChanged", cast(int) id.toInt())));
     assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
 }
@@ -7741,10 +7741,10 @@ unittest
     f.session.dispatchEvents();
     doc.cancelled = Document.CancelOutcome.dropped;
     f.session.cancelMainView(id);
-    assert(f.session.filters(id).hiddenLevels.empty);
+    assert(f.session.filters(id).quick.hiddenLevels.empty);
 
     const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
-    assert(f.session.filters(moved).hiddenLevels.empty, "as the view was");
+    assert(f.session.filters(moved).quick.hiddenLevels.empty, "as the view was");
     assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
     assert(f.session.filters(moved).saved.quick == quick, "and after the next command");
 }

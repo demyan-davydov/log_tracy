@@ -63,11 +63,11 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   program: all by `eachDecoded` of `domain/index/block_loop`; not the scans of trees, `log_algebra/node_scan`) first read the bytes of their records in big pieces and drop them
   (`ReadAhead`, `domain/index/read_ahead`): the pages are in the cache of the system by the time the records are
   decoded. Only a source that reads for several threads at once
-  is read so (`ReadableSource.readsInParallel`): a file on Windows isn't, its handle does the reads one by one and the poll of the
-  UI thread would wait among them. It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
+  is read so (`ReadableSource.readsInParallel`): a file on Windows isn't, its handle does the reads one by one, so the threads of the scan would wait for each other (and
+  the poll of the UI thread for the folds of an agent's program; not for the passes, during which nothing polls). It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
   shows few) are not read ahead, and past the records asked for it reads only once they go on from those read before
   (a few left out between don't matter), in pieces that grow with what was read so, up to 512 KB (`ReadAhead.defaultPiece`). A stop of the scan is
-  asked before each piece and gives the block up at once, so a piece is no bigger than the speed asks. On a log that is in the cache already
+  asked before each piece and gives the block up at once, so a piece is kept small: 1 MB is a tenth faster, but the close of a tab waits for the pieces begun. On a log that is in the cache already
   it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
   the load just read being in the cache. A read that fails (its medium is gone) gives zeros and
   loses the file, as a fault of the mapping does (`enforceSourceAvailable` ends the pass).

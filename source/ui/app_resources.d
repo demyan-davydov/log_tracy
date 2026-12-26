@@ -119,7 +119,7 @@ private enum string[] builtIn = [
     "levels.js",
     "statistics-panel.js",
     "log-statistics.js",
-    "statistics-choice.js",
+    "legend-choice.js",
     "quick-filters.js",
     "chart.js",
     "color-checkbox.js",

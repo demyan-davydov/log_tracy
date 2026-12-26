@@ -128,20 +128,32 @@ QuickFilters applicable(const(ColumnInfo)[] columns, QuickFilters quick) pure no
     return quick;
 }
 
-//! @returns `chosen` in place of those of `before` a log of `columns` is filtered by; the others of `before` stay, for the
-//!   format of the log that has their columns
-QuickFilters inPlaceOf(const(ColumnInfo)[] columns, QuickFilters before, QuickFilters chosen) pure nothrow @safe
+//! @returns those of `quick` a log of these columns can't be filtered by: they are for its format that has their columns
+QuickFilters notApplicable(const(ColumnInfo)[] columns, QuickFilters quick) pure nothrow @safe
 {
     import std.algorithm.searching : canFind;
+
+    const filtering = applicable(columns, quick);
+    if (filtering.hiddenLevels == quick.hiddenLevels)
+        quick.hiddenLevels = LevelSet.init;
+    immutable(ColumnValues)[] values;
+    foreach (ref chosen; quick.values)
+        if (!filtering.values.canFind!((ref v) => v.columnId == chosen.columnId))
+            values ~= chosen;
+    quick.values = values;
+    return quick;
+}
+
+//! @returns `chosen` in place of those of `before` a log of `columns` is filtered by; the others of `before` stay
+//!   (notApplicable)
+QuickFilters inPlaceOf(const(ColumnInfo)[] columns, QuickFilters before, QuickFilters chosen) pure nothrow @safe
+{
     import std.algorithm.sorting : sort;
 
-    const replaced = applicable(columns, before);
-    if (replaced.hiddenLevels != before.hiddenLevels)
-        chosen.hiddenLevels = before.hiddenLevels;
-    ColumnValues[] values = chosen.values.dup;
-    foreach (ref kept; before.values)
-        if (!replaced.values.canFind!((ref v) => v.columnId == kept.columnId))
-            values ~= kept;
+    auto kept = notApplicable(columns, before);
+    if (!kept.hiddenLevels.empty)
+        chosen.hiddenLevels = kept.hiddenLevels;
+    ColumnValues[] values = (chosen.values ~ kept.values).dup;
     values.sort!((a, b) => a.columnId < b.columnId);
     chosen.values = values.idup;
     return chosen;

@@ -290,9 +290,8 @@ struct LogIndex
         _batchDue = true;
     }
 
-    //! @brief Whether the records are to be counted for the statistics of the File Info page (the time summary is always
-    //! built): by their level and by the values of the columns of ColumnInfo.inStatistics (countedRecords), of a format with a
-    //! column of the level only. Passes of their own count them, statisticsPortion records each, once nothing else is behind, so
+    //! @brief Whether the records are to be counted for the statistics of the File Info page: by their level
+    //! and by the values of the columns of ColumnInfo.inStatistics (countedRecords), of a format with a column of the level only. Passes of their own count them, statisticsPortion records each, once nothing else is behind, so
     //! that a filter, a search or a sort never waits for more than the end of the one running. Not wanted any more, what was
     //! counted stays and is gone on from. Told at any time
     void wantStatistics(bool wanted) pure nothrow @nogc
@@ -300,7 +299,7 @@ struct LogIndex
         _statisticsWanted = wanted;
     }
 
-    //! The records are counted: wanted, and the format has a level
+    //! The count is on, whether or not it is done: wanted, and the format has a level
     bool statisticsOn() const pure nothrow @nogc
     {
         import log_core.column_lookup : firstLevelColumn;
@@ -545,7 +544,7 @@ struct LogIndex
     //! split into records, records held for the parts of a message that its
     //! end lets out, a load no byte will end (only of a source that is filling it waits for the next ones), an
     //! index doesn't cover what it is built over, the time summary doesn't cover the full blocks of the records, or
-    //! records wanted counted (wantStatistics) aren't
+    //! the statistics are wanted (wantStatistics) and don't count every record yet
     bool behind()
     {
         assert(!busy, "a pass is running");

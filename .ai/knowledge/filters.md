@@ -139,13 +139,15 @@
   `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, its part of `inPlaceOf`, the refusal of one the log
   can't be filtered by in `DocumentFilters.setQuick`, and its line with a cross on the Filters page (`quickLines` of
   `quick-filters.js`). `backend.setQuickFilters` replaces them all, so a page sends back those it doesn't show as it got them
-  (`StatisticsPanel.apply`). A saved label the enum column no longer has is passed over, the others of the rule work.
+  (`withChosen` of `quick-filters.js`, for File Info). A saved label the enum column no longer has is passed over, the others of the rule work.
 - Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
   `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
 - The quick filters saved for a log may differ from those the view is filtered by: a cancel of the filter restored as the
-  log is opened takes them off the view, not off the log (`ViewedFilters._remembered`), so they apply at the next open.
-  They are gone once a view shows another choice, or the user asks to hide none. A document opened anew in the same tab
-  (Retry, another format, a file replaced) is filtered as the view was (`carried`) and keeps them (`inherit`). Sets need
+  log is opened takes them off the view, not off the log, so they apply at the next open. Each state `ViewedFilters` keeps (of
+  now, shown, asked) has both: `quick`, and `quickToKeep`, saved for the log, so a cancel gives both back. Only a choice of the
+  user (`chooseQuick`) takes the place of what is kept, and only of those the log can be filtered by (`applicable`): the others
+  (`notApplicable`) wait for the format that has their columns, through a cancel too. A document opened anew in the same tab
+  (Retry, another format, a file replaced) is filtered as the view was (`carried`) and keeps the same (`inherit`). Sets need
   none of this: a cancel leaves them listed, switched off.
 - Cancel of a running filter gives back only what started it (`AppSession.cancelMainView`):
   `ViewedFilters` keeps a copy of the sets and the quick filters as the view shows them (`_shown`; none before it was ever complete), taken when a load or a
