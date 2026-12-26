@@ -153,7 +153,10 @@ was removed with the move to 6.0.5.7.
   image answers `GRAPHIN_NOTSUPPORTED`, `imagePaint` works and keeps text sharp at `gScale(2)`, but drawing into it
   costs ~3x drawing on the screen (the image is rastered by the CPU, the screen's commands go to the GPU). Numbers and what the API lacks:
   `docs/experiments/2026-11-21-text-layout-cost.md`. A layout costs ~20 KB of memory: 5000 cached ones were +100 MB of RSS, 600 are
-  +10 MB (`SciterTextCache` keeps two generations, `ui/sciter_table/generations`). A layout wraps only by a `width: Npx` in its style: `textSetBox` alone leaves one line. Details and numbers:
+  +10 MB (`SciterTextCache` keeps two generations, `ui/sciter_table/generations`). `white-space: pre` and `nowrap` give a text the same width, height and lines unless it has a
+  space, a tab or a line feed (6.0.5.9, macOS, 2026-12-27: ~57 000 units of the BMP alone, at the start, inside and at the end of a word,
+  Manrope 10 and 17.5pt, JetBrains Mono 8pt; 6003 words in Manrope 10pt; Windows and Linux not checked): a word is measured by the layout
+  that draws it (`measuredAsDrawn` of `ui/sciter_table/host`). A layout wraps only by a `width: Npx` in its style: `textSetBox` alone leaves one line. Details and numbers:
   `docs/experiments/2026-11-19-painted-rows-d.md`.
 - Sciter's own scroll bar (`overflow-y: scroll-indicator` on an element scrolling a spacer 1/shown of
   it high) doesn't fit the painted table: dropped after a try (2026-11-20, 6.0.5.5, macOS). The

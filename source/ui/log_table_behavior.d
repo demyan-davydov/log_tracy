@@ -11,7 +11,7 @@ module ui.log_table_behavior;
 
 import ptable.model : Extra;
 import ptable.navigation : Key;
-import ptable.ports : Rect;
+import ptable.ports : Color, Rect;
 import ptable.scrollplace : CellPosition;
 import ui.row_cells : datePattern;
 import ui.log_table.table_settings : TableSettings;
@@ -116,7 +116,7 @@ final class LogTableBehavior : SciterEventHandler
     // that never got attached keeps nobody listening
     private void build(HELEMENT he)
     {
-        _host = new SciterHost(he, _look.text);
+        _host = new SciterHost(he, _look.text, delegate Color() => _look.palette.ink);
         _log = new LogTable(_source, _look, _host.measurer);
         _log.beforeMetrics = () { _host.setLook(_look.text); };
         _log.events.invalidate = &_host.repaint;
