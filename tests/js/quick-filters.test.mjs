@@ -16,6 +16,12 @@ test("a line for the levels and for each column, the cross of one leaves the oth
     ]);
 });
 
+test("the cross of a line leaves a filter this page has no line for", () => {
+    const quick = { hiddenLevels: ["info"], values: { app: { hidden: ["A"] } }, another: 5 };
+    for (const { without } of quickLines({ quick, quickColumns: { app: "App" } }))
+        assert.equal(without.another, 5);
+});
+
 test("no line for nothing hidden; the values alone have theirs", () => {
     assert.deepEqual(quickLines({ quick: {} }), []);
     assert.deepEqual(quickLines({}), []);

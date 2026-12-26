@@ -59,11 +59,16 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   or an archive: `ScanWindow` then serves from `data()` as before) and lets its buffer go at the end of
   a pass. A format that decides by bytes that the window moves out (more than `lead` before the place
   of the scan, bytes of a file rewritten in place) would break it: a log only grows. The other
-  stages read through the mapping. The scans that decode (the filter, the search, the count for the summary: all by
-  `eachDecoded` of `domain/index/block_loop`) first read the bytes of their records in big pieces and drop them
+  stages read through the mapping. The scans that decode (the filter, the search, the count for the summary, the folds of an agent's
+  program: all by `eachDecoded` of `domain/index/block_loop`; not the scans of trees, `log_algebra/node_scan`) first read the bytes of their records in big pieces and drop them
   (`ReadAhead`, `domain/index/read_ahead`): the pages are in the cache of the system by the time the records are
-  decoded. It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
-  shows few) are not read ahead. On a log that is in the cache already it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
+  decoded. Only a source that reads for several threads at once
+  is read so (`ReadableSource.readsInParallel`): a file on Windows isn't, its handle does the reads one by one and the poll of the
+  UI thread would wait among them. It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
+  shows few) are not read ahead, and past the records asked for it reads only once they go on from those read before
+  (a few left out between don't matter), in pieces that grow with what was read so, up to 1 MB. A stop of the scan is
+  asked before each piece and gives the block up at once, so a piece is no bigger than the speed asks. On a log that is in the cache already
+  it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
   the load just read being in the cache. A read that fails (its medium is gone) gives zeros and
   loses the file, as a fault of the mapping does (`enforceSourceAvailable` ends the pass).
 - An anchor is taken while a pass runs too, as a request: `LogDocument.setAnchor` changes
@@ -486,11 +491,11 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     pool of its own, and folds likewise. An optional `ScanProgress` counts the positions of
     the blocks scanned to their end in any order, ahead of what is delivered in order (a block
     waits for the ones before it): `log_algebra` hands it to every scan of an evaluation; nothing
-    reports it to an MCP client, `run_script` has no progress. A scan's blocks have one frame with the folds
-    (`block_loop`: the loop of positions, the check of a stop every `stopCheckRecords`, the
-    progress; `scanMatches`, `foldRecords` and `foldTimes` give it the body of a block as a template
-    argument); the scans of trees (`log_algebra/node_scan.blockNumbers`) take its constants only and
-    have a loop of their own: a change of the stop or the progress goes to both. A scan in portions drains the blocks in flight at the end of a portion and starts none
+    reports it to an MCP client, `run_script` has no progress. The loops of a block
+    are in `block_loop`, with the check of a stop every `stopCheckRecords` and the progress, the body of a block a template
+    argument: `eachDecoded` (`scanMatches`, `foldRecords`), which reads the bytes ahead and may stop there too, and
+    `eachPosition` (`foldTimes`), which decodes nothing. The scans of trees (`log_algebra/node_scan.blockNumbers`) take its
+    constants only and have a loop of their own: a change of the stop or the progress goes to all three. A scan in portions drains the blocks in flight at the end of a portion and starts none
     (`utils/parallel_scan.portioned`): no block is scanned twice, a portion runs over its time by the
     blocks in flight;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another

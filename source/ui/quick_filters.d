@@ -245,7 +245,7 @@ version (unittest)
 {
     import log_core.log_format : ColumnKind;
     import log_core.log_message : LogMessage;
-    import log_core.rule_filter : RuleFilter;
+    import log_core.rule_filter : ColumnFilter;
 
     private immutable ColumnInfo[] leveled = [ColumnInfo("severity", "Level", ColumnKind.Level),
         ColumnInfo("payload", "Message", ColumnKind.Payload)];
@@ -255,7 +255,7 @@ version (unittest)
     {
         import std.traits : EnumMembers;
 
-        auto filter = RuleFilter.compile(leveled, quickSets(leveled, quick));
+        auto filter = ColumnFilter.compile(leveled, quickSets(leveled, quick));
         LogLevel[] shown;
         static foreach (level; EnumMembers!LogLevel)
         {{
@@ -321,7 +321,7 @@ version (unittest)
     //! Those of A, B, C and no app, all of the type LOG, `quick` shows
     private string shownApps(QuickFilters quick)
     {
-        auto filter = RuleFilter.compile(summed, quickSets(summed, quick));
+        auto filter = ColumnFilter.compile(summed, quickSets(summed, quick));
         string shown;
         foreach (app; ["A", "B", "C", ""])
         {
@@ -346,6 +346,15 @@ unittest
     assert(shownApps(ofJson(`{"values": {"app": {"only": []}}}`)) == "");
     assert(shownApps(ofJson(`{"values": {"app": {"hidden": ["A"]}, "type": {"hidden": ["LOG"]}}}`)) == "");
     assert(shownApps(ofJson(`{"values": {"app": {"hidden": ["A"]}, "type": {"only": ["LOG"]}}}`)) == "BC-");
+}
+
+@("quickSets: a label the format doesn't have is passed over, the others are hidden or shown all the same")
+unittest
+{
+    assert(shownApps(ofJson(`{"values": {"type": {"hidden": ["LOG", "GONE"]}}}`)) == "");
+    assert(shownApps(ofJson(`{"values": {"type": {"hidden": ["GONE"]}}}`)) == "ABC-");
+    assert(shownApps(ofJson(`{"values": {"type": {"only": ["LOG", "GONE"]}}}`)) == "ABC-");
+    assert(shownApps(ofJson(`{"values": {"type": {"only": ["GONE"]}}}`)) == "");
 }
 
 @("applicable: values of a column the log doesn't have or doesn't sum up are not set")

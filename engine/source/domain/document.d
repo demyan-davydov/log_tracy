@@ -716,7 +716,7 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor, of the count of the levels, of the time summary (LogIndex.wantOrder:
+    otherPass, //!< another pass: of the file read further, of an anchor, of the count for File Info, of the time summary (LogIndex.wantOrder:
                //!< a sort waits for it too, it may tell the records go by time already)
 }
 

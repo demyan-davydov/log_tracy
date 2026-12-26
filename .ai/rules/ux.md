@@ -547,7 +547,7 @@ modules stay: without them an agent makes its own.
     the buttons stand the words that the records by level appear once the log is loaded, with a progress bar without a
     number: no numbers and nothing to choose till then (user, 2026-12-25).
     A DLT log has such a bar and legend for the ECU, the app and the type too, each under the name of its column (user,
-    2026-12-26). Of many values the six most frequent are shown by name, the most frequent first, the others are one item, Rest, the last: hidden, it
+    2026-12-26). Of many values the six most frequent are shown by name, the most frequent first, the others are one item, Rest, the last (a seventh alone is shown by name, it takes the place of Rest): hidden, it
     leaves only the values shown by name, a value that comes later is hidden too. No value is an item always, with a count of zero too, right before
     Rest. The places are given by frequency once the log is counted whole, and stay from then on, whatever the counts: a new value stands
     at the end, before No value and Rest, or takes the place of the one it pushed out (user, 2026-12-26). A long name is cut, whole in

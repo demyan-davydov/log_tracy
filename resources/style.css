@@ -1874,6 +1874,12 @@ input[type=text].filter-name-edit {
 
 .log-summary.several > .summary-blocks > .summary-block > .summary-title {
     display: block;
+    flow: horizontal;
+    border-spacing: 12dip;
+}
+
+.summary-name {
+    width: max-content;
 }
 
 .log-summary.several > .summary-blocks > .summary-block + .summary-block {
@@ -1909,7 +1915,7 @@ input[type=text].filter-name-edit {
     border-spacing: 6dip;
 }
 
-/* A long name (of DLT v2, up to 255 characters) is cut, whole in its tooltip. Of a class of its own: a max-width on every name
+/* A long name (of DLT v2, up to 255 characters) is cut, whole in the tooltip Sciter gives a cut text. Of a class of its own: a max-width on every name
    would make each item as wide as it (Sciter: max-content counts a child's max-width, not its text) */
 .summary-item-text.long {
     width: 200dip;
@@ -1963,48 +1969,45 @@ input[type=text].filter-name-edit {
 }
 
 .log-summary.loading .summary-block + .summary-block,
-.log-summary.loading .summary-title,
+.log-summary.loading > .summary-blocks > .summary-block > .summary-title, /* as exact as that of .several, which stays on a reload */
 .log-summary.loading .summary-legend,
-.log-summary.loading > .summary-state {
+.log-summary.loading .summary-state {
     display: none;
 }
 
-/* How much is counted, under all of it: nothing moves when it goes */
+/* How much is counted: under the only legend, or on the line of the name of the first of several bars. Nothing moves when it goes */
 .summary-state {
+    display: block;
     padding: 4dip 6dip 0 6dip;
 }
 
-/* Apply and Cancel of all the bars, one under the other right of the first one, over the part that scrolls: a line of no height
-   across the page with the room of a bar and after it that of the pair, so that the pair follows the end of the bar at once.
-   Only the pair is positioned and moved down (SummaryPanel.placeButtons). The line itself stays at the top of the page, before the
-   part that scrolls: positioned, it would take the mouse from the page; with a hit-margin against that the buttons would get no
-   clicks; with margins the page above the buttons would get none (.ai/knowledge/sciter.md, hit-margin) */
-.summary-buttons {
-    display: none;
-    flow: horizontal;
-    height: 0;
-    padding: 0 9pt; /* that of .attachment-view */
+.summary-title > .summary-state {
+    width: *; /* a longer text moves nothing */
+    padding: 0;
 }
 
-/* As wide as .summary-figure: what .log-summary leaves right of it the room of the pair and its margins take */
-.summary-bar-room {
+/* Apply and Cancel of all the bars, one under the other right of the first one, over the part that scrolls. They hang at the end of a
+   line as wide as a bar, by the same rules, so they follow the end of the bar at once. The line has no height and is in the flow, at
+   the top of the page, before the part that scrolls: absolute, it would place them by the layout before, and with margins that move
+   it down the page above them would get no mouse (.ai/knowledge/sciter.md,
+   "Buttons over a page that scrolls"). How far down, and the room of the scroll bar: SummaryPanel.placeButtons */
+.summary-buttons {
+    display: none;
+    position: relative;
     width: *;
     max-width: var(--summary-bar);
     height: 0;
-    margin: 0 0 0 var(--summary-side);
-}
-
-.summary-pair-room {
-    flow: vertical;
-    width: var(--summary-pair);
-    height: 0;
-    margin: 0 var(--summary-end) 0 var(--summary-gap);
+    /* The sides of a bar: the padding of .attachment-view, then what is beside the bar */
+    margin: 0 calc(9pt + var(--summary-gap) + var(--summary-pair) + var(--summary-end)) 0 calc(9pt + var(--summary-side));
+    border-right: 0 solid transparent; /* as wide as the scroll bar of the page: placeButtons */
 }
 
 .summary-pair {
-    position: relative; /* over the page, for the mouse too. Moved by its margin, not by `top`: Sciter counts that twice here */
+    position: absolute;
+    left: 100%;
+    margin-left: var(--summary-gap);
     flow: vertical;
-    width: *;
+    width: var(--summary-pair);
     height: max-content;
     border-spacing: 4dip;
 }

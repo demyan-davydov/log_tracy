@@ -128,7 +128,7 @@ struct LogMessage(Char) if (is(Char == char) || is(Char == wchar))
     LogLevel level;
 
     //! Set by who has records decoded into it, and kept from one to the next: false, a format may leave the payload
-    //! empty if it is cheaper so
+    //! empty if it is cheaper so. The fields, the time and the level are the same
     bool needsPayload = true;
 
     private Char[][maxFields] _texts;

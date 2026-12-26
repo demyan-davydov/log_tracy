@@ -23,7 +23,7 @@ enum PredicateKind
     and, //!< all the children
     or, //!< any of the children
     not, //!< not its child
-    rules, //!< the filter of a tab of the window: its rules as the window applies them (log_core/rule_filter.RuleFilter)
+    rules, //!< the filter of a tab of the window: its rules as the window applies them (log_core/rule_filter.ColumnFilter)
 }
 
 //! @brief A predicate as a script describes it; immutable once made
@@ -204,7 +204,7 @@ private immutable(FilterSet)[] frozen(const(FilterSet)[] sets) pure
 private Node rulesNode(const(FilterSet)[] sets, string origin, const(ColumnInfo)[] columns, string where)
 {
     import log_algebra.core_error : badArgument;
-    import log_core.rule_filter : RuleFilter, RuleKind, ruleError;
+    import log_core.rule_filter : ColumnFilter, RuleKind, ruleError;
     import utils.tr_text : english;
 
     foreach (ref set; sets)
@@ -219,7 +219,7 @@ private Node rulesNode(const(FilterSet)[] sets, string origin, const(ColumnInfo)
                             ~ "written for another log: the user may switch it off in the tab; or write the condition "
                             ~ "with col()");
                 }
-    const filter = RuleFilter.compile(columns, sets);
+    const filter = ColumnFilter.compile(columns, sets);
     enum int regexCost = 5; // as a regular expression on the text of a record (ColumnCondition.cost)
     Node node = Node(PredicateKind.rules, cost: regexCost);
     if (filter !is null)
@@ -365,6 +365,9 @@ final class CompiledPredicate : LogFilter!wchar
     {
         return matches(item) ? Nullable!uint(0) : Nullable!uint.init;
     }
+
+    // The tree of conditions isn't looked through for one on the payload
+    override bool needsPayload() const pure nothrow @nogc => true;
 
     override immutable(LogFilter!wchar) idup() const pure
     {
@@ -541,7 +544,7 @@ unittest
 @("compile: the rules of a tab filter as the window's filter does: any include, all if none, no exclude; markers and rules switched off don't")
 unittest
 {
-    import log_core.rule_filter : Condition, FilterRule, FilterSet, RuleFilter, RuleKind;
+    import log_core.rule_filter : ColumnFilter, Condition, FilterRule, FilterSet, RuleKind;
 
     auto t = TestRecords.make();
     auto include = FilterRule("net", RuleKind.Include, true, "", [Condition("tag", Check.Equals, "Net")]);
@@ -553,7 +556,7 @@ unittest
 
     const sets = [FilterSet("a", "", true, [include, retry, marker, off]), FilterSet("b", "", false, [disk])];
     assert(t.matched(Predicate.rules(sets)) == [0], "Net and not retry; the marker, the rule and the set off don't");
-    const window = RuleFilter.compile(t.columns, sets);
+    const window = ColumnFilter.compile(t.columns, sets);
     LogMessage!wchar msg;
     foreach (i; 0 .. t.records.length)
         if (t.records.decode(i, msg))

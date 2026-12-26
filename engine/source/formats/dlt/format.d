@@ -1005,12 +1005,12 @@ unittest
 unittest
 {
     import formats.dlt.fields : beginDltRecord;
-    import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleFilter;
+    import log_core.rule_filter : Check, ColumnFilter, Condition, FilterRule, FilterSet;
 
     FilterSet set;
     set.rules = [FilterRule("", FilterRule.init.kind, true, "",
             [Condition("ecu", Check.Equals, "CU7"), Condition("app", Check.Equals, "APP1")])];
-    auto filter = RuleFilter.compile(new DltFormat().columns, [set]);
+    auto filter = ColumnFilter.compile(new DltFormat().columns, [set]);
     LogMessage!wchar msg;
     msg.beginDltRecord("CU7 ", "APP1", "CTX1");
     assert(filter.matches(msg), "the padding is not part of the ID");

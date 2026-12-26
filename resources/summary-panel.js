@@ -27,7 +27,7 @@ class SummaryBlock {
         this.choice = new SummaryChoice; // by the keys of its items
         this.items = []; // of the legend
         this.boxes = []; // the checkbox of each of them
-        root.append(<div class="summary-title hint">{name}</div>);
+        root.append(<div class="summary-title hint"><div class="summary-name">{name}</div></div>);
         root.append(<div class="summary-figure" />);
         root.append(<div class="summary-legend" />);
         this.chart = new Chart(root.$(".summary-figure"), { kind: "stacked" });
@@ -98,19 +98,18 @@ export class SummaryPanel {
         this.keysBack = keysBack;
         root.append(<div class="summary-blocks" />);
         root.append(<div class="summary-loading"><div class="summary-wait" /><progress max="100" /></div>);
-        root.append(<div class="summary-state hint" />);
         // Icons (style.css); a space in them: as high as every button
-        buttons.append(<div class="summary-bar-room" />); // as wide as a bar: the pair is at its end
-        buttons.append(<div class="summary-pair-room"><div class="summary-pair">
+        buttons.append(<div class="summary-pair">
             <button class="btn-summary-apply">{"\u00a0"}</button>
             <button class="btn-summary-cancel">{"\u00a0"}</button>
-        </div></div>);
+        </div>);
         this.makeBlocks([]);
         this.languageChanged();
         this.bind();
     }
 
-    // The block of the levels, then one for each of `columns` of backend.summary
+    // The block of the levels, then one for each of `columns` of backend.summary. The line of how much is counted (.summary-state,
+    // empty: renderCounts writes it) is made anew with them, in the first one
     makeBlocks(columns) {
         const parent = this.root.$(".summary-blocks");
         parent.innerHTML = "";
@@ -123,6 +122,9 @@ export class SummaryPanel {
         this.valueBlocks = columns.map(({ id, title }) =>
             ({ id, items: new ValueItems, block: add(title) }));
         this.blocks = [this.levelBlock, ...this.valueBlocks.map(({ block }) => block)];
+        // How much is counted: on the line of the first name, seen with nothing scrolled; under the only block, whose name isn't shown
+        const levels = this.levelBlock.root;
+        (columns.length ? levels.$(".summary-title") : levels).append(<div class="summary-state hint" />);
         this.blockChanged = this.levelBlock; // the one with the checkbox changed last
         this.root.classList.toggle("several", columns.length > 0);
     }
@@ -163,13 +165,16 @@ export class SummaryPanel {
         this.counted = true;
         this.showButtons();
         const { columns, quick } = summary;
+        this.quick = quick;
         if (this.columnsMade !== JSON.stringify(columns.map(({ id }) => id)))
             this.hidingKeys(this.root.$(".summary-blocks"), () => this.makeBlocks(columns));
-        this.levelBlock.choice.take({ hidden: quick.hiddenLevels });
-        this.levelBlock.render(levelItems(summary));
-        this.valueBlocks.forEach(({ id, items, block }, i) => {
-            block.choice.take(quick.values?.[id] ?? {}); // before the items: they are by the choice
-            block.render(items.update(columns[i], summary.state === "counting", block.choice));
+        this.keepingScroll(() => { // a legend made anew gives the focus back to its checkbox
+            this.levelBlock.choice.take({ hidden: quick.hiddenLevels });
+            this.levelBlock.render(levelItems(summary, this.levelBlock.choice));
+            this.valueBlocks.forEach(({ id, items, block }, i) => {
+                block.choice.take(quick.values?.[id] ?? {}); // before the items: they are by the choice
+                block.render(items.update(columns[i], summary.state === "counting", block.choice));
+            });
         });
         const state = this.root.$(".summary-state");
         const text = stateText(summary);
@@ -203,9 +208,9 @@ export class SummaryPanel {
         const at = topUnscrolled({
             top: bar.top - top, scrolled: this.page.scrollTop, shown: height, height: pair.getBoundingClientRect().height, gap: 8,
         });
-        pair.style.marginTop = `${at}px`; // of the pair, never of its line: the page above it would get no mouse (style.css)
-        // The scroll bar of the page, if it takes a room, narrows the bars and not what is over them
-        this.buttons.style.marginRight = `${Math.max(0, Math.round(width - this.page.clientWidth))}px`;
+        pair.style.top = `${at}px`;
+        // The scroll bar of the page, where it takes a room, narrows the bars and not what is over them
+        this.buttons.style.borderRightWidth = `${Math.max(0, Math.round(width - this.page.clientWidth))}px`;
     }
 
     // Changes `part` by `change`, which may hide it or what is in it; the keys don't stay there then: Sciter leaves the focus on an
@@ -215,6 +220,13 @@ export class SummaryPanel {
         const hadKeys = focused && part.contains(focused);
         change();
         if (hadKeys) this.keysBack();
+    }
+
+    // The page stays where it is scrolled to through `change`, which may give the focus to a checkbox: Sciter scrolls to what gets it
+    keepingScroll(change) {
+        const scrolled = this.page.scrollTop;
+        change();
+        if (this.page.scrollTop !== scrolled) this.page.scrollTo(0, scrolled);
     }
 
     // The language of the interface changed: the names of the buttons, in their tooltips, and the words of the wait; update()
@@ -236,21 +248,16 @@ export class SummaryPanel {
         const focused = buttons.some(button => button.state.focus);
         this.buttons.$(".btn-summary-apply").classList.toggle("primary", changed);
         for (const button of buttons) button.state.disabled = !changed;
-        // A disabled button would keep the keys: they go to the checkbox changed last. Sciter scrolls to what gets the focus: the page
-        // stays where it is
-        if (focused && !changed) {
-            const scrolled = this.page.scrollTop;
-            this.blockChanged.lastBox.state.focus = true;
-            this.page.scrollTo(0, scrolled);
-        }
+        // A disabled button would keep the keys: they go to the checkbox changed last
+        if (focused && !changed) this.keepingScroll(() => { this.blockChanged.lastBox.state.focus = true; });
     }
 
-    // The filters of all the blocks at once: the log is filtered one time
+    // The filters of all the blocks at once: the log is filtered one time. Those of no block stay: what is left out goes
     apply() {
         if (!this.changed) return;
         const values = {};
         for (const { id, block } of this.valueBlocks) values[id] = block.choice.filter;
-        const error = backend.setQuickFilters(this.docId, { hiddenLevels: this.levelBlock.choice.filter.hidden ?? [], values });
+        const error = backend.setQuickFilters(this.docId, { ...this.quick, hiddenLevels: this.levelBlock.choice.filter.hidden ?? [], values });
         if (error) showNotice(this.buttons.$(".summary-pair"), error, { at: "under" });
         this.update(); // what is hidden is that now
     }

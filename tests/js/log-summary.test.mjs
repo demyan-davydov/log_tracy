@@ -7,8 +7,10 @@ import { noValue, others, SummaryChoice } from "../../resources/summary-choice.j
 
 const counts = { none: 0, fatal: 0, error: 3, warn: 200, info: 799, debug: 0, verbose: 0 };
 
+const noChoice = new SummaryChoice;
+
 test("an item for each level from the gravest, its records and after a comma its share of those counted", () => {
-    const items = levelItems({ counts, quick: {} });
+    const items = levelItems({ counts, quick: {} }, noChoice);
     assert.deepEqual(items.map(r => r.key), ["fatal", "error", "warn", "info", "debug", "verbose"]);
     assert.deepEqual(items[2], { key: "warn", name: "Warn", count: 200, amount: "200, 19%", color: "level-share-warn" });
     assert.equal(items[1].amount, "3, <1%", "some of them: not none");
@@ -16,13 +18,13 @@ test("an item for each level from the gravest, its records and after a comma its
 });
 
 test("the records with no level have an item of their own, the last, while there are some", () => {
-    const items = levelItems({ counts: { ...counts, none: 1_002_000 }, quick: {} });
+    const items = levelItems({ counts: { ...counts, none: 1_002_000 }, quick: {} }, noChoice);
     assert.deepEqual(items.at(-1), { key: "none", name: "No level", count: 1_002_000, amount: "1\u00a0002\u00a0000, 99%", color: "level-share-none" });
-    assert.equal(levelItems({ counts, quick: { hiddenLevels: ["none"] } }).at(-1).key, "none", "or while they are hidden: they can be shown again");
+    assert.equal(levelItems({ counts, quick: { hiddenLevels: ["none"] } }, noChoice).at(-1).key, "none", "or while they are hidden: they can be shown again");
 });
 
 test("nothing counted yet: the items of the levels with no share", () => {
-    const items = levelItems({ counts: { none: 0, fatal: 0, error: 0, warn: 0, info: 0, debug: 0, verbose: 0 }, quick: {} });
+    const items = levelItems({ counts: { none: 0, fatal: 0, error: 0, warn: 0, info: 0, debug: 0, verbose: 0 }, quick: {} }, noChoice);
     assert.equal(items.length, 6);
     assert.ok(items.every(r => r.amount === "0"));
 });
@@ -51,7 +53,6 @@ const column = (values, missing = 0, rest = 0) =>
     ({ values: Object.entries(values).map(([value, count]) => ({ value, count })), noValue: missing, others: rest });
 const keysOf = items => items.map(item => item.key);
 const colorsOf = items => Object.fromEntries(items.map(item => [item.key, item.color]));
-const noChoice = new SummaryChoice;
 
 test("the values as the backend orders them, then no value though no record is without one, then the others while there are some", () => {
     const items = new ValueItems().update(column({ B: 600, A: 300 }, 0, 100), false, noChoice);
@@ -108,6 +109,33 @@ test("no item goes while a choice waits to be applied", () => {
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), false, choice)), ["A", "B", "C", noValue]);
     choice.drop();
     assert.deepEqual(keysOf(items.update(column({ C: 9, A: 5 }), false, choice)), ["A", "C", noValue]);
+});
+
+test("the item of no level stays while hiding it waits, though there are none by now", () => {
+    const choice = new SummaryChoice;
+    choice.setShown("none", false, []);
+    assert.equal(levelItems({ counts, quick: {} }, choice).at(-1).key, "none");
+});
+
+test("the others stay too while a choice waits, though there are none by now", () => {
+    const items = new ValueItems, choice = new SummaryChoice;
+    choice.take({ only: ["A"] });
+    const legend = keysOf(items.update(column({ A: 5 }), false, choice));
+    choice.setShown(others, true, legend);
+    assert.ok(keysOf(items.update(column({ A: 6 }), false, choice)).includes(others), "hidden, chosen to be shown");
+    choice.take({});
+    assert.ok(!keysOf(items.update(column({ A: 6 }), false, choice)).includes(others), "applied: nothing to choose");
+});
+
+test("a value pushed out while a choice waits is not counted twice: what it shows is taken from the others", () => {
+    const items = new ValueItems, choice = new SummaryChoice;
+    items.update(column({ A: 50, X: 10 }, 0, 9), false, choice);
+    choice.setShown("A", false, ["A", "X", noValue, others]);
+    const countsOf = shown => Object.fromEntries(shown.map(({ key, count }) => [key, count]));
+    assert.deepEqual(countsOf(items.update(column({ A: 50, Y: 30 }, 0, 19), false, choice)),
+        { A: 50, X: 10, Y: 30, [noValue]: 0, [others]: 9 });
+    assert.deepEqual(countsOf(items.update(column({ A: 50, Y: 30 }, 0, 4), false, choice)),
+        { A: 50, X: 4, Y: 30, [noValue]: 0, [others]: 0 }, "a ring let records go: never more than there are");
 });
 
 test("nor while the log is counted for the first time; the places are given by frequency once the choice is settled", () => {

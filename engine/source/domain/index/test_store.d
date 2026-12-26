@@ -78,6 +78,7 @@ final class Reads : ByteSource, ReadableSource
     size_t failFrom = size_t.max; // from there on a read gives nothing: the medium is gone
     size_t lostFrom = size_t.max; // from there on a read gives zeros and the source is lost, as a file's is
     bool lost;
+    bool parallel = true; // readsInParallel
 
     this(const(ubyte)[] bytes)
     {
@@ -93,6 +94,8 @@ final class Reads : ByteSource, ReadableSource
     override State state() const nothrow @nogc
         => State(bytes.length, complete ? Flow.ended : Flow.expectsMore, Link.online, lost);
     override void close() nothrow @nogc {}
+
+    override bool readsInParallel() const pure nothrow @nogc => parallel;
 
     override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
     {

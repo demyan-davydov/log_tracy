@@ -38,15 +38,16 @@ export function stateText({ state, counts }) {
 }
 
 // The items of the legend of the levels for backend.summary, `key` the name of the level: from the gravest, then the records with no
-// level (named "none" by the backend), if there are any or they are hidden: to be shown again
-export function levelItems({ counts, quick: { hiddenLevels = [] } }) {
+// level (named "none" by the backend), if there are any or they are hidden, by the filter or by `choice` (SummaryChoice) not applied
+// yet: to be shown again
+export function levelItems({ counts, quick: { hiddenLevels = [] } }, choice) {
     const whole = sumOf(counts);
-    return (counts.none || hiddenLevels.includes("none") ? [...levelNames, "none"] : levelNames)
+    return (counts.none || hiddenLevels.includes("none") || !choice.shows("none") ? [...levelNames, "none"] : levelNames)
         .map(level => legendItem(level, levelTitle(level), counts[level], whole, `level-share-${level}`));
 }
 
 // --value-share-1 and on of the themes: in this order neighbours are told apart. More than the values the backend tells by itself
-// (summaryValues of ui/app_session): room for a few chosen by the filter
+// (mostNamed of ui/summary_json): room for a few chosen by the filter
 const colors = 8;
 
 // A value of a column as the user sees it
@@ -62,13 +63,14 @@ export class ValueItems {
     // The log was opened anew: the places are given again
     reset() {
         this.shown = []; // the items of values, [{ key, count, slot: the color, from 1 }]
+        this.othersShown = false; // the others have their item
         this.pinned = false; // the places are given: the log was counted whole once
     }
 
     // @param column - of `columns` of backend.summary
     // @param counting - the log was never counted whole: the places are by the counts of now
     // @param choice - SummaryChoice of the column, which has taken the filter told with `column` (take): the others hidden by it have
-    //   their item. While it waits to be applied no item of a value goes, nor are the places given: what was unchecked is seen
+    //   their item. While it waits to be applied no item goes, nor are the places given: what was unchecked is seen
     // @returns the items (legendItem): the values, then no value, always, then the others, while there are some or they are hidden
     update(column, counting, choice) {
         const waits = choice.changed;
@@ -76,13 +78,24 @@ export class ValueItems {
             : column.values.map(({ value, count }, i) => ({ key: value, count, slot: i + 1 }));
         this.pinned = !counting && (this.pinned || !waits);
 
+        // A value pushed out that keeps its item is told by the backend among the others: what the item shows is taken from them, so no
+        // record is counted twice
+        const told = new Set(column.values.map(({ value }) => value));
+        let othersCount = column.others;
+        for (const item of this.shown) {
+            if (told.has(item.key)) continue;
+            item.count = Math.min(item.count, othersCount);
+            othersCount -= item.count;
+        }
+        this.othersShown = othersCount > 0 || !choice.shows(others) || waits && this.othersShown;
+
         const whole = column.noValue + column.others + column.values.reduce((all, { count }) => all + count, 0);
         // More values than colors: the last ones look as the others, not as one of the first
         const items = this.shown.map(({ key, count, slot }) =>
             legendItem(key, valueTitle(key), count, whole, slot <= colors ? `value-share-${slot}` : "value-share-others"));
         items.push(legendItem(noValue, valueTitle(noValue), column.noValue, whole, "value-share-none"));
-        if (column.others > 0 || !choice.shows(others))
-            items.push(legendItem(others, tr("Rest"), column.others, whole, "value-share-others"));
+        if (this.othersShown)
+            items.push(legendItem(others, tr("Rest"), othersCount, whole, "value-share-others"));
         return items;
     }
 

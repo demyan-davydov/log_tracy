@@ -310,16 +310,24 @@ struct LogIndex
 
     //! The records counted so far, by level and by the values of the columns summed up; none once the format is replaced.
     //! Told also while the count is not wanted, and while a pass runs
-    CountedRecords countedRecords()
+    //! @param all - set: every record found is counted, of the same moment as the numbers
+    CountedRecords countedRecords(out bool all)
     {
         auto lock = LockGuard(mutex);
+        all = everyFoundCounted;
         return _counts.countedRecords;
     }
 
-    //! Every record found is counted (countedRecords). Also while a pass runs
-    bool allCounted() nothrow @nogc
+    //! Every record found is counted. Also while a pass runs. With the numbers: countedRecords, which tells both of one moment
+    bool foundCounted() nothrow @nogc
     {
         auto lock = LockGuard(mutex);
+        return everyFoundCounted;
+    }
+
+    // Under the mutex
+    private bool everyFoundCounted() const pure nothrow @nogc
+    {
         return _counts.covered >= _store.length;
     }
 
@@ -1869,6 +1877,8 @@ version (unittest)
             return Nullable!uint.init;
         }
 
+        override bool needsPayload() const pure nothrow @nogc => true;
+
         override immutable(Filter) idup() const pure
         {
             assert(false);
@@ -1928,6 +1938,8 @@ version (unittest)
         {
             return Nullable!uint.init;
         }
+
+        override bool needsPayload() const pure nothrow @nogc => true;
 
         override immutable(Filter) idup() const pure
         {
@@ -2074,6 +2086,8 @@ version (unittest)
 
             return atomicLoad(_reads);
         }
+
+        override bool readsInParallel() const pure nothrow @nogc => true;
 
         override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
         {
@@ -3799,6 +3813,8 @@ version (unittest)
             return _inner.matchIndex(item);
         }
 
+        override bool needsPayload() const pure nothrow @nogc => true;
+
         override immutable(Filter) idup() const pure
         {
             assert(false);
@@ -4191,6 +4207,8 @@ unittest
             return Nullable!uint.init;
         }
 
+        override bool needsPayload() const pure nothrow @nogc => true;
+
         override immutable(Filter) idup() const pure
         {
             assert(false);
@@ -4321,6 +4339,13 @@ version (unittest)
         return text;
     }
 
+    //! The numbers alone of countedRecords
+    private CountedRecords counted(ref LogIndex index)
+    {
+        bool all;
+        return index.countedRecords(all);
+    }
+
     //! `each` records of Error, of Warn and of Info
     private LevelTally ofEach(size_t each)
     {
@@ -4343,22 +4368,25 @@ unittest
     auto events = new EventBusAsync();
     auto index = LogIndex(source, new LogcatFormat(LogcatFormat.Variant.Brief), events);
     endingOf(events);
-    assert(!index.behind && index.countedRecords.levels == LevelTally.init && !index.allCounted, "not wanted: not counted");
+    assert(!index.behind && index.counted.levels == LevelTally.init && !index.foundCounted, "not wanted: not counted");
 
     index.wantSummary(true);
     assert(index.behind && index.summaryOnlyBehind && !index.viewsBehind);
     assert(index.runPass() && endingOf(events).summaryChanged);
-    assert(index.countedRecords.levels == ofEach(10) && index.allCounted && !index.behind);
+    assert(index.counted.levels == ofEach(10) && index.foundCounted && !index.behind);
+    bool all;
+    assert(index.countedRecords(all).levels == ofEach(10) && all);
 
     source.write(leveledLines(6));
     assert(index.behind && !index.summaryOnlyBehind, "the load first");
     assert(index.runPass() && !endingOf(events).summaryChanged);
-    assert(index.countedRecords.levels == ofEach(10) && !index.allCounted && index.summaryOnlyBehind);
+    assert(index.counted.levels == ofEach(10) && !index.foundCounted && index.summaryOnlyBehind);
+    assert(index.countedRecords(all).levels == ofEach(10) && !all, "more came");
     index.wantSummary(false);
     assert(!index.behind);
     index.wantSummary(true);
     assert(index.runPass() && endingOf(events).summaryChanged);
-    assert(index.countedRecords.levels == ofEach(12) && index.allCounted, "gone on from what was counted");
+    assert(index.counted.levels == ofEach(12) && index.foundCounted, "gone on from what was counted");
 }
 
 @("LogIndex.wantSummary: a pass takes a part of the records, the next one goes on")
@@ -4379,10 +4407,10 @@ unittest
     index.wantSummary(true);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.levels.byLevel[].sum == LogIndex.summaryPortion && !index.allCounted && index.summaryOnlyBehind);
+    assert(index.counted.levels.byLevel[].sum == LogIndex.summaryPortion && !index.foundCounted && index.summaryOnlyBehind);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.levels.byLevel[].sum == LogIndex.summaryPortion + over && index.allCounted);
+    assert(index.counted.levels.byLevel[].sum == LogIndex.summaryPortion + over && index.foundCounted);
 }
 
 @("LogIndex.wantSummary: a format with no level has nothing to count")
@@ -4410,9 +4438,9 @@ unittest
     index.wantSummary(true);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.levels == ofEach(3) && index.allCounted);
+    assert(index.counted.levels == ofEach(3) && index.foundCounted);
     index.replaceFormat(new LogcatFormat(LogcatFormat.Variant.Brief));
-    assert(index.countedRecords.levels == LevelTally.init && !index.allCounted && index.behind);
+    assert(index.counted.levels == LevelTally.init && !index.foundCounted && index.behind);
 }
 
 @("LogIndex.countedRecords: the records of DLT by ECU, app and type with the levels, those of no app apart; what a stream let go taken out")
@@ -4445,7 +4473,7 @@ unittest
         }
     }
 
-    ColumnCounts[] told() => index.countedRecords.columns.map!(column => inOrder(column)).array;
+    ColumnCounts[] told() => index.counted.columns.map!(column => inOrder(column)).array;
     index.wantSummary(true);
     countAll();
     assert(told[1] == ColumnCounts("app", 0, 0, [ValueCount("APP1", span)]));
@@ -4458,7 +4486,7 @@ unittest
     index.trim(head.length);
     assert(index.firstMessage == span);
     assert(told[1] == ColumnCounts("app", 2, 0, [ValueCount("DA1", span)]) && told[2].values == [ValueCount("CTRL", span), ValueCount("LOG", 2)]);
-    assert(index.countedRecords.levels.byLevel[].sum == span + 2, "the levels are of the same records");
+    assert(index.counted.levels.byLevel[].sum == span + 2, "the levels are of the same records");
 }
 
 @("LogIndex.replaceFormat: the records are counted by value anew: the descriptions tell the app of a record without one")
@@ -4466,22 +4494,26 @@ unittest
 {
     import domain.index.summary_counts : ValueCount;
     import formats.dlt.format : DltFormat;
-    import formats.dlt.testing_utils : BuildV1;
+    import formats.dlt.fibex : fibexOf, logFrame, parseFibex, textPdu;
+    import formats.dlt.testing_utils : BuildV1, bytesOf;
     import std.array : replicate;
     import utils.event_bus.event_bus_async : EventBusAsync;
 
+    BuildV1 bare; // names no app, but the message 3
+    bare.extended = false;
+    bare.payload = bytesOf(3u);
     auto events = new EventBusAsync();
-    auto index = LogIndex(new GrowingSource(cast(string) BuildV1().bytes().replicate(3).idup), new DltFormat(), events);
+    auto index = LogIndex(new GrowingSource(cast(string) bare.bytes().replicate(3).idup), new DltFormat(), events);
     endingOf(events);
     index.wantSummary(true);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.columns[1].values == [ValueCount("APP1", 3)]);
-    index.replaceFormat(new DltFormat());
-    assert(index.countedRecords.columns.length == 3 && index.countedRecords.columns[1].values.length == 0 && index.behind);
+    assert(index.counted.columns[1].noValue == 3 && index.counted.columns[1].values.length == 0);
+    index.replaceFormat(new DltFormat(true, parseFibex(fibexOf(textPdu("P_T", "Started"), logFrame("ID_3", "APP1", "CON1", "P_T")))));
+    assert(index.counted.columns.length == 3 && index.counted.columns[1].noValue == 0 && index.behind);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.columns[1].values == [ValueCount("APP1", 3)], "not twice");
+    assert(index.counted.columns[1].values == [ValueCount("APP1", 3)] && index.counted.columns[1].noValue == 0, "each once");
 }
 
 @("LogIndex.trim: records gone before they were counted by level are not waited for")
@@ -4502,5 +4534,5 @@ unittest
     index.wantSummary(true);
     index.runPass();
     endingOf(events);
-    assert(index.countedRecords.levels == ofEach(10_000) && index.allCounted);
+    assert(index.counted.levels == ofEach(10_000) && index.foundCounted);
 }

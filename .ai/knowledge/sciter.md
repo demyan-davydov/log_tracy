@@ -476,16 +476,17 @@ was removed with the move to 6.0.5.7.
 - There is no `pointer-events`. An element the mouse goes through: a negative `hit-margin` of half its size or more, in a
   length, on its children too; a percentage does nothing (`.notice-layer` of `style.css`, 6.0.5.9, macOS, 2026-12-25, by
   the hit test of the document; with half of the size the wheel scrolled the table under it, checked by hand). Handlers answering `false` don't do it: an event goes to the ancestors, not to what lies under.
-  A child is looked for only where its parent catches the mouse, so a layer over the page that is itself positioned can't let the
-  mouse through and keep its buttons: with such a `hit-margin`, with `height: 0` or with `visibility: hidden` they are out of
-  reach too. What works: the layer is not positioned, in the flow with `height: 0`, and only the child is (`position: relative`):
-  it is found outside the layer's box (`.summary-buttons` of `style.css`). Don't position both: the child then stands where the
-  layout before put it. Don't give the layer margins: moved down by `margin-top` with the same `margin-bottom` negative, it leaves
-  what follows it in place, but there everything above the layer gets no mouse (the first try, found by hand as checkboxes
-  that can't be pressed on a scrolled page). Move the child by its `margin-top`, in a parent with a vertical flow (in a
-  horizontal one it does nothing); its `top` is counted twice, a `transform` or a `padding` leaves the buttons out of reach
-  (asked by element from point in a hidden window of scapp 6.0.5.7 and 6.0.6.9, macOS, 2026-12-26). `min()` and `max()` don't
-  work in `left`, `right` and margins.
+  Its children are out of reach too: a layer over the page can't let the mouse through and keep its buttons.
+- Buttons over a page that scrolls, the mouse reaching both: a line in the flow before the page with `position: relative` and
+  `height: 0`, the buttons in it `position: absolute`; they are found outside its box and placed at once (`.summary-buttons` of
+  `style.css`). What fails: the line absolute (the buttons stand where the layout before put them); the line moved down by
+  `margin-top` with the same `margin-bottom` negative (everything above it gets no mouse); a `transform` of the buttons (drawn in
+  one place, pressed in another). By element from point in a hidden window of scapp 6.0.5.7 and 6.0.6.9, macOS, 2026-12-26.
+- A `calc()` with a `var()` in a margin of the CSS is not counted again when the script changes the variable, on the element or
+  on its parent; a margin or a border set by the script is taken at once (6.0.5.7, scapp in a
+  hidden window, macOS, 2026-12-26). So the room of the scroll bar at `.summary-buttons` is its transparent border.
+- `min()` and `max()` don't work in `left`, `top` and margins; `clamp(0dip, 100%, X)` does, X a plain length or a variable
+  of one: no `calc()`, no sum (the same versions).
 
 - `:has()` matches (`element.matches` says so) but is not restyled when a class changes inside the element, and
   `:focus-within` is not known (6.0.5.8, 2026-12-17: the frame of the search field around its editor): the script sets

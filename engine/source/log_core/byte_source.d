@@ -147,6 +147,10 @@ interface ReadableSource
     //! @return the bytes put: as many as `into` holds, fewer where data() ends. A medium that is gone
     //! reads zeros and loses the source (ByteSource.State.unreadable), as a read of data() does
     size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc;
+
+    //! Reads asked by several threads go on at once. False: each waits for those before it, so a reader on many threads
+    //! is better off with data()
+    bool readsInParallel() const pure nothrow @nogc;
 }
 
 //! The live bytes of `data` (ByteSource.data): from `head` (State.head), the only ones a reader
@@ -287,6 +291,16 @@ final class FileSource : ByteSource, PolledSource, ReadableSource
     override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
     {
         return _file.readAt(offset, into);
+    }
+
+    override bool readsInParallel() const pure nothrow @nogc
+    {
+        // The file is opened for synchronous reads on Windows: the system does them one by one, whatever thread asks, and
+        // poll() of the UI thread would stand in that queue
+        version (Windows)
+            return false;
+        else
+            return true;
     }
 }
 

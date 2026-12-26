@@ -344,7 +344,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   it (`ScriptHost.openLogById`: a tab of the user, a log of an investigation); a log is a value of the answer and of the
   fields of an investigation (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
-  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selected()` and
+  (`Predicate.rules`, compiled as the window's filter by `ColumnFilter`), `selected()` and
   `anchored()` the intervals of the records selected and anchored as pairs [from, to) (`TabHost.selection`, `anchors`:
   `UserTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
   `tabAnchors`: a snapshot), and `active()` the record of the current row (`TabHost.current`); numbers

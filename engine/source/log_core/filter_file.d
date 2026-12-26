@@ -198,7 +198,7 @@ FilterRule ruleFromJson(const(JSONValue) item)
                 }
                 else if (auto value = "value" in c.object)
                 {
-                    // As typed: the column takes it (RuleFilter). A number written
+                    // As typed: the column takes it (ColumnFilter). A number written
                     // as a number is taken in hex with 0x, which a decimal and a
                     // hex column read the same ("31" would be 0x31 in a hex one)
                     import std.format : format;

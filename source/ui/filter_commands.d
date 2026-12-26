@@ -260,7 +260,7 @@ final class DocumentFilters
     //! The filter of the view by the sets and the quick filters: null if they filter nothing
     LogFilter!wchar viewFilter() const
     {
-        return RuleFilter.compile(_columns, filteringSets);
+        return ColumnFilter.compile(_columns, filteringSets);
     }
 
     //! What the view is filtered by, as sets of rules: those of the quick filters, then every set of the user as it is, with

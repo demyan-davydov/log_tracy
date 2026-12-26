@@ -317,7 +317,7 @@ final class SearchFilter : LogFilter!wchar
 
     // implement LogFilter. Every record of a search: the rules alone of a kind are
     // tried in joins, not by turns (utils/text_regex.RegexSet)
-    override bool matches(scope ref const(Message) item) const
+    bool matches(scope ref const(Message) item) const
     {
         const text = item.payloadText;
         if (_literals.foundIn(text) || _regexes.foundIn(text))
@@ -332,7 +332,7 @@ final class SearchFilter : LogFilter!wchar
     }
 
     //! The index of the first rule of the first group that matches, Nullable.init if none does
-    override Nullable!uint matchIndex(scope ref const(Message) item) const
+    Nullable!uint matchIndex(scope ref const(Message) item) const
     {
         for (size_t from = 0, to; from < _rules.length; from = to)
         {
@@ -343,12 +343,14 @@ final class SearchFilter : LogFilter!wchar
         return Nullable!uint.init;
     }
 
-    override immutable(LogFilter!CharType) idup() const pure
+    bool needsPayload() const pure nothrow @nogc => true;
+
+    immutable(LogFilter!CharType) idup() const pure
     {
         return cast(immutable) dup();
     }
 
-    override LogFilter!CharType dup() const pure
+    LogFilter!CharType dup() const pure
     {
         return new SearchFilter(this);
     }

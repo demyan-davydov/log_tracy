@@ -5,16 +5,16 @@ import { valueTitle } from "./log-summary.js";
 import { tr } from "./i18n/i18n.js";
 
 // A line for the levels and for each column with a filter, [{ text, title: what its cross does, without: the quick filters with this
-// one taken away, as backend.setQuickFilters takes them }]. `quickColumns` of backend.filters has the titles of the columns
+// one taken away, all the others in it, as backend.setQuickFilters takes them }]. `quickColumns` of backend.filters has the titles of the columns
 export function quickLines({ quick = {}, quickColumns = {} }) {
     const { hiddenLevels = [], values = {} } = quick;
     const lines = hiddenLevels.length ? [{
         text: tr("Hidden levels: {levels}", { levels: levelsText(hiddenLevels) }), title: tr("Show all levels"),
-        without: { hiddenLevels: [], values },
+        without: { ...quick, hiddenLevels: [], values },
     }] : [];
     for (const [id, filter] of Object.entries(values)) {
         const { [id]: gone, ...rest } = values;
-        lines.push({ text: valuesText(quickColumns[id], filter), title: tr("Show all values"), without: { hiddenLevels, values: rest } });
+        lines.push({ text: valuesText(quickColumns[id], filter), title: tr("Show all values"), without: { ...quick, hiddenLevels, values: rest } });
     }
     return lines;
 }

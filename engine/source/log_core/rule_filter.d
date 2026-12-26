@@ -347,7 +347,12 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
             if (value.length == 0)
                 compiled.values._none = true;
             else if (column.kind == ColumnKind.Enum)
-                compiled.values._numbers ~= labelOf(value);
+            {
+                // A label the format doesn't have (it had it when the choice was saved) is of no record: the others count
+                const label = labelIndex(*column, value);
+                if (label >= 0)
+                    compiled.values._numbers ~= label;
+            }
             else
                 compiled.values._texts ~= utf16Of(value).idup;
         return compiled;
@@ -575,14 +580,16 @@ private bool allMatch(const(ColumnCondition)[] conditions, scope ref const(LogMe
     return true;
 }
 
-//! The filter of the main view compiled from the enabled rules of the enabled
-//! sets; rules with an error (see ruleError) are skipped. Its rules are immutable: the copies share them
-final class RuleFilter : LogFilter!wchar
+//! The filter of the main view: conditions on any columns of a record, the payload among them (the search looks in the
+//! payload alone: SearchFilter). Compiled from the enabled rules of the enabled sets, those of the quick filters too;
+//! rules with an error (see ruleError) are skipped. Its rules are immutable: the copies share them
+final class ColumnFilter : LogFilter!wchar
 {
     private alias Rule = immutable(ColumnCondition)[];
 
     private immutable(Rule)[] _includes;
     private immutable(Rule)[] _excludes;
+    private bool _needsPayload; // a condition of a rule is on the payload
 
     private this(immutable(Rule)[] includes, immutable(Rule)[] excludes) pure
     {
@@ -591,11 +598,11 @@ final class RuleFilter : LogFilter!wchar
         _includes = includes;
         _excludes = excludes;
         static bool readsPayload(Rule rule) => rule.any!(c => c.kind == ColumnKind.Payload);
-        needsPayload = includes.any!readsPayload || excludes.any!readsPayload;
+        _needsPayload = includes.any!readsPayload || excludes.any!readsPayload;
     }
 
     //! @returns null if there is no enabled include or exclude rule to apply
-    static RuleFilter compile(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
+    static ColumnFilter compile(const(ColumnInfo)[] columns, const(FilterSet)[] sets)
     {
         Rule[] includes, excludes;
         foreach (ref rule; compileApplicable!(r => r.kind != RuleKind.Marker)(columns, sets))
@@ -605,7 +612,7 @@ final class RuleFilter : LogFilter!wchar
             else
                 excludes ~= rule.conditions;
         }
-        return includes.length || excludes.length ? new RuleFilter(includes.idup, excludes.idup) : null;
+        return includes.length || excludes.length ? new ColumnFilter(includes.idup, excludes.idup) : null;
     }
 
     override bool matches(scope ref const(LogMessage!wchar) item) const
@@ -634,6 +641,8 @@ final class RuleFilter : LogFilter!wchar
         return found;
     }
 
+    override bool needsPayload() const pure nothrow @nogc => _needsPayload;
+
     override immutable(LogFilter!wchar) idup() const pure
     {
         // Cast mutable duplicate to immutable — safe because we own the new object
@@ -643,7 +652,7 @@ final class RuleFilter : LogFilter!wchar
     //! A copy that shares the compiled rules
     override LogFilter!wchar dup() const pure
     {
-        return new RuleFilter(_includes, _excludes);
+        return new ColumnFilter(_includes, _excludes);
     }
 }
 
@@ -793,11 +802,11 @@ version (unittest)
         return r;
     }
 
-    private RuleFilter compileRules(FilterRule[] rules...)
+    private ColumnFilter compileRules(FilterRule[] rules...)
     {
         FilterSet set;
         set.rules = rules.dup;
-        return RuleFilter.compile(testColumns, [set]);
+        return ColumnFilter.compile(testColumns, [set]);
     }
 
     //! Whether a single include rule of `c` matches the record `r`
@@ -811,7 +820,7 @@ version (unittest)
     }
 }
 
-@("RuleFilter: a text condition: the whole text, a substring or a regex, in any case if asked")
+@("ColumnFilter: a text condition: the whole text, a substring or a regex, in any case if asked")
 unittest
 {
     assert(conditionMatches(text("tag", Check.Equals, "Tag"), Record()));
@@ -828,7 +837,7 @@ unittest
     assert(conditionMatches(text("tag", Check.Regex, "^t", true), Record()));
 }
 
-@("RuleFilter: one of some values and none of them share the records out, no value being the empty one")
+@("ColumnFilter: one of some values and none of them share the records out, no value being the empty one")
 unittest
 {
     import log_core.log_message : TimeKind;
@@ -861,7 +870,7 @@ unittest
     assert(takes("type", Check.OneOf, [""], null, -1) && takes("type", Check.OneOf, [""], null, 7), "7 has no label");
 }
 
-@("RuleFilter: a record without the field of a condition doesn't match it")
+@("ColumnFilter: a record without the field of a condition doesn't match it")
 unittest
 {
     LogMessage!wchar msg;
@@ -870,7 +879,7 @@ unittest
     assert(!filter.matches(msg));
 }
 
-@("RuleFilter: the payload is matched as a text")
+@("ColumnFilter: the payload is matched as a text")
 unittest
 {
     Record r;
@@ -882,7 +891,7 @@ unittest
     assert(!conditionMatches(text("payload", Check.Equals, "Engine"), r));
 }
 
-@("RuleFilter: number columns take a value or a range, enums a label in any case")
+@("ColumnFilter: number columns take a value or a range, enums a label in any case")
 unittest
 {
     Record r;
@@ -898,7 +907,7 @@ unittest
     assert(!conditionMatches(text("type", Check.Equals, "LOG"), r));
 }
 
-@("RuleFilter: a level and a label of an enum taken by their common other names too (warning, critical; CONTROL)")
+@("ColumnFilter: a level and a label of an enum taken by their common other names too (warning, critical; CONTROL)")
 unittest
 {
     Record r;
@@ -914,7 +923,7 @@ unittest
     assert(conditionMatches(text("level", Check.Equals, "trace"), r));
 }
 
-@("RuleFilter: a number column takes its value as text too, in hex for a hex column")
+@("ColumnFilter: a number column takes its value as text too, in hex for a hex column")
 unittest
 {
     Record r;
@@ -936,7 +945,7 @@ unittest
     assert(!ruleError(testColumns, bad).empty, "not a level");
 }
 
-@("RuleFilter: a level range, a record without a level is out of any")
+@("ColumnFilter: a level range, a record without a level is out of any")
 unittest
 {
     Record r;
@@ -994,7 +1003,7 @@ unittest
     assertThrown(parseNumberText("1F", false));
 }
 
-@("RuleFilter: a rule needs all its conditions, a rule without any matches every record")
+@("ColumnFilter: a rule needs all its conditions, a rule without any matches every record")
 unittest
 {
     assert(conditionMatches(text("tag", Check.Equals, "Tag"), Record()));
@@ -1009,7 +1018,7 @@ unittest
     assert(compileRules(rule(RuleKind.Include)).matches(msg));
 }
 
-@("RuleFilter: shown if an include rule matches, or there is none, and no exclude rule does")
+@("ColumnFilter: shown if an include rule matches, or there is none, and no exclude rule does")
 unittest
 {
     LogMessage!wchar a, b, c;
@@ -1033,7 +1042,7 @@ unittest
     assert(both.matches(a) && !both.matches(b) && !both.matches(c), "exclude wins");
 }
 
-@("RuleFilter: marker rules, disabled rules and disabled sets don't filter")
+@("ColumnFilter: marker rules, disabled rules and disabled sets don't filter")
 unittest
 {
     LogMessage!wchar a, b;
@@ -1054,11 +1063,11 @@ unittest
     off.rules = [rule(RuleKind.Include, isA)];
     FilterSet on;
     on.rules = [rule(RuleKind.Exclude, text("tag", Check.Equals, "B"))];
-    filter = RuleFilter.compile(testColumns, [off, on]);
+    filter = ColumnFilter.compile(testColumns, [off, on]);
     assert(filter.matches(a) && !filter.matches(b), "only the rules of enabled sets");
 }
 
-@("RuleFilter: the rules of all enabled sets are applied together")
+@("ColumnFilter: the rules of all enabled sets are applied together")
 unittest
 {
     LogMessage!wchar a, b, c;
@@ -1068,7 +1077,7 @@ unittest
     FilterSet first, second;
     first.rules = [rule(RuleKind.Include, text("tag", Check.Equals, "A"))];
     second.rules = [rule(RuleKind.Include, text("tag", Check.Equals, "B"))];
-    auto filter = RuleFilter.compile(testColumns, [first, second]);
+    auto filter = ColumnFilter.compile(testColumns, [first, second]);
     assert(filter.matches(a) && filter.matches(b) && !filter.matches(c));
 }
 
@@ -1102,7 +1111,7 @@ unittest
     assert(!filter.matches(a) && filter.matches(b), "only the exclude rule is applied");
 }
 
-@("RuleFilter: a copy matches like the original")
+@("ColumnFilter: a copy matches like the original")
 unittest
 {
     LogMessage!wchar a, b;
@@ -1113,14 +1122,14 @@ unittest
     assert(filter.idup().matches(a) && !filter.idup().matches(b));
 }
 
-@("RuleFilter: a copy shares the compiled rules, their expressions with them")
+@("ColumnFilter: a copy shares the compiled rules, their expressions with them")
 unittest
 {
     auto filter = compileRules(rule(RuleKind.Include, text("tag", Check.Regex, "^A")),
         rule(RuleKind.Exclude, text("payload", Check.Contains, "skip")));
-    auto copy = cast(RuleFilter) filter.dup();
-    auto frozen = cast(immutable RuleFilter) filter.idup();
-    foreach (const other; [cast(const RuleFilter) copy, frozen])
+    auto copy = cast(ColumnFilter) filter.dup();
+    auto frozen = cast(immutable ColumnFilter) filter.idup();
+    foreach (const other; [cast(const ColumnFilter) copy, frozen])
         assert(other._includes.ptr is filter._includes.ptr && other._excludes.ptr is filter._excludes.ptr);
 }
 
@@ -1157,7 +1166,7 @@ unittest
     assert(!isRuleColor("#ff00000") && !isRuleColor("#ff00g0") && !isRuleColor("#ff0000;"));
 }
 
-@("RuleFilter: a substring beyond ASCII, in any case if asked")
+@("ColumnFilter: a substring beyond ASCII, in any case if asked")
 unittest
 {
     Record r;
@@ -1176,7 +1185,7 @@ unittest
     assert(!conditionMatches(text("payload", Check.Contains, "hot!", true), r), "longer than what is left");
 }
 
-@("RuleFilter: in any case, the first letter is compared as the others")
+@("ColumnFilter: in any case, the first letter is compared as the others")
 unittest
 {
     Record r;
@@ -1188,7 +1197,7 @@ unittest
     assert(conditionMatches(text("payload", Check.Contains, "ſun", true), r), "the long s is an s, by case folding");
 }
 
-@("RuleFilter: a substring in any case is found as a text chip of the search finds it")
+@("ColumnFilter: a substring in any case is found as a text chip of the search finds it")
 unittest
 {
     import log_core.search_filter : ChipKind, SearchChip, SearchFilter;
@@ -1205,7 +1214,7 @@ unittest
     }
 }
 
-@("RuleFilter: a whole text in any case folds letters as a substring does")
+@("ColumnFilter: a whole text in any case folds letters as a substring does")
 unittest
 {
     // the whole text is found as a substring of itself; ﬁ is one letter, the ligature, no fi
@@ -1230,7 +1239,7 @@ unittest
     assert(conditionMatches(text("tag", Check.Equals, "", true), r));
 }
 
-@("RuleFilter: a whole text of any length in any case: a guard, the engine is not called for it")
+@("ColumnFilter: a whole text of any length in any case: a guard, the engine is not called for it")
 unittest
 {
     import std.array : replicate;
@@ -1241,7 +1250,7 @@ unittest
     assert(!conditionMatches(text("tag", Check.Equals, "A".replicate(39_999), true), r));
 }
 
-@("RuleFilter: a substring longer than the engine compiles is found all the same")
+@("ColumnFilter: a substring longer than the engine compiles is found all the same")
 unittest
 {
     import std.array : replicate;
@@ -1252,7 +1261,7 @@ unittest
     assert(!conditionMatches(text("payload", Check.Contains, "a".replicate(40_002), false), r));
 }
 
-@("RuleFilter: in any case, beyond the BMP")
+@("ColumnFilter: in any case, beyond the BMP")
 unittest
 {
     Record r;
@@ -1429,7 +1438,7 @@ unittest
     assert(errorWith("{time}[{}").length, "a format of its own c2");
 }
 
-@("RuleFilter: needs the payload if a rule reads it")
+@("ColumnFilter: needs the payload if a rule reads it")
 unittest
 {
     assert(!compileRules(rule(RuleKind.Exclude, text("tag", Check.Equals, "A"), number("level", Check.Range, 0, 3)))

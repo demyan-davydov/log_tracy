@@ -4,9 +4,9 @@
 
 - Filters implement `LogFilter!wchar` (`log_core/log_filter`). `matches` is called from many
   threads at once (the blocks of `utils/parallel_scan` and the UI thread): a filter doesn't
-  change once built. `needsPayload` (true unless the filter sets it; `RuleFilter` by its conditions) goes with the
-  scan to the message (`LogMessage.needsPayload`): false, DLT leaves the payload undecoded, other formats decode it
-  as ever. The count for the summary asks for none either.
+  change once built. `needsPayload()` tells whether it reads the payload (`ColumnFilter`: if a condition of its rules is on
+  it; the others: always, which is safe, true meaning only that it may) and goes with the scan to the message (`LogMessage.needsPayload`): false, DLT leaves the payload
+  undecoded, the fields being the same; other formats decode it as ever. The count for the summary asks for none either.
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there
@@ -19,7 +19,7 @@
   A compiled expression is immutable and the GC owns it (pcre2-d 0.3.0: a `Regex` is a pointer to a
   GC block whose finalizer frees the PCRE2 code), so `TextRegex`, `PlainText` and `RegexSet` are
   plain values: mutable, const or immutable with no cast. The filters keep what they compile immutable
-  (the rules of `SearchFilter`, the conditions of `RuleFilter`, the joins of a `RegexSet`), and their
+  (the rules of `SearchFilter`, the conditions of `ColumnFilter`, the joins of a `RegexSet`), and their
   copies (`dup`, `idup`) share it as it is, nothing compiled again. A pattern no filter holds is freed
   by a collection, not at once: under 1 MB while a search is retyped (measured in
   `docs/experiments/2026-11-25-pcre2-d.md`). A block of `std.array.array` over a range of unknown
@@ -77,7 +77,7 @@
   `TextRegex.capture` gives a group of the first match, or not found if the group took no part.
   The engine of the record sets (`docs/stories/record-sets.md`) takes only this dialect; the
   filters of the window still take the engine's own syntax. One exception: `tab(id).filter()` of a program
-  (`Predicate.rules`) is the filter of a tab as the window compiles it (`RuleFilter.compile`), its regular
+  (`Predicate.rules`) is the filter of a tab as the window compiles it (`ColumnFilter.compile`), its regular
   expressions in the window's dialect, so that a program keeps the records the tab shows; a rule switched on
   that the log can't take refuses it (`ruleError`).
 - The filters of the main view are rules, the same for every format
@@ -105,7 +105,7 @@
     a level by name and a label of an enum are found by `levelByName` and `labelIndex` (`rule_filter`),
     their other names too: of levels common ones (`warning`, `critical`, `err`, `trace`), of labels those a format
     gives (`ColumnInfo.aliases`); the rules, the conditions of a model and the export to .dlf use them alike;
-  - a `FilterSet` is what one filter file holds; `RuleFilter.compile` builds the view filter
+  - a `FilterSet` is what one filter file holds; `ColumnFilter.compile` builds the view filter
     from the enabled rules of the enabled sets (shown: an include rule matches, or there is
     none, and no exclude rule does; markers don't filter);
   - a rule has a `RuleId` while its document is open (given by `DocumentFilters`, not saved);
@@ -136,8 +136,10 @@
   no set of the user nor a filter file has (`ofControls`). Those of columns the log has not stay as they are when others are set (`inPlaceOf`): it
   may be opened in another format again. MCP gets those rules with the sets (`filteringSets`). A log whose format has
   no level column keeps the set and doesn't filter by it. To add another: a field of `QuickFilters`, its key in
-  `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, its part of `inPlaceOf`, and its line with a cross on the
-  Filters page (`quickLines` of `quick-filters.js`).
+  `quickFiltersToJson` / `quickFiltersOf`, its part of `any` and `applicable`, its rules in `quickSets`, its part of `inPlaceOf`, the refusal of one the log
+  can't be filtered by in `DocumentFilters.setQuick`, and its line with a cross on the Filters page (`quickLines` of
+  `quick-filters.js`). `backend.setQuickFilters` replaces them all, so a page sends back those it doesn't show as it got them
+  (`SummaryPanel.apply`). A saved label the enum column no longer has is passed over, the others of the rule work.
 - Every command on the filters goes through `AppSession.filterCommand`, a cancel too: it saves them and tells the script
   `onFiltersChanged`, and each place that shows filters (the Filters page, File Info) reads them again.
 - The quick filters saved for a log may differ from those the view is filtered by: a cancel of the filter restored as the

@@ -278,11 +278,19 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
     if (h.hasMessageId)
         msg.messageId = h.messageId;
 
-    if (!msg.needsPayload)
-        return true;
     enum bool msbf = false;
     const(ubyte)[] payload = message[h.size .. h.length <= message.length ? h.length : $];
+    // The message ID of a control message is in its payload, but a field of the record as any other
+    uint serviceId = 0;
+    if (h.content == ContentInfo.Control && !h.segmented && payload.length >= 4)
+    {
+        serviceId = readValue!uint(payload[0 .. 4], msbf);
+        msg.messageId = serviceId;
+        payload = payload[4 .. $];
+    }
 
+    if (!msg.needsPayload)
+        return true;
     if (h.segmented)
     {
         appendSegment(builder, h);
@@ -304,13 +312,6 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
             decodeNonVerbose(builder, true, h.messageId, payload);
         break;
     case ContentInfo.Control:
-        uint serviceId = 0;
-        if (payload.length >= 4)
-        {
-            serviceId = readValue!uint(payload[0 .. 4], msbf);
-            msg.messageId = serviceId;
-            payload = payload[4 .. $];
-        }
         decodeControl(builder, serviceId, h.messageInfo.messageTypeInfo(), payload, msbf);
         break;
     }
@@ -1912,13 +1913,13 @@ private:
 @("parseDltItem: a message that needs no payload has none, its fields are the same")
 unittest
 {
-    import formats.dlt.testing_utils : sampleV2Message, VerboseArgs;
+    import formats.dlt.testing_utils : BuildV2, sampleV2Message, VerboseArgs;
 
-    void check(const(ubyte)[] bytes, bool storage)
+    void check(const(ubyte)[] bytes, bool storage, const Fibex fibex = null)
     {
         LogMessage!char whole, bare;
         bare.needsPayload = false;
-        assert(parseDltItem(whole, bytes, storage) && parseDltItem(bare, bytes, storage));
+        assert(parseDltItem(whole, bytes, storage, fibex) && parseDltItem(bare, bytes, storage, fibex));
         assert(whole.payloadText.length && bare.payloadText.length == 0);
         assert(bare.timeNs == whole.timeNs && bare.timeKind == whole.timeKind && bare.level == whole.level);
         foreach (field; 0 .. LogMessage!char.maxFields)
@@ -1931,9 +1932,37 @@ unittest
     BuildV1 plain;
     plain.verbose = false;
     plain.payload = bytesOf(7u, plain.msbf) ~ cast(ubyte[]) "data".dup;
+    BuildV2 control; // its message ID is in the payload, unlike that of any other
+    control.content = ContentInfo.Control;
+    control.messageInfo = ControlType.Response << 4 | MessageType.Control << 1;
+    control.payload = bytesOf(cast(uint) ServiceID.GetSoftwareVersion, false) ~ [cast(ubyte) 0]
+        ~ bytesOf(3u, false) ~ cast(ubyte[]) "v1\0".dup;
     check(VerboseArgs().str("hello").record(), true);
     check(plain.bytes(), plain.storage);
     check(sampleV2Message, false);
+    check(control.bytes(), false);
+
+    BuildV1 plainControl;
+    plainControl.verbose = false;
+    plainControl.type = MessageType.Control;
+    plainControl.typeInfo = ControlType.Response;
+    plainControl.payload = bytesOf(cast(uint) ServiceID.GetSoftwareVersion, plainControl.msbf) ~ [cast(ubyte) 0];
+    check(plainControl.bytes(), plainControl.storage);
+    BuildV2 segmented;
+    segmented.segmentation = [cast(ubyte) SegmentFrame.First] ~ bytesOf(1000UL);
+    check(segmented.bytes(), false);
+
+    // The app, the context, the type and the level come from the FIBEX
+    const fibex = parseFibex(fibexOf(textPdu("PDU_7", "described"),
+            frame("ID_7", "DLT_TYPE_LOG", "DLT_LOG_ERROR", "APP7", "CON7", "PDU_7")));
+    BuildV1 described;
+    described.extended = false;
+    described.payload = bytesOf(7u, described.msbf);
+    check(described.bytes(), described.storage, fibex);
+    BuildV2 describedV2;
+    describedV2.content = ContentInfo.NonVerbose;
+    describedV2.messageId = 7;
+    check(describedV2.bytes(), false, fibex);
 }
 
 @("parseDltItem: the session ID is big-endian in a little-endian record")

@@ -168,7 +168,8 @@ interface LogFormat
     //!   length goes on past the end of `data` may be given up to that end
     const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 
-    //! @brief Decodes a record returned by recordAt()
+    //! @brief Decodes a record returned by recordAt(). With `msg.needsPayload` false it may leave the payload empty, but the
+    //! fields, the time and the level are the same, those read from the payload too
     //! @returns false if the bytes are not a valid record
     bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc;
 }

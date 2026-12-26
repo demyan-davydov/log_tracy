@@ -970,10 +970,9 @@ class LogDocument : Document
         LogSummary summary;
         if (!_index.countsSummary)
             return summary;
-        // First: a pass that runs may count the last records between the two
-        const all = allCounted;
-        summary.records = _index.countedRecords;
-        summary.state = all ? LogSummary.State.complete
+        bool ofFound; // every record found is counted; of the log only once it is loaded, as allCounted tells
+        summary.records = _index.countedRecords(ofFound);
+        summary.state = _loadCompleted && ofFound ? LogSummary.State.complete
             : _failed || sourceLost ? LogSummary.State.stopped
             : _summaryCounted ? LogSummary.State.catchingUp : LogSummary.State.counting;
         return summary;
@@ -982,7 +981,7 @@ class LogDocument : Document
     //! Every record the log has is counted, wanted now or not, the log loaded
     private bool allCounted()
     {
-        return _loadCompleted && _index.allCounted;
+        return _loadCompleted && _index.foundCounted;
     }
 
     override Attachment[] attachments()
@@ -1893,12 +1892,12 @@ version (unittest)
     private LogFilter!wchar ecuFilter(string ecuId)
     {
         import formats.dlt.format : DltFormat;
-        import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleFilter;
+        import log_core.rule_filter : Check, ColumnFilter, Condition, FilterRule, FilterSet;
 
         FilterSet set;
         set.rules = [FilterRule("", FilterRule.init.kind, true, "",
                 [Condition("ecu", Check.Equals, ecuId)])];
-        return RuleFilter.compile(new DltFormat().columns, [set]);
+        return ColumnFilter.compile(new DltFormat().columns, [set]);
     }
 
     /// What the views of a document show, as its operation events tell (the
@@ -1986,7 +1985,7 @@ version (unittest)
             return atomicLoad(_reached);
         }
 
-        override bool matches(scope ref const(LogMessage!wchar) item) const
+        bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import core.atomic : atomicLoad, atomicOp, atomicStore;
             import core.thread : Thread;
@@ -2003,17 +2002,19 @@ version (unittest)
             return true;
         }
 
-        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint(0);
         }
 
-        override immutable(LogFilter!wchar) idup() const pure
+        bool needsPayload() const pure nothrow @nogc => true;
+
+        immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        override LogFilter!wchar dup() const pure
+        LogFilter!wchar dup() const pure
         {
             assert(false);
         }
@@ -2024,22 +2025,24 @@ version (unittest)
     {
         import std.typecons : Nullable;
 
-        override bool matches(scope ref const(LogMessage!wchar) item) const
+        bool matches(scope ref const(LogMessage!wchar) item) const
         {
             throw new Exception("the filter is broken");
         }
 
-        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint.init;
         }
 
-        override immutable(LogFilter!wchar) idup() const pure
+        bool needsPayload() const pure nothrow @nogc => true;
+
+        immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        override LogFilter!wchar dup() const pure
+        LogFilter!wchar dup() const pure
         {
             assert(false);
         }
@@ -2057,22 +2060,24 @@ version (unittest)
             _result = result;
         }
 
-        override bool matches(scope ref const(LogMessage!wchar) item) const
+        bool matches(scope ref const(LogMessage!wchar) item) const
         {
             return _result;
         }
 
-        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return _result ? Nullable!uint(0) : Nullable!uint.init;
         }
 
-        override immutable(LogFilter!wchar) idup() const pure
+        bool needsPayload() const pure nothrow @nogc => true;
+
+        immutable(LogFilter!wchar) idup() const pure
         {
             return cast(immutable) new ConstFilter(_result);
         }
 
-        override LogFilter!wchar dup() const pure
+        LogFilter!wchar dup() const pure
         {
             return new ConstFilter(_result);
         }
@@ -2091,24 +2096,26 @@ version (unittest)
             _step = step;
         }
 
-        override bool matches(scope ref const(LogMessage!wchar) item) const
+        bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import formats.dlt.fields : timestampSeconds;
 
             return item.timestampSeconds % _step == 0;
         }
 
-        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return matches(item) ? Nullable!uint(0) : Nullable!uint.init;
         }
 
-        override immutable(LogFilter!wchar) idup() const pure
+        bool needsPayload() const pure nothrow @nogc => true;
+
+        immutable(LogFilter!wchar) idup() const pure
         {
             return cast(immutable) new EveryFilter(_step);
         }
 
-        override LogFilter!wchar dup() const pure
+        LogFilter!wchar dup() const pure
         {
             return new EveryFilter(_step);
         }
@@ -6276,11 +6283,11 @@ version (unittest)
     private LogFilter!wchar appFilter(string appId)
     {
         import formats.dlt.format : DltFormat;
-        import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleFilter;
+        import log_core.rule_filter : Check, ColumnFilter, Condition, FilterRule, FilterSet;
 
         FilterSet set;
         set.rules = [FilterRule("", FilterRule.init.kind, true, "", [Condition("app", Check.Equals, appId)])];
-        return RuleFilter.compile(new DltFormat().columns, [set]);
+        return ColumnFilter.compile(new DltFormat().columns, [set]);
     }
 
     //! The format of `doc` decoding by a FIBEX that describes message 3 as "Started" of APP1
@@ -6437,7 +6444,7 @@ unittest
 unittest
 {
     import formats.dlt.format : DltFormat;
-    import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleFilter;
+    import log_core.rule_filter : Check, ColumnFilter, Condition, FilterRule, FilterSet;
     import std.algorithm : canFind;
     import std.file : remove;
 
@@ -6451,7 +6458,7 @@ unittest
     dispatchUntil(doc, () => views.mainReady);
     FilterSet set;
     set.rules = [FilterRule("", FilterRule.init.kind, true, "", [Condition("payload", Check.Contains, "Started")])];
-    runAndWait(doc, () => doc.applySearchFilter(RuleFilter.compile(new DltFormat().columns, [set])));
+    runAndWait(doc, () => doc.applySearchFilter(ColumnFilter.compile(new DltFormat().columns, [set])));
     assert(doc.searchView.itemsCount == 0, "nothing found before the FIBEX");
 
     auto started = recordStarted(doc);
@@ -6639,7 +6646,7 @@ version (unittest)
             atomicStore(_open, true);
         }
 
-        override bool matches(scope ref const(LogMessage!wchar) item) const
+        bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import core.atomic : atomicLoad;
             import core.thread : Thread;
@@ -6651,17 +6658,19 @@ version (unittest)
             return true;
         }
 
-        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint(0);
         }
 
-        override immutable(LogFilter!wchar) idup() const pure
+        bool needsPayload() const pure nothrow @nogc => true;
+
+        immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        override LogFilter!wchar dup() const pure
+        LogFilter!wchar dup() const pure
         {
             assert(false);
         }
