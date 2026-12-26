@@ -116,8 +116,9 @@
     /* The glyph of a record of a file sent in the log, left of its label in the Payload */
     --transfer-glyph: #2160c4;
     /* The parts of a text of the Payload: numbers, strings in quotes, keys, addresses, true/false/null. Drawn on the
-       rows and on the match colors: a contrast of 4.5 at least on each of them, so change them together */
-    --syntax-number: #004395;
+       rows and on the match colors: a contrast of 4.5 at least on each of them, so change them together. The numbers
+       are the exception: bright first, 4.9 on the rows, 3.5 at least on a match */
+    --syntax-number: #0057d9;
     --syntax-string: #005312;
     --syntax-key: #693c00;
     --syntax-address: #04577a;

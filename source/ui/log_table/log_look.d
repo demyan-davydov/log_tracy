@@ -104,7 +104,7 @@ struct LogPalette
     Color transferGlyph = Color(0x21, 0x60, 0xc4); // the glyph of a record of a file sent in the log, left of its label (--transfer-glyph)
     // the parts of a text of the Payload its parser tells apart (ui/log_table/log_syntax): they are read on every row and on every color of
     // `match` (--syntax-number and the others)
-    Color syntaxNumber = Color(0x00, 0x43, 0x95), syntaxString = Color(0x00, 0x53, 0x12), syntaxKey = Color(0x69, 0x3c, 0x00);
+    Color syntaxNumber = Color(0x00, 0x57, 0xd9), syntaxString = Color(0x00, 0x53, 0x12), syntaxKey = Color(0x69, 0x3c, 0x00);
     Color syntaxAddress = Color(0x04, 0x57, 0x7a), syntaxLiteral = Color(0x82, 0x01, 0x7e);
     /// The colors of the search chips, by the color of a chip (--match-color-N, `matchColorCount` of them, a chip's color repeats them).
     /// Not in `LogColor`: a style never names one, the data of a fragment does (its `extra`)
