@@ -28,6 +28,7 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.removeRecentFile("/a.log"), true),
         { call: ["removeRecentFile", "/a.log"], value: true });
     assert.deepEqual(callOf(() => backend.showInFolder("/a.log"), ""), { call: ["showInFolder", "/a.log"], value: "" });
+    assert.deepEqual(callOf(() => backend.isFile("/a.log"), true), { call: ["isFile", "/a.log"], value: true });
     const query = [{ text: "a", kind: "text", matchCase: true }];
     assert.deepEqual(callOf(() => backend.removeSearch(3, query), true),
         { call: ["removeSearch", 3, JSON.stringify(query)], value: true });

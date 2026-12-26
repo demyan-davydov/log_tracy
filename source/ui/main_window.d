@@ -280,6 +280,10 @@ class MainWindow : SciterWindow
             // showInFolder(path) -> "" or why the file manager can't be started
             answer(_session.showInFolder(param!string(0)));
             return true;
+        case "isFile":
+            // isFile(path) -> whether it is a file on the disk, not a folder
+            resultView = AppSession.isFile(pathOfFileUrl(param!string(0)));
+            return true;
         case "openFile":
         case "openFileAs":
             // openFile(path) -> the id of the new document, or why the file can't be opened:

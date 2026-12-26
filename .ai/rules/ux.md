@@ -771,3 +771,11 @@ modules stay: without them an agent makes its own.
     While it changes, the size is told by a plate in the middle of the whole window that goes by
     itself, and at once when the page is left; the mouse goes through it. Without a document nothing zooms, and the commands of
     a document are disabled in the menu (Find, Go to Message, the bottom panel too).
+
+## Files Dropped on the Window
+
+82. **A file is opened by dropping it on the window** (user, 2026-12-26): anywhere in it, the start
+    screen or over an open log, the same way as by Open File; of several, each in a tab of its own.
+    While files are over the window, all of it says that a drop opens them, and nothing under it
+    moves. What can't be opened so (a folder, a text) is not taken and shows nothing; nor is
+    anything while a dialog is open.

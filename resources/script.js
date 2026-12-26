@@ -31,6 +31,7 @@ import { commandOfKey, shortcutsOf, shortcutTextOf } from "menu-shortcuts.js";
 import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
+import { FileDrop } from "file-drop.js";
 import { requestedLocale } from "i18n/languages.js";
 import { showNotice } from "notice.js";
 import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, deferredZoomSave, zoomTurns } from "zoom.js";
@@ -604,6 +605,38 @@ function openFileAction() {
     if (fn) openFile(fn);
 }
 
+// Files dragged from the system are opened wherever in the window they are dropped, each as Open File opens it; while
+// they are over it, a layer over the whole window says so (.file-drop in style.css)
+function setupFileDrop() {
+    const drop = new FileDrop({ isFile: backend.isFile, blocked: platform.dialogOpen });
+    const page = document.body;
+    let layer = null; // while files are over the window
+    const show = () => {
+        if (layer) return;
+        layer = Element.create(<div class="file-drop"><div class="file-drop-text">{tr("Drop to open")}</div></div>);
+        page.append(layer);
+    };
+    const end = () => {
+        layer?.remove();
+        layer = null;
+        return drop.take();
+    };
+    page.on("dragaccept", evt => drop.accepts(evt.detail)); // true: the window is the target of the drag
+    page.on("dragenter", () => { show(); return true; });
+    page.on("drag", () => true); // each move is answered too: refused at the last one, the system sends no drop
+    page.on("dragleave", () => { end(); return true; });
+    page.on("dragcancel", () => { end(); return true; });
+    page.on("drop", evt => {
+        let files = end();
+        // Forgotten if a dragleave came right before the drop: taken from the drop itself
+        if (!files.length && drop.accepts(evt.detail)) files = drop.take();
+        console.log("Files dropped:", files.length);
+        // On the next turn: not inside the drag of the system, which goes on until the handler returns
+        setTimeout(() => files.forEach(openFile), 0);
+        return true;
+    });
+}
+
 // Called from the main menu (source/ui/app_menu.d): the native one on macOS
 globalThis.onMenuCommand = function (id) {
     switch (id) {
@@ -651,6 +684,7 @@ globalThis.onMenuCommand = function (id) {
 function setupEvents() {
     platform.onMediaChange(followSystemTheme);
     setupZoomInput();
+    setupFileDrop();
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
     document.on("click", "#start-views > button", (evt, button) => {

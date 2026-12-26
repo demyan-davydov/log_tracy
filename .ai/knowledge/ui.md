@@ -449,6 +449,8 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`
+- Files dropped on the window: `setupFileDrop` in `script.js` (the events, the layer), `file-drop.js` (what of the drag is
+  taken, Sciter-free)
 - File Info page: a list on the left and what is selected on the right, for every log (`attachment-panel.js`
   `AttachmentPanel`, one per pane): the Summary pinned at the top of the list, the caption of the files
   (`filesCaption`, none at 0) and the files, which alone scroll; the selection is `summary` (`attachment-list.js`)

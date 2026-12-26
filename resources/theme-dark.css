@@ -127,6 +127,8 @@
     --bg-search-pending: #233657;
     --bg-input-search-pending: #1f2e48;
     --border-input-search-pending: #5582cc;
+    /* The tint over the window while files are dragged over it */
+    --bg-file-drop: rgba(90, 150, 240, 0.18);
     /* the color of the shadows: darker than in the light theme, to be seen on the dark grounds */
     --shadow-color: rgba(0, 0, 0, 0.45);
     --slider-knob: #cecece; /* the knob of a slider (slider.js): white glared */

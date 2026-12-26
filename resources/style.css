@@ -2896,6 +2896,38 @@ body > .notice-layer {
     hit-margin: -10000dip;
 }
 
+/* Files are dragged over the window (setupFileDrop in script.js): a tint over the whole of it, the page seen through, its
+   edge and what a drop does. The mouse goes through, as through a notice */
+.file-drop {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    size: auto; /* by the four edges */
+    flow: vertical;
+    z-index: 40; /* over everything, a notice too */
+    box-sizing: border-box;
+    border: 2dip solid var(--border-focus);
+    background-color: var(--bg-file-drop);
+}
+
+.file-drop-text {
+    margin: *;
+    width: max-content;
+    padding: 8dip 16dip;
+    border-radius: 6dip;
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
+    font-size: var(--font-title);
+    background-color: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+}
+
+.file-drop,
+.file-drop-text {
+    hit-margin: -10000dip;
+}
+
 /* A checkbox of a color of its own, its background-color; the class draws the check mark (color-checkbox.js, which the page
    imports) */
 color-checkbox {

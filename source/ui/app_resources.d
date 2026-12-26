@@ -25,6 +25,7 @@ private enum string[] builtIn = [
     "drag-order.js",
     "drag-strip.js",
     "edit-history.js",
+    "file-drop.js",
     "file-formats.css",
     "file-info.js",
     "view-counts.js",
