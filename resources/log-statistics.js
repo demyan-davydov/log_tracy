@@ -1,5 +1,6 @@
 //! What the statistics of the records on the File Info page (statistics-panel.js) shows for backend.statistics: the items of its legends, by level
 // and by the values of each column summed up (the app, the ECU, the type of DLT). Without Sciter: tests/js/log-statistics.test.mjs.
+import { cutMiddle } from "./cut-middle.js";
 import { groupDigits } from "./file-info.js";
 import { levelNames, levelTitle } from "./levels.js";
 import { noValue, others } from "./legend-choice.js";
@@ -27,10 +28,7 @@ const longName = 30; // characters
 
 // The name of an item as the legend has room for it: a long one (of DLT v2, up to 255 characters) without its middle, as the names of the
 // apps of one system often begin the same. In the script, as `path-ellipsis` of Sciter cuts the end
-export function cutName(name) {
-    const characters = [...name];
-    return characters.length > longName ? `${characters.slice(0, 14).join("")}…${characters.slice(-15).join("")}` : name;
-}
+export const cutName = name => cutMiddle(name, longName);
 
 // What is shown for backend.statistics: "nothing" for a log with no level, "loading" (a wait, no numbers and nothing to
 // choose) while the log is loaded for the first time, "counts" after

@@ -16,12 +16,12 @@ function withTimers(body) {
 }
 
 // A fading notice whose view writes down what is asked of it
-function recorded(name, log) {
+function recorded(name, log, held) {
     return new FadingNotice({
         render: content => log.push(`${name} ${content}`),
         fade: () => log.push(`${name} fades`),
         remove: () => log.push(`${name} removed`),
-    }, fadeMs);
+    }, fadeMs, held);
 }
 
 test("takeTurn: a new notice removes the one shown", () => {
@@ -100,4 +100,20 @@ test("FadingNotice: hide takes it away at once, and does nothing when it isn't s
     plate.show("b", 1000);
     assert.equal(log.at(-1), "plate b", "it can be shown again");
     plate.hide();
+}));
+
+test("FadingNotice: held, it doesn't go, and holds its whole time once let go", () => withTimers(tick => {
+    const log = [];
+    const pass = ms => { for (let i = 0; i < ms; i += 50) tick(50); }; // a tick runs no timer set within it in time
+    let held = false;
+    recorded("plate", log, () => held).show("a", 5000);
+    pass(3000);
+    held = true; // a dialog over it
+    pass(100_000);
+    assert.deepEqual(log, ["plate a"]);
+    held = false;
+    pass(4500);
+    assert.deepEqual(log, ["plate a"], "seen anew for the whole time, not for what was left");
+    pass(1000);
+    assert.equal(log[1], "plate fades");
 }));

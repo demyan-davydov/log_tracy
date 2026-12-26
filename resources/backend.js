@@ -130,7 +130,7 @@ export const appVersion = () => message(xcall("getAppVersion"));
 export const removeRecentFile = path => xcall("removeRecentFile", path) === true;
 // Shows the file in the file manager of the system: why it can't, "" if shown
 export const showInFolder = path => message(xcall("showInFolder", path));
-// Whether `path` is a file on the disk now, not a folder
+// Whether `path` (a file URL too) is a file on the disk now, not a folder; false too if the disk can't tell
 export const isFile = path => xcall("isFile", path) === true;
 // Opens a file in a new tab, as it was last time or detected: { docId } of its document, or
 // { failure: { path (spelled as in the recent files; a copy of a file sent in a log isn't among

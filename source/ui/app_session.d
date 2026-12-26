@@ -1114,15 +1114,13 @@ final class AppSession
         return "";
     }
 
-    /// Whether `path` is a file on the disk now, not a folder: a file dragged over the window is accepted by it
+    /// Whether `path` is a file on the disk now, not a folder nor a pipe; false too if the disk can't tell. Decides whether
+    /// what is dragged over the window is taken
     static bool isFile(string path)
     {
-        import std.file : exists, isDir;
+        import utils.archive.archive_path : isFileAt;
 
-        try
-            return path.exists && !path.isDir;
-        catch (Exception) // gone since, or not allowed to be asked about
-            return false;
+        return isFileAt(path);
     }
 
     /// The recent files for the placeholder, the open ones marked
@@ -5918,6 +5916,15 @@ unittest
     assert(!AppSession.isFile(folder));
     assert(!AppSession.isFile(buildPath(folder, "missing.log")));
     assert(!AppSession.isFile(""));
+    version (Posix)
+    {
+        import core.sys.posix.sys.stat : mkfifo;
+        import std.string : toStringz;
+
+        const pipe = buildPath(folder, "pipe");
+        assert(mkfifo(pipe.toStringz, 384) == 0); // 0600
+        assert(!AppSession.isFile(pipe), "a pipe is no log on the disk");
+    }
 }
 
 @("AppSession: a file of an archive is shown as its archive")

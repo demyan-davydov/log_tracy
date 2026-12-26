@@ -5,6 +5,7 @@
 // the tests.
 import * as env from "@env";
 import { processingWhile } from "modal-processing.js";
+import { whileDialog } from "open-dialogs.js";
 
 // ── The OS ───────────────────────────────────────────────────────────────────
 
@@ -39,20 +40,6 @@ export function fetchJson(url, timeoutMs = 15000) {
 }
 
 // ── Dialogs ──────────────────────────────────────────────────────────────────
-
-let dialogs = 0; // open now, of this window
-
-function whileDialog(open) {
-    dialogs++;
-    try {
-        return open();
-    } finally {
-        dialogs--;
-    }
-}
-
-// Whether a dialog of this window is open: a modal one or that of the system for a file
-export const dialogOpen = () => dialogs > 0;
 
 // The path of the file to open, null if cancelled
 // @param filter - "Name (*.ext)|*.ext|..." as Sciter takes it; "" for none: any file can be chosen

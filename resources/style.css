@@ -2882,6 +2882,8 @@ body > .notice-layer {
     box-sizing: border-box;
     width: max-content;
     max-width: 36em;
+    white-space: pre-wrap; /* a line of its own for each file of a drop that failed */
+    overflow-wrap: break-word; /* a long name of a file */
     padding: 8dip 16dip;
     background-color: var(--bg-main);
     color: var(--text-main);
@@ -2908,7 +2910,7 @@ body > .notice-layer {
     flow: vertical;
     z-index: 40; /* over everything, a notice too */
     box-sizing: border-box;
-    border: 2dip solid var(--border-focus);
+    border: 2dip solid var(--btn-primary-bg);
     background-color: var(--bg-file-drop);
 }
 

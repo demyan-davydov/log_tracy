@@ -33,7 +33,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **App name** | `var(--font-app-name)` (15pt) | `600` | `var(--text-main)` | `h1` окна About |
 | **Title** | `var(--font-title)` (13pt; compact status: `var(--font-body)`) | `600` | `var(--text-main)` | `.placeholder-title`, `.section-title` (Settings), `.status-title` |
-| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.notice-plate.zoom` `var(--text-notice)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.statistics-title` (названия полосок File Info), `.notice-plate` (плашки масштаба и сообщения) |
+| **Subtitle** | `var(--font-title)` (13pt) | `400` | `var(--text-main)`; у `.mcp-label` `var(--text-label)`, у `.notice-plate.zoom` `var(--text-notice)`, у `.file-drop-text` `var(--btn-primary-text)` | `.mcp-detail-goal`, `.mcp-label` (страница MCP), `.statistics-title` (названия полосок File Info), `.notice-plate` (плашки масштаба и сообщения), `.file-drop-text` (надпись, пока файлы над окном) |
 | **Base Body / Controls** | `var(--font-body)` (10pt) | `400` | `var(--text-main)` | `body`, `.row`, `.tab`, кнопки, поля ввода |
 | **Secondary / Hints** | `var(--font-small)` (9pt) | `400` (Opened: `600`) | `var(--text-hint)`; у `.recent-files-header` `var(--text-label)` | `.hint` (пояснения, пустые состояния), `.details` (сведения о файле: размер, формат, дата, папка), подписи ползунка, `.recent-files-header` (`600`) |
 | **Micro / Badges** | `var(--font-tiny)` (8pt) | `700` (бейджи), `400` (флаги) | `var(--text-label)` | `.flag-mark` (`.*` и `Aa` чипа и истории), `.recent-file-badge` |
@@ -64,14 +64,14 @@
 | :--- | :--- | :--- |
 | **Micro** | `2dip` | Мелкое: пункты истории поиска |
 | **Control** | `4dip` | Переключатели чипа `.chip-toggle` (с 2dip соседние сливались), кнопки, поля, списки, поле поиска `.search-field` и его чипы, список истории, строки правил `.filter-rule`, заголовки наборов, `<kbd>`, `.swatch`, крайние кнопки сегментов `.segmented` (внутренние без скругления) |
-| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек, плашки `.notice-plate` |
+| **Card** | `6dip` | Строки недавних файлов, бейдж и «⋮» недавнего файла, табы разделов настроек, плашки `.notice-plate`, `.file-drop-text` |
 | **Group Box** | `8dip` | Карточки `.group` (`rule-editor.htm`), карточка вызова MCP `.mcp-call-plate`, пункты меню |
 | **Popup** | `12dip` | Меню и открытые списки |
 | **Circular** | половина размера | Круглые элементы: `.tab-close` (16/8), `#btn-add-tab` и кнопка меню (26/13), `.btn-bottom-panel` (24/12), ручка слайдера (16/8), его дорожка (4/2); «таблетки» выбора вида на стартовом экране `.segmented.apart` (`2em`/`1em`). Не подчиняются шкале |
 
 Вне шкалы намеренно: вкладки документа `7dip 7dip 0 0` (и подсказка над ними); радиусы в `pt` у нижней полосы и в `em` у чипов текста и плашки формата, которые растут со шрифтом.
 
-**Тени:** два вида, цвет из темы `var(--shadow-color)` (светлая `0.25`, темная `0.5`): малая `0 1dip 2dip` (ручка слайдера), средняя `0 2dip 6dip` (всплывающие списки, наведенный чип фильтра, карточки Settings, плашка масштаба). «Язычок» чипа фильтра со своей тенью, смещенной влево.
+**Тени:** два вида, цвет из темы `var(--shadow-color)` (светлая `0.25`, темная `0.5`): малая `0 1dip 2dip` (ручка слайдера), средняя `0 2dip 6dip` (всплывающие списки, наведенный чип фильтра, карточки Settings, плашки `.notice-plate`, `.file-drop-text`). «Язычок» чипа фильтра со своей тенью, смещенной влево.
 
 ---
 
@@ -83,7 +83,7 @@
 
 | Роль | Переменные | Где |
 | :--- | :--- | :--- |
-| Основной (акцент) | `--btn-primary-bg`, `--btn-primary-text`, `--btn-primary-border` | Главная кнопка, выбранный сегмент `.segmented`, ручка разделителя под мышью (`--splitter-bg-hover`) |
+| Основной (акцент) | `--btn-primary-bg`, `--btn-primary-text`, `--btn-primary-border` | Главная кнопка, выбранный сегмент `.segmented`, ручка разделителя под мышью (`--splitter-bg-hover`), рамка и плашка броска файлов (`.file-drop`) |
 | Фокус | `--border-focus` | Рамка в фокусе (поле поиска — `0 0 0 1dip`, без свечения), выбранный образец цвета `.swatch.selected` |
 | Выбранный пункт списка страницы | `--bg-item-selected`, текст как есть | Разделы Settings, File Info, журнал MCP (`ux.md` 70) |
 | Выделенные строки таблицы | `--bg-row-selected`, без фокуса `--row-selected-inactive` | Таблицы логов |
