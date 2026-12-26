@@ -53,6 +53,8 @@ let tableFontSize = 100;
 let singleLineRows = false;
 // The payload of the log tables in the monospace font of the levels (Settings)
 let monospacePayload = false;
+// The numbers, strings, keys... of the payload of the log tables told apart by color (Settings)
+let payloadSyntax = true;
 // The order of the dates of the log tables, as the setting names it (Settings)
 let dateOrder = "system";
 // The state of the window (window-state.js): the documents, the New Tab, the
@@ -149,6 +151,7 @@ function restoreSettings(settings) {
             if (settings.tableFontSize) setTableFontSize(settings.tableFontSize);
             setSingleLineRows(settings.singleLineRows === true);
             setMonospacePayload(settings.monospacePayload === true);
+            setPayloadSyntax(settings.payloadSyntax !== false);
             setDateOrder(settings.dateOrder);
             setAttachmentListWidth(settings.attachmentListWidth || null);
         }
@@ -485,6 +488,13 @@ function setSingleLineRows(on) {
     backend.logTableSingleLine(on); // D keeps it for every table, those that start later too
 }
 
+// Tells the numbers, strings, keys... of the payload of the log tables apart by
+// color or shows all of it in one
+function setPayloadSyntax(on) {
+    payloadSyntax = on;
+    backend.logTablePayloadSyntax(on); // D keeps it for every table, those that start later too
+}
+
 // Sets the order of the dates of the log tables
 function setDateOrder(setting) {
     dateOrder = dateOrderSetting(setting);
@@ -548,7 +558,7 @@ function openSettingsAction(section = "appearance") {
 function showSettings(section) {
     const result = platform.showModal("settings.htm", {
         section, theme: chosenTheme, tableFontSize, singleLineRows, monospacePayload,
-        dateOrder, systemDateOrder: backend.systemDateOrder(),
+        payloadSyntax, dateOrder, systemDateOrder: backend.systemDateOrder(),
         language: currentLanguage, languages: backend.languages(), catalog: currentCatalog(),
         columns: backend.columnSettings(), mcp: backend.mcpSettings(),
         mcpCalls: { connect: backend.mcpConnect, checkPort: backend.checkMcpPort, newToken: backend.newMcpToken }
@@ -560,6 +570,7 @@ function showSettings(section) {
     if (typeof result.singleLineRows === "boolean") setSingleLineRows(result.singleLineRows);
     if (typeof result.monospacePayload === "boolean" && result.monospacePayload !== monospacePayload)
         setMonospacePayload(result.monospacePayload);
+    if (typeof result.payloadSyntax === "boolean") setPayloadSyntax(result.payloadSyntax);
     if (result.dateOrder) {
         setDateOrder(result.dateOrder);
         for (const pane of panes.values()) pane.updateFileInfo(); // its time range; a hidden page is filled when shown
@@ -1283,6 +1294,7 @@ globalThis.getAppState = function () {
         tableFontSize,
         singleLineRows,
         monospacePayload,
+        payloadSyntax,
         dateOrder,
         language: currentLanguage,
         attachmentListWidth: attachmentListWidth() ?? undefined, // the one saved stays while none was moved

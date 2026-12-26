@@ -4,10 +4,13 @@ module ptable_text.measurer;
 
 import ptable.ports : FontId;
 
-/// The vertical metrics of a font, in dips
+/// The metrics of a font, in dips
 struct FontMetrics
 {
     double ascent = 0, descent = 0, lineHeight = 0;
+    /// The width of a text of printable ASCII is the sum of its glyphs (a monospace font); false: the width of any text may be rounded up to
+    /// a whole dip, as Sciter does with a layout
+    bool exactAscii;
 }
 
 /// Measures text in a font. A text column never measures by itself: wraps, hit tests and the widths

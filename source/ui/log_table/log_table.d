@@ -4,7 +4,6 @@
 //! and knows no Sciter: the behavior that shows it (ui/log_table_behavior) joins it to an element.
 module ui.log_table.log_table;
 
-import utils.date_order : DateOrder;
 import domain.document : AnchorRows, Document;
 import domain.document_id : DocumentId;
 import ptable.columnar : ColumnarModel;
@@ -27,18 +26,18 @@ import ui.log_table.painter : LogPainter, LogScrollBarPainter;
 import ui.log_table.log_columns : indexColumnId;
 import ui.log_table.order_marks : orderMarksOf;
 import ui.log_table.sort_mark : SortMark;
+import ui.log_table.table_settings : TableSettings;
 import ui.view_listeners : OrderShown, ViewListener;
 version (unittest) import ui.view_listeners : ViewVersion;
 
-/// What a log table shows: a view of a document and the column host the tables of the document share
+/// What a log table shows (a view of a document and the column host the tables of the document share) and the settings it starts with
 struct TableSource
 {
     AppSession session;
     DocumentId docId;
     bool search;
     ColumnHost host;
-    bool wrapPayload = true; /// the Payload wraps, else every row is one line high (the setting of the application): from the start
-    DateOrder dateOrder; /// of the dates (the setting of the application): from the start
+    TableSettings settings; /// of the application, as they are when the table is made
 }
 
 /// What follows a change of the look, in the order that matters: when the metrics changed (the fonts, their sizes, the
@@ -120,8 +119,7 @@ final class LogTable
         _columnLook.measurer = measurer;
         _columnLook.anchorsFull = () => source.session.doc(source.docId).anchorsFull; // the document says whether there is room
         _columnLook.sortMarkOf = (string id) => _sortMarks.get(id, SortMark.none); // the same delegate each time: no column made again for it
-        _columnLook.wrapPayload = source.wrapPayload;
-        _columnLook.dateOrder = source.dateOrder;
+        _columnLook.settings = source.settings;
         readSpacing(_columnLook, look);
         AliasSeq!(_model, _rows) = documentTableModel(source.session, source.docId, source.search, () => _columnLook)[];
         auto ports = TablePorts(new LogPainter(look, measurer));
@@ -161,28 +159,19 @@ final class LogTable
         return SideMargins(look.spacing.rowsMarginLeft, look.spacing.rowsMarginRight);
     }
 
-    /// Every row as many lines as the Payload wraps to, or one line (the Payload is cut where its cell ends)
-    void wrapPayload(bool on)
+    /// The settings of the application the table shows its log by
+    TableSettings settings() const
     {
-        if (on == _columnLook.wrapPayload)
-            return;
-        _columnLook.wrapPayload = on;
-        _table.restyle(LookChange.metrics); // the columns are read again, the rows are wrapped again, the place is kept
+        return _columnLook.settings;
     }
 
-    /// The order the dates are written in
-    DateOrder dateOrder() const
+    /// ditto: a change makes the columns anew and measures the rows again (their lines, the runs a style cuts, the dates), the place is kept
+    void settings(TableSettings now)
     {
-        return _columnLook.dateOrder;
-    }
-
-    /// ditto
-    void dateOrder(DateOrder order)
-    {
-        if (order == _columnLook.dateOrder)
+        if (now == _columnLook.settings)
             return;
-        _columnLook.dateOrder = order;
-        _table.restyle(LookChange.metrics); // the columns are made again, the dates written anew
+        _columnLook.settings = now;
+        _table.restyle(LookChange.metrics);
     }
 
     /// The order the views of the document show (`OrderShown`) as the sort marks over the titles (ui/log_table/order_marks): of
@@ -648,7 +637,7 @@ unittest
     scope (exit) opened.close();
     auto wrapped = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), defaultLogLook(), new FakeMeasurer);
     scope (exit) wrapped.dispose();
-    auto cut = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost, false), defaultLogLook(), new FakeMeasurer);
+    auto cut = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost, TableSettings(wrapPayload: false)), defaultLogLook(), new FakeMeasurer);
     scope (exit) cut.dispose();
     wrapped.table.resize(300, 300); // the Payload does not fit in one line
     cut.table.resize(300, 300);
@@ -707,7 +696,7 @@ unittest
     assert(areas.length == 1, "the same marks: nothing");
     log.showOrder(OrderShown(ViewOrder.file, false, OrderUnavailable.alreadyByTime));
     assert(paint().marks == 2, "by time already: both");
-    log.wrapPayload(false); // the columns are made again
+    change(log, (ref s) { s.wrapPayload = false; }); // the columns are made again
     assert(paint().marks == 2, "the columns made anew show them too");
     log.showOrder(OrderShown(ViewOrder.byTime));
     const byTime = paint();
@@ -753,10 +742,73 @@ unittest
     scope (exit) log.dispose();
     log.table.resize(300, 300);
     const wrapped = log.table.rowHeight(0);
-    log.wrapPayload(false);
+    change(log, (ref s) { s.wrapPayload = false; });
     assert(log.table.rowHeight(0) < wrapped);
-    log.wrapPayload(true);
+    change(log, (ref s) { s.wrapPayload = true; });
     assert(log.table.rowHeight(0) == wrapped);
+}
+
+// The settings of `log` with `edit` done to them, as the application changes one and keeps the others
+version (unittest) private void change(LogTable log, scope void delegate(ref TableSettings) edit)
+{
+    auto now = log.settings;
+    edit(now);
+    log.settings = now;
+}
+
+@("LogTable: the parts of the Payload told apart by color are turned off and on for a table that is there, the rows keep their place")
+unittest
+{
+    import std.array : replicate;
+    import ptable.ports : Canvas, Color, FontId, LineStyle, Rect;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+
+    static final class Inks : Canvas
+    {
+        size_t[Color] texts; // how many texts were drawn in a color
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { ++texts[color]; }
+        void fillRect(Rect area, Color color) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+    }
+
+    auto look = defaultLogLook();
+    auto opened = openTestLog("log_tracy_log_table_syntax_toggle.log", 200, "a line of the log that took 12 seconds\n".replicate(200));
+    scope (exit) opened.close();
+    auto log = new LogTable(TableSource(opened.session, opened.id, false, new ColumnHost), look, new FakeMeasurer);
+    scope (exit) log.dispose();
+    log.table.resize(900, 300);
+    log.table.queueScroll(700);
+    bool toldIn(LogTable shown)
+    {
+        auto canvas = new Inks;
+        shown.table.paint(canvas);
+        return (look.palette.syntaxNumber in canvas.texts) !is null;
+    }
+
+    bool told() { return toldIn(log); }
+
+    assert(told());
+    const first = log.table.stats.first;
+    assert(first > 0);
+    change(log, (ref s) { s.payloadSyntax = false; });
+    assert(!told() && log.table.stats.first == first);
+    change(log, (ref s) { s.payloadSyntax = true; });
+    assert(told() && log.table.stats.first == first);
+
+    auto source = TableSource(opened.session, opened.id, false, new ColumnHost);
+    source.settings.payloadSyntax = false;
+    auto plain = new LogTable(source, look, new FakeMeasurer);
+    scope (exit) plain.dispose();
+    plain.table.resize(900, 300);
+    assert(!toldIn(plain), "a table made with the setting off starts so");
 }
 
 @("LogTable: the room left of the Payload in a changed look reaches the columns of a table that is there")

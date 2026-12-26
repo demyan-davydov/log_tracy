@@ -1,17 +1,17 @@
-<html theme="light" window-width="940" window-height="620">
+<html theme="light" window-width="1000" window-height="640">
 
 <!-- The Settings dialog, opened modal by openSettingsAction() in script.js.
      Its sections are listed on the left; Save applies all of them at once.
      Parameters: { section (shown first: "appearance", "table"), theme, tableFontSize,
-     singleLineRows, monospacePayload, dateOrder, systemDateOrder, language (the setting, "": the
-     system's), languages (of the translations, as getLanguages gives them),
+     singleLineRows, monospacePayload, payloadSyntax, dateOrder, systemDateOrder, language (the
+     setting, "": the system's), languages (of the translations, as getLanguages gives them),
      catalog (of the translations the texts are in, null: english), columns (as
      getColumnSettings gives them, see column-settings.js), mcp (the MCP section as
      backend.mcpSettings() gives it; none: no section), mcpCalls ({ connect(port, token),
      checkPort(port), newToken() } of backend.js; checkPort and newToken unused while the
      section shows no port and no token) }.
-     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, dateOrder, language, columnLayouts,
-     mcp (the MCP section changed, as backend.setMcpSettings takes it; null if unchanged) }, or null on
+     Closes with { theme, tableFontSize, singleLineRows, monospacePayload, payloadSyntax, dateOrder, language,
+     columnLayouts, mcp (the MCP section changed, as backend.setMcpSettings takes it; null if unchanged) }, or null on
      Cancel. -->
 
 <head>
@@ -693,6 +693,7 @@
             renderDateOrders();
             $("#single-line-rows").value = !!params.singleLineRows;
             $("#monospace-payload").value = !!params.monospacePayload;
+            $("#payload-syntax").value = !!params.payloadSyntax;
             $("#monospace-payload-text").content(<span>{trParts("{monospace} font for the payload",
                 { monospace: <span class="monospace-word">{tr("Monospace")}</span> })}</span>);
             if (formats.length) {
@@ -716,6 +717,7 @@
                 tableFontSize: fontSize.value,
                 singleLineRows: !!$("#single-line-rows").value,
                 monospacePayload: !!$("#monospace-payload").value,
+                payloadSyntax: !!$("#payload-syntax").value,
                 dateOrder: selectedDateOrder(),
                 columnLayouts: formats.length ? layoutsOf(formats) : null,
             });
@@ -809,6 +811,9 @@
                 </div>
                 <div class="setting-group">
                     <label class="check"><input type="checkbox" id="monospace-payload" /><span id="monospace-payload-text"></span></label>
+                </div>
+                <div class="setting-group">
+                    <label class="check"><input type="checkbox" id="payload-syntax" /><span data-tr="Syntax highlighting in the payload"></span></label>
                 </div>
             </div>
             <div class="section" id="mcp">

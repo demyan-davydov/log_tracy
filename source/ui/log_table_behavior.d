@@ -14,7 +14,7 @@ import ptable.navigation : Key;
 import ptable.ports : Rect;
 import ptable.scrollplace : CellPosition;
 import ui.row_cells : datePattern;
-import utils.date_order : DateOrder;
+import ui.log_table.table_settings : TableSettings;
 import ui.view_json : viewJson;
 import ptable.tablehit : CopyTarget, HitKind, PointerKind;
 import sciter.element : elementHasFocus;
@@ -167,7 +167,7 @@ final class LogTableBehavior : SciterEventHandler
         Rect area;
         const placed = reads.place && table.targetRect(target, area); // for what the script shows by it (a notice, a tooltip)
         const(wchar)[] head; // the date stuck over a title, whose order its tip says
-        const hint = reads.place && target.kind == TargetKind.header && table.stuckHead(target.column, head) ? datePattern(head, _log.dateOrder) : null;
+        const hint = reads.place && target.kind == TargetKind.header && table.stuckHead(target.column, head) ? datePattern(head, _log.settings.dateOrder) : null;
         _hooks.tell("logTableEvent", pointerJson(_hooks.id, event, table.columnId(target.column), reads.row ? &id : null, anchored,
             placed ? &area : null, hint).toUTF16);
     }
@@ -452,17 +452,11 @@ final class LogTableBehavior : SciterEventHandler
             _host.textLimit(texts);
         }
 
-        void wrapPayload(bool on)
+        void settings(TableSettings now)
         {
-            // `LogTables.wrapPayload` goes over a copy of the tables: one may be detached by the time its turn comes
+            // `LogTables` goes over a copy of the tables: one may be detached by the time its turn comes
             if (_log !is null)
-                _log.wrapPayload(on); // the restyle repaints
-        }
-
-        void dateOrder(DateOrder order)
-        {
-            if (_log !is null) // as wrapPayload
-                _log.dateOrder(order);
+                _log.settings(now); // the restyle repaints
         }
 
         void resetStats() { _frames.reset(); }

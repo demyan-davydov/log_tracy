@@ -1,6 +1,9 @@
 /* The match colors: each search chip has one, and the matches it finds will be
    shown in it. Pale, so the text of the theme reads well on each (light theme:
-   pastels under dark text, dark theme: muted tones under light text). Defined
+   pastels under dark text, dark theme: muted tones under light text), the parts
+   of a Payload told apart too: a color changed here is checked against
+   --syntax-* of its theme (contrast 4.5, little is left over; the numbers of the
+   dark theme have less, see there). Defined
    as --match-color-N in theme-light.css and theme-dark.css; there are
    matchColorCount of them (match-colors.js). The log table paints with a copy
    of its own (the light colors and the count, source/ui/log_table/log_look.d):

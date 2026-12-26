@@ -335,6 +335,7 @@ struct AppSettings
     int tableFontSize = 100; /// font size of the log tables, % of the normal one
     bool singleLineRows; /// every row of the log tables one line high, the payload cut
     bool monospacePayload; /// the payload of the log tables in the monospace font of the levels
+    bool payloadSyntax = true; /// the numbers, strings, keys... of the payload of the log tables told apart by color
     string dateOrder = "system"; /// of the dates of the log tables: "system" or a name of `utils.date_order.DateOrder`
     ColumnLayouts columnLayouts; /// the columns of the log tables, by layoutKey
     PinnedSearches pinnedSearches; /// the queries pinned for the logs of a kind, by layoutKey
@@ -355,6 +356,7 @@ struct AppSettings
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
         this.monospacePayload = rhs.monospacePayload;
+        this.payloadSyntax = rhs.payloadSyntax;
         this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
         this.pinnedSearches = copyOf(rhs.pinnedSearches);
@@ -375,6 +377,7 @@ struct AppSettings
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
         this.monospacePayload = rhs.monospacePayload;
+        this.payloadSyntax = rhs.payloadSyntax;
         this.dateOrder = rhs.dateOrder;
         this.columnLayouts = copyOf(rhs.columnLayouts);
         this.pinnedSearches = copyOf(rhs.pinnedSearches);
@@ -395,6 +398,7 @@ struct AppSettings
             tableFontSize == rhs.tableFontSize &&
             singleLineRows == rhs.singleLineRows &&
             monospacePayload == rhs.monospacePayload &&
+            payloadSyntax == rhs.payloadSyntax &&
             dateOrder == rhs.dateOrder &&
             columnLayouts == rhs.columnLayouts &&
             pinnedSearches == rhs.pinnedSearches &&
@@ -415,6 +419,7 @@ struct AppSettings
         hash = hashOf(tableFontSize, hash);
         hash = hashOf(singleLineRows, hash);
         hash = hashOf(monospacePayload, hash);
+        hash = hashOf(payloadSyntax, hash);
         hash = hashOf(dateOrder, hash);
         hash = hashOf(language, hash);
         hash = hashOf(searchPanelHeight, hash);
@@ -558,6 +563,7 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["tableFontSize"] = JSONValue(settings.tableFontSize);
     j.object["singleLineRows"] = JSONValue(settings.singleLineRows);
     j.object["monospacePayload"] = JSONValue(settings.monospacePayload);
+    j.object["payloadSyntax"] = JSONValue(settings.payloadSyntax);
     j.object["dateOrder"] = JSONValue(settings.dateOrder);
     j.object["language"] = JSONValue(settings.language);
     j.object["searchPanelHeight"] = JSONValue(settings.searchPanelHeight);
@@ -692,6 +698,7 @@ private void readPreferences(in JSONValue j, ref AppSettings settings)
     ifTold(j, "tableFontSize", (in JSONValue size) { settings.tableFontSize = wholeOf(size); });
     ifTold(j, "singleLineRows", (in JSONValue on) { settings.singleLineRows = on.boolean; });
     ifTold(j, "monospacePayload", (in JSONValue on) { settings.monospacePayload = on.boolean; });
+    ifTold(j, "payloadSyntax", (in JSONValue on) { settings.payloadSyntax = on.boolean; });
     ifTold(j, "dateOrder", (in JSONValue order) { // a value it does not know: the system's
         settings.dateOrder = order.type == JSONType.string && dateOrderNames.canFind(order.str) ? order.str : "system";
     });
@@ -868,6 +875,49 @@ unittest
     a.monospacePayload = true;
     const AppSettings b = a;
     assert(b.monospacePayload);
+    AppSettings c;
+    assert(c != a && c.toHash != a.toHash);
+    c = b;
+    assert(c == a);
+}
+
+@("settings: the syntax highlighting of the payload survives a save and a load, on by default")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_payload_syntax_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    assert(settings.payloadSyntax);
+    saveSettings(settings, path);
+    assert(parseJSON(readText(path))["payloadSyntax"].type == JSONType.true_, "written as a JSON bool");
+    settings.payloadSyntax = false;
+    saveSettings(settings, path);
+    assert(!loadSettings(path).payloadSyntax);
+
+    std.file.write(path, `{"theme": "dark"}`);
+    assert(loadSettings(path).payloadSyntax, "settings without the key: on");
+    std.file.write(path, `{"theme": "dark", "payloadSyntax": 0}`);
+    assert(loadSettings(path).payloadSyntax, "a value not a bool is ignored");
+}
+
+@("mergeAppStateFromScript: the syntax highlighting of the payload comes from the script, kept when not sent")
+unittest
+{
+    AppSettings base;
+    assert(!mergeAppStateFromScript(base, `{"payloadSyntax": false}`).payloadSyntax);
+    base.payloadSyntax = false;
+    assert(!mergeAppStateFromScript(base, `{"theme": "dark"}`).payloadSyntax);
+    assert(mergeAppStateFromScript(base, `{"payloadSyntax": true}`).payloadSyntax);
+}
+
+@("AppSettings: the syntax highlighting of the payload is copied, compared and hashed")
+unittest
+{
+    AppSettings a;
+    a.payloadSyntax = false;
+    const AppSettings b = a;
+    assert(!b.payloadSyntax);
     AppSettings c;
     assert(c != a && c.toHash != a.toHash);
     c = b;

@@ -43,6 +43,11 @@ export const paletteVariables = {
     anchorRefused: "anchor-refused",
     anchorInk: "anchor-ink",
     transferGlyph: "transfer-glyph",
+    syntaxNumber: "syntax-number",
+    syntaxString: "syntax-string",
+    syntaxKey: "syntax-key",
+    syntaxAddress: "syntax-address",
+    syntaxLiteral: "syntax-literal",
 };
 
 // The fields of the spacing of the log table (source/ui/log_table/log_look.d, LogSpacing) and the CSS variables of

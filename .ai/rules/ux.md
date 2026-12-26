@@ -277,9 +277,11 @@ modules stay: without them an agent makes its own.
     runs on to the right and the table scrolls sideways (chosen over an ellipsis). Settings →
     Table → "Monospace font for the payload" (off by default) sets Payload in the family of the
     levels, at once; the levels are monospace with it off too. Its label has no negation and is
-    all the setting shows: the word "Monospace" set in that font, no sample plate, no hint. The
-    one exception: a line wider than the widest column (`maxFitWidth`) is cut and ends in `…`;
-    selecting, copying and searching still take the whole record.
+    all the setting shows: the word "Monospace" set in that font, no sample plate, no hint. The one
+    exception: a line wider than the widest column (`maxFitWidth`) is cut and ends in `…`;
+    selecting, copying and searching still take the whole record. Settings → Table → "Syntax
+    highlighting in the payload" (on by default) tells the parts of the text of Payload apart by
+    color, or leaves it in one, at once in every table (user, 2026-12-26).
     The values of the auxiliary columns matter less than the Payload: they are smaller than the
     titles of the header and more muted than the Payload on purpose,
     on a selected row too; the levels keep their own colors.
@@ -480,8 +482,8 @@ modules stay: without them an agent makes its own.
 ## Settings
 
 39. **Settings has sections.** The dialog lists its sections on the left like vertical tabs
-    (Appearance: language, theme; Table: the font size first, then single-line rows, the
-    monospace payload, then the columns); one
+    (Appearance: language, theme; Table: the font size first, then the order of the dates, the
+    columns, single-line rows, the monospace payload, the syntax highlighting); one
     Save/Cancel for all. The theme is the system's (the one of a new installation), light or
     dark; the system's is followed as soon as the system changes, and its sample is one table, half light
     and half dark. The font size is a flat slider (a thin track, the accent left of a white knob), by steps

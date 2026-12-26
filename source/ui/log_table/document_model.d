@@ -32,6 +32,8 @@ import ui.log_table.marks;
 import ui.log_table.log_columns : anchorColumnId, AnchorColumn, indexColumnId, LevelColumn, LevelInkColumn, PayloadColumn;
 import ui.log_table.column_widths : anchorMinWidth, columnMinWidth, columnMinWidthKey, indexMinWidth, minWidthOf, payloadMinWidth;
 import ui.log_table.log_look : LogColor, LogFont, LogLook, defaultLogLook;
+import ui.log_table.log_syntax : LogSyntax;
+import ui.log_table.table_settings : TableSettings;
 import ui.log_table.view_events : ViewChangeTracker;
 import ui.row_cells : putColumnText, putNumber, tableZone, transferLabel;
 import ui.view_listeners : ViewListener, ViewVersion;
@@ -46,13 +48,12 @@ import std.uni : toLower;
 immutable HeadedCellPartsExtractor timeParts = new immutable HeadedCellPartsExtractor(&firstSpace);
 
 /// What the look and the settings say of the columns of the log table: the room left and right of the Payload text (less than 0:
-/// the geometry's), whether the Payload wraps, and what the columns ask as they draw. The model compares it with what the columns were
+/// the geometry's), the settings of the application for the log tables, and what the columns ask as they draw. The model compares it with what the columns were
 /// made with (`DocumentColumns.get`): any field changed makes them anew, a delegate counts as changed unless it is the same one
 struct LogColumnLook
 {
     double payloadPadLeft = -1, payloadPadRight = -1;
-    bool wrapPayload = true;
-    DateOrder dateOrder; /// of the dates of the columns of time
+    TableSettings settings; /// of the application: the wrap of the Payload, the order of the dates...
     LogLook look; /// the colors the columns that draw by themselves read; null: the default look
     bool delegate() anchorsFull; /// whether no room is left for another anchor: null, there is always room
     TextMeasurer measurer; /// what the columns measure their texts and fonts by; null: nothing (a test)
@@ -123,7 +124,8 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
             : ColumnDef(c.id, c.title, minWidthOf(look.minWidths, columnMinWidthKey(look.formatId, c.id), columnMinWidth));
         TextColumn column = c.kind == ColumnKind.Level ? new LevelColumn(def, palette, look.measurer)
             : c.byLevel ? new LevelInkColumn(def, palette, look.measurer)
-            : def.flex ? new PayloadColumn(def, palette, look.measurer) : new TextColumn(def, palette, look.measurer);
+            : def.flex ? new PayloadColumn(def, palette, look.measurer, look.settings.payloadSyntax ? new LogSyntax : null)
+            : new TextColumn(def, palette, look.measurer);
         // the numbers and texts of the columns stand at their right side, a level in the middle, the Payload at its left;
         // the titles are in the middle but the Payload's
         column.style.cell.halign = c.kind == ColumnKind.Level ? Halign.center : Halign.right;
@@ -143,7 +145,7 @@ TableColumn[] logColumns(const(ColumnInfo)[] columns, LogColumnLook look = LogCo
             // the text of the last column and its title start a bit further from its border
             column.style.cell.padLeft = column.style.header.padLeft = look.payloadPadLeft;
             column.style.cell.padRight = column.style.header.padRight = look.payloadPadRight;
-            column.style.wrap = look.wrapPayload;
+            column.style.wrap = look.settings.wrapPayload;
         }
         column.style.group.halign = Halign.center; // the head of a group of rows (the date) stands in the middle of its plate
         column.style.group.font = LogFont.groupHead; // bold, the titles of the header keep their own font
@@ -171,7 +173,7 @@ Column!LogRow[] documentColumns(const(ColumnInfo)[] infos, immutable TimeZone zo
     columns[0].extra = columns[1].extra = marks;
     foreach (i; 0 .. infos.length)
     {
-        columns[2 + i].text = formatColumnText(infos, i, zone, look.dateOrder);
+        columns[2 + i].text = formatColumnText(infos, i, zone, look.settings.dateOrder);
         if (infos[i].kind == ColumnKind.Level || infos[i].byLevel)
             columns[2 + i].extra = marks;
     }
@@ -483,6 +485,10 @@ unittest
     assert(cast(AnchorColumn) defs[0] && cast(TextColumn) defs[1] && cast(LevelColumn) defs[3]);
     assert(cast(TextColumn) defs[2] && cast(PayloadColumn) defs[4], "the Payload draws the glyph of a file sent in the log");
     assert(!cast(PayloadColumn) defs[2]);
+    assert((cast(PayloadColumn) defs[4]).syntax !is null, "the Payload tells the parts of its text apart");
+    LogColumnLook plain;
+    plain.settings.payloadSyntax = false;
+    assert((cast(PayloadColumn) logColumns(infos, plain)[4]).syntax is null, "unless the look says it does not");
 }
 
 @("logColumns: a column colored by the level of its record (an HTTP status) draws its text in the color of the level, styled as the other numbers")
@@ -638,7 +644,7 @@ unittest
 
     const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("payload", "Payload", ColumnKind.Payload)];
     LogColumnLook look;
-    look.dateOrder = DateOrder.dmy;
+    look.settings.dateOrder = DateOrder.dmy;
     auto columns = documentColumns(infos, UTC(), look);
     LogRow row;
     auto msg = cast(LogMessage!wchar*)&row.item.message(); // the item fills its own record from a document only
@@ -695,7 +701,7 @@ unittest
 unittest
 {
     const ColumnInfo[] infos = [ColumnInfo("time", "Time", ColumnKind.Time), ColumnInfo("payload", "Payload", ColumnKind.Payload)];
-    auto defs = logColumns(infos, LogColumnLook(5.33, 7, false));
+    auto defs = logColumns(infos, LogColumnLook(5.33, 7, TableSettings(wrapPayload: false)));
     assert(styleOf(defs[1]).cell.padLeft < 0 && styleOf(defs[2]).cell.padLeft < 0 && styleOf(defs[3]).cell.padLeft == 5.33 && styleOf(defs[3]).header.padLeft == 5.33 && defs[3].def.flex && !styleOf(defs[3]).wrap && styleOf(defs[2]).wrap);
     assert(styleOf(defs[1]).cell.padRight < 0 && styleOf(defs[2]).cell.padRight < 0 && styleOf(defs[3]).cell.padRight == 7 && styleOf(defs[3]).header.padRight == 7,
         "the Payload text ends where the style says, the other columns leave it to the geometry");

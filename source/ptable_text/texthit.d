@@ -7,16 +7,16 @@ version (unittest) import ptable_text.testing : TestText;
 import ptable.cellmemo : MemoRef;
 import ptable.column : Unit;
 import ptable.ports : FontId, Rect;
-import ptable_text.measurer : TextMeasurer;
-import ptable_text.runs : lineMemo, placeAt, xAt;
+import ptable_text.runs : lineMemo, PieceWidth, placeAt, xAt;
+import ptable_text.textstyle : StyledText;
 import ptable_text.wordpick : wordAt;
 import ptable_text.wrap : LineSpan;
 
 import std.algorithm.comparison : max, min;
 import std.math : floor, round;
 
-/// How a text lies in its cell, as a text column places it: the font, where its lines start, the top of the first, the height of a
-/// line and the lines of a wrapped text (none: one line of all of it)
+/// How a text lies in its cell, as a text column places it: the font (of the usual style), where its lines start, the top of the first, the
+/// height of a line and the lines of a wrapped text (none: one line of all of it)
 struct TextSpot
 {
     FontId font;
@@ -25,8 +25,9 @@ struct TextSpot
 }
 
 /// The caret in `text` lying at `spot` nearest to the point (`x`, `y`): in the line the height says, the nearest place between two
-/// characters of it; 0 in an empty text. A long line is walked from the last mark of the cell's `memo` before the point
-size_t caretInText(const(wchar)[] text, ref const TextSpot spot, TextMeasurer measurer, double x, double y, const MemoRef memo = MemoRef.init)
+/// characters of it, by the `width`s of its pieces (each in the font of the spot as its style makes it); 0 in an empty text. A long line is walked from the last mark of the cell's `memo` before
+/// the point
+size_t caretInText(const StyledText text, ref const TextSpot spot, scope PieceWidth width, double x, double y, const MemoRef memo = MemoRef.init)
 {
     if (text.length == 0)
         return 0;
@@ -37,20 +38,18 @@ size_t caretInText(const(wchar)[] text, ref const TextSpot spot, TextMeasurer me
         from = spot.lines[j].start;
         to = spot.lines[j].end;
     }
-    return from + placeAt(text[from .. to], x - spot.x, (const(wchar)[] piece) => measurer.width(spot.font, piece),
-        lineMemo(memo, from, to - from, spot.font));
+    return from + placeAt(text[from .. to], x - spot.x, width, lineMemo(memo, from, to - from, spot.font));
 }
 
-/// The rectangles the part [`from`, `to`) of `text` lying at `spot` takes: one for a text of one line, one for each line it touches. A long
-/// line is walked from the last marks of the cell's `memo` before the ends
-void rectsInText(const(wchar)[] text, ref const TextSpot spot, TextMeasurer measurer, size_t from, size_t to, scope void delegate(Rect) emit,
+/// The rectangles the part [`from`, `to`) of `text` lying at `spot` takes, by the `width`s of its pieces: one for a text of one line, one for
+/// each line it touches. A long line is walked from the last marks of the cell's `memo` before the ends
+void rectsInText(const StyledText text, ref const TextSpot spot, scope PieceWidth width, size_t from, size_t to, scope void delegate(Rect) emit,
     const MemoRef memo = MemoRef.init)
 {
-    double width(const(wchar)[] piece) { return measurer.width(spot.font, piece); }
     if (spot.lines.length == 0)
     {
         auto m = lineMemo(memo, 0, text.length, spot.font);
-        const x1 = spot.x + xAt(text, from, &width, m), x2 = spot.x + xAt(text, to, &width, m);
+        const x1 = spot.x + xAt(text, from, width, m), x2 = spot.x + xAt(text, to, width, m);
         emit(Rect(round(x1), spot.top, max(1.0, round(x2 - x1)), spot.line));
         return;
     }
@@ -61,7 +60,7 @@ void rectsInText(const(wchar)[] text, ref const TextSpot spot, TextMeasurer meas
             continue;
         const line = text[span.start .. span.end];
         auto m = lineMemo(memo, span.start, line.length, spot.font);
-        const x1 = spot.x + xAt(line, start - span.start, &width, m), x2 = spot.x + xAt(line, end - span.start, &width, m);
+        const x1 = spot.x + xAt(line, start - span.start, width, m), x2 = spot.x + xAt(line, end - span.start, width, m);
         emit(Rect(round(x1), spot.top + j * spot.line, max(1.0, round(x2 - x1)), spot.line));
     }
 }
@@ -80,6 +79,7 @@ size_t[2] unitInText(const(wchar)[] text, size_t at, Unit unit)
 
 version (unittest)
 {
+    import ptable_text.measurer : TextMeasurer;
     import ptable.column : CellInput, TableColumn;
     import ptable.layout : ColumnDef;
     import ptable.model : CellData;
@@ -200,30 +200,24 @@ unittest
 unittest
 {
     import std.array : replicate;
-    import ptable_text.measurer : FontMetrics;
     import ptable_text.runs : maxRun;
+    import ptable_text.textstyle : TextStyle;
 
-    static final class Counting : TextMeasurer
+    size_t longest; // the longest text measured
+    double width(const(wchar)[] piece, TextStyle)
     {
-        size_t longest; // the longest text measured
-        FontMetrics metrics(FontId font) { return FontMetrics(11, 3, 14); }
-        double width(FontId font, const(wchar)[] text)
-        {
-            if (text.length > longest)
-                longest = text.length;
-            return text.length * 10.0;
-        }
-        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+        if (piece.length > longest)
+            longest = piece.length;
+        return piece.length * 10.0;
     }
 
-    auto measurer = new Counting;
-    const text = "word "w.replicate(12_000);
+    const text = StyledText("word "w.replicate(12_000));
     const spot = TextSpot(0, 5, 0, 14);
     Rect[] seen;
-    rectsInText(text, spot, measurer, 59_000, 59_004, (Rect r) { seen ~= r; });
+    rectsInText(text, spot, &width, 59_000, 59_004, (Rect r) { seen ~= r; });
     assert(seen == [Rect(590_005, 0, 40, 14)]);
-    assert(caretInText(text, spot, measurer, 590_005 + 21, 3) == 59_002);
-    assert(measurer.longest <= maxRun, "words are measured, never the start of the line");
+    assert(caretInText(text, spot, &width, 590_005 + 21, 3) == 59_002);
+    assert(longest <= maxRun, "words are measured, never the start of the line");
 }
 
 @("unitInText: a double click takes the word at the caret, the character after it if that is no word, a triple click all; nothing in no text")

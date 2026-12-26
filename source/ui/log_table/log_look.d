@@ -102,6 +102,10 @@ struct LogPalette
     Color anchorFaint = Color(0x9f, 0x9f, 0x9f); // the anchor shown over a cell with none (--anchor-faint), no disc
     Color anchorRefused = Color(0xc4, 0x26, 0x2e); // the sign shown over a cell with none when no anchor can be set (--anchor-refused)
     Color transferGlyph = Color(0x21, 0x60, 0xc4); // the glyph of a record of a file sent in the log, left of its label (--transfer-glyph)
+    // the parts of a text of the Payload its parser tells apart (ui/log_table/log_syntax): they are read on every row and on every color of
+    // `match` (--syntax-number and the others)
+    Color syntaxNumber = Color(0x00, 0x43, 0x95), syntaxString = Color(0x00, 0x53, 0x12), syntaxKey = Color(0x69, 0x3c, 0x00);
+    Color syntaxAddress = Color(0x04, 0x57, 0x7a), syntaxLiteral = Color(0x82, 0x01, 0x7e);
     /// The colors of the search chips, by the color of a chip (--match-color-N, `matchColorCount` of them, a chip's color repeats them).
     /// Not in `LogColor`: a style never names one, the data of a fragment does (its `extra`)
     Color[matchColorCount] match = [
@@ -138,6 +142,11 @@ enum LogColor : ColorId
     groupPlate,
     groupInk,
     aux,
+    syntaxNumber,
+    syntaxString,
+    syntaxKey,
+    syntaxAddress,
+    syntaxLiteral,
 }
 
 /// The color a style names by its `id`; `fallback` for none or an id that is not a `LogColor`
@@ -168,6 +177,11 @@ Color pick(ref const LogPalette palette, ColorId id, Color fallback)
     case LogColor.groupPlate: return palette.groupPlate;
     case LogColor.groupInk: return palette.groupInk;
     case LogColor.aux: return palette.auxInk;
+    case LogColor.syntaxNumber: return palette.syntaxNumber;
+    case LogColor.syntaxString: return palette.syntaxString;
+    case LogColor.syntaxKey: return palette.syntaxKey;
+    case LogColor.syntaxAddress: return palette.syntaxAddress;
+    case LogColor.syntaxLiteral: return palette.syntaxLiteral;
     }
 }
 
