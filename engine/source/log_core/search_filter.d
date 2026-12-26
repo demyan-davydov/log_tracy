@@ -343,6 +343,8 @@ final class SearchFilter : LogFilter!wchar
         return Nullable!uint.init;
     }
 
+    bool needsPayload() const pure nothrow @nogc => true;
+
     immutable(LogFilter!CharType) idup() const pure
     {
         return cast(immutable) dup();

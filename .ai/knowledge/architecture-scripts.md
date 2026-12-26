@@ -210,7 +210,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `sliceByCount`,
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` / `sliceByCount` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
-  `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
+  `utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
   numbers from 0 in the order keys come, counts, first and last items (in order only when items
   come in order: `blocks` merges its two scans into one for the numbers); `merge` of a later part
   gives its numbers in this table; memory of its own, malloc, its bytes in an arena of blocks;
@@ -344,7 +344,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   it (`ScriptHost.openLogById`: a tab of the user, a log of an investigation); a log is a value of the answer and of the
   fields of an investigation (`ScriptResult.Kind.log`, kept by its id). `script_tabs`: `tab(id)` (`JsTab`) reads a tab
   of the user through `TabHost` (`ScriptHost.tabs`): `filter()` the predicate of its rules
-  (`Predicate.rules`, compiled as the window's filter by `RuleFilter`), `selected()` and
+  (`Predicate.rules`, compiled as the window's filter by `ColumnFilter`), `selected()` and
   `anchored()` the intervals of the records selected and anchored as pairs [from, to) (`TabHost.selection`, `anchors`:
   `UserTabs.intervalsLimit` at most, `hasMore` past them), read once a run (`ScriptRun.tabSelections`,
   `tabAnchors`: a snapshot), and `active()` the record of the current row (`TabHost.current`); numbers

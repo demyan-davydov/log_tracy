@@ -20,7 +20,7 @@ import ui.attachment_url : attachmentUrlScheme;
 import ui.app_session : AppSession;
 import ui.app_settings : toJSON;
 import ui.filter_commands : DocumentFilters;
-import ui.quick_filters : levelsOf;
+import ui.quick_filters : quickFiltersOf;
 import ui.log_table.log_tables : LogTables, TableAttributes, hearsOf, tableAttributesOf;
 import sciter.element : attributeOf;
 import ui.log_table.log_table : TableSource;
@@ -434,13 +434,13 @@ class MainWindow : SciterWindow
             // getTimeRange(docId) -> {from, to, ms, inOrder?}, null if not known or not open
             answer(_session.timeRangeJson(docParam(), _tables.dateOrder, tableZone()));
             return true;
-        case "getLevels":
-            // getLevels(docId) -> {state, counts, hidden, loadProgress}, null with nothing to count, see AppSession.levelsJson
-            answer(_session.levelsJson(docParam()));
+        case "getStatistics":
+            // getStatistics(docId) -> {state, counts, columns, quick, loadProgress}, null with nothing to count, see ui/log_statistics_json
+            answer(_session.logStatisticsJson(docParam()));
             return true;
-        case "wantLevels":
-            // wantLevels(docId, wanted): the records are to be counted by level, or no more
-            _session.wantLevels(docParam(), param!bool(1));
+        case "wantStatistics":
+            // wantStatistics(docId, wanted): the records are to be counted for the statistics, or no more
+            _session.wantStatistics(docParam(), param!bool(1));
             return true;
         case "loadDescriptions":
             // loadDescriptions(docId, path) -> error message, "" if asked (read in the background)
@@ -513,11 +513,11 @@ class MainWindow : SciterWindow
             auto filters = _session.filters(docParam());
             answer(filters is null ? `{"error":"","conditions":[]}` : filters.checkRule(param!string(1), &_session.textForUser).toString());
             return true;
-        case "hideLevels":
+        case "setQuickFilters":
             import std.json : parseJSON;
 
-            // hideLevels(docId, json): the names of the levels hidden, "none" for the records with no level; no others are
-            answer(filterCommand(docParam(), f => f.hideLevels(levelsOf(parseJSON(param!string(1))))));
+            // setQuickFilters(docId, json): the quick filters in place of those of now (quickFiltersToJson)
+            answer(filterCommand(docParam(), f => f.setQuick(quickFiltersOf(parseJSON(param!string(1))))));
             return true;
         case "loadFilterFile":
             answer(filterCommand(docParam(), f => f.loadFile(pathOfFileUrl(param!string(1)))));

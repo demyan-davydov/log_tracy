@@ -101,14 +101,16 @@ final class DltFormat : LogFormat, PartedFormat, TransferringFormat, TimedFormat
             TimeKind.SinceBoot, 10_000),
         ColumnInfo("counter", "Cnt", ColumnKind.Integer, DltField.Counter, hint: "Message counter",
             shownByDefault: false),
-        ColumnInfo("ecu", "Ecu", ColumnKind.Text, DltField.EcuId, hint: "ECU ID"),
-        ColumnInfo("app", "App", ColumnKind.Text, DltField.AppId, hint: "Application ID", isApp: true),
-        ColumnInfo("ctx", "Ctx", ColumnKind.Text, DltField.CtxId, hint: "Context ID"),
+        ColumnInfo("ecu", "Ecu", ColumnKind.Text, DltField.EcuId, hint: "ECU ID", inStatistics: true),
+        ColumnInfo("app", "App", ColumnKind.Text, DltField.AppId, hint: "Application ID", isApp: true,
+            inStatistics: true, noneText: "-"), // parser: a message that names none, as of ctx
+        ColumnInfo("ctx", "Ctx", ColumnKind.Text, DltField.CtxId, hint: "Context ID", noneText: "-"),
         ColumnInfo("session", "sId", ColumnKind.Integer, DltField.SessionId, hint: "Session ID",
             shownByDefault: false),
         ColumnInfo("type", "Type", ColumnKind.Enum, DltField.Type,
             TimeKind.None, 0, ["LOG", "APP", "NW", "CTRL"],
-            aliases: [["APP_TRACE", "APP"], ["NW_TRACE", "NW"], ["CONTROL", "CTRL"]]), // as the standard names them
+            aliases: [["APP_TRACE", "APP"], ["NW_TRACE", "NW"], ["CONTROL", "CTRL"]], // as the standard names them
+            inStatistics: true),
         ColumnInfo("level", "Level", ColumnKind.Level, -1),
         ColumnInfo("msgid", "Msg", ColumnKind.Integer, DltField.MessageId, hint: "Message ID",
             shownByDefault: false),
@@ -1003,12 +1005,12 @@ unittest
 unittest
 {
     import formats.dlt.fields : beginDltRecord;
-    import log_core.rule_filter : Check, Condition, FilterRule, FilterSet, RuleFilter;
+    import log_core.rule_filter : Check, ColumnFilter, Condition, FilterRule, FilterSet;
 
     FilterSet set;
     set.rules = [FilterRule("", FilterRule.init.kind, true, "",
             [Condition("ecu", Check.Equals, "CU7"), Condition("app", Check.Equals, "APP1")])];
-    auto filter = RuleFilter.compile(new DltFormat().columns, [set]);
+    auto filter = ColumnFilter.compile(new DltFormat().columns, [set]);
     LogMessage!wchar msg;
     msg.beginDltRecord("CU7 ", "APP1", "CTX1");
     assert(filter.matches(msg), "the padding is not part of the ID");

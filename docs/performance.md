@@ -409,3 +409,10 @@ the whole process for every number, so the blocks of a scan waited for each othe
 
 Splitting text into records after the change of the longest line with CRLF (`TextFormat.scanRecords`, a million lines of
 70 bytes, best of 15): 10.1 → 11.2 ns a record, of a multiline format 14.5 → 16 ns.
+
+## Scans that read ahead and decode no payload: `value-summary` (2026-12-26)
+
+The filter, the search and the count for the statistics of File Info read their blocks ahead (`domain/index/read_ahead`): on a log of 15.6 GB, larger
+than the cache, about three times faster. On a log in the cache the copy costs about 12 %: a filter that needs no payload wins it back with
+room to spare, a search and rules on the payload pay it. The tables and the conditions: `docs/experiments/2026-12-26-quick-filter-time.md`; the
+count by the values of the columns: `docs/experiments/2026-12-26-value-summary.md`.

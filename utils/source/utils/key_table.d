@@ -1,11 +1,11 @@
-//! KeyTable: the keys of groups or blocks of the record sets, exactly: a key is its bytes
-//! (log_core/column_key.KeyBytes), its hash only picks a place, two keys are one when their
+//! KeyTable: the keys of groups or blocks of the record sets, the values of a block of records, exactly: a key is its bytes
+//! (whoever adds it writes them), its hash only picks a place, two keys are one when their
 //! bytes are (docs/stories/record-sets.md, section 16). Each key gets a number, in the order
 //! keys come, and keeps how many items were added to it, the first and the last. Tables of
 //! consecutive parts merge in order (merge), giving the numbers of the later one in this one.
 //! Its memory is its own (malloc, not the GC: a table of millions of keys would make every
 //! collection scan it), freed by its destructor; it is moved, never copied.
-module log_algebra.utils.key_table;
+module utils.key_table;
 
 static import utils.hash64;
 import utils.hash64 : KeyHash;
@@ -77,6 +77,17 @@ struct KeyTable(alias hash = utils.hash64.hashOf)
         entry.last = cast(uint) item;
         ++_items;
         return id;
+    }
+
+    //! @brief One more item of the key `id` the table has: `add` of its bytes without looking for them, for a caller that
+    //! knows it is that key again
+    void addTo(uint id, size_t item) pure nothrow @nogc
+    in (id < _length && item <= uint.max)
+    {
+        auto entry = &_entries[id];
+        ++entry.count;
+        entry.last = cast(uint) item;
+        ++_items;
     }
 
     //! @brief Adds the keys of `later`, counted over items after the ones of this table
@@ -327,6 +338,18 @@ unittest
     assert(table.length == 3 && table.items == 4);
     assert(table.count(0) == 2 && table.first(0) == 10 && table.last(0) == 12);
     assert(table.bytes(1) == key("b") && table.bytes(2).length == 0);
+}
+
+@("KeyTable.addTo: one more item of a key there, as added by its bytes")
+unittest
+{
+    KeyTable!sameHash table;
+    bool fresh;
+    table.add(key("a"), 1, fresh);
+    table.add(key("b"), 2, fresh);
+    table.addTo(0, 3);
+    assert(table.length == 2 && table.items == 3);
+    assert(table.count(0) == 2 && table.first(0) == 1 && table.last(0) == 3 && table.count(1) == 1);
 }
 
 @("KeyTable.find: the number of a key there, by its bytes though their hash is one; none of a key not there")

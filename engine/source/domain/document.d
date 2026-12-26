@@ -11,7 +11,7 @@ import utils.tr_text : TrText;
 import core.time : Duration;
 
 import domain.attachments : Attachment, AttachmentBytes;
-import domain.index.level_counts : LevelTally;
+public import domain.index.statistics_counts : ColumnCounts, CountedRecords, ValueCount;
 import domain.index.record_store : RecordsLease;
 public import domain.index.time_sort_run : OrderChangeEnd, ViewOrder;
 public import domain.order_request : OrderChangePhase;
@@ -405,13 +405,14 @@ interface Document
     //! is over or failed. Cheap: taken on the thread of the document's store
     DocumentState state();
 
-    //! @brief Whether the records are to be counted by their level (levels): while it is shown, the count costs a read of
-    //! the log. Goes on in the background after the load, the filter, the search and a sort; told by
-    //! LevelCountsChanged. Not wanted any more, what was counted is kept for the next time it is
-    void wantLevels(bool wanted);
+    //! @brief Whether the records are to be counted for `statistics`: only while it is shown, the count costs a read of the log.
+    //! It goes on in the background after the load, the filter, the search and a sort; told by LogStatisticsChanged. Not wanted
+    //! any more, what was counted is kept for the next time it is
+    void wantStatistics(bool wanted);
 
-    //! The records of the log by level, as far as counted. State.none, of no records, while not wanted (wantLevels)
-    LevelSummary levels();
+    //! The records of the log by level and by the values of the columns of ColumnInfo.inStatistics, as far as counted: all of
+    //! it of the same records. State.none, of no records, while not wanted (wantStatistics)
+    LogStatistics statistics();
 
     //! The files sent in the log found so far (domain/attachments): the list grows and
     //! changes while the file loads, AttachmentsChanged tells it. None is still sending once the document is done
@@ -639,15 +640,15 @@ struct TimeSummaryChanged
     enum isOverridable = true;
 }
 
-//! More records are counted by level (Document.levels): not told when only LevelSummary.state changes, when a trim lets some of them go (HeadTrimmed), nor when
+//! More records are counted (Document.statistics): not told when only LogStatistics.state changes, when a trim lets some of them go (HeadTrimmed), nor when
 //! they are counted anew (FormatReplaced)
-struct LevelCountsChanged
+struct LogStatisticsChanged
 {
     enum isOverridable = true;
 }
 
-//! The records of a log by their level (Document.levels)
-struct LevelSummary
+//! The records of a log summed up (Document.statistics)
+struct LogStatistics
 {
     enum State : ubyte
     {
@@ -659,7 +660,7 @@ struct LevelSummary
     }
 
     State state;
-    LevelTally tally; //!< the records counted; of a stream whose head was let go, a few of those gone too (LevelCounts.total)
+    CountedRecords records; //!< those counted; of a stream whose head was let go, a few of those gone too (StatisticsCounts.countedRecords)
 }
 
 //! The views show the records in another order (by time, or the order of the file again: Document.startTimeSort):
@@ -716,7 +717,7 @@ enum OrderWait : ubyte
     none, //!< it waits for nothing
     filter, //!< the filter running
     search, //!< the search running (no filter)
-    otherPass, //!< another pass: of the file read further, of an anchor, of the count of the levels, of the time summary (LogIndex.wantOrder:
+    otherPass, //!< another pass: of the file read further, of an anchor, of the count for File Info, of the time summary (LogIndex.wantOrder:
                //!< a sort waits for it too, it may tell the records go by time already)
 }
 

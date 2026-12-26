@@ -3,6 +3,8 @@
 //! counted once the block is done. What a block does with a position is the caller's: scanMatches finds the records a
 //! filter matches, foldRecords and foldTimes fold them. The body is a template argument, so it is inlined in the loop:
 //! the loop of a record costs what it cost when each of them wrote it out.
+//! Two loops: `eachPosition` over bare positions, and `eachDecoded` over the records decoded, which reads their bytes
+//! ahead (read_ahead) and may stop there too. A change of the stop or the progress goes to both.
 module domain.index.block_loop;
 
 import domain.index.record_store : Records;
@@ -77,27 +79,41 @@ RecordsOf recordsArePositions() pure nothrow @nogc @safe
     };
 }
 
-//! @brief eachPosition over the records of the positions (`recordsOf`), each decoded into the message of the block:
+//! @brief As eachPosition, but over the records of the positions (`recordsOf`), each decoded into the message of the block:
 //! `visit(position, record, msg)` for each that could be decoded (the position absolute, as eachPosition gives it),
-//! one that couldn't is skipped
+//! one that couldn't is skipped. The bytes of the records are read ahead of them (ReadAhead), and the block gives up
+//! between two pieces of them too
+//! @param needsPayload - of the messages `visit` is given (LogMessage.needsPayload)
 //! @return false if the block gave up
 bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi, scope RecordsOf recordsOf,
-    scope bool delegate() cancelled, ScanStop stop, ScanProgress progress)
+    scope bool delegate() cancelled, ScanStop stop, ScanProgress progress, bool needsPayload = true)
 {
+    import domain.index.read_ahead : ReadAhead;
+
     LogMessage!wchar msg; // a buffer per block: blocks run on several threads
-    size_t[stopCheckRecords] run = void; // the records of the positions from runFrom on
-    size_t runFrom, runLength;
-    return eachPosition!((size_t position) {
-        if (position - runFrom >= runLength)
+    msg.needsPayload = needsPayload;
+    auto ahead = ReadAhead(records);
+    scope bool delegate() givesUp = () => records.givesUp(cancelled) || stop();
+    size_t[stopCheckRecords] buffer = void;
+    for (size_t position = from + lo; position < from + hi;)
+    {
+        if (givesUp())
+            return false;
+        const left = from + hi - position;
+        auto run = buffer[0 .. left < stopCheckRecords ? left : stopCheckRecords];
+        recordsOf(position, run);
+        if (!ahead.before(run, left, givesUp))
+            return false;
+        foreach (record; run)
         {
-            runFrom = position;
-            runLength = from + hi - position < stopCheckRecords ? from + hi - position : stopCheckRecords;
-            recordsOf(position, run[0 .. runLength]);
+            if (records.decode(record, msg))
+                visit(position, record, msg);
+            ++position;
         }
-        const record = run[position - runFrom];
-        if (records.decode(record, msg))
-            visit(position, record, msg);
-    })(records, from, lo, hi, cancelled, stop, progress);
+    }
+    if (progress !is null)
+        progress.add(hi - lo);
+    return true;
 }
 
 version (unittest)
@@ -214,4 +230,67 @@ unittest
     assert(done);
     assert(sevens == [21, 14, 7, 0], "the lines with seven are the multiples of 7, found in the order of the positions");
     assert(positions.length == 27 && positions[0] == 3 && positions[$ - 1] == 29, "absolute: from + lo .. from + hi");
+}
+
+@("eachDecoded: the bytes of the records of a block are read ahead of them")
+unittest
+{
+    import domain.index.test_store : numberedLines, Reads;
+
+    auto source = new Reads(cast(const(ubyte)[]) numberedLines(0, 3 * stopCheckRecords));
+    auto records = storeOf(source).records;
+    bool done;
+    size_t readAtFirst;
+    inABlock((ScanStop stop) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            if (position == stopCheckRecords)
+                readAtFirst = source.total;
+        })(records, 0, stopCheckRecords, 2 * stopCheckRecords, recordsArePositions, () => false, stop, null);
+    });
+    assert(done && readAtFirst > 0, "before the first record is decoded");
+    assert(source.total == records.offsetOf(2 * stopCheckRecords) - records.offsetOf(stopCheckRecords),
+        "those of the block alone, once");
+}
+
+@("eachDecoded: a cancel while the bytes of a run are read gives the block up, none of its records decoded")
+unittest
+{
+    import std.array : replicate;
+    import domain.index.read_ahead : ReadAhead;
+    import domain.index.test_store : Reads;
+
+    // A run of them is more than a piece
+    const line = "x".replicate(2 * ReadAhead.defaultPiece / stopCheckRecords) ~ "\n";
+    auto source = new Reads(cast(const(ubyte)[]) line.replicate(stopCheckRecords));
+    auto records = storeOf(source).records;
+    auto progress = new ScanProgress;
+    size_t visited;
+    bool done = true;
+    inABlock((ScanStop stop) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) { ++visited; })(records, 0, 0,
+            records.length, recordsArePositions, () => source.calls > 0, stop, progress);
+    });
+    assert(!done && source.calls == 1 && visited == 0);
+    assert(progress.positions == 0);
+}
+
+@("eachDecoded: the messages have no payload if none is needed")
+unittest
+{
+    import domain.index.test_store : TestSource;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    auto records = storeOf(new TestSource(cast(string) VerboseArgs().str("hello").record().idup), new DltFormat()).records;
+    foreach (needed; [true, false])
+    {
+        size_t seen;
+        inABlock((ScanStop stop) {
+            eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                ++seen;
+                assert((msg.payloadText.length > 0) == needed);
+            })(records, 0, 0, 1, recordsArePositions, () => false, stop, null, needed);
+        });
+        assert(seen == 1);
+    }
 }

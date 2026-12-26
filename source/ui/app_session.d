@@ -1830,37 +1830,24 @@ final class AppSession
         return ui is null ? null : ui.filters;
     }
 
-    /// The records of the document by level, for its File Info page: {"state": a LevelSummary.State by its name, "counts": {a level by its name, "none" too: the records counted}, "hidden": [the
-    /// names of the levels asked to be hidden (DocumentFilters.hiddenLevels), which the view may still be filtering by], "loadProgress": the share
-    /// loaded, 0..1, while the log is loaded for the first time, else null}; null for a log with no level, one not
-    /// open, and one whose count is not wanted (wantLevels). LevelCountsChanged, the progress and the end of the load are told as a change of the file info
-    string levelsJson(DocumentId docId)
+    /// The records of the document summed up, for its File Info page, as ui/log_statistics_json writes them, "null" if it isn't open or
+    /// has nothing to tell. LogStatisticsChanged, the progress and the end of the load are told as a change of the file info
+    string logStatisticsJson(DocumentId docId)
     {
-        import domain.document : LevelSummary;
-        import log_core.rule_filter : levelNames;
-        import std.conv : to;
-        import ui.quick_filters : levelsToJson;
+        import ui.log_statistics_json : logStatisticsJson;
 
         auto filters = filters(docId);
         if (filters is null)
             return "null";
-        const levels = _documents.doc(docId).levels;
-        if (levels.state == LevelSummary.State.none)
-            return "null";
-        const state = _documents.doc(docId).state;
-        auto counts = JSONValue.emptyObject;
-        foreach (level, count; levels.tally.byLevel)
-            counts.object[levelNames[level]] = JSONValue(count);
-        return JSONValue(["state": JSONValue(levels.state.to!string), "counts": counts,
-            "hidden": levelsToJson(filters.hiddenLevels),
-            "loadProgress": state.loading ? JSONValue(state.loadShare) : JSONValue(null)]).toString();
+        auto document = _documents.doc(docId);
+        return logStatisticsJson(document.statistics, document.state, filters.columns, filters.quick);
     }
 
-    /// The File Info page of the document is shown, its records are to be counted by level (Document.wantLevels), or no more
-    void wantLevels(DocumentId docId, bool wanted)
+    /// The File Info page of the document is shown, its records are to be counted for the statistics (Document.wantStatistics), or no more
+    void wantStatistics(DocumentId docId, bool wanted)
     {
         if (docId in _documentUis)
-            _documents.doc(docId).wantLevels(wanted);
+            _documents.doc(docId).wantStatistics(wanted);
     }
 
     /// Runs a command on the filters of the document; the sets and the quick filters are remembered
@@ -2408,7 +2395,7 @@ final class AppSession
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
-        events.subscribe((const DocumentEvent!LevelCountsChanged e) {
+        events.subscribe((const DocumentEvent!LogStatisticsChanged e) {
             if (auto ui = _documentUis.get(e.docId, null))
                 ui.fileInfoChanged = true;
         });
@@ -2605,7 +2592,7 @@ final class AppSession
         {
             _documents.doc(docId).filterAnew(null, null);
             _documents.doc(docId).showFileOrder(); // a sort that runs is cancelled so
-            _documents.doc(docId).wantLevels(false);
+            _documents.doc(docId).wantStatistics(false);
         }
         _tableColumns.keepOnly(columns => _documentUis.byKey.canFind!(id => _documents.doc(id).columns is columns));
         tellDocumentClosed(docId);
@@ -2897,10 +2884,10 @@ version (unittest)
         void loadDescriptions(string path) { loads ~= path; }
         size_t messageCount() nothrow @nogc { return records; }
         ulong byteSize() nothrow @nogc { return bytes; }
-        bool levelsWanted; // told by wantLevels
-        void wantLevels(bool wanted) { levelsWanted = wanted; }
-        LevelSummary levelsNow; // what levels() tells
-        LevelSummary levels() { return levelsNow; }
+        bool statisticsWanted; // told by wantStatistics
+        void wantStatistics(bool wanted) { statisticsWanted = wanted; }
+        LogStatistics statisticsNow; // what statistics() tells
+        LogStatistics statistics() { return statisticsNow; }
         RecordsLease leaseRecords() { return RecordsLease.init; }
         string[] orderCalls; // the calls of the order, by name
         OrderState sortState; // what orderState tells
@@ -7580,31 +7567,28 @@ unittest
     assert(savedAnchors(f.session.settings.recentFiles, path).length == 0, "and not kept for the next open");
 }
 
-@("AppSession.levelsJson: the records by level by the names of the levels, with the levels hidden; null with nothing to count")
+@("AppSession.logStatisticsJson: of an open document with something counted, with its load and the filter asked of it; else null")
 unittest
 {
-    import domain.document : LevelSummary;
-    import log_core.log_level : LogLevel;
+    import domain.document : ColumnCounts, LogStatistics, ValueCount;
+    import formats.dlt.format : DltFormat;
+    import ui.quick_filters : quickFiltersOf;
 
     auto f = Fixture.make();
+    f.records.format = new DltFormat();
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
-    assert(f.session.levelsJson(id) == "null" && f.session.levelsJson(DocumentId.init) == "null");
+    assert(f.session.logStatisticsJson(id) == "null" && f.session.logStatisticsJson(DocumentId.init) == "null");
 
-    LevelSummary levels;
-    levels.state = LevelSummary.State.counting;
-    levels.tally.byLevel[LogLevel.None] = 3;
-    levels.tally.byLevel[LogLevel.Verbose] = 40;
-    f.docOf(path).levelsNow = levels;
-    f.docOf(path).shownState.loaded = true;
-    const json = parseJSON(f.session.levelsJson(id));
-    assert(json["state"].str == "counting" && json["hidden"].array.length == 0);
-    assert(json["loadProgress"].isNull, "the log is loaded");
-    assert(json["counts"]["none"].integer == 3 && json["counts"]["verbose"].integer == 40
-        && json["counts"]["fatal"].integer == 0);
+    f.docOf(path).statisticsNow.state = LogStatistics.State.counting;
+    f.docOf(path).statisticsNow.records.columns = [ColumnCounts("app", 0, 0, [ValueCount("A", 3)])];
     f.docOf(path).shownState.loaded = false;
     f.docOf(path).shownState.loadShare = 0.25;
-    assert(parseJSON(f.session.levelsJson(id))["loadProgress"].floating == 0.25);
+    const quick = `{"values": {"app": {"hidden": ["B"]}}}`;
+    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.setQuick(quickFiltersOf(parseJSON(quick)))) == "");
+    const json = parseJSON(f.session.logStatisticsJson(id));
+    assert(json["loadProgress"].floating == 0.25 && json["quick"] == parseJSON(quick));
+    assert(json["columns"].array[0]["title"].str == "App" && json["columns"].array[0]["values"].array.length == 2);
 }
 
 @("AppSession: the script is told as the load gets further and ends: File Info shows the wait for it")
@@ -7628,7 +7612,7 @@ unittest
     assert(f.session.takeScriptCalls().canFind(told));
 }
 
-@("AppSession.wantLevels: asked of the document till its tab lets it go")
+@("AppSession.wantStatistics: asked of the document till its tab lets it go")
 unittest
 {
     auto f = Fixture.make();
@@ -7637,22 +7621,22 @@ unittest
     const agent = f.store.hold(id); // an AI session, say
     scope (exit)
         f.store.release(agent);
-    f.session.wantLevels(id, true);
-    assert(f.docOf(path).levelsWanted);
+    f.session.wantStatistics(id, true);
+    assert(f.docOf(path).statisticsWanted);
     f.session.closeDocument(id);
-    assert(!f.docOf(path).levelsWanted, "nobody sees them");
-    f.session.wantLevels(DocumentId.init, true); // not open: nothing
+    assert(!f.docOf(path).statisticsWanted, "nobody sees them");
+    f.session.wantStatistics(DocumentId.init, true); // not open: nothing
 }
 
-@("AppSession: the script is told when more records are counted by level: File Info shows them")
+@("AppSession: the script is told when more records are counted: File Info shows them")
 unittest
 {
-    import domain.document : LevelCountsChanged;
+    import domain.document : LogStatisticsChanged;
 
     auto f = Fixture.make();
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
-    f.docOf(testPath("/logs/a.log")).bus.publish(LevelCountsChanged());
+    f.docOf(testPath("/logs/a.log")).bus.publish(LogStatisticsChanged());
     f.session.dispatchEvents();
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFileInfoChanged", cast(int) id.toInt())));
 }
@@ -7669,27 +7653,27 @@ unittest
     assert(!namesOf(f.session.takeScriptCalls()).canFind("onFiltersChanged"));
 }
 
-@("AppSession: the levels hidden are remembered of the file, told with its levels and restored when it is opened again")
+@("AppSession: the levels hidden are remembered of the file, told with its statistics and restored when it is opened again")
 unittest
 {
-    import domain.document : LevelSummary;
+    import domain.document : LogStatistics;
     import formats.logcat : LogcatFormat;
     import log_core.log_level : LogLevel;
-    import ui.quick_filters : LevelSet;
+    import ui.quick_filters : LevelSet, QuickFilters;
 
     const calmOnes = LevelSet(LogLevel.Info, LogLevel.Debug);
     auto f = Fixture.make();
     f.records.format = new LogcatFormat(LogcatFormat.Variant.Brief);
     const path = testPath("/logs/a.log");
     const id = f.session.openFile(path).docId;
-    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.hideLevels(calmOnes)) == "");
+    assert(f.session.filterCommand(id, (DocumentFilters filters) => filters.setQuick(QuickFilters(calmOnes))) == "");
     assert(savedFilters(f.session.settings.recentFiles, path).quick.hiddenLevels == calmOnes);
-    f.docOf(path).levelsNow.state = LevelSummary.State.complete;
-    assert(parseJSON(f.session.levelsJson(id))["hidden"] == parseJSON(`["info", "debug"]`));
+    f.docOf(path).statisticsNow.state = LogStatistics.State.complete;
+    assert(parseJSON(f.session.logStatisticsJson(id))["quick"] == parseJSON(`{"hiddenLevels": ["info", "debug"]}`));
 
     f.session.closeDocument(id);
     const again = f.session.openFile(path).docId;
-    assert(f.session.filters(again).hiddenLevels == calmOnes);
+    assert(f.session.filters(again).quick.hiddenLevels == calmOnes);
 }
 
 @("AppSession: the restored levels cancelled: the script is told the view hides none, the settings keep them")
@@ -7719,10 +7703,10 @@ unittest
     held.bus.publish(OperationWaits(Document.Operation.BuildFilterIndex));
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
-    assert(f.session.filters(id).hiddenLevels == quick.hiddenLevels, "asked");
+    assert(f.session.filters(id).quick.hiddenLevels == quick.hiddenLevels, "asked");
     held.cancelled = Document.CancelOutcome.dropped;
     f.session.cancelMainView(id);
-    assert(f.session.filters(id).hiddenLevels.empty);
+    assert(f.session.filters(id).quick.hiddenLevels.empty);
     assert(f.session.takeScriptCalls().canFind(ScriptCall("onFiltersChanged", cast(int) id.toInt())));
     assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
 }
@@ -7757,10 +7741,10 @@ unittest
     f.session.dispatchEvents();
     doc.cancelled = Document.CancelOutcome.dropped;
     f.session.cancelMainView(id);
-    assert(f.session.filters(id).hiddenLevels.empty);
+    assert(f.session.filters(id).quick.hiddenLevels.empty);
 
     const moved = f.session.reopenAs(cast(int) id.toInt(), "logcat").docId;
-    assert(f.session.filters(moved).hiddenLevels.empty, "as the view was");
+    assert(f.session.filters(moved).quick.hiddenLevels.empty, "as the view was");
     assert(savedFilters(f.session.settings.recentFiles, path).quick == quick);
     assert(f.session.filters(moved).saved.quick == quick, "and after the next command");
 }

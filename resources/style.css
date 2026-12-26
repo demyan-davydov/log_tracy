@@ -16,7 +16,7 @@ html {
 
 /* The sizes of the text of every window, in points (a size of text, not of a space around it): the name of the
    program in About, the titles (of the windows, the sections of Settings, the status views, the goal and the
-   subheadings of the MCP page), the text itself (the controls and the menus too), the secondary text (.hint, .error-note, .details, the
+   subheadings of the MCP page, the names of the bars of File Info), the text itself (the controls and the menus too), the secondary text (.hint, .error-note, .details, the
    captions of a slider) and the marks of a few letters (the switches of a chip, the format on a plate of a recent
    file). The log tables have sizes of their own (source/ui/log_table/log_look.d) */
 :root {
@@ -1513,8 +1513,14 @@ span.text-link {
     width: *;
 }
 
-/* The levels hidden (on the File Info page), under the buttons, wrapped: a filter that is no set, with no switch */
-.filter-levels {
+/* The levels and the values hidden (on the File Info page), under the buttons, wrapped: filters that are no set, with no switch */
+.quick-filters {
+    width: *;
+    height: *; /* what the buttons leave: in a low panel the lines are scrolled */
+    overflow-y: auto;
+}
+
+.quick-filter {
     flow: horizontal;
     width: *;
     max-width: 200dip;
@@ -1522,9 +1528,10 @@ span.text-link {
     border-spacing: 4dip;
 }
 
-.filter-levels > .filter-name {
+.quick-filter > .filter-name {
     width: *;
     white-space: normal;
+    overflow-wrap: break-word; /* a long value doesn't push the cross out */
 }
 
 /* The message of the last command: an error, whole, wrapped, under the columns
@@ -1766,6 +1773,12 @@ input[type=text].filter-name-edit {
     color: var(--text-main);
 }
 
+/* Beside the buttons of the bars under it (.statistics-buttons): on a low page they stand higher than the first bar, by these lines */
+.attachment-view.summed .file-info {
+    max-width: var(--statistics-bar);
+    margin-right: calc(var(--statistics-gap) + var(--statistics-pair) + var(--statistics-end));
+}
+
 /* The path (a stream's address) on a line of its own: cut in its middle, whole in the tooltip */
 .file-path {
     padding: 2pt 0;
@@ -1833,48 +1846,60 @@ input[type=text].filter-name-edit {
     color: var(--file-incomplete);
 }
 
-/* The Summary: the facts of the file, then the levels of its records. Shown and hidden as one (AttachmentPanel) */
+/* The Summary: the facts of the file, then the statistics of its records. Shown and hidden as one (AttachmentPanel) */
 .file-summary {
     width: *;
 }
 
-/* The records by level and the filter by them (level-panel.js) */
-.file-levels {
+/* The records by level and by the values of some columns, and the filter by them (statistics-panel.js) */
+.log-statistics {
     width: *;
     padding-top: 6dip;
+    padding-right: calc(var(--statistics-gap) + var(--statistics-pair) + var(--statistics-end)); /* the room of the buttons */
     overflow-x: hidden;
 }
 
-.level-figure {
+.statistics-figure {
     width: *;
-    max-width: 700dip;
+    max-width: var(--statistics-bar);
     height: 14dip;
-    margin: 4dip 6dip; /* not a padding: the bar fills its element (chart.js) */
+    margin: 4dip 0 4dip var(--statistics-side); /* not a padding: the bar fills its element (chart.js) */
 }
 
-/* The legend, at its right the buttons, at the end of the bar whatever the width of the numbers */
-.level-filter {
+/* What a bar is of, while there are several: a subheading, set apart from the names of the legends */
+.statistics-title {
+    display: none;
+    margin: 0 6dip;
+    font-size: var(--font-title);
+}
+
+.log-statistics.several > .statistics-blocks > .statistics-block > .statistics-title {
+    display: block;
     flow: horizontal;
-    width: *;
-    max-width: 700dip; /* that of the bar */
-    margin: 8dip 6dip 0 6dip; /* at the sides that of the bar; the outline of a focused checkbox has its room */
-    border-spacing: 8dip;
+    border-spacing: 12dip;
+    vertical-align: baseline; /* the name and the smaller line of how much is counted */
 }
 
-.level-filter > * {
-    vertical-align: top;
+.statistics-name {
+    width: max-content;
+}
+
+.log-statistics.several > .statistics-blocks > .statistics-block + .statistics-block {
+    margin-top: 12dip;
 }
 
 /* The items go in the order of the segments, those that don't fit on the next line. The spacing: between the lines, then
    between the items (Sciter: the other way round from a table's) */
-.level-legend {
+.statistics-legend {
     flow: horizontal-wrap;
     width: *;
+    max-width: var(--statistics-bar);
+    margin: 8dip 0 0 var(--statistics-side); /* at the sides that of the bar; the outline of a focused checkbox has its room */
     border-spacing: 4dip 16dip;
 }
 
-/* A checkbox of the color of the level and the name, under the name the count and the share. All of it is the checkbox */
-.level-item {
+/* A checkbox of the color of its segment and the name, under the name the count and the share. All of it is the checkbox */
+.statistics-item {
     flow: vertical;
     width: max-content;
     vertical-align: top;
@@ -1882,62 +1907,111 @@ input[type=text].filter-name-edit {
     cursor: pointer;
 }
 
-.level-item.none {
+.statistics-item.zero {
     color: var(--text-hint);
 }
 
-.level-name {
+.statistics-item-name {
     flow: horizontal;
     width: max-content;
     border-spacing: 6dip;
 }
 
 /* In the font of the tables: its digits are of one width, the items don't dance while the records are counted */
-.level-amount {
+.statistics-amount {
     font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
     font-size: var(--font-small);
     color: var(--text-hint);
 }
 
-.level-name > color-checkbox {
+.statistics-item-name > color-checkbox {
     margin: * 0; /* in the middle of the line of the name */
 }
 
-.level-name > color-checkbox[level=fatal] { background-color: var(--level-share-fatal); }
-.level-name > color-checkbox[level=error] { background-color: var(--level-share-error); }
-.level-name > color-checkbox[level=warn] { background-color: var(--level-share-warn); }
-.level-name > color-checkbox[level=info] { background-color: var(--level-share-info); }
-.level-name > color-checkbox[level=debug] { background-color: var(--level-share-debug); }
-.level-name > color-checkbox[level=verbose] { background-color: var(--level-share-verbose); }
-.level-name > color-checkbox[level=none] { background-color: var(--level-share-none); }
+.statistics-item-name > color-checkbox[share=level-share-fatal] { background-color: var(--level-share-fatal); }
+.statistics-item-name > color-checkbox[share=level-share-error] { background-color: var(--level-share-error); }
+.statistics-item-name > color-checkbox[share=level-share-warn] { background-color: var(--level-share-warn); }
+.statistics-item-name > color-checkbox[share=level-share-info] { background-color: var(--level-share-info); }
+.statistics-item-name > color-checkbox[share=level-share-debug] { background-color: var(--level-share-debug); }
+.statistics-item-name > color-checkbox[share=level-share-verbose] { background-color: var(--level-share-verbose); }
+.statistics-item-name > color-checkbox[share=level-share-none] { background-color: var(--level-share-none); }
+.statistics-item-name > color-checkbox[share=value-share-1] { background-color: var(--value-share-1); }
+.statistics-item-name > color-checkbox[share=value-share-2] { background-color: var(--value-share-2); }
+.statistics-item-name > color-checkbox[share=value-share-3] { background-color: var(--value-share-3); }
+.statistics-item-name > color-checkbox[share=value-share-4] { background-color: var(--value-share-4); }
+.statistics-item-name > color-checkbox[share=value-share-5] { background-color: var(--value-share-5); }
+.statistics-item-name > color-checkbox[share=value-share-6] { background-color: var(--value-share-6); }
+.statistics-item-name > color-checkbox[share=value-share-7] { background-color: var(--value-share-7); }
+.statistics-item-name > color-checkbox[share=value-share-8] { background-color: var(--value-share-8); }
+.statistics-item-name > color-checkbox[share=value-share-none] { background-color: var(--value-share-none); }
+.statistics-item-name > color-checkbox[share=value-share-others] { background-color: var(--value-share-others); }
 
 /* While the log is loaded: the words of the wait and its bar in place of the legend, the buttons and the count */
-.level-loading {
+.statistics-loading {
     display: none;
     margin: 8dip 6dip 0 6dip; /* at the sides that of the bar */
 }
 
-.level-loading > progress {
+.statistics-loading > progress {
     width: 200dip;
     margin-top: 6dip;
 }
 
-.file-levels.loading > .level-loading {
+.log-statistics.loading > .statistics-loading {
     display: block;
 }
 
-.file-levels.loading > .level-filter,
-.file-levels.loading > .level-state {
+.log-statistics.loading .statistics-block + .statistics-block,
+.log-statistics.loading > .statistics-blocks > .statistics-block > .statistics-title, /* as exact as that of .several, which stays on a reload */
+.log-statistics.loading .statistics-legend,
+.log-statistics.loading .statistics-state {
     display: none;
 }
 
-/* How much is counted, under all of it: nothing moves when it goes */
-.level-state {
+/* How much is counted: under the only legend, or on the line of the name of the first of several bars. Nothing moves when it goes */
+.statistics-state {
+    display: block;
     padding: 4dip 6dip 0 6dip;
 }
 
+.statistics-title > .statistics-state {
+    width: *; /* a longer text moves nothing */
+    padding: 0;
+}
+
+/* Apply and Cancel of all the bars, one under the other right of the first one, over the part that scrolls. They hang at the end of a
+   line as wide as a bar, by the same rules, so they follow the end of the bar at once. The line has no height and is in the flow, at
+   the top of the page, before the part that scrolls: absolute, it would place them by the layout before, and with margins that move
+   it down the page above them would get no mouse (.ai/knowledge/sciter.md,
+   "Buttons over a page that scrolls"). How far down, and the room of the scroll bar: StatisticsPanel.placeButtons */
+.statistics-buttons {
+    display: none;
+    position: relative;
+    width: *;
+    max-width: var(--statistics-bar);
+    height: 0;
+    /* The sides of a bar: the padding of .attachment-view, then what is beside the bar */
+    margin: 0 calc(9pt + var(--statistics-gap) + var(--statistics-pair) + var(--statistics-end)) 0 calc(9pt + var(--statistics-side));
+    border-right: 0 solid transparent; /* as wide as the scroll bar of the page: placeButtons */
+}
+
+.statistics-pair {
+    position: absolute;
+    left: 100%;
+    margin-left: var(--statistics-gap);
+    flow: vertical;
+    width: var(--statistics-pair);
+    height: max-content;
+    border-spacing: 4dip;
+}
+
+.statistics-buttons.shown {
+    display: block;
+}
+
 /* Icons, their names in the tooltips */
-.level-filter > button {
+.statistics-pair > button {
+    margin: 0;
     width: 14dip;
     padding: 4dip 7dip;
     foreground-repeat: no-repeat;
@@ -1945,20 +2019,20 @@ input[type=text].filter-name-edit {
     foreground-size: 12dip 12dip;
 }
 
-.level-filter > button:disabled {
+.statistics-pair > button:disabled {
     opacity: 0.4;
 }
 
-.level-filter > .btn-levels-apply {
+.statistics-pair > .btn-statistics-apply {
     foreground-image: url(icons/check.svg);
     fill: var(--text-main);
 }
 
-.level-filter > .btn-levels-apply.primary {
+.statistics-pair > .btn-statistics-apply.primary {
     fill: var(--btn-primary-text);
 }
 
-.level-filter > .btn-levels-cancel {
+.statistics-pair > .btn-statistics-cancel {
     foreground-image: url(icons/back.svg);
     stroke: var(--text-main);
 }
@@ -2169,9 +2243,21 @@ input[type=text].filter-name-edit {
     font-style: italic;
 }
 
+/* The part right of the list: what is selected, which scrolls, and over it the buttons of the Summary, which don't. The measures the
+   bars, the lines above them and the buttons share are here, not per element (.ai/knowledge/sciter.md, custom properties) */
+.attachment-side {
+    height: *;
+    --statistics-bar: 720dip; /* the widest bar */
+    --statistics-side: 6dip; /* left of a bar */
+    --statistics-gap: 8dip; /* between a bar and the buttons */
+    --statistics-pair: 30dip; /* the buttons */
+    --statistics-end: 4dip; /* right of them */
+}
+
 /* What is selected: the Summary, or the file (what it is and where its messages are). On the ground of the
    window, as a section of the Settings */
 .attachment-view {
+    width: *;
     flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
     height: *;
     padding: 6pt 9pt;

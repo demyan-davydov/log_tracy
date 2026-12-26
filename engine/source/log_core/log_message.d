@@ -127,6 +127,10 @@ struct LogMessage(Char) if (is(Char == char) || is(Char == wchar))
     TimeKind timeKind;
     LogLevel level;
 
+    //! Set by who has records decoded into it, and kept from one to the next: false, a format may leave the payload
+    //! empty if it is cheaper so. The fields, the time and the level are the same
+    bool needsPayload = true;
+
     private Char[][maxFields] _texts;
     private long[maxFields] _numbers;
     private ubyte _fieldsSet; // bit per field: set by setText()/setNumber()

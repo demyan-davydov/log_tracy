@@ -180,4 +180,17 @@
     --level-share-debug: #86b4f0;
     --level-share-verbose: #726ca3;
     --level-share-none: #505050;
+
+    /* The values of a column (the app, the ECU, the type) in the charts of File Info, in the order they are given out:
+       neighbours are told apart by the color-blind too. No value and the others are grays */
+    --value-share-1: #338ced;
+    --value-share-2: #e76624;
+    --value-share-3: #00a888;
+    --value-share-4: #d28e05;
+    --value-share-5: #e24d8b;
+    --value-share-6: #0aac23;
+    --value-share-7: #9887ef;
+    --value-share-8: #eb6263;
+    --value-share-none: #505050;
+    --value-share-others: #7a7a7a;
 }

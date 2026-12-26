@@ -194,6 +194,9 @@ final class Wrap : LogFilter!wchar
         return Nullable!uint.init;
     }
 
+    // Without "override", as OneLog.snapshotBy
+    bool needsPayload() const pure nothrow @nogc => true;
+
     override immutable(LogFilter!wchar) idup() const pure
     {
         assert(0);
@@ -214,6 +217,9 @@ final class Nothing : LogFilter!wchar
     {
         return Nullable!uint.init;
     }
+
+    // Without "override", as OneLog.snapshotBy
+    bool needsPayload() const pure nothrow @nogc => true;
 
     override immutable(LogFilter!wchar) idup() const pure
     {

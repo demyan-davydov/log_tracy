@@ -1,5 +1,5 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
-//! grows and may be lost, one that keeps only its last bytes (a stream's ring), a store of lines
+//! grows and may be lost, one read as a file is that tells its reads (Reads), one that keeps only its last bytes (a stream's ring), a store of lines
 //! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes). Compiled for the unittests only.
 module domain.index.test_store;
 
@@ -7,7 +7,7 @@ version (unittest):
 
 import domain.index.record_store : RecordStore;
 import domain.index.time_summary : TimeSummaryOptions;
-import log_core.byte_source : ByteSource, RingSource;
+import log_core.byte_source : ByteSource, ReadableSource, RingSource;
 import log_core.log_format : LogFormat;
 
 //! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
@@ -60,6 +60,69 @@ final class TestSource : ByteSource
     }
 
     override void close() nothrow @nogc {}
+}
+
+//! @brief Bytes in memory that readAt reads as a file's (ReadableSource), and what was read so: how many reads, their
+//! bytes, the longest, where each of the first ones was. Read by one thread
+final class Reads : ByteSource, ReadableSource
+{
+    ubyte[] bytes;
+    bool complete = true;
+    static struct Read
+    {
+        size_t from, to; // the bytes [from, to)
+    }
+
+    size_t calls, total, longest;
+    private Read[64] _places;
+    size_t failFrom = size_t.max; // from there on a read gives nothing: the medium is gone
+    size_t lostFrom = size_t.max; // from there on a read gives zeros and the source is lost, as a file's is
+    bool lost;
+    bool parallel = true; // readsInParallel
+
+    this(const(ubyte)[] bytes)
+    {
+        this.bytes = bytes.dup;
+    }
+
+    //! Where the reads were, in their order: the first 64
+    const(Read)[] places() const pure nothrow @nogc return
+        => _places[0 .. calls < _places.length ? calls : _places.length];
+
+    override const(ubyte)[] data() const pure nothrow @nogc => bytes;
+    override bool isStream() const pure nothrow @nogc => false;
+    override State state() const nothrow @nogc
+        => State(bytes.length, complete ? Flow.ended : Flow.expectsMore, Link.online, lost);
+    override void close() nothrow @nogc {}
+
+    override bool readsInParallel() const pure nothrow @nogc => parallel;
+
+    override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
+    {
+        if (offset >= bytes.length || offset >= failFrom)
+            return 0;
+        size_t count = into.length < bytes.length - offset ? into.length : bytes.length - offset;
+        if (calls < _places.length)
+            _places[calls] = Read(offset, offset + count);
+        if (offset + count > lostFrom)
+        {
+            lost = true;
+            const good = lostFrom > offset ? lostFrom - offset : 0;
+            into[0 .. good] = bytes[offset .. offset + good];
+            into[good .. count] = 0;
+            ++calls;
+            total += count;
+            return count;
+        }
+        if (failFrom - offset < count)
+            count = failFrom - offset;
+        into[0 .. count] = bytes[offset .. offset + count];
+        ++calls;
+        total += count;
+        if (count > longest)
+            longest = count;
+        return count;
+    }
 }
 
 //! @brief Bytes in memory written in parts, which keep only some of them (RingSource): its limit is

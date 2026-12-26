@@ -48,13 +48,16 @@ bool dltMayBePart(const(ubyte)[] data, bool hasStorageHeader) pure nothrow @nogc
 
 //! @brief Decodes the parts of one message (records as DltFormat.recordAt gives them,
 //! the first one first) into one record: the fields of the first part, the texts of all
-//! without their numbers. A part that can't be read leaves the first one as it is.
+//! without their numbers. A part that can't be read leaves the first one as it is. With
+//! `msg.needsPayload` false the payload is left empty.
 //! @returns false if the first part is not a valid record
 bool parseDltParts(Char)(ref LogMessage!Char msg, const(ubyte[])[] parts, bool hasStorageHeader) nothrow @nogc
         if (isSomeChar!Char)
 {
     if (!parseDltItem(msg, parts[0], hasStorageHeader))
         return false;
+    if (!msg.needsPayload)
+        return true; // the texts are all that is taken of the other parts
     if (appendTexts(msg.payloadBuilder(), parts, hasStorageHeader)) // over the text of the first part
         return true;
     // Rare (a lost file): the first part as it is, decoded again
@@ -667,6 +670,27 @@ unittest
     assert(parseDltParts(msg, parts, true));
     assert(msg.payloadText == "one two three"w);
     assert(msg.counter == 7 && msg.appId == "APP1"w);
+}
+
+@("parseDltParts: a message that needs no payload has none, its fields are the same")
+unittest
+{
+    void check(const(ubyte[])[] parts)
+    {
+        LogMessage!wchar whole, bare;
+        bare.needsPayload = false;
+        assert(parseDltParts(whole, parts, true) && parseDltParts(bare, parts, true));
+        assert(whole.payloadText.length && bare.payloadText.length == 0);
+        assert(bare.timeNs == whole.timeNs && bare.timeKind == whole.timeKind && bare.level == whole.level);
+        foreach (field; 0 .. LogMessage!wchar.maxFields)
+        {
+            assert(bare.hasField(field) == whole.hasField(field));
+            assert(bare.text(field) == whole.text(field) && bare.number(field) == whole.number(field));
+        }
+    }
+
+    check([textRecord("1/2: one ", 7), textRecord("2/2: two", 8)]);
+    check([textRecord("1/2: one", 7), textRecord("a text", 8)]); // not a part: the first one as it is
 }
 
 @("parseDltParts: a UTF-8 character cut between two parts is joined whole")

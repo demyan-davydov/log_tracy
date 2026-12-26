@@ -1,7 +1,7 @@
 //! The filters of a document against what its view shows of them: the sets and
 //! the quick filters as they are now, those the view was complete by and those
-//! asked since, which a cancel of a filter goes back to, and the quick filters
-//! remembered of the log. It filters nothing and knows no command
+//! asked since, which a cancel of a filter goes back to; with each of them, the
+//! quick filters to keep for the log. It filters nothing and knows no command
 //! (ui/filter_commands does).
 //! Whoever changes the filters of now tells what came of it: filterAsked if the
 //! view is to be filtered by them, else alsoAdded, alsoChanged or alsoRemoved, or
@@ -12,7 +12,7 @@ module ui.viewed_filters;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
 import log_core.rule_filter;
-import ui.quick_filters : QuickFilters;
+import ui.quick_filters : applicable, inPlaceOf, notApplicable, QuickFilters;
 
 import std.algorithm.searching : countUntil;
 import std.array : array;
@@ -45,9 +45,6 @@ final class ViewedFilters
     private uint _lastSetId;
     private IdentifiedFilters* _shown; // those of the complete view; null: it was never complete, nothing to go back to
     private Asked[] _asked; // the filters asked since, in order: which of them the view got to is told by its filter (markShownBy)
-    // The quick filters of the log as it was opened, while no view has shown others: kept while those of now set none, as
-    // after a cancel of their filter. Gone once a view shows a choice, or the user asks for none (forgetRemembered)
-    private QuickFilters _remembered;
 
     this(const(ColumnInfo)[] columns)
     {
@@ -67,15 +64,34 @@ final class ViewedFilters
         return _now.quick;
     }
 
-    void quick(QuickFilters quick)
-    {
-        _now.quick = quick;
-    }
-
-    //! The quick filters to keep for the log: those of now, or those remembered of it while they set none
+    //! The quick filters to keep for the log: those of now, and those a cancel took off the view that no choice of the user
+    //! took the place of
     QuickFilters quickToKeep() const
     {
-        return _now.quick.any ? _now.quick : _remembered;
+        return _now.quickToKeep;
+    }
+
+    //! Sets the quick filters kept for the log, no choice of the user
+    void takeQuick(QuickFilters kept)
+    {
+        _now.quick = kept;
+        _now.quickToKeep = kept;
+    }
+
+    //! The user chooses `chosen`, `applicable` to the log, in place of every quick filter it can be filtered by, those only kept
+    //! for it too. The others wait on for the format of the log that has their columns
+    //! @returns whether the quick filters of now changed
+    bool chooseQuick(QuickFilters chosen)
+    {
+        const before = _now.quick;
+        _now.quick = inPlaceOf(_columns, before, chosen);
+        _now.quickToKeep = inPlaceOf(_columns, _now.quickToKeep, chosen);
+        // A view that has the same shows the choice already: a cancel doesn't bring back what was kept till now
+        eachShown((ref IdentifiedFilters shown) {
+            if (shown.quick == _now.quick)
+                shown.quickToKeep = _now.quickToKeep;
+        });
+        return _now.quick != before;
     }
 
     void addOnTop(FilterSet set)
@@ -109,7 +125,6 @@ final class ViewedFilters
         _shown = new IdentifiedFilters;
         *_shown = _now.dup;
         _asked = null;
-        dropRememberedIfShown();
     }
 
     //! The view is asked to be filtered by `filter`, made of the filters of now (null: none)
@@ -128,20 +143,18 @@ final class ViewedFilters
                 _shown = new IdentifiedFilters;
                 *_shown = asked.filters;
                 _asked = _asked[i + 1 .. $];
-                dropRememberedIfShown();
                 return true;
             }
         return false;
     }
 
-    //! The view shows the filters of now with no filter, no quick filter set: the sets that filter off, their rules with
-    //! their boxes. The quick filters of now are remembered: a cancel takes them off the view, not off the log
+    //! The view shows the filters of now with no filter: the sets that filter off, their rules with their boxes, no quick
+    //! filter set but those the log can't be filtered by, which wait for its other format. Those of now stay kept for the
+    //! log: a cancel takes them off the view only
     void markUnfiltered()
     {
         markShown();
-        if (_now.quick.any)
-            _remembered = _now.quick;
-        _shown.quick = QuickFilters.init;
+        _shown.quick = notApplicable(_columns, _now.quick);
         foreach (ref set; _shown.sets)
             if (filteringRules(_columns, set).length)
                 set.enabled = false;
@@ -203,29 +216,20 @@ final class ViewedFilters
         return true;
     }
 
-    //! The user asks for no quick filters: what was remembered of the log goes
-    void forgetRemembered()
-    {
-        _remembered = QuickFilters.init;
-    }
-
-    //! Takes over what `old`, of the document this one is opened anew from, remembers of the log, or the quick filters its
-    //! view showed if those of now were only asked there. After the filters `old` had are set here: it goes by `quick`
+    //! Takes over the quick filters `old`, of the document this one is opened anew from, keeps for the log. After its quick
+    //! filters are set here (takeQuick), the filter by them asked and the view marked
     void inherit(const ViewedFilters old)
     {
-        // A choice carried that no view has shown is remembered of nothing: a cancel of it goes back to what `old`
-        // remembers, or to what its view showed
-        if (old._remembered.any || !_now.quick.any)
-            _remembered = old._remembered;
-        else
-            _remembered = old._shown is null ? QuickFilters.init : old._shown.quick;
-    }
-
-    // The view shows a choice of quick filters: it takes the place of what was remembered
-    private void dropRememberedIfShown()
-    {
-        if (_shown.quick.any)
-            forgetRemembered();
+        _now.quickToKeep = old._now.quickToKeep;
+        foreach (ref asked; _asked)
+            asked.filters.quickToKeep = _now.quickToKeep;
+        if (_shown is null)
+            return;
+        // A cancel here takes back a choice the view of `old` had not shown yet too: what was kept before it is kept again.
+        // Those the log can't be filtered by here are not cancelled
+        const choiceShown = old._shown is null || _shown.quick == _now.quick;
+        _shown.quickToKeep = choiceShown ? _now.quickToKeep
+            : inPlaceOf(_columns, _now.quickToKeep, applicable(_columns, old._shown.quickToKeep));
     }
 
     // The filters a cancel goes back to, now or once a filter asked since is what the view shows
@@ -243,12 +247,13 @@ private struct IdentifiedFilters
 {
     FilterSet[] sets;
     uint[] ids; // by the place in `sets`
-    QuickFilters quick;
+    QuickFilters quick; // the log may have no column for some: they wait for its format that has
+    QuickFilters quickToKeep; // to be saved for the log: `quick`, and those a cancel took off the view
 
     // A copy that shares no set, no rule
     IdentifiedFilters dup() const
     {
-        return IdentifiedFilters(copyOfSets(sets), ids.dup, quick);
+        return IdentifiedFilters(copyOfSets(sets), ids.dup, quick, quickToKeep);
     }
 
     void addOnTop(FilterSet set, uint id)

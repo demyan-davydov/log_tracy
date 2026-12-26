@@ -32,6 +32,7 @@ import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.rule_filter;
 
 import std.json : JSONValue;
+import std.traits : EnumMembers;
 import utils.tr_text : trText, TrTextException;
 
 enum string filterFileType = "log-tracy-filter";
@@ -58,6 +59,8 @@ private enum levelColumn = "level";
 //! The words of RuleKind and Check in a file, by their values
 immutable string[] kindWords = ["include", "exclude", "marker"];
 immutable string[] checkWords = ["equals", "contains", "regex", "range"];
+static foreach (check; EnumMembers!Check)
+    static assert(ofControls(check) != (check < checkWords.length), "a check has a word unless it is of the controls");
 
 //! The rules of a set as JSON, see the module comment (without "type",
 //! "version", "logFormat" and "name": filterFileJson adds them)
@@ -76,6 +79,7 @@ JSONValue rulesToJson(const(FilterRule)[] rules)
         JSONValue[] conditions;
         foreach (ref c; rule.conditions)
         {
+            assert(!ofControls(c.check), "a rule of a control is of no file");
             JSONValue json = ["column": JSONValue(c.columnId), "check": JSONValue(checkWords[c.check])];
             if (c.check == Check.Range)
             {
@@ -194,7 +198,7 @@ FilterRule ruleFromJson(const(JSONValue) item)
                 }
                 else if (auto value = "value" in c.object)
                 {
-                    // As typed: the column takes it (RuleFilter). A number written
+                    // As typed: the column takes it (ColumnFilter). A number written
                     // as a number is taken in hex with 0x, which a decimal and a
                     // hex column read the same ("31" would be 0x31 in a hex one)
                     import std.format : format;

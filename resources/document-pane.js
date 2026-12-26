@@ -23,7 +23,7 @@ import { jumpRemembered, rememberJump } from "go-to-message.js";
 import { showNotice } from "notice.js";
 import { FilterPanel } from "filter-panel.js";
 import { AttachmentPanel } from "attachment-panel.js";
-import { LevelPanel } from "level-panel.js";
+import { StatisticsPanel } from "statistics-panel.js";
 import { SearchBar } from "search-bar.js";
 import { MainViewTable, SearchViewTable } from "view-table.js";
 import { stackStrip } from "status-view.js";
@@ -130,11 +130,8 @@ function renderPane(splitters) {
                     <div class="filter-commands">
                         <button class="btn-new-dlf" data-tr="New Filter..." />
                         <button class="btn-dlf" data-tr="Load Filter..." />
-                        {/* The levels hidden, a filter of its own next to the sets (chosen on the File Info page) */}
-                        <div class="filter-levels" style="display:none;">
-                            <span class="filter-name" />
-                            <span class="filter-button filter-remove-levels icon-close" />
-                        </div>
+                        {/* The levels and the values hidden, filters of their own next to the sets (chosen on the File Info page) */}
+                        <div class="quick-filters" />
                     </div>
                     <div class="filter-sets"></div>
                 </div>
@@ -151,6 +148,10 @@ function renderPane(splitters) {
                         <ul class="attachment-files" />
                     </div>
                     <splitter />
+                    <div class="attachment-side">
+                    {/* Of the statistics of the records (statistics-panel.js), out of what scrolls and over it: always seen. Before it, not
+                        after: they are placed from the top of the page (style.css) */}
+                    <div class="statistics-buttons" />
                     <div class="attachment-view">
                         {/* The Summary (file-info.js fileSummary), shown while it is selected in the list, three lines
                             with no labels: the path (cut in its middle, whole in the tooltip); the size, the format (a button
@@ -168,8 +169,8 @@ function renderPane(splitters) {
                             <div class="file-damage empty" />
                             <div class="file-range details empty" />
                         </div>
-                        {/* The records by level and the filter by them (level-panel.js): out of the selectable text */}
-                        <div class="file-levels" style="display:none;" />
+                        {/* The records summed up and the filter by them (statistics-panel.js): out of the selectable text */}
+                        <div class="log-statistics" style="display:none;" />
                         </div>
                         <div class="attachment-head">
                             {/* One line, its pieces wrapped whole on a narrow page: what the file is and its
@@ -189,6 +190,7 @@ function renderPane(splitters) {
                                 <div class="preview-note" />
                             </div>
                         </div>
+                    </div>
                     </div>
                 </frameset>
                 {/* The save of the application (one at a time), on the page of every document: how far it got and
@@ -289,16 +291,22 @@ export class DocumentPane {
         });
         this.searchBar = new SearchBar(this.root.$(".search-bar"), docId, active => this.markTab("search", active),
             $(".main-content > .tab-content"));
-        this.levels = new LevelPanel(this.root.$(".file-levels"), docId, () => { this.defaultFocus().state.focus = true; });
+        this.statistics = new StatisticsPanel(this.root.$(".log-statistics"), this.root.$(".statistics-buttons"), this.root.$(".attachment-view"), docId,
+            () => { this.defaultFocus().state.focus = true; });
+        this.root.$(".file-info").on("sizechange", () => this.statistics.placeButtons()); // its lines are above the bars
         this.attachments = new AttachmentPanel(this.root.$(".file-info-page"), docId, {
             shown: () => this.showsFileInfo(),
             goToMessage: index => this.goToMessage(index),
             keysBack: () => { this.defaultFocus().state.focus = true; },
             setHasFiles: has => this.markTab("file-info", has),
-            // Its FIBEX may have changed while a file was shown instead of it, when it isn't laid out
-            summaryShown: () => this.layOutDescriptions(),
+            // What changed while a file was shown instead of it, when it isn't laid out: its FIBEX, its lines; its buttons are
+            // out of the part that shows it or the file
+            summarySelected: selected => {
+                if (selected) this.layOutDescriptions();
+                this.statistics.summarySelected(selected);
+            },
         });
-        this.levelsWanted = false; // as the backend was told last (wantLevels)
+        this.statisticsWanted = false; // as the backend was told last (wantStatistics)
         this.bind();
     }
 
@@ -361,7 +369,7 @@ export class DocumentPane {
         this.filterPanel.docId = docId;
         this.searchBar.docId = docId;
         this.attachments.docId = docId;
-        this.levels.docId = docId;
+        this.statistics.docId = docId;
         this.host.moved(from, docId);
     }
 
@@ -397,7 +405,7 @@ export class DocumentPane {
         for (const table of this.tables) table.renderTexts();
         this.showDamage();
         this.shownDescriptions = null; // its buttons in the new language too
-        this.levels.languageChanged();
+        this.statistics.languageChanged();
         this.updateFileInfo();
         this.updateCounts();
         this.attachments.languageChanged();
@@ -419,7 +427,7 @@ export class DocumentPane {
         if (this.textsStale) { // the language changed while hidden: refresh() renders it all
             this.textsStale = false;
             this.filterPanel.invalidate();
-            this.levels.languageChanged();
+            this.statistics.languageChanged();
         }
         this.renderCollapsed();
         this.hostSearchTable();
@@ -501,7 +509,7 @@ export class DocumentPane {
         if (isInside(focused, this.root)) this.lastFocus = focused;
         const splitters = { ...this.sizesNow(), bottomPage: this.bottomPage };
         this.visible = false;
-        this.tellLevelsWanted();
+        this.tellStatisticsWanted();
         this.follower.cancel(); // not into a hidden panel
         this.root.style.display = "none";
         return splitters;
@@ -564,7 +572,7 @@ export class DocumentPane {
         this.renderCollapsed();
         if (!step.rowsFirst) this.setRows(step.rows);
         this.hostSearchTable();
-        this.tellLevelsWanted();
+        this.tellStatisticsWanted();
         if (!collapsed) { // not rendered while their page was hidden
             this.updateFileInfo();
             this.attachments.update();
@@ -662,7 +670,7 @@ export class DocumentPane {
         const active = activeTabOf(this);
         for (const tab of this.root.$$(".bottom-tab")) tab.classList.toggle("active", tab.getAttribute("data-page") === active);
         this.hostSearchTable();
-        this.tellLevelsWanted();
+        this.tellStatisticsWanted();
         if (this.visible && this.inHiddenPage(document.$(":focus"))) this.defaultFocus().state.focus = true;
         this.host.bottomPageChanged();
         return true;
@@ -674,7 +682,7 @@ export class DocumentPane {
     // (AttachmentPanel shows it). Only the texts that changed are set:
     // nothing is rebuilt by the progress of a load, a value being selected stays selected.
     updateFileInfo() {
-        this.tellLevelsWanted();
+        this.tellStatisticsWanted();
         if (!this.showsFileInfo()) return;
         const facts = fileSummary(backend.documentInfo(this.docId), this.main.view?.status);
         const box = this.root.$(".file-info");
@@ -695,7 +703,7 @@ export class DocumentPane {
         toggleEmpty(box.$(".fibex-part"), !facts?.fibex);
         if (facts?.fibex) this.renderDescriptions(box.$(".fibex-cell"), box.$(".fibex-note"), facts.fibex);
         else this.renderDescriptions(null, box.$(".fibex-note"), null);
-        this.levels.update();
+        this.statistics.update();
     }
 
     // The File Info page is seen now
@@ -703,16 +711,16 @@ export class DocumentPane {
         return this.visible && !this.destroyed && !this.pageHidden(this.bottomPageElement("file-info"));
     }
 
-    // Tells the backend whether the records are to be counted by level: while the File Info page is shown only, as
-    // the count reads the whole log. Whatever shows or hides that page calls it, before the page is filled (LevelPanel.update)
-    tellLevelsWanted() {
+    // Tells the backend whether the records are to be counted for the statistics: while the File Info page is shown only, as
+    // the count reads the whole log. Whatever shows or hides that page calls it, before the page is filled (StatisticsPanel.update)
+    tellStatisticsWanted() {
         const wanted = this.showsFileInfo();
-        if (wanted === this.levelsWanted) return;
-        this.levelsWanted = wanted;
-        backend.wantLevels(this.docId, wanted);
+        if (wanted === this.statisticsWanted) return;
+        this.statisticsWanted = wanted;
+        backend.wantStatistics(this.docId, wanted);
     }
 
-    // The filters of the document changed, on the Filters page, by the levels of File Info or by a cancel: each
+    // The filters of the document changed, on the Filters page, by the checkboxes of File Info or by a cancel: each
     // place that shows them reads them again
     filtersChanged() {
         if (!this.visible) return this.filterPanel.invalidate(); // read when shown (refresh)
@@ -960,13 +968,13 @@ export class DocumentPane {
     reopened(sameLog = false) {
         this.damageClosed = false;
         this.jumps = [];
-        this.levelsWanted = false; // the new document was told nothing
-        this.tellLevelsWanted();
+        this.statisticsWanted = false; // the new document was told nothing
+        this.tellStatisticsWanted();
         for (const table of this.tables) table.reset();
         if (sameLog) this.searchBar.rerun();
         else this.searchBar.reset();
         this.filterPanel.reopened();
-        this.levels.reopened();
+        this.statistics.reopened();
         this.attachments.reopened();
         this.host.refreshTabs(); // the reopened document starts loading
     }

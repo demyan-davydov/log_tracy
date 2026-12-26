@@ -27,7 +27,7 @@ import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyAt, Keyed
     RecordRow, StepCount, TimeCounts, TimedRecord, TimeExtent;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
-import log_algebra.utils.key_table : KeyTable;
+import utils.key_table : KeyTable;
 import log_algebra.utils.place_values : MessagePlaces;
 import log_algebra.numbers : RecordNumbers;
 import log_core.log_filter : LogFilter;

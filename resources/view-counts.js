@@ -6,13 +6,13 @@ import { groupDigits } from "./file-info.js";
 
 const digits = n => groupDigits(n, " ");
 
-// `part` / `whole`, after a comma the whole percent of them: the fraction dropped, "< 1%" for a part under one; none of nothing.
+// `part` / `whole`, after a comma the whole percent of them: the fraction dropped, "<1%" for a part under one; none of nothing.
 // Each a whole text: a language orders the number, the sign and the comma its own way
 function share(part, whole) {
     const values = { shown: digits(part), total: digits(whole) };
     if (!whole) return tr("{shown} / {total}", values);
     const percent = Math.floor(part * 100 / whole);
-    if (part && !percent) return tr("{shown} / {total}, < 1%", values);
+    if (part && !percent) return tr("{shown} / {total}, <1%", values);
     return tr("{shown} / {total}, {percent}%", { ...values, percent });
 }
 

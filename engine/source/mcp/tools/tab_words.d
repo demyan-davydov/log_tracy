@@ -120,6 +120,18 @@ private string conditionText(const(ColumnInfo)[] columns, const ref Condition co
         return format!"%s contains %(%s%)%s"(condition.columnId, [condition.text], anyCase);
     case Check.Regex:
         return format!"%s matches regex %(%s%)%s"(condition.columnId, [condition.text], anyCase);
+    case Check.OneOf:
+    case Check.NoneOf:
+        import std.algorithm.searching : canFind;
+        import std.array : join;
+
+        string[] values;
+        foreach (value; condition.values)
+            if (value.length)
+                values ~= format!"%(%s%)"([value]);
+        if (condition.values.canFind(""))
+            values ~= "no value";
+        return format!"%s is %s%s"(condition.columnId, condition.check == Check.OneOf ? "one of " : "none of ", values.join(", "));
     case Check.Range:
         return format!"%s from %s to %s"(condition.columnId, number(condition.min), number(condition.max));
     }
@@ -190,6 +202,8 @@ unittest
     assert(text(Condition("ts", Check.Range, null, 15_000, 20_000, true)) == "ts from 1.5 s to 2 s");
     assert(text(Condition("ts", Check.Equals, "12345", 0, 0, false)) == "ts is 1.2345 s");
     assert(text(Condition("id", Check.Range, null, 16, 32, true)) == "id from 16 to 32");
+    assert(text(Condition("app", Check.OneOf, values: ["", "PLAY", "NAV"])) == `app is one of "PLAY", "NAV", no value`);
+    assert(text(Condition("app", Check.NoneOf, values: ["PLAY"])) == `app is none of "PLAY"`);
 }
 
 version (unittest)

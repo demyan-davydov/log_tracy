@@ -30,7 +30,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   bytes of the source, the filter index over the new records, the search index over the new
   rows of the main view, then the time summary over the full blocks of records the round added (the last
   stage); the stages take turns until none has anything left, a part at a time (`followRecords`) while another
-  follows or the summary follows the load (`partOf`). A rebuild is the same pass from zero
+  follows or the time summary follows the load (`partOf`). A rebuild is the same pass from zero
   (`setViewFilter`, `setSearchFilter` clear and reset). A cancelled pass leaves what it did:
   a request that comes while one runs stops it and the next pass goes on, so a filter and a
   search asked for while the file loads run with the load. With the source lost no pass comes
@@ -59,8 +59,17 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   or an archive: `ScanWindow` then serves from `data()` as before) and lets its buffer go at the end of
   a pass. A format that decides by bytes that the window moves out (more than `lead` before the place
   of the scan, bytes of a file rewritten in place) would break it: a log only grows. The other
-  stages (filter, search, the rows, the time summary) read through the mapping, the pages the scan
-  just read being in the cache of the system. A read that fails (its medium is gone) gives zeros and
+  stages read through the mapping. The scans that decode (the filter, the search, the count for the statistics, the folds of an agent's
+  program: all by `eachDecoded` of `domain/index/block_loop`; not the scans of trees, `log_algebra/node_scan`) first read the bytes of their records in big pieces and drop them
+  (`ReadAhead`, `domain/index/read_ahead`): the pages are in the cache of the system by the time the records are
+  decoded. Only a source that reads for several threads at once
+  is read so (`ReadableSource.readsInParallel`): a file on Windows isn't, its handle does the reads one by one, so the threads of the scan would wait for each other (and
+  the poll of the UI thread for the folds of an agent's program; not for the passes, during which nothing polls). It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
+  shows few) are not read ahead, and past the records asked for it reads only once they go on from those read before
+  (a few left out between don't matter), in pieces that grow with what was read so, up to 512 KB (`ReadAhead.defaultPiece`). A stop of the scan is
+  asked before each piece and gives the block up at once, so a piece is kept small: 1 MB is a tenth faster, but the close of a tab waits for the pieces begun. On a log that is in the cache already
+  it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
+  the load just read being in the cache. A read that fails (its medium is gone) gives zeros and
   loses the file, as a fault of the mapping does (`enforceSourceAvailable` ends the pass).
 - An anchor is taken while a pass runs too, as a request: `LogDocument.setAnchor` changes
   `_anchors` at once (the rows show the mark), queues the message (`_pendingAnchors`), stops
@@ -482,11 +491,11 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     pool of its own, and folds likewise. An optional `ScanProgress` counts the positions of
     the blocks scanned to their end in any order, ahead of what is delivered in order (a block
     waits for the ones before it): `log_algebra` hands it to every scan of an evaluation; nothing
-    reports it to an MCP client, `run_script` has no progress. A scan's blocks have one frame with the folds
-    (`block_loop`: the loop of positions, the check of a stop every `stopCheckRecords`, the
-    progress; `scanMatches`, `foldRecords` and `foldTimes` give it the body of a block as a template
-    argument); the scans of trees (`log_algebra/node_scan.blockNumbers`) take its constants only and
-    have a loop of their own: a change of the stop or the progress goes to both. A scan in portions drains the blocks in flight at the end of a portion and starts none
+    reports it to an MCP client, `run_script` has no progress. The loops of a block
+    are in `block_loop`, with the check of a stop every `stopCheckRecords` and the progress, the body of a block a template
+    argument: `eachDecoded` (`scanMatches`, `foldRecords`), which reads the bytes ahead and may stop there too, and
+    `eachPosition` (`foldTimes`), which decodes nothing. The scans of trees (`log_algebra/node_scan.blockNumbers`) take its
+    constants only and have a loop of their own: a change of the stop or the progress goes to all three. A scan in portions drains the blocks in flight at the end of a portion and starts none
     (`utils/parallel_scan.portioned`): no block is scanned twice, a portion runs over its time by the
     blocks in flight;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another
@@ -508,9 +517,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     delivered in order, a block of a lost file never). The store keeps a summary of a file of a timed format
     (`RecordStore.timesUsable`; never of a stream, its records come and go), and the passes build it as they load: the stage is the last of each
     round of a pass of the views, after the ends of the load and the filter were told, and builds every full block the
-    round added; the load goes in parts while it follows (`LogIndex.summaryFollowsLoad`, `partOf`), so the summary reads
+    round added; the load goes in parts while it follows (`LogIndex.timesFollowLoad`, `partOf`), so the summary reads
     the records of a part while their pages are still in the cache, not the file once more after the load. It sets no
-    `worked`: it builds all it has to. A pass with only the summary behind (after a cancel) runs that stage alone, no
+    `worked`: it builds all it has to. A pass with only the time summary behind (after a cancel) runs that stage alone, no
     operation. No progress and no operation of its own; a pass that grew it, or after which it is of no use, says so
     (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
     summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
@@ -524,12 +533,17 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
     reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
     decoding).
-  - the count of the records by level (`LogIndex.countLevels`, `domain/index/level_counts`): a pass of its own, once
-    wanted (`Document.wantLevels`: the File Info page is shown, as the count decodes the whole log) and nothing
+  - the count of the records for the statistics of the File Info page, by level and by the values of the columns a format marks
+    `ColumnInfo.inStatistics` (the ECU, the app and the type of DLT) (`LogIndex.countStatistics`, `domain/index/statistics_counts`): a pass of its own, once
+    wanted (`Document.wantStatistics`: the File Info page is shown, as the count decodes the whole log) and nothing
     else is behind (the views, the order, the time summary), so it never holds a load or a filter; in portions
-    (`levelPortion`), told by `PassFinished.levelsChanged` → `LevelCountsChanged`, without an operation; the source is polled between them
-    (`LogDocument.startPassIfBehind`, `levelsOnlyBehind`). What was counted stays when no longer wanted. The counts are kept by spans of
-    records, so a trim of a stream takes whole spans out; another format counts anew (`LevelSummary.State`: `counting` till every record was
+    (`statisticsPortion`), told by `PassFinished.statisticsChanged` → `LogStatisticsChanged`, without an operation; the source is polled between them
+    (`LogDocument.startPassIfBehind`, `statisticsOnlyBehind`). What was counted stays when no longer wanted. The levels and the values are of the same
+    records always: one `StatisticsCounts`, read by one call (`Document.statistics`), every value of a column told (`ColumnCounts`): the few named on the page are chosen by `ui/log_statistics_json`. A block counts into a `StatisticsTally` (a `KeyTable` a
+    column); the sum knows at most `maxValues` values a column, each by a number, the records of the rest counted with no name. Of
+    a stream the counts are kept by spans of records too, arrays by those numbers with no names of their own, so a trim takes whole
+    spans out and frees the numbers of the values gone; a file lets nothing go and keeps none. No value is a value too, told by
+    `log_core/value_presence`, for the count and the filter alike. Another format counts anew (`LogStatistics.State`: `counting` till every record was
     counted once by the format, `catchingUp` as the log grows after that);
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
@@ -539,7 +553,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (`viewsBehind`) and the time summary covers their full blocks (`timesBehind`; the summary may tell they go by time
     already, the sort takes the blocks known in order). The pass of the views builds the summary as its last stage, so
     it is behind them only after a pass cut amid it whose records came with no new byte (ranges closed, the end of the
-    source): a pass of the summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
+    source): a pass of the time summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
     last part too, waits for its end (`OrderWait.otherPass`).
     It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only

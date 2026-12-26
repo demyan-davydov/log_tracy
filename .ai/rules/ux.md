@@ -416,9 +416,9 @@ modules stay: without them an agent makes its own.
 ## Filters
 
 33. **The filters of a log live on the Filters page.** Another place may give quick access to one (the
-    levels on the File Info page, rule 43): what it hides is told on the Filters page too, under the buttons,
+    levels and the values of some columns on the File Info page, rule 43): what it hides is told on the Filters page too, under the buttons,
     with a cross that removes it and no switch, apart from the sets (user, 2026-12-24). The line names all it
-    hides (the records with no level too). Filter files are
+    hides (the records with no level too); once Rest is hidden it names what alone is shown. Filter files are
     added on top of the list (no "replace" load); each loaded filter has a delete (×) button. A whole
     filter and each of its rules can be switched on and off. Loaded filters are copied into the
     settings of the log, not referenced by path: a `.dlf` shared by two logs must not tie them
@@ -539,13 +539,25 @@ modules stay: without them an agent makes its own.
     is shown; user, 2026-12-25), with a legend under it. An item of the legend is a checkbox of the color of the level
     (always filled, a check mark of the contrasting color on it while the level is shown) and the name with a capital, and
     under the name, in a smaller font, the count and after a comma its share, none for a count of zero (user, 2026-12-25).
-    The records with no level are an item too, while there are some or they are hidden. The checkboxes choose
+    The records with no level are an item too, while there are some or they are hidden. While a choice waits to be applied no item
+    of a legend goes, whatever came or went in the log. The checkboxes choose
     the levels shown, a filter of its own, in force by Apply and taken back to the levels shown by Cancel: icons with
-    tooltips right of the legend, off till a checkbox changes and when it is back as it was. Enter on a checkbox applies,
+    tooltips, one under the other right of the bar, off till a checkbox changes and when it is back as it was. Enter on a checkbox applies,
     Escape takes back.
     While the log is loaded for the first time, whatever its filters do, the bar is empty and in place of the legend and
     the buttons stand the words that the records by level appear once the log is loaded, with a progress bar without a
     number: no numbers and nothing to choose till then (user, 2026-12-25).
+    A DLT log has such a bar and legend for the ECU, the app and the type too, each under the name of its column (user,
+    2026-12-26). Of many values the six most frequent are shown by name, the most frequent first, the others are one item, Rest, the last (a seventh alone is shown by name, it takes the place of Rest): hidden, it
+    leaves only the values shown by name, a value that comes later is hidden too. No value is an item always, with a count of zero too, right before
+    Rest. The places are given by frequency once the log is counted whole, and stay from then on, whatever the counts: a new value stands
+    at the end, before No value and Rest, or takes the place of the one it pushed out (user, 2026-12-26). A long name is cut in its middle, whole in
+    its tooltip. A value of the filter whose records can't be told from those of Rest (too many different values) has a question
+    mark in place of the count, why in its tooltip, and is not grey: grey means no records (user, 2026-12-26). One Apply and one Cancel for all the bars: right of the first one, they
+    stay in place while the page is scrolled, seen with every checkbox, and follow the end of the bar as the window is
+    narrowed (user, 2026-12-26).
+    An item with no records is chosen as any other: any log may grow, and one hidden beforehand hides the records that come
+    (user, 2026-12-26).
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "N earlier records removed" after it,
     muted, wrapped as one piece; "earlier records removed" with no count for a log opened anew
@@ -558,7 +570,7 @@ modules stay: without them an agent makes its own.
     color of an error), and what files of the folder taken were left out and why (one bad file doesn't fail a folder; the
     FIBEX works, so in the color of what is incomplete, and it stays beside a note of another read). No name
     (the tab shows it). The facts are one selectable text: one selection goes across their lines and
-    pieces, none has a selection of its own (user, 2026-12-24); the block of the levels is no part of it. The list of the files and
+    pieces, none has a selection of its own (user, 2026-12-24); the bars and their legends are no part of it. The list of the files and
     the file selected look as the sections and a section of Settings, but both on the ground of the
     window, as every page of the panel: the list has a line on its right edge. A file of the list: its
     full name as the log gave it (cut in its middle: the end tells files apart), under it a smaller line (`.details`, rule 62) of its state by a mark of a shape and a color (receiving,
@@ -573,7 +585,7 @@ modules stay: without them an agent makes its own.
     that hides holds the keys (a file gone), they go to the list.
 44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
     leftmost holds New Filter and Load Filter, plain buttons one under the other, and under them the line
-    of the levels hidden (rule 33); it stays in
+    of the levels hidden and one for each column with values hidden (rule 33); it stays in
     place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
     column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ⚡),
     name). The circle is outlined whatever its color (a white one is seen on the light theme);
@@ -675,7 +687,7 @@ modules stay: without them an agent makes its own.
 62. **Text sizes in points, by meaning.** A size of text is in points, not in em: em is for a
     space or a size that follows the text around it (a key in a line of a title). Every
     size is a variable of `style.css`, one of a short list: the name of the app (About), a
-    title (the subheadings of the MCP page too), the body (the text, the controls, the menus),
+    title (subheadings too: of the MCP page, of the bars of File Info), the body (the text, the controls, the menus),
     small, tiny. Two hard requirements of the user: the list stays short, so that sizes and
     their variety don't spread, and it is not changed at random: no size of its own for one case,
     no step added or value moved in passing, only on purpose, as a change of the scale. The
@@ -704,7 +716,7 @@ modules stay: without them an agent makes its own.
     ground read worse than the primary color). The two views of the start screen (rule 24a) are
     pills apart, not joined (`.segmented.apart`).
     A segment of the kind shows its sign before its text (+, −, ⚡, as on the Filters page; user,
-    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17); those of the levels of File Info, of the colors of the levels, are the exception (rule 43, user, 2026-12-25). A drop-down stays for long or growing lists (languages, formats).
+    2026-12-17). Checkboxes stay Sciter's own, black in the dark theme too (user, 2026-12-17); those of the legends of File Info, each of the color of its segment, are the exception (rule 43, user, 2026-12-25). A drop-down stays for long or growing lists (languages, formats).
 66. **A control says what it does: a verb.** The text of a button, of a switch, of a menu item
     is the action it takes ("Turn On", "Copy", "Load Filter"), not a state or a noun. A switch
     says what clicking it does now: "Turn Off" while on, "Turn On" while off; its look (the

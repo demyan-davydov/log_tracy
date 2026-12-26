@@ -19,6 +19,11 @@ interface LogFilter(T) if (isSomeChar!(T))
     //! Scan all of rules and return index of first matched record or Nullable.init if no match
     Nullable!uint matchIndex(scope ref const(LogMessage!CharType) item) const;
 
+    //! Whether `matches` and `matchIndex` may read the payload of a record. False: they are sure not to, and may be given
+    //! one without it (LogMessage.needsPayload), which is cheaper to decode. True is always safe: a filter that
+    //! can't tell answers so
+    bool needsPayload() const pure nothrow @nogc;
+
     immutable(LogFilter!CharType) idup() const pure;
 
     LogFilter!CharType dup() const pure;

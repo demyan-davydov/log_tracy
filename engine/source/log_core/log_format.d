@@ -89,6 +89,11 @@ struct ColumnInfo
     //! searches (layoutKey)
     string lineStart;
     bool isApp; // names the app that wrote the record (an application of DLT, a tag of logcat): one column at most
+    //! The records are counted by its value for the File Info page (domain/index/statistics_counts), and can be filtered by it
+    //! there. Of the kind Text or Enum only, maxStatisticsColumns of a format at most, and only of a format that has a column of
+    //! the level: without one nothing is counted
+    bool inStatistics;
+    string noneText; // Text: what the format writes for a record without the value ("-"), besides no text at all
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe
@@ -163,7 +168,8 @@ interface LogFormat
     //!   length goes on past the end of `data` may be given up to that end
     const(ubyte)[] recordAt(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 
-    //! @brief Decodes a record returned by recordAt()
+    //! @brief Decodes a record returned by recordAt(). With `msg.needsPayload` false it may leave the payload empty, but the
+    //! fields, the time and the level are the same, those read from the payload too
     //! @returns false if the bytes are not a valid record
     bool decode(ref LogMessage!wchar msg, const(ubyte)[] record) const nothrow @nogc;
 }
@@ -260,7 +266,8 @@ interface PartedFormat : MarkedFormat
     //! the fields of the first and the texts of all; ranges came in any order, the format lays
     //! them out by their places. Its time is the time
     //! of the first part (TimedFormat.timeOf of it): the time summary of the index takes a
-    //! joined message by its head
+    //! joined message by its head. With `msg.needsPayload` false it may leave the payload empty, as LogFormat.decode: the
+    //! fields, the time and the level are the same, those read from the payload too
     //! @returns false if the first part is not a valid record
     bool decodeParts(ref LogMessage!wchar msg, const(ubyte[])[] parts) const nothrow @nogc;
 }

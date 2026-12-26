@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pointInRect, scrollToShow, wheelAtLimit } from "../../resources/geometry.js";
+import { pointInRect, scrollToShow, topUnscrolled, wheelAtLimit } from "../../resources/geometry.js";
 
 test("a point is in a rectangle by its left and top edges, not by the right and the bottom ones", () => {
     const rect = [10, 20, 30, 16];
@@ -39,4 +39,12 @@ test("a strip scrolled sideways: the item is brought in by its nearest edge, one
 test("a strip scrolled sideways: no scroll past its content, none at all if it all fits", () => {
     assert.equal(scrollToShow({ scroll: 600, shown: 400, content: 700, start: 640, end: 700 }), 300, "tabs were closed");
     assert.equal(scrollToShow({ scroll: 600, shown: 400, content: 380, start: 0, end: 60 }), 0, "it all fits");
+});
+
+test("what stays put by a thing that scrolls stands by its place unscrolled, whole in a low view", () => {
+    const at = (top, scrolled, shown = 300) => topUnscrolled({ top, scrolled, shown, height: 50, gap: 8 });
+    assert.equal(at(80, 0), 80);
+    assert.equal(at(-20, 100), 80, "scrolled: the same place");
+    assert.equal(at(80, 0, 100), 42, "raised to be seen whole");
+    assert.equal(at(80, 0, 30), 0, "never above the view");
 });

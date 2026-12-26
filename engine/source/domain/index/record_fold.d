@@ -38,16 +38,17 @@ import std.parallelism : TaskPool;
 //! @param progress - counts the positions of the blocks folded, in any order, ahead of what
 //!   is merged (scanMatches); null: none
 //! @param turns - the fold runs in portions (scanMatches); null: one go on `pool`
+//! @param needsPayload - `fold` reads the payload of the messages (LogMessage.needsPayload)
 //! @return false if the fold stopped before `to`: `merge` or a block gave up (the caller
 //!   tells a cancel from a lost file by Records.lost)
 bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     scope void delegate(ref A acc, size_t record, ref const(LogMessage!wchar) msg) fold,
     scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
-    ScanProgress progress = null, ScanTurns turns = null)
+    ScanProgress progress = null, ScanTurns turns = null, bool needsPayload = true)
 {
     return foldRecordsAt!A(records, from, to, messageAt,
         (ref A acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) { fold(acc, record, msg); },
-        cancelled, merge, pool, progress, turns);
+        cancelled, merge, pool, progress, turns, needsPayload);
 }
 
 //! @brief Folds the records of the positions [from, to) as foldRecords does, `fold(acc, position, record, msg)`
@@ -57,7 +58,7 @@ bool foldRecords(A)(Records records, size_t from, size_t to, scope size_t delega
 bool foldRecordsAt(A)(Records records, size_t from, size_t to, scope size_t delegate(size_t position) messageAt,
     scope void delegate(ref A acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) fold,
     scope bool delegate() cancelled, scope bool delegate(size_t done, ref A acc) merge, TaskPool pool = null,
-    ScanProgress progress = null, ScanTurns turns = null)
+    ScanProgress progress = null, ScanTurns turns = null, bool needsPayload = true)
 {
     import domain.index.block_loop : eachDecoded;
     import utils.parallel_scan : parallelFold, ScanStop;
@@ -73,7 +74,7 @@ bool foldRecordsAt(A)(Records records, size_t from, size_t to, scope size_t dele
             })(records, from, lo, hi, (size_t first, size_t[] into) {
                 foreach (i, ref record; into)
                     record = messageAt(first + i);
-            }, cancelled, stop, progress);
+            }, cancelled, stop, progress, needsPayload);
             return acc;
         },
         (size_t done, ref A acc) => !records.givesUp(cancelled) && merge(from + done, acc), pool,
