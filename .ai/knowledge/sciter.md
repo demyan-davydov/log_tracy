@@ -127,15 +127,19 @@ was removed with the move to 6.0.5.7.
   through the fill: `gFillColor` before `gDrawText` doesn't recolor a layout (it keeps the color
   of its style), and a layout with no `color` in its style draws black, not in the fill color,
   and its words stood wider apart (the JS `graphics.draw(text, {fill})` of the docs paints it
-  in a fill color; the C API can't: tried 2026-11-20, 6.0.5.5, macOS). The C API gives no
+  in a fill color; the C API can't: tried 2026-11-20, 6.0.5.5, macOS). That `fill` counts only at the first
+  drawing of a `Graphics.Text`: later ones keep its color until the text is laid out again (a new `width`;
+  6.0.5.9, macOS, reported 2026-12-26). A color at the drawing, places of characters, unrounded widths and
+  replacing the text of a layout were asked of the author the same day: the links, the measurements and what
+  to do when they come are in `docs/experiments/2026-12-26-sciter-text-api.md`. The C API gives no
   position of a character in a layout either (`textGetMetrics`: widths, height, lines only;
   the JS `Graphics.Text` likewise: its widths, height, the metrics and the text of a line): a place
   in a text is had by measuring the text before it, or by summing what was measured. Its
   coordinates of a `DRAW_CONTENT` are the element's own in dips (`params.area` is the content
   box on the view). A layout is lazy: `textCreateForElementAndStyle` costs ~3.6 µs, the laying out is done at the
   first `textGetMetrics` or `gDrawText` (~31 µs for 15 chars, ~52 µs for 95), a laid out one draws in ~1 µs,
-  `textRelease` ~2-3 µs; the style string costs nothing to speak of, and the same text in another layout is laid out
-  again (no shared cache). `gStateSave`/`gStateRestore` keep the line and fill colors, transform and clip, not a text's
+  `textRelease` ~2-3 µs; the style is chosen and parsed anew for every layout (~45% of a short word's cost,
+  6.0.5.9), and the same text in another layout is laid out again (no shared cache). `gStateSave`/`gStateRestore` keep the line and fill colors, transform and clip, not a text's
   color. There is no reading of the clip or of the area Sciter repaints; `imageCreate` + `gCreate` (or `imagePaint`)
   give a graphics on an image; `gGetNativeDC` gives the native context on Windows only (Direct2D types; on macOS it
   answers `GRAPHIN_FAILURE`). A partial paint is impossible: `SciterRefreshElementArea` with a small rect still has

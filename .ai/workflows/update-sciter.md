@@ -14,6 +14,8 @@ didn't stops the build: a new Sciter not packed yet.
    the archives (`<library>.br`) with the bumped `libs/SCITER_VERSION`: the binding
    (`sciter-capi/source/sciter/capi`) is written for the API of that version.
 3. Compare the SDK's C headers with `sciter-capi/source/sciter/capi` for changed signatures or structures.
+   Look at the end of `SciterGraphicsAPI` for the text functions asked of the author: the list and what
+   to do with them are in `docs/experiments/2026-12-26-sciter-text-api.md`.
 4. `node scripts/build.mjs test`, then ask the user to go (or to let you go) in the app
    through the table (fast scroll, scrollbar drag), popups, the menu and the text selection:
    the behaviours of `.ai/knowledge/sciter.md` may change between versions. Update that file
