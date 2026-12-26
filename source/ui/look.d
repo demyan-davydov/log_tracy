@@ -42,9 +42,17 @@ final class Look(Palette, Spacing = NoSpacing)
     private Spacing _spacing;
     private Listeners!LookChange _listeners;
 
-    this(TextLook text, Palette palette = Palette.init)
+    // Two constructors, not a default argument: the compiler copies a default argument into the call and refuses one as long as a palette
+    // of many colors ("cannot inline default argument")
+    this(TextLook text)
     {
         _text = text;
+    }
+
+    /// ditto
+    this(TextLook text, Palette palette)
+    {
+        this(text);
         _palette = palette;
     }
 

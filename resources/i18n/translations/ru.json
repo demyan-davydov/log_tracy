@@ -310,6 +310,7 @@
     "Speed": "Скорость",
     "Still unavailable: {error}": "По-прежнему недоступен: {error}",
     "Summary": "Сводка",
+    "Syntax highlighting in the payload": "Подсветка синтаксиса в тексте сообщений",
     "System": "Системный",
     "System theme": "Системная тема",
     "System: {order}": "Системный: {order}",

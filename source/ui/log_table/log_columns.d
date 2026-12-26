@@ -1,8 +1,8 @@
 //! The columns of the log table that draw more than text: the anchors (a bar of the color of the filter rule at the left edge of the row,
 //! the anchor on a disc of the theme's colors, the faint one over a cell with none, the sign of a refusal), the level (bold by the row's level, a
 //! rounded badge for a Fatal one, the color of the level, a selected row too, the main ink where its text is selected), a column of
-//! the format colored by the level of its record (`ColumnInfo.byLevel`) and the Payload (the glyph of a file sent in the log before the
-//! label of a record of its transfer). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
+//! the format colored by the level of its record (`ColumnInfo.byLevel`) and the Payload (the parts of its text a parser tells apart in the
+//! colors of the look; the glyph of a file sent in the log before the label of a record of its transfer). The log table makes them with the look; the table asks them (docs/stories/painted-table.md).
 module ui.log_table.log_columns;
 
 import ptable.column : CellInput, DrawState, TableColumn;
@@ -11,6 +11,7 @@ import ptable.layout : ColumnDef;
 import ptable.ports : Canvas, Color, FontId, Rect;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.textcell : TextInsets;
+import ptable_text.textstyle : StyleParser;
 import log_core.log_level : LogLevel;
 import log_core.rule_filter : RuleId;
 import ui.log_table.marks : marksOf, TransferGlyph;
@@ -155,12 +156,20 @@ final class PayloadColumn : TextColumn
 {
     // The glyphs of a file and of a packet (a trial, user 2026-12-20): what they are drawn in, `LogFont.transfer`, has them built in
     private enum wstring fileGlyph = "\U0001F5CE"w, packetGlyph = "\U0001F5CB"w;
+    private StyleParser _syntax;
     private double _band = 0; // the room of a glyph left of a label: the wider of the two and a gap, measured once a look
 
-    this(ColumnDef def, LogLook look, TextMeasurer measurer = null)
+    /// `syntax` tells the parts of the text apart (numbers, strings, keys...: ui/log_table/log_syntax), drawn in the colors of the look; null: the
+    /// text is all in one ink. The same one for as long as the column is there: the heights of the rows and the marks of the memos were made
+    /// with it. To turn it off, the column is made anew (`TableSettings.payloadSyntax`)
+    this(ColumnDef def, LogLook look, TextMeasurer measurer = null, StyleParser syntax = null)
     {
         super(def, look, measurer);
+        _syntax = syntax;
     }
+
+    /// What tells the parts of its text apart; null: nothing
+    const(StyleParser) syntax() const { return _syntax; }
 
     /// The glyphs are measured again with the fonts
     override void lookChanged()
@@ -177,6 +186,12 @@ final class PayloadColumn : TextColumn
         return marksOf(cell).transfer != TransferGlyph.none ? TextInsets(_band, 0) : TextInsets.init;
     }
 
+    /// The label of a record of a transfer is no text of the log
+    protected override const(StyleParser) parserOf(ref const CellInput cell) const
+    {
+        return marksOf(cell).transfer == TransferGlyph.none ? _syntax : null;
+    }
+
     /// The text, then the glyph of a record of a transfer in its band, on the baseline of the first line, in its own color
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
@@ -184,7 +199,7 @@ final class PayloadColumn : TextColumn
         const glyph = marksOf(cell).transfer;
         if (glyph == TransferGlyph.none)
             return;
-        const lines = linesOf(cell, state.area.w);
+        const lines = linesOf(cell, state.area, state.clip.right);
         const spot = spotOf(cell, state.area, state.clip, lines.length);
         canvas.drawText(LogFont.transfer, glyph == TransferGlyph.packet ? packetGlyph : fileGlyph, spot.x - _band, spot.baseline,
             look.palette.transferGlyph);
@@ -355,4 +370,76 @@ unittest
     column.rects(cell, state.area, state.clip, 0, 1, (Rect r) { where = r; });
     assert(where.x == ended.xs[0], "the label is selected where it is drawn");
     assert(column.hitTest(cell, state.area, state.clip, x0 + 1, 10) == 0, "a click on the band: the start of the label");
+}
+
+version (unittest)
+{
+    // A canvas that keeps the ink of each text drawn
+    private final class Inks : Canvas
+    {
+        import ptable.ports : LineStyle;
+
+        Color[wstring] inks;
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { inks[text.idup] = color; }
+        void fillRect(Rect area, Color color) {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+    }
+}
+
+@("PayloadColumn.syntax: the parts of the text are drawn in the colors of the theme, on a selected row too; in a cell whose text is selected all is in the main ink; no parser, or a label of a file sent: no colors")
+unittest
+{
+    import ptable.model : CellData;
+    import ptable_text.testing : FakeMeasurer;
+    import ui.log_table.log_look : defaultLogLook;
+    import ui.log_table.log_syntax : LogSyntax;
+    import ui.log_table.marks : LogMarks, packMarks;
+
+    auto look = defaultLogLook();
+    PayloadColumn columnOf(StyleParser syntax)
+    {
+        auto made = new PayloadColumn(ColumnDef("payload", "Payload", 24, true), look, new FakeMeasurer, syntax);
+        made.lookChanged();
+        return made;
+    }
+
+    auto column = columnOf(null);
+    const text = CellData(`id=42 "a" null 10.0.0.1 word`w);
+    const label = CellData("file 42"w, packMarks(LogMarks(LogLevel.None, false, false, RuleId.init, TransferGlyph.file)));
+    DrawState state;
+    state.area = state.clip = Rect(0, 0, 900, 20);
+    Color[wstring] inks(ref const CellData data)
+    {
+        auto canvas = new Inks;
+        const cell = CellInput(0, 0, &data);
+        column.draw(canvas, cell, state);
+        return canvas.inks;
+    }
+
+    const palette = look.palette;
+    const plain = inks(text);
+    assert("id=42"w in plain && plain["id=42"w] == palette.ink, "no parser: a word is drawn whole");
+    column = columnOf(new LogSyntax);
+    foreach (selectedRow; [false, true])
+    {
+        state.row.selected = selectedRow;
+        const told = inks(text);
+        assert(told["id"w] == palette.syntaxKey && told["42"w] == palette.syntaxNumber && told[`"a"`w] == palette.syntaxString);
+        assert(told["null"w] == palette.syntaxLiteral && told["10.0.0.1"w] == palette.syntaxAddress);
+        assert(told["="w] == palette.ink && told["word"w] == palette.ink);
+    }
+    state.row.selected = false;
+    state.hasSelection = true;
+    foreach (part, ink; inks(text))
+        assert(ink == palette.ink, "the colors are pale on the selection");
+    assert("42"w in inks(text), "cut as without the selection: the text does not move under the mouse");
+    state.hasSelection = false;
+    assert(inks(label)["42"w] == palette.ink, "a label is no text of the log");
 }

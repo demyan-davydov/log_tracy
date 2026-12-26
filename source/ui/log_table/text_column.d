@@ -10,6 +10,7 @@ import ptable_text.columnstyle : Halign, alignedX, noColor;
 import ptable_text.measurer : TextMeasurer;
 import ptable_text.runs : lineMemo, xAt;
 import ptable_text.textcell : TextCell;
+import ptable_text.textstyle : TextStyle;
 import ui.log_table.log_look : LogFont, LogLook, defaultLogLook, pick;
 import ui.log_table.sort_mark : SortMark;
 
@@ -149,6 +150,13 @@ class TextColumn : TextCell
         return pick(palette, style.cell.ink, state.row.selected ? palette.selectedInk : palette.ink);
     }
 
+    /// The color of the look the style of a part of a text names; in a cell whose text is selected all of it is in the ink of the cell: the
+    /// colors are pale on the selection (ux.md 29)
+    protected override Color styleInk(TextStyle style, Color ink, ref const DrawState state) const
+    {
+        return state.hasSelection ? ink : pick(look.palette, style.color, ink);
+    }
+
     /// The cell: the color behind it its style gives, then its text
     override void draw(Canvas canvas, ref const CellInput cell, ref const DrawState state)
     {
@@ -169,10 +177,10 @@ class TextColumn : TextCell
         if (paragraph || cell.fragments.length == 0 || cell.data is null || measurer is null)
             return;
         const chips = look.palette.match[];
-        const text = cell.data.text;
-        const lines = linesOf(cell, state.area.w);
+        const lines = linesOf(cell, state.area, state.clip.right);
         const spot = spotOf(cell, state.area, state.clip, lines.length);
-        double width(const(wchar)[] piece) { return measurer.width(spot.font, piece); }
+        const text = styledText(cell, lines);
+        double width(const(wchar)[] piece, TextStyle style) { return pieceWidth(spot.font, piece, style); }
         foreach (fragment; cell.fragments)
         {
             const color = chips[fragment.extra.bits % chips.length];
@@ -184,8 +192,9 @@ class TextColumn : TextCell
                 if (lineTop > state.clip.bottom)
                     break;
                 const lineStart = lines.length ? lines[j].start : 0;
-                size_t lineEnd = lines.length ? lines[j].end : text.length;
-                while (lineEnd > lineStart && text[lineEnd - 1] == ' ')
+                const line = text[lineStart .. lines.length ? lines[j].end : text.length]; // all of it: the marks of the memo are of it
+                size_t lineEnd = lineStart + line.length;
+                while (lineEnd > lineStart && text.text[lineEnd - 1] == ' ')
                     lineEnd--;
                 const start = max(lineStart, fragment.start), end = min(lineEnd, fragment.end);
                 if (end <= start)
@@ -194,7 +203,6 @@ class TextColumn : TextCell
                 // match of each frame cost more than the frame (measured 2026-11-20)
                 // from the last marks of the memo of the cell before the ends: a frame at the right end of a long line doesn't sum it all
                 // a match right of the part seen is not walked up to
-                const line = text[lineStart .. lineEnd];
                 auto memo = lineMemo(cell.memo, lineStart, line.length, spot.font);
                 const bound = state.clip.right - spot.x;
                 const x1 = spot.x + xAt(line, start - lineStart, &width, memo, bound);
@@ -234,7 +242,7 @@ unittest
         RowSpec spec;
         spec.columns = columns;
         spec.flexDef = 1;
-        spec.flexWidth = 47; // four glyphs of 10 in a line, a dip for the rounding of their run (ptable_text/wrap)
+        spec.flexWidth = 46; // four glyphs of 10 in a line
         TableGeometry geometry;
         spec.geometry = geometry;
         auto rows = new RowWrap(&spec);
@@ -839,4 +847,122 @@ unittest
     auto canvas = new Placed;
     column.drawGroup(canvas, head, plate);
     assert(canvas.fills == [look.palette.found] && canvas.ink == look.palette.error, "the back and the ink of the style");
+}
+
+@("TextColumn: in a text of many styles what is drawn, the ground of a match, a selection and a click stand in the same places, on every line, and no line goes past its cell")
+unittest
+{
+    import ptable.memory : Buffer;
+    import ptable.model : CellData, Extra, Fragment;
+    import ptable_text.textstyle : Emphasis, StyleParser, StyleSpan;
+    import std.math : ceil;
+
+    static final class Digits : StyleParser // the digits are bold
+    {
+        bool parse(const(wchar)[] whole, size_t upTo, ref Buffer!StyleSpan spans) const nothrow
+        {
+            const text = whole[0 .. upTo];
+            foreach (i, c; text)
+            {
+                const bold = c >= '0' && c <= '9';
+                if (i + 1 < text.length && bold == (text[i + 1] >= '0' && text[i + 1] <= '9'))
+                    continue;
+                if (!spans.put(StyleSpan(cast(uint) i + 1, bold ? TextStyle(1, Emphasis.bold) : TextStyle.init)))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    enum FontId boldFont = 100;
+    static final class Uneven : TextMeasurer // a bold glyph is wider; the width of a piece is rounded up, as Sciter does
+    {
+        FontMetrics metrics(FontId font) { return FontMetrics(11, 3, 14); }
+        double width(FontId font, const(wchar)[] text) { return ceil(text.length * (font == boldFont ? 8.3 : 6.25)); }
+        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+    }
+
+    static final class Styled : TextColumn
+    {
+        private Digits _parser;
+        this(TextMeasurer measurer)
+        {
+            super(ColumnDef("t", "T", 24, true), null, measurer);
+            _parser = new Digits;
+        }
+        protected override const(StyleParser) parserOf(ref const CellInput cell) const { return _parser; }
+        protected override FontId faceOf(FontId font, TextStyle style) const nothrow { return style.has(Emphasis.bold) ? boldFont : font; }
+    }
+
+    static struct Piece
+    {
+        size_t start, end;
+        FontId font;
+        double x, baseline;
+    }
+
+    static final class Pieces : Canvas
+    {
+        Piece[] pieces;
+        Rect[] fills;
+        size_t at;
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color)
+        {
+            pieces ~= Piece(at, at + text.length, font, x, baseline);
+            at += text.length;
+        }
+        void fillRect(Rect area, Color color) { fills ~= area; }
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+    }
+
+    auto measurer = new Uneven;
+    const data = CellData(`id=42 {"size":1024,"list":[1,22,333],"x9":"7z"} took 15ms of 2000 a0b1c2`w);
+    foreach (wrap; [true, false])
+        foreach (width; [60.0, 97, 150, 333, 2000])
+        {
+            auto column = new Styled(measurer);
+            column.style.wrap = wrap;
+            column.lookChanged();
+            auto cell = CellInput(0, 0, &data);
+            Arena arena;
+            DrawState state;
+            state.area = state.clip = Rect(10, 20, width, 400);
+            if (wrap)
+                state.area.h = state.clip.h = column.layout(cell, width, arena).height;
+            else
+                state.area.w = state.clip.w = max(width, column.measure(cell, 0, true).maxWidth);
+            auto canvas = new Pieces;
+            column.draw(canvas, cell, state);
+            assert(canvas.at == data.text.length, "all of the text is drawn");
+            foreach (piece; canvas.pieces)
+            {
+                const text = data.text[piece.start .. piece.end];
+                assert((piece.font == boldFont) == (text[0] >= '0' && text[0] <= '9'), "drawn in the font of its style");
+                if (text[0] == ' ')
+                    continue; // the one that ends a line may stick out, and has no ground
+                const w = measurer.width(piece.font, text);
+                assert(piece.x + w <= state.area.right - TextCell.sidePad, "a line past the cell");
+
+                cell.fragments = [Fragment(cast(uint) piece.start, cast(uint) piece.end, Extra(1))];
+                canvas.fills = null;
+                column.drawBack(canvas, cell, state);
+                assert(canvas.fills.length == 1 && canvas.fills[0].x == piece.x && canvas.fills[0].w == w, "the ground of a match");
+
+                Rect[] selected;
+                column.rects(cell, state.area, state.clip, piece.start, piece.end, (Rect r) { selected ~= r; });
+                assert(selected.length == 1 && selected[0].x == round(piece.x) && selected[0].w == round(w), "the selection");
+                assert(selected[0].y == canvas.fills[0].y);
+
+                const y = piece.baseline - 1;
+                assert(column.hitTest(cell, state.area, state.clip, piece.x + 0.5, y) == piece.start, "a click on its start");
+                assert(column.hitTest(cell, state.area, state.clip, piece.x + w / 2 - 0.1, y) - piece.start == text.length / 2, "a click in its middle");
+            }
+        }
 }

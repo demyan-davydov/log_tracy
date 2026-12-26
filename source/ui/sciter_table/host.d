@@ -262,7 +262,7 @@ final class SciterMeasurer : TextMeasurer
     FontMetrics metrics(FontId font)
     {
         const line = _cache.lineHeight(font);
-        return FontMetrics(_cache.ascent(font), line - _cache.ascent(font), line);
+        return FontMetrics(_cache.ascent(font), line - _cache.ascent(font), line, _cache.look.fonts[font].monospace); // as `width` measures them
     }
 
     double width(FontId font, const(wchar)[] text)

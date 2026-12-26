@@ -2,23 +2,26 @@
 //! host's text engine (a paragraph). It lays its cell out, measures it, draws its text, answers where a point is in it, which rectangles
 //! a part of it takes and what a double click selects; its title and the heads of its groups are measured here, drawn by a column that
 //! knows colors (a log's `TextColumn`). The table keeps no line of it: the column breaks the text again where it draws and hit-tests.
-//! The look of the colors is not here: `inkOf` and the title and group drawing are for the subclass. See docs/stories/painted-table.md.
+//! A subclass says how the parts of a text look (`parserOf`: their styles, `faceOf`: the font of a style, `styleInk`: its color) and what room is
+//! left beside it (`textInsets`), and draws the title and the groups: no color is known here. See docs/stories/painted-table.md.
 module ptable_text.textcell;
 
 import ptable.cellmemo : CellMemo;
 import ptable.column : CellInput, CellLayout, DrawState, GroupInput, Measured, TableColumn, Unit;
 import ptable.layout : ColumnDef;
-import ptable.memory : Arena;
+import ptable.memory : Arena, mallocAllocator;
 import ptable.ports : Canvas, Color, FontId, LineStyle, Rect, Span;
 import ptable_text.columnstyle : ColumnStyle, Halign, Valign, alignOffset, alignedTopInView, alignedX, alignedXInView, noFont;
+import ptable_text.lasttext : LastText;
 import ptable_text.measurer : FontMetrics, TextMeasurer;
-import ptable_text.runs : eachRun, lineMemo, lineWidth, drawnRun, xAt;
+import ptable_text.runs : eachRun, lineMemo, lineWidth, drawnRun, Run, xAt;
 import ptable_text.texthit : TextSpot, caretInText, rectsInText, unitInText;
-import ptable_text.wrap : LineSpan, firstLineWidth, glyphWidth, maxMeasuredChars, drawnEnd, wrapLines;
+import ptable_text.textstyle : Emphasis, StyledText, StyleParser, TextStyle;
+import ptable_text.wrap : coveringEnd, firstLineEnd, firstLineWidth, GlyphWidths, LineSpan, maxMeasuredChars;
 
 import std.algorithm.comparison : max, min;
 import std.conv : to;
-import std.math : ceil, round;
+import std.math : ceil, nextPow2, round;
 
 /// How far in from the paddings of the style the text of a cell stands, left and right: the room a column draws a mark of its own in
 /// (`TextCell.textInsets`). The same in a cell of any width
@@ -39,12 +42,9 @@ class TextCell : TableColumn
     private TextMeasurer _measurer;
     private Metrics _metrics; // of its fonts, measured at `lookChanged`
     private wstring _title;
-    private double[256] _lowAdvances = -1; // the widths of the first 256 glyphs in the font of the cells, -1 not measured yet: most of a log
-    private double[dchar] _advances; // of the others (metrics of the font, not content: both kept until the look changes)
-    private LineSpan[] _lines; // the lines of the last text wrapped: the scratch of the wrap and its answer
+    private GlyphWidths _glyphs; // the widths of the glyphs in the font of the cells and its faces, until the look changes
     private LineSpan[1] _one; // the one line of a cell that is not wrapped
-    private wchar[] _wrapped; // that text, the width it was wrapped in and whether `_lines` are its lines: a cell is drawn, hit and drawn again
-    private double _wrappedIn = -1; // in a row, and the same text would be wrapped again by each (a copy: the memory of the pass is reused)
+    private LastText _last; // the styles and the lines of the text of the last cell asked about
     private bool _paragraph; // the host wraps the cells (what its measurer said when the last cell was laid out)
 
     private struct Metrics
@@ -57,6 +57,7 @@ class TextCell : TableColumn
     {
         super(def);
         _measurer = measurer;
+        _last = LastText(mallocAllocator());
         _title = def.title.to!wstring;
     }
 
@@ -94,6 +95,49 @@ class TextCell : TableColumn
         return TextInsets.init;
     }
 
+    /// What says how the parts of the text of the cell look (their colors: `styleInk`, their fonts: `faceOf`); null, the default: all of it is
+    /// in the usual style. Asked by every path of the text, as `textInsets`: the same one for the same cell while the column is there (the
+    /// height of a row and the marks of its memo are made with it). A paragraph the host wraps has no styles
+    protected const(StyleParser) parserOf(ref const CellInput cell) const
+    {
+        return null;
+    }
+
+    /// The font of a part of a text in `style`, set in `font`: `font` itself, a column whose look has a bold or an italic one gives it. By the
+    /// face of the style alone (`TextStyle.face`): the widths of the glyphs are kept by it. Monospace if `font` is: a wrap takes
+    /// `FontMetrics.exactAscii` of `font` for all of its faces
+    protected FontId faceOf(FontId font, TextStyle style) const nothrow
+    {
+        return font;
+    }
+
+    /// The ink of a part of a text in `style` in a cell drawn in `ink`: the same, a column that knows colors gives that of the style
+    protected Color styleInk(TextStyle style, Color ink, ref const DrawState state) const
+    {
+        return ink;
+    }
+
+    /// The text of the cell its `lines` (`linesOf`) are of, with the styles of its parts (`parserOf`): all of it, or up to the end of the one
+    /// line of the flex column that does not wrap. Valid until the column is asked of another cell, or of another part of this one
+    protected final StyledText styledText(ref const CellInput cell, const(LineSpan)[] lines)
+    {
+        if (cell.data is null)
+            return StyledText.init;
+        return styledPart(cell, style.wrap || lines.length == 0 ? cell.data.text.length : lines[0].end);
+    }
+
+    // The start of the text of the cell up to `upTo`, or all of it, with the styles its parts have in the whole text
+    private StyledText styledPart(ref const CellInput cell, size_t upTo)
+    {
+        return _last.styled(cell.data.text, upTo, _paragraph ? null : parserOf(cell));
+    }
+
+    /// The width of a piece of a text in `style`, set in `font`: what the runs of every line are placed by (`PieceWidth`)
+    protected final double pieceWidth(FontId font, const(wchar)[] piece, TextStyle style)
+    {
+        return _measurer.width(faceOf(font, style), piece);
+    }
+
     // The room left and right of the text of a cell: the paddings of the style and the insets of the column
     private struct Room
     {
@@ -116,9 +160,8 @@ class TextCell : TableColumn
     /// The fonts may have changed: their metrics are read again
     override void lookChanged()
     {
-        _advances = null;
-        _lowAdvances[] = -1;
-        _wrappedIn = -1;
+        _glyphs.forget();
+        _last.forgetLines();
         if (_measurer is null)
             return;
         _metrics = Metrics(_measurer.metrics(cellFont), _measurer.metrics(headerFont), _measurer.metrics(groupFont),
@@ -164,10 +207,12 @@ class TextCell : TableColumn
         if (widths && cell.data !is null && _measurer !is null)
         {
             const font = fontOf(cell);
-            const text = cell.data.text;
             // as the line is drawn: by its runs (a whole layout would lay a tab out to its stop, and round once, not by the word)
-            double runs(const(wchar)[] t) { return lineWidth(t, (const(wchar)[] piece) => _measurer.width(font, piece)); }
-            const textWidth = def.flex ? firstLineWidth(text, &runs) : runs(text);
+            double runs(const(wchar)[] part)
+            {
+                return lineWidth(styledPart(cell, part.length), (const(wchar)[] piece, TextStyle style) => pieceWidth(font, piece, style));
+            }
+            const textWidth = def.flex ? firstLineWidth(cell.data.text, &runs) : runs(cell.data.text);
             const room = roomOf(cell);
             m.maxWidth = m.minWidth = room.left + max(textWidth, def.minWidth) + room.right; // the least width is of the text
         }
@@ -247,7 +292,8 @@ class TextCell : TableColumn
 
     /// The text of the cell in `area` with `lines` lines: aligned by the style between its paddings, its lines in the middle of the room above and
     /// under them unless the style puts them at the top or the bottom; aligned in the part `view` of the cell that is seen (`DrawState.clip`)
-    /// on an axis the style keeps in view
+    /// on an axis the style keeps in view. A text that does not start at the left is measured, all of it: `styledText` is asked after this,
+    /// not before
     protected final Spot spotOf(ref const CellInput cell, Rect area, Rect view, size_t lines = 1)
     {
         const style = this.style.cell;
@@ -255,9 +301,8 @@ class TextCell : TableColumn
         spot.font = fontOf(cell);
         spot.line = ceil(_metrics.cell.lineHeight);
         const text = cell.data !is null ? cell.data.text : ""w;
-        const atLeft = style.halign == Halign.left || style.halign == Halign.inherit;
-        const width = atLeft && !style.keepInViewX || _measurer is null ? 0.0
-            : lineWidth(text, (const(wchar)[] piece) => _measurer.width(spot.font, piece)); // as drawn; kept in view: it stops at the far side
+        const width = startsAtLeft || _measurer is null ? 0.0
+            : lineWidth(styledPart(cell, text.length), (const(wchar)[] piece, TextStyle style) => pieceWidth(spot.font, piece, style)); // as drawn; kept in view: it stops at the far side
         spot.x = alignedAcross(cell, width, area, view);
         const above = style.top(linePad), under = style.bottom(linePad);
         // a paragraph's lines are the host's: asked only where they move it, so a column not kept in view stands as it did
@@ -267,6 +312,13 @@ class TextCell : TableColumn
             : area.y + above + alignOffset(style.valign, area.h - above - under, content);
         spot.baseline = spot.top + round(_metrics.cell.ascent);
         return spot;
+    }
+
+    // Whether the text of a cell starts at the left of its room whatever its width
+    private bool startsAtLeft() const
+    {
+        const style = this.style.cell;
+        return (style.halign == Halign.left || style.halign == Halign.inherit) && !style.keepInViewX;
     }
 
     /// Where a content `width` wide starts across the cell `area` seen in `view`: by the alignment of the style in the room of the text of
@@ -283,59 +335,65 @@ class TextCell : TableColumn
     /// Whether the host wraps the cells (a paragraph, drawn by `Canvas.drawParagraph`): its lines are not the column's to know
     protected final bool paragraph() const { return _paragraph; }
 
-    /// The lines of the text of the cell in a cell `cellWidth` wide: the column's own wrap for the flex column that wraps, one line cut at a hard
-    /// break for the one that does not, none for another column (all of its text is one line); none for a paragraph (the host wraps it). They
-    /// are in a scratch of the column, valid until its next call
-    protected final const(LineSpan)[] linesOf(ref const CellInput cell, double cellWidth)
+    /// The lines of the text of the cell in `area`: the column's own wrap for the flex column that wraps, one line cut at a hard break for the one
+    /// that does not, none for another column (all of its text is one line); none for a paragraph (the host wraps it). What is right of
+    /// `seenRight` (the right side of the part of the cell seen) may be missing of the one line: styles are not asked for what nobody sees.
+    /// They are in a scratch of the column, valid until its next call
+    protected final const(LineSpan)[] linesOf(ref const CellInput cell, Rect area, double seenRight)
     {
         if (!def.flex || _measurer is null || cell.data is null || _paragraph)
             return null;
+        const room = roomOf(cell);
+        if (style.wrap)
+            return wrappedLines(cell, room.inner(area.w));
         const text = cell.data.text;
-        if (!style.wrap)
-        {
-            size_t end = 0;
-            while (end < text.length && text[end] != '\n')
-                ++end;
-            _one[0] = LineSpan(0, drawnEnd(text, 0, end));
-            return _one[];
-        }
-        wrap(text, roomOf(cell).inner(cellWidth));
-        return _lines;
+        const part = startsAtLeft && parserOf(cell) !is null; // with no styles to ask for the line is not cut: its end is found sooner
+        _one[0] = LineSpan(0, part ? coveringEnd(text, charactersWithin(seenRight - area.x - room.left)) : firstLineEnd(text));
+        return _one[];
     }
 
-    // `text` in `width` into `_lines`, unless they are those of the text wrapped last
-    private void wrap(const(wchar)[] text, double width)
+    // No fewer characters than `width` of a line shows from its start: none is narrower than an eighth of the height of a line (an "i" is a
+    // fifth). In steps of twice as many, so that a line scrolled along has the same end, and the marks of its memo, for long. The least is
+    // past `maxMeasuredChars`: a line cut here is longer than what is measured (`drawCutLine` tells by its length)
+    private size_t charactersWithin(double width) const
     {
-        if (_wrappedIn == width && _wrapped == text)
-            return;
-        const font = cellFont; // the font the lines are drawn in (`drawLine`): their runs are measured as they are drawn
-        wrapLines(_lines, text, width, (const(wchar)[] piece) => _measurer.width(font, piece), &advanceOf);
-        _wrapped.length = 0;
-        assumeSafeAppend(_wrapped);
-        _wrapped ~= text;
-        _wrappedIn = width;
+        enum size_t least = 2048;
+        static assert(least > maxMeasuredChars);
+        const narrowest = _metrics.cell.lineHeight / 8;
+        const most = width > 0 && narrowest > 0 ? min(width / narrowest, 1.0e9) : 0;
+        return most < least ? least : nextPow2(cast(size_t) most);
     }
 
-    /// The text of the cell in `ink`, in a paragraph drawn in `paragraphInk`: a paragraph the host wraps, or each line of it where the column broke
-    /// it; a line that is not on the screen is not drawn (a record of hundreds of lines draws only those it shows)
+    // The lines of the text of the cell wrapped in `width`
+    private const(LineSpan)[] wrappedLines(ref const CellInput cell, double width)
+    {
+        const font = cellFont; // the font the lines are drawn in (`drawLine`): their runs are measured as they are drawn
+        return _last.lines(cell.data.text, parserOf(cell), width, (const(wchar)[] piece, TextStyle style) => pieceWidth(font, piece, style),
+            (dchar glyph, TextStyle style) => _glyphs.of(_measurer, faceOf(font, style), glyph, style), _metrics.cell.exactAscii);
+    }
+
+    /// The text of the cell in `ink`, its parts with a style in that of the style (`styleInk`), an underlined one with a line under it; or a
+    /// paragraph the host wraps, all in `paragraphInk`. Each line where the column broke it; a line that is not on the screen is not drawn
+    /// (a record of hundreds of lines draws only those it shows)
     protected final void drawText(Canvas canvas, ref const CellInput cell, ref const DrawState state, Color ink, Color paragraphInk)
     {
-        const text = cell.data !is null ? cell.data.text : ""w;
-        if (text.length == 0)
+        if (cell.data is null || cell.data.text.length == 0)
             return;
-        const lines = linesOf(cell, state.area.w);
+        const lines = linesOf(cell, state.area, state.clip.right);
         const spot = spotOf(cell, state.area, state.clip, lines.length);
+        const text = styledText(cell, lines);
         if (_paragraph)
         {
-            canvas.drawParagraph(spot.font, text, spot.x, spot.top, roomOf(cell).inner(state.area.w), paragraphInk);
+            canvas.drawParagraph(spot.font, text.text, spot.x, spot.top, roomOf(cell).inner(state.area.w), paragraphInk);
             return;
         }
+        Color inkOf(TextStyle style) { return styleInk(style, ink, state); }
         if (lines.length == 0)
         {
-            drawLine(canvas, text, spot.font, spot.x, spot.baseline, state.clip, ink, lineMemo(cell.memo, 0, text.length, spot.font));
+            drawLine(canvas, text, spot.font, spot.x, spot.baseline, state.clip, &inkOf, lineMemo(cell.memo, 0, text.length, spot.font));
             return;
         }
-        if (!style.wrap && drawCutLine(canvas, text[lines[0].start .. lines[0].end], cell, state, spot, ink))
+        if (!style.wrap && drawCutLine(canvas, text[lines[0].start .. lines[0].end], cell, state, spot, &inkOf))
             return;
         foreach (j, line; lines)
         {
@@ -344,46 +402,71 @@ class TextCell : TableColumn
                 continue;
             if (lineTop > state.clip.bottom)
                 break;
-            drawLine(canvas, text[line.start .. line.end], spot.font, spot.x, spot.baseline + j * spot.line, state.clip, ink,
+            drawLine(canvas, text[line.start .. line.end], spot.font, spot.x, spot.baseline + j * spot.line, state.clip, &inkOf,
                 lineMemo(cell.memo, line.start, line.end - line.start, spot.font));
         }
     }
 
     // The one line of the flex column that does not wrap, if the right side of its cell is seen and the line runs past it (wider than the
-    // widest column, `maxFitWidth`, or wider than measured): cut before an ellipsis at the right padding. False: it is not cut there. Only
+    // widest column, `maxFitWidth`, or wider than measured): cut before an ellipsis at the right padding. False: it is not cut there. `line`
+    // may be only the start of the line, wider than the part seen (`linesOf`). Only
     // the end of the line is walked, from the last mark of the memo; a line measured whole (`measure`) is never: its column is as wide as it
-    private bool drawCutLine(Canvas canvas, const(wchar)[] line, ref const CellInput cell, ref const DrawState state, ref const Spot spot, Color ink)
+    private bool drawCutLine(Canvas canvas, const StyledText line, ref const CellInput cell, ref const DrawState state, ref const Spot spot,
+        scope InkOfStyle inkOf)
     {
         const limit = state.area.right - roomOf(cell).right;
         if (line.length <= maxMeasuredChars || state.clip.right < limit)
             return false;
         auto memo = lineMemo(cell.memo, 0, line.length, spot.font);
         const font = spot.font;
-        if (xAt(line, line.length, (const(wchar)[] piece) => _measurer.width(font, piece), memo, limit - spot.x) <= limit - spot.x)
+        if (xAt(line, line.length, (const(wchar)[] piece, TextStyle style) => pieceWidth(font, piece, style), memo, limit - spot.x) <= limit - spot.x)
             return false;
         enum wstring ellipsis = "…";
         const dots = _measurer.width(font, ellipsis);
         const room = Rect(state.clip.x, state.clip.y, max(0.0, limit - dots - state.clip.x), state.clip.h);
         canvas.pushClip(room);
-        drawLine(canvas, line, font, spot.x, spot.baseline, room, ink, memo);
+        drawLine(canvas, line, font, spot.x, spot.baseline, room, inkOf, memo);
         canvas.popClip();
-        canvas.drawText(font, ellipsis, limit - dots, spot.baseline, ink);
+        canvas.drawText(font, ellipsis, limit - dots, spot.baseline, inkOf(TextStyle.init));
         return true;
     }
 
-    // A line run by run (ptable_text/runs): each word and each gap by a layout of its own at the widths of those before it, only those
-    // that cross the part seen, from the last mark of `memo` before it; a gap of tabs as as many spaces (a tab is drawn as a space)
-    private void drawLine(Canvas canvas, const(wchar)[] line, FontId font, double x, double baseline, Rect clip, Color ink, CellMemo* memo)
+    // The ink of the parts of a text by their style
+    private alias InkOfStyle = Color delegate(TextStyle style);
+
+    // A line run by run (ptable_text/runs): each word and each gap, or the part of it in one style, by a layout of its own at the widths of
+    // those before it, only those that cross the part seen, from the last mark of `memo` before it; a gap of tabs as as many spaces (a tab
+    // is drawn as a space). The runs underlined one after another in one style have one line under them all: drawn by words, its pieces would
+    // meet at the edges of pixels
+    private void drawLine(Canvas canvas, const StyledText line, FontId font, double x, double baseline, Rect clip, scope InkOfStyle inkOf,
+        CellMemo* memo)
     {
         if (_measurer is null)
         {
-            canvas.drawText(font, line, x, baseline, ink);
+            canvas.drawText(font, line.text, x, baseline, inkOf(TextStyle.init));
             return;
         }
-        eachRun(line, clip.x - x, clip.right - x, (const(wchar)[] piece) => _measurer.width(font, piece), (size_t start, size_t end, double at) {
-            const run = line[start .. end];
-            canvas.drawText(font, drawnRun(run), x + at, baseline, ink);
+        Run under; // what is underlined and has no line yet, as one run
+        void underline()
+        {
+            const thickness = max(1.0, round(unit));
+            if (under.width > 0)
+                canvas.fillRect(Rect(x + under.x, baseline + thickness, under.width, thickness), inkOf(under.style));
+            under.width = 0;
+        }
+
+        eachRun(line, clip.x - x, clip.right - x, (const(wchar)[] piece, TextStyle style) => pieceWidth(font, piece, style), (ref const Run run) {
+            canvas.drawText(faceOf(font, run.style), drawnRun(line.text[run.start .. run.end]), x + run.x, baseline, inkOf(run.style));
+            if (under.width > 0 && run.style == under.style)
+            {
+                under.width += run.width;
+                return;
+            }
+            underline();
+            if (run.style.has(Emphasis.underlined))
+                under = run;
         }, memo);
+        underline();
     }
 
     /// The text of the cell in black (a column that knows colors draws it in its own ink)
@@ -392,10 +475,10 @@ class TextCell : TableColumn
         drawText(canvas, cell, state, Color(0, 0, 0), Color(0, 0, 0));
     }
 
-    /// Where the text of the cell lies in `area` seen in `view`, for the hit tests and the selection
-    private TextSpot textSpotOf(ref const CellInput cell, Rect area, Rect view)
+    /// Where the text of the cell lies in `area` seen in `view`, for the hit tests and the selection; its one line at least up to `right`
+    private TextSpot textSpotOf(ref const CellInput cell, Rect area, Rect view, double right)
     {
-        const lines = linesOf(cell, area.w);
+        const lines = linesOf(cell, area, right);
         const spot = spotOf(cell, area, view, lines.length);
         return TextSpot(spot.font, spot.x, spot.top, spot.line, lines);
     }
@@ -403,20 +486,21 @@ class TextCell : TableColumn
     /// The caret nearest to the point in the text of the cell: in the line the height says, between the two characters nearest to it
     override size_t hitTest(ref const CellInput cell, Rect area, Rect view, double x, double y)
     {
-        const text = cell.data !is null ? cell.data.text : ""w;
         if (_measurer is null)
             return 0;
-        const spot = textSpotOf(cell, area, view);
-        return caretInText(text, spot, _measurer, x, y, cell.memo);
+        const spot = textSpotOf(cell, area, view, max(view.right, x)); // a drag goes out of the part seen
+        return caretInText(styledText(cell, spot.lines), spot, (const(wchar)[] piece, TextStyle style) => pieceWidth(spot.font, piece, style), x, y, cell.memo);
     }
 
-    /// The rectangles of a part of the text: one for a cell of one line, one for each line a part of a wrapped cell touches
+    /// The rectangles of a part of the text: one for a cell of one line, one for each line a part of a wrapped cell touches; of the one line of
+    /// the flex column that does not wrap, right of the part seen they may be missing (`linesOf`)
     override void rects(ref const CellInput cell, Rect area, Rect view, size_t from, size_t to, scope void delegate(Rect) emit)
     {
         if (_measurer is null || cell.data is null)
             return;
-        const spot = textSpotOf(cell, area, view);
-        rectsInText(cell.data.text, spot, _measurer, from, to, emit, cell.memo);
+        const spot = textSpotOf(cell, area, view, view.right);
+        rectsInText(styledText(cell, spot.lines), spot, (const(wchar)[] piece, TextStyle style) => pieceWidth(spot.font, piece, style), from, to, emit,
+            cell.memo);
     }
 
     /// What a double click (the word at the caret) or a triple click (the whole text) selects
@@ -445,29 +529,8 @@ class TextCell : TableColumn
             done.height = heightOf(max(1, own));
             return done;
         }
-        wrap(text, inner);
-        done.height = heightOf(_lines.length);
+        done.height = heightOf(wrappedLines(cell, inner).length);
         return done;
-    }
-
-    // The width of a glyph in the font of the cells, measured once until the look changes
-    private double advanceOf(dchar glyph) nothrow
-    {
-        if (glyph < _lowAdvances.length)
-        {
-            if (_lowAdvances[glyph] < 0)
-                _lowAdvances[glyph] = glyphWidth(_measurer, cellFont, glyph);
-            return _lowAdvances[glyph];
-        }
-        if (auto known = glyph in _advances)
-            return *known;
-        const width = glyphWidth(_measurer, cellFont, glyph);
-        try
-            _advances[glyph] = width;
-        catch (Exception)
-        {
-        }
-        return width;
     }
 }
 
@@ -756,6 +819,100 @@ unittest
     assert(memos.count == 1, "the short cells took places of the row");
 }
 
+@("TextCell: of the one line of the flex column that does not wrap its styles are asked only as far as it is seen or measured; scrolled along it, it is drawn and hit as with all of them")
+unittest
+{
+    import ptable.cellmemo : CellMemo, MemoRef;
+    import ptable.memory : Buffer;
+    import ptable.model : CellData;
+    import ptable_text.testing : TestText;
+    import ptable_text.textstyle : StyleSpan;
+    import std.array : replicate;
+
+    static final class Digits : StyleParser // the digits have a style, and the longest text it was asked of
+    {
+        static size_t longest;
+
+        bool parse(const(wchar)[] whole, size_t upTo, ref Buffer!StyleSpan spans) const nothrow
+        {
+            const text = whole[0 .. upTo];
+            longest = max(longest, upTo);
+            static bool digit(wchar c) { return c >= '0' && c <= '9'; }
+            foreach (i, c; text)
+                if ((i + 1 == text.length || digit(c) != digit(text[i + 1]))
+                    && !spans.put(StyleSpan(cast(uint) i + 1, digit(c) ? TextStyle(1) : TextStyle.init)))
+                    return false;
+            return true;
+        }
+    }
+
+    static final class Styled : TestText
+    {
+        private Digits _parser;
+        this(ColumnDef def)
+        {
+            super(def);
+            _parser = new Digits;
+        }
+        protected override const(StyleParser) parserOf(ref const CellInput cell) const { return _parser; }
+        protected override Color styleInk(TextStyle style, Color ink, ref const DrawState state) const { return style.color ? Color(9, 9, 9) : ink; }
+    }
+
+    static final class Texts : Canvas
+    {
+        wstring[] texts;
+        double[] xs;
+        void fillRect(Rect area, Color color) {}
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { texts ~= text.idup; xs ~= x; }
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) { fillRect(area, color); }
+    }
+
+    auto column = new Styled(ColumnDef("text", "Text", 24, true)); // a glyph 10 wide
+    column.style.wrap = false;
+    enum record = "ab=12345 "w; // runs of 3, 5 and 1
+    const data = CellData(record.replicate(20_000) ~ "\n" ~ record.replicate(20_000));
+    auto memo = CellMemo(mallocAllocator());
+    auto cell = CellInput(0, 0, &data);
+    cell.memo = MemoRef(&memo);
+
+    Digits.longest = 0;
+    column.measure(cell, 0, true);
+    assert(Digits.longest == maxMeasuredChars);
+
+    const area = Rect(0, 0, 10 * 9 * 20_000 + 2 * TextCell.sidePad, 20);
+    foreach (from; [0, 100_000, 30_000, 900_000, 1_799_000]) // along the line and back, over the same memo
+    {
+        Digits.longest = 0;
+        DrawState state;
+        state.area = area;
+        state.clip = Rect(from, 0, 500, 20);
+        auto canvas = new Texts;
+        column.draw(canvas, cell, state);
+        assert(canvas.texts.length > 10);
+        foreach (i, text; canvas.texts)
+        {
+            const at = cast(size_t)((canvas.xs[i] - TextCell.sidePad) / 10);
+            assert(at % 9 == 0 ? text == "ab=" : at % 9 == 3 ? text == "12345" : at % 9 == 8 && text == " ", "another run, or in another place");
+        }
+        if (from <= 30_000)
+            assert(Digits.longest < 40_000, "asked far past the part seen");
+        assert(Digits.longest <= 9 * 20_000, "asked past the line");
+        assert(column.hitTest(cell, area, state.clip, from + 250 + TextCell.sidePad, 5) == from / 10 + 25);
+        assert(column.hitTest(cell, area, state.clip, from + 50_000 + TextCell.sidePad, 5) == min(9 * 20_000, from / 10 + 5000), "a drag out of the part seen");
+        Rect[] picked;
+        column.rects(cell, area, state.clip, from / 10 + 10, data.text.length, (Rect r) { picked ~= r; });
+        assert(picked.length == 1 && picked[0].x == from + 100 + TextCell.sidePad && picked[0].right >= min(state.clip.right, area.right - TextCell.sidePad),
+            "selected to the end: at least to the right side of the part seen");
+    }
+}
+
 @("TextCell: a header note stands at the right of the title's cell, past the title, in the middle unless the header style says")
 unittest
 {
@@ -827,4 +984,129 @@ unittest
     const narrow = flex.layout(cellInset, 66, arena).height;
     assert(narrow > wide, "a wrapped cell breaks in the width the insets leave");
     arena.release();
+}
+
+@("TextCell: in a font whose ASCII is exact a long word fills the lines of its cell: no run of it is rounded up")
+unittest
+{
+    import ptable.memory : Buffer;
+    import ptable.model : CellData;
+    import ptable_text.measurer : FontMetrics;
+    import ptable_text.testing : TestText;
+    import ptable_text.textstyle : StyleSpan;
+    import std.array : replicate;
+
+    static final class Monospace : TextMeasurer
+    {
+        FontMetrics metrics(FontId font) { return FontMetrics(11, 3, 14, true); }
+        double width(FontId font, const(wchar)[] text) { return text.length * 7.25; }
+        int wrappedLines(FontId font, const(wchar)[] text, double width) { return -1; }
+    }
+
+    static final class Units : StyleParser // each unit in a style of its own
+    {
+        bool parse(const(wchar)[] text, size_t upTo, ref Buffer!StyleSpan spans) const nothrow
+        {
+            foreach (i; 0 .. upTo)
+                if (!spans.put(StyleSpan(cast(uint) i + 1, TextStyle(1 + i % 2))))
+                    return false;
+            return true;
+        }
+    }
+
+    static final class Styled : TestText
+    {
+        private Units _parser;
+        this(ColumnDef def)
+        {
+            super(def, new Monospace);
+            _parser = new Units;
+        }
+        protected override const(StyleParser) parserOf(ref const CellInput cell) const { return _parser; }
+        size_t linesIn(ref const CellInput cell, double width) { return linesOf(cell, Rect(0, 0, width, 100), width).length; }
+    }
+
+    auto column = new Styled(ColumnDef("text", "Text", 24, true));
+    const data = CellData("x"w.replicate(100));
+    const cell = CellInput(0, 0, &data);
+    assert(column.linesIn(cell, 20 * 7.25 + 2 * TextCell.sidePad) == 5, "twenty in a line");
+}
+
+@("TextCell: an underlined part of a text has one line under all of its words, in its ink, inside the line of the text; on each line it goes over")
+unittest
+{
+    import ptable.memory : Buffer;
+    import ptable.model : CellData;
+    import ptable_text.testing : TestText;
+    import ptable_text.textstyle : Emphasis, StyleSpan;
+
+    static final class Brackets : StyleParser // what is from "<" to ">" is underlined
+    {
+        bool parse(const(wchar)[] whole, size_t upTo, ref Buffer!StyleSpan spans) const nothrow
+        {
+            const text = whole[0 .. upTo];
+            foreach (i, c; text)
+                if (c == '>' && !spans.put(StyleSpan(cast(uint) i + 1, TextStyle(1, Emphasis.underlined))))
+                    return false;
+                else if (i + 1 < text.length && text[i + 1] == '<' && !spans.put(StyleSpan(cast(uint) i + 1)))
+                    return false;
+            return text[$ - 1] == '>' || spans.put(StyleSpan(cast(uint) text.length));
+        }
+    }
+
+    static final class Styled : TestText
+    {
+        private Brackets _parser;
+        this(ColumnDef def)
+        {
+            super(def);
+            _parser = new Brackets;
+        }
+        protected override const(StyleParser) parserOf(ref const CellInput cell) const { return _parser; }
+        protected override Color styleInk(TextStyle style, Color ink, ref const DrawState state) const { return style.color ? Color(9, 9, 9) : ink; }
+    }
+
+    static final class Lines : Canvas
+    {
+        Rect[] fills;
+        double[] baselines;
+        void fillRect(Rect area, Color color)
+        {
+            assert(color == Color(9, 9, 9), "in the ink of its text");
+            fills ~= area;
+        }
+        void drawText(FontId font, const(wchar)[] text, double x, double baseline, Color color) { baselines ~= baseline; }
+        void drawParagraph(FontId font, const(wchar)[] text, double x, double top, double width, Color color) {}
+        void fillRoundRect(Rect area, double radius, Color color) {}
+        void strokeEllipse(double cx, double cy, double rx, double ry, double width, Color color) {}
+        void fillPolygon(const(double)[] xy, Color color) {}
+        void fillCircle(double cx, double cy, double radius, Color fill, Color line) {}
+        void pushClip(Rect area) {}
+        void popClip() {}
+        void fillLine(Rect area, Color color, LineStyle style) {}
+    }
+
+    auto column = new Styled(ColumnDef("text", "Text", 24, true));
+    column.style.cell.valign = Valign.top;
+    const data = CellData("ab <cd ef gh> ij <kl>"w); // ten a glyph
+    const cell = CellInput(0, 0, &data);
+    DrawState state;
+    Lines drawn(double width)
+    {
+        auto canvas = new Lines;
+        state.area = state.clip = Rect(0, 0, width, 100);
+        column.draw(canvas, cell, state);
+        return canvas;
+    }
+
+    enum pad = TextCell.sidePad;
+    const one = drawn(500);
+    assert(one.fills.length == 2, "a line a part, not a word");
+    assert(one.fills[0].x == pad + 30 && one.fills[0].w == 100 && one.fills[1].x == pad + 170 && one.fills[1].w == 40);
+    foreach (line; one.fills)
+        assert(line.h > 0 && line.y >= one.baselines[0] && line.bottom <= TextCell.linePad + 14, "under the text, inside its line of 14");
+
+    const two = drawn(90 + 2 * pad); // "ab <cd ef " / "gh> ij " / "<kl>"
+    assert(two.fills.length == 3 && two.fills[0].x == pad + 30 && two.fills[1].x == pad && two.fills[1].w == 30 && two.fills[2].x == pad);
+    assert(two.fills[1].y == two.fills[0].y + 14 && two.fills[2].y == two.fills[1].y + 14);
 }

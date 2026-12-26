@@ -71,6 +71,19 @@ size_t[2] graphemeAround(const(wchar)[] line, size_t start, size_t end, size_t a
     return isPairAt(line, at - 1) ? [at - 1, at + 1] : [at, at];
 }
 
+/// Where the grapheme that begins at `at` of `text` ends; of a text that is not valid UTF-16, the pair or the unit
+size_t graphemeEnd(const(wchar)[] text, size_t at) pure nothrow @safe
+{
+    import std.uni : graphemeStride;
+
+    if (at + 1 >= text.length || plainBoundary(text[at], text[at + 1]))
+        return at + 1;
+    try
+        return at + graphemeStride(text, at);
+    catch (Exception)
+        return isPairAt(text, at) ? at + 2 : at + 1;
+}
+
 /// Whether a grapheme surely ends between the units `before` and `after`: neither may join one (a surrogate: an emoji, a flag, a tone; a
 /// mark, a joiner, a variation selector; a jamo; a spacing vowel of Thai or Lao; a prepended mark; CR LF). Not sure: false, and the
 /// graphemes are walked
@@ -134,5 +147,6 @@ unittest
     whole("\u2764\uFE0F"w);
     whole("e\u0301"w);
     whole("\U0001F600"w);
+    assert(graphemeEnd("e\u0301b"w, 0) == 2 && graphemeEnd("ab"w, 0) == 1 && graphemeEnd("ab"w, 1) == 2 && graphemeEnd([wchar(0xD83D), 'a'], 0) == 1);
     assert(graphemeAt([wchar(0xD83D), 'a'], 0) == [0, 1] && graphemeAt([wchar(0xD83D), 'a'], 1) == [1, 2], "a broken unit is alone");
 }

@@ -8,7 +8,7 @@ module ui.table_script;
 import ptable.tablehit : CopyTarget;
 import ptable.rowranges : RowRange;
 import ptable.table : OverKinds;
-import utils.date_order : DateOrder;
+import ui.log_table.table_settings : TableSettings;
 import utils.interval_set : addJoined, Interval;
 import std.math : isNaN;
 
@@ -404,11 +404,8 @@ interface TableControl
     /// How many text layouts the host keeps
     void setLimits(size_t texts);
 
-    /// The Payload wrapped, or every row one line with the Payload cut at its cell (the setting of the log tables)
-    void wrapPayload(bool on);
-
-    /// The order the dates are written in (the setting of the log tables)
-    void dateOrder(DateOrder order);
+    /// The settings of the application for the log tables: the table shows its log by them from now on
+    void settings(TableSettings now);
 
     void resetStats();
 
@@ -541,9 +538,6 @@ version (DebugChannel)
             case "setLimits":
                 control.setLimits(cast(size_t) args.number(0, 6000)); // the layouts of both generations, as by default (ui/sciter_table/host)
                 return true;
-            case "wrapPayload":
-                control.wrapPayload(args.number(0) != 0);
-                return true;
             case "resetStats":
                 control.resetStats();
                 return true;
@@ -647,8 +641,7 @@ version (unittest)
         void panEnd() { calls ~= "panEnd"; }
         void setWrap(bool bySciter) { calls ~= "setWrap " ~ bySciter.to!string; }
         void setLimits(size_t texts) { calls ~= "setLimits " ~ texts.to!string; }
-        void wrapPayload(bool on) { calls ~= "wrapPayload " ~ on.to!string; }
-        void dateOrder(DateOrder order) { calls ~= "dateOrder " ~ order.to!string; }
+        void settings(TableSettings now) { calls ~= "settings"; }
         void resetStats() { calls ~= "resetStats"; }
         void select(double x1, double y1, double x2, double y2) { calls ~= "select " ~ [x1, y1, x2, y2].to!string; }
         void selectWord(double x, double y, bool word) { calls ~= "selectWord " ~ x.to!string ~ " " ~ y.to!string ~ " " ~ word.to!string; }
@@ -756,11 +749,9 @@ unittest
     dispatch(control, "selectWord", ScriptArgs([5, 6, 0]), result);
     dispatch(control, "selectWord", ScriptArgs([5, 6, 1]), result);
     dispatch(control, "setWrap", ScriptArgs([double.nan]), result);
-    dispatch(control, "wrapPayload", ScriptArgs([1]), result);
-    dispatch(control, "wrapPayload", ScriptArgs([0]), result);
     dispatch(control, "resetStats", ScriptArgs(), result);
     assert(control.calls == ["setLimits 6000", "setLimits 100", "selectWord 5 6 true",
-        "selectWord 5 6 false", "setWrap false", "wrapPayload true", "wrapPayload false", "resetStats"]);
+        "selectWord 5 6 false", "setWrap false", "resetStats"]);
 }
 
 @("dispatch: a method it does not know is false and answers nothing")
@@ -787,8 +778,8 @@ unittest
     assert(tables.length == 1);
     tables.attach(3, a);
     size_t told;
-    tables.each((TableControl c) { ++told; c.wrapPayload(true); });
-    assert(told == 2 && a.calls == ["wrapPayload true"] && b.calls == ["wrapPayload true"]);
+    tables.each((TableControl c) { ++told; c.resetStats(); });
+    assert(told == 2 && a.calls == ["resetStats"] && b.calls == ["resetStats"]);
     tables.detach(b);
     tables.detach(a);
     assert(tables.length == 0);

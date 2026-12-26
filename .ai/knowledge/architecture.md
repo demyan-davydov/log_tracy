@@ -180,13 +180,13 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   `Window.this.xcall(name, ...)`, read in `MainWindow.handleEvent` and done by `AppSession`.
   A new call gets its function there; the script calls nothing else
   (`.ai/workflows/add-backend-call.md`). The calls of the log tables are the exception for now:
-  `logTableSetLook`, `logTableMinWidthNames`, `logTableSingleLine` and `logTableDateOrder` are done by `LogTables` (`ui/log_table/log_tables`), which the window owns, not the session: they
+  `logTableSetLook`, `logTableMinWidthNames`, `logTableSingleLine`, `logTablePayloadSyntax` and `logTableDateOrder` are done by `LogTables` (`ui/log_table/log_tables`), which the window owns, not the session: they
   hold `ptable`'s column hosts, and the session knows no `ptable`; the window only converts the
   values of Sciter; `systemDateOrder` is answered by the window (`utils/date_order`). `logTableCall` hands a call to the table of that number: `runScript`
   (`ui/log_table_behavior`) converts the values, `dispatch` (`ui/table_script`) does it over the
-  table's `TableControl`. The settings of the tables (the wrap of the Payload: `logTableSingleLine` of the script is its opposite, turned over in `ui/main_window`; the text scale and the
+  table's `TableControl`. The settings of the tables (the wrap of the Payload: `logTableSingleLine` of the script is its opposite, turned over in `ui/main_window`; the syntax highlighting of the Payload: `logTablePayloadSyntax`; the text scale and the
   monospace Payload, inside the look the script makes of CSS, `collectLook`) are the script's, as every setting is: the script tells D, which
-  keeps one copy in `LogTables`; the session has them only when the settings are written.
+  keeps one copy in `LogTables` (`TableSettings`, all but what is inside the look); the session has them only when the settings are written.
 - The backend tells the script what changed by `callScript` of a global function
   (`onMainViewChanged(docId, json)`, `onSearchViewChanged`, `onDocumentOpened`, ...). A change
   the script is told of comes as an event of the document's bus (`AttachmentsChanged` gives

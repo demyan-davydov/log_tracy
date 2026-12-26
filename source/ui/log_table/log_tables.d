@@ -1,16 +1,16 @@
 //! The log tables of the window (`LogTables`): what a table shows and what the script hears of its mouse, read off its element
 //! (`tableAttributesOf`, `hearsOf`), the tables the script
 //! talks to by their numbers, and what they share: the column host of a document, so the main table and the search table of a
-//! document keep the same columns, widths, hidden columns and horizontal scroll, fit to the rows of both; the look and the setting of the
-//! application whether the Payload wraps. What the script asks of the log tables (`logTableCall`, `logTableSetLook`, ...) is done here: the
+//! document keep the same columns, widths, hidden columns and horizontal scroll, fit to the rows of both; the look and the settings
+//! of the application (`TableSettings`). What the script asks of the log tables (`logTableCall`, `logTableSetLook`, ...) is done here: the
 //! window only converts the values of Sciter. Free of Sciter.
 module ui.log_table.log_tables;
 
 import ptable.columnhost : ColumnHost;
 import ptable.table : OverKinds;
-import utils.date_order : DateOrder;
 import ui.log_table.log_columns : anchorColumnId, indexColumnId;
 import ui.log_table.log_look : defaultLogLook, LogLook;
+import ui.log_table.table_settings : TableSettings;
 import ui.table_script : PickedRecords, TableControl, TableRegistry;
 
 /// What an element with `behavior: log-table` shows, as the script wrote it on the element (resources/log-table-view.js): the attributes
@@ -97,8 +97,7 @@ unittest
 /// The log tables of the window: those the script talks to, by their numbers, and what they share
 final class LogTables
 {
-    private bool _wrapPayload = true;
-    private DateOrder _dateOrder;
+    private TableSettings _settings;
     private ColumnHost[int] _hosts;
     private LogLook _look;
     private TableRegistry _tables; // the tables attached, by their numbers
@@ -107,24 +106,14 @@ final class LogTables
     // keeps its picks otherwise
     private size_t[int] _chosen;
 
-    /// Whether the Payload of the log tables wraps (else every row is one line high; the setting of the application): a table starts so
-    bool wrapPayload() const { return _wrapPayload; }
+    /// The settings of the application for the log tables: a table starts with them
+    TableSettings settings() const { return _settings; }
 
-    /// The setting of the wrap of the Payload changed: every table now, the next ones from the start
-    void wrapPayload(bool on)
+    /// Some of the settings changed (`edit` writes them, the others stay): every table now, the next ones from the start
+    void changeSettings(scope void delegate(ref TableSettings) edit)
     {
-        _wrapPayload = on;
-        _tables.each((TableControl table) { table.wrapPayload(on); });
-    }
-
-    /// The order the dates of the log tables are written in: a table starts so
-    DateOrder dateOrder() const { return _dateOrder; }
-
-    /// The setting of the order of the dates changed: every table now, the next ones from the start
-    void dateOrder(DateOrder order)
-    {
-        _dateOrder = order;
-        _tables.each((TableControl table) { table.dateOrder(order); });
+        edit(_settings);
+        _tables.each((TableControl table) { table.settings(_settings); });
     }
 
     /// The table `control` attached as `id`: the script talks to it from now on; it hears the enters and leaves of `hears`, what the
@@ -226,9 +215,6 @@ final class LogTables
 unittest
 {
     auto target = new LogTables;
-    assert(target.wrapPayload, "wrapped unless the setting says otherwise");
-    target.wrapPayload = false;
-    assert(!target.wrapPayload, "the next table starts so");
     assert(target.hostOf(3) is target.hostOf(3), "both tables of a document settle their widths in one host");
     assert(target.hostOf(3) !is target.hostOf(4));
     auto old = target.hostOf(3);
@@ -247,46 +233,37 @@ unittest
     assert(host.layout.pin("time") == Pin.none, "the columns of the format scroll");
 }
 
-@("LogTables: the setting of the wrap of the Payload reaches every table attached, and a table attached later starts so")
+@("LogTables: a setting changed reaches every table attached with the others as they were, and a table attached later starts so")
 unittest
 {
     import std.typecons : BlackHole;
+    import utils.date_order : DateOrder;
 
     static class Told : BlackHole!TableControl
     {
-        bool[] wraps;
-        override void wrapPayload(bool on) { wraps ~= on; }
+        TableSettings[] all;
+        override void settings(TableSettings now) { all ~= now; }
     }
 
     auto tables = new LogTables;
-    auto a = new Told, b = new Told, gone = new Told;
-    tables.attached(1, a);
-    tables.attached(2, b);
+    assert(tables.settings == TableSettings.init, "the defaults until the application says otherwise");
+    auto main = new Told, search = new Told, gone = new Told;
+    tables.attached(1, main);
+    tables.attached(2, search);
     tables.attached(3, gone);
     tables.detached(gone);
-    tables.wrapPayload(false);
-    assert(a.wraps == [false] && b.wraps == [false] && gone.wraps.length == 0, "the tables there are, not one gone");
-    assert(!tables.wrapPayload, "the next table starts so");
-    assert(tables.table(1) is a && tables.table(3) is null && tables.table(9) is null);
-}
-
-@("LogTables: the order of the dates reaches every table attached, and a table attached later starts so")
-unittest
-{
-    import std.typecons : BlackHole;
-
-    static class Told : BlackHole!TableControl
-    {
-        DateOrder[] orders;
-        override void dateOrder(DateOrder order) { orders ~= order; }
-    }
-
-    auto tables = new LogTables;
-    assert(tables.dateOrder == DateOrder.ymd);
-    auto a = new Told;
-    tables.attached(1, a);
-    tables.dateOrder(DateOrder.dmy);
-    assert(a.orders == [DateOrder.dmy] && tables.dateOrder == DateOrder.dmy);
+    tables.changeSettings((ref s) { s.wrapPayload = false; });
+    tables.changeSettings((ref s) { s.dateOrder = DateOrder.dmy; });
+    tables.changeSettings((ref s) { s.payloadSyntax = false; });
+    const TableSettings[3] steps = [
+        TableSettings(wrapPayload: false),
+        TableSettings(wrapPayload: false, dateOrder: DateOrder.dmy),
+        TableSettings(wrapPayload: false, dateOrder: DateOrder.dmy, payloadSyntax: false),
+    ];
+    assert(main.all == steps[] && search.all == steps[], "each change alone, the ones before kept");
+    assert(gone.all.length == 0, "the tables there are, not one gone");
+    assert(tables.settings == steps[2], "the next table starts so");
+    assert(tables.table(1) is main && tables.table(3) is null && tables.table(9) is null);
 }
 
 @("LogTables: a table attached hears the enters and leaves the script asked for on its element before it attached")

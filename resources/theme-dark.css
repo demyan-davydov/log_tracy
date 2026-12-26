@@ -114,6 +114,14 @@
     --anchor-refused: #f07178;
     /* The glyph of a record of a file sent in the log, left of its label in the Payload */
     --transfer-glyph: #6b9cf0;
+    /* The parts of a text of the Payload: numbers, strings in quotes, keys, addresses, true/false/null. Drawn on the
+       rows and on the match colors: a contrast of 4.5 at least on each of them, so change them together. The numbers
+       are the exception: told from the usual text first (the user's choice), 5.4 on the rows, 3.7 at least on a match */
+    --syntax-number: #9bc6ff;
+    --syntax-string: #a2eca6;
+    --syntax-key: #ffcfa2;
+    --syntax-address: #93e6ef;
+    --syntax-literal: #fdc6f7;
 
     /* Details Panel */
     --bg-details: #252525; /* a card (the groups of the rule editor) seen on --bg-main */

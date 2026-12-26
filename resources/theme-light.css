@@ -115,6 +115,13 @@
     --anchor-refused: #c4262e;
     /* The glyph of a record of a file sent in the log, left of its label in the Payload */
     --transfer-glyph: #2160c4;
+    /* The parts of a text of the Payload: numbers, strings in quotes, keys, addresses, true/false/null. Drawn on the
+       rows and on the match colors: a contrast of 4.5 at least on each of them, so change them together */
+    --syntax-number: #004395;
+    --syntax-string: #005312;
+    --syntax-key: #693c00;
+    --syntax-address: #04577a;
+    --syntax-literal: #82017e;
 
     /* Details Panel */
     --bg-details: #f6f6f6;
