@@ -5,7 +5,6 @@ module ui.log_table.look_json;
 
 import ptable.ports : Color;
 import ui.log_table.log_look : LogLook, LogPalette, LogSpacing, bodyFamily, logFonts, matchColorCount, monospaceFamily, monospacePayloadFont,
-    textInk,
     LogFont, defaultLogLook;
 import ui.look : FontSpec, Look, TextLook;
 
@@ -239,7 +238,7 @@ TextLook scaledTextLook(double scale, bool monospacePayload = false)
         fonts[i] = i == LogFont.payload && monospacePayload ? monospacePayloadFont : spec;
         fonts[i].sizePt = fonts[i].sizePt * scale;
     }
-    return TextLook(cast(immutable) fonts, textInk, LogFont.payload);
+    return TextLook(cast(immutable) fonts, LogFont.payload);
 }
 
 /// The text scale the table accepts: the settings offer 80 to 200 percent, a value far outside is a mistake of the script

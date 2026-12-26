@@ -5,7 +5,7 @@
 //! checked by the build and by looking at the table.
 module ui.sciter_table.sciter_host;
 
-import ptable.ports : Canvas, Rect;
+import ptable.ports : Canvas, Color, Rect;
 import ptable_text.measurer : TextMeasurer;
 import sciter.element : captureMouse, refreshElement, refreshElementPart, requestFrameEvent, updateElementNow;
 import sciter.types : HELEMENT;
@@ -20,10 +20,11 @@ final class SciterHost
     private SciterMeasurer _measurer;
     private SciterCanvas _canvas;
 
-    this(HELEMENT he, TextLook look)
+    /// `expectedInk`: the ink of the theme most texts are drawn in, asked each time a text is measured (`SciterTextCache`)
+    this(HELEMENT he, TextLook look, Color delegate() expectedInk)
     {
         _he = he;
-        _cache = new SciterTextCache(he, look);
+        _cache = new SciterTextCache(he, look, expectedInk);
         _measurer = new SciterMeasurer(_cache);
         _canvas = new SciterCanvas(_cache);
     }
@@ -93,7 +94,7 @@ final class SciterHost
     /// The layouts the cache keeps (both generations)
     void textLimit(size_t layouts) { _cache.limit = layouts; }
 
-    /// The layouts made so far and those kept
+    /// The layouts made so far (those made only to measure too) and those kept
     size_t textsMade() const { return _cache.made; }
     size_t textsKept() { return _cache.count; }
 }
