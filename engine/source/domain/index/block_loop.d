@@ -4,7 +4,9 @@
 //! filter matches, foldRecords and foldTimes fold them. The body is a template argument, so it is inlined in the loop:
 //! the loop of a record costs what it cost when each of them wrote it out.
 //! Two loops: `eachPosition` over bare positions, and `eachDecoded` over the records decoded, which reads their bytes
-//! ahead (read_ahead) and may stop there too. A change of the stop or the progress goes to both.
+//! ahead (read_ahead) and may stop there too. A change of the stop or the progress goes to both, and to the loop of the
+//! trees of record sets (log_algebra/node_scan), which can't be eachDecoded: a record that can't be decoded is skipped
+//! there, and is kept by a negated filter of a tree.
 module domain.index.block_loop;
 
 import domain.index.record_store : Records;

@@ -329,12 +329,12 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
 private size_t blockNumbers(ref NodeScanEnv env, in Plan plan, uint lo, uint hi, uint[] room, ScanStop stop,
     bool onlyCount = false)
 {
-    auto block = BlockContext(env.records, env.cancel, plan.needsPayload);
+    auto block = BlockContext(env.records, env.cancel, stop, plan.needsPayload);
     auto run = BlockRun(plan, &block, lo, hi);
     size_t n, total;
     for (;;)
     {
-        if (env.records.givesUp(env.cancel) || stop())
+        if (block.givesUp)
             break;
         auto batch = onlyCount ? room : room[n .. n + (room.length - n < stopCheckRecords ? room.length - n
                     : stopCheckRecords)];

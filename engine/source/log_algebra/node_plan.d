@@ -80,6 +80,9 @@ package struct Plan
     size_t root; // the term that checks them
     // some filter may read the payload of a record: a record is decoded once for them all, so with it then
     bool needsPayload;
+    // the check reads the record of every candidate, in whatever order its parts are told: their bytes may be read
+    // ahead (BlockRun). False: some may be told by the sets alone, and what is read of them would be for nobody
+    bool readsEveryCandidate;
 }
 
 package enum SetOp
@@ -130,7 +133,36 @@ package Plan planOf(const BoundNode root)
     planner.plan.terms = [Term(TermKind.yes), Term(TermKind.no)];
     planner.plan.candidates = planner.setOf(root);
     planner.plan.root = planner.termOf(root, true);
+    planner.plan.readsEveryCandidate = alwaysReads(planner.plan.terms)[planner.plan.root];
     return planner.plan;
+}
+
+// Of each of `terms`, whether telling it reads the record, in whatever order the parts of a join are told: Term.reads
+// says only that it may
+private bool[] alwaysReads(in Term[] terms)
+{
+    import std.algorithm.searching : all;
+
+    auto reads = new bool[terms.length];
+    foreach (i, ref term; terms) // each is of those before it
+        final switch (term.kind)
+        {
+        case TermKind.yes:
+        case TermKind.no:
+        case TermKind.member:
+            break;
+        case TermKind.filter:
+            reads[i] = true;
+            break;
+        case TermKind.negation:
+            reads[i] = reads[term.a];
+            break;
+        case TermKind.both:
+        case TermKind.either:
+            reads[i] = term.of.all!(part => reads[part]);
+            break;
+        }
+    return reads;
 }
 
 private struct Planner
@@ -453,4 +485,30 @@ unittest
         const root = plan.terms[plan.root];
         assert(root.kind == TermKind.filter || root.of.length <= 3, kind.to!string ~ " " ~ root.of.length.to!string);
     }
+}
+
+@("planOf: every candidate is read if the check is of filters alone, however joined; not if a set may tell it")
+unittest
+{
+    auto records = storeOf(1000).records;
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    const sevens = RecordNode.where(everything, has("seven"));
+    const ones = RecordNode.where(everything, has("line 1"));
+    const some = RecordNode.of(ComputedRecords(reading, RecordNumbers.ofRuns([Run(100, 300)])));
+
+    bool reads(const RecordNode node) => planOf(bind(node, reading, records.columns, "test")).readsEveryCandidate;
+
+    foreach (i, node; [
+            sevens, RecordNode.intersect(some, sevens), RecordNode.subtract(some, sevens),
+            RecordNode.unite(sevens, ones), RecordNode.intersect(sevens, ones), RecordNode.subtract(sevens, ones),
+            RecordNode.subtract(everything, RecordNode.unite(sevens, ones)),
+        ])
+        assert(reads(node), i.to!string);
+    foreach (i, node; [
+            everything, some, RecordNode.unite(some, sevens),
+            RecordNode.intersect(ones, RecordNode.unite(some, sevens)),
+            RecordNode.subtract(everything, RecordNode.intersect(some, sevens)),
+        ])
+        assert(!reads(node), i.to!string);
 }
