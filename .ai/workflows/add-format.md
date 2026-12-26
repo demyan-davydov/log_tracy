@@ -32,6 +32,9 @@ Background: `.ai/knowledge/formats.md`.
    A column of little use to most users is hidden until the user shows it: `shownByDefault: false`.
    The column of the app that wrote a record, if the format has one, is marked `isApp: true`: programs of MCP
    take it by `log.appColumn()`, and `changes()` keeps apart by it.
+   A column whose values are worth a bar and a filter on the File Info page is marked `inSummary: true`: Text or Enum, four of a
+   format at most (`maxSummaryColumns`), of a format with a Level column. If the format writes a text for a record without
+   the value ("-"), the column says it by `noneText`: counted and hidden as no value.
 7. Variants: the detector reports the variant, `createFormat` must refuse a variant the format
    doesn't have; `formatColumns` gives the columns of all variants. A `create` that reads more of
    the head than the variant says (only to decode, never to split the records) sets

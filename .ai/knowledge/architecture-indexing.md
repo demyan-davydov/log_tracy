@@ -30,7 +30,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   bytes of the source, the filter index over the new records, the search index over the new
   rows of the main view, then the time summary over the full blocks of records the round added (the last
   stage); the stages take turns until none has anything left, a part at a time (`followRecords`) while another
-  follows or the summary follows the load (`partOf`). A rebuild is the same pass from zero
+  follows or the time summary follows the load (`partOf`). A rebuild is the same pass from zero
   (`setViewFilter`, `setSearchFilter` clear and reset). A cancelled pass leaves what it did:
   a request that comes while one runs stops it and the next pass goes on, so a filter and a
   search asked for while the file loads run with the load. With the source lost no pass comes
@@ -508,9 +508,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     delivered in order, a block of a lost file never). The store keeps a summary of a file of a timed format
     (`RecordStore.timesUsable`; never of a stream, its records come and go), and the passes build it as they load: the stage is the last of each
     round of a pass of the views, after the ends of the load and the filter were told, and builds every full block the
-    round added; the load goes in parts while it follows (`LogIndex.summaryFollowsLoad`, `partOf`), so the summary reads
+    round added; the load goes in parts while it follows (`LogIndex.timesFollowLoad`, `partOf`), so the summary reads
     the records of a part while their pages are still in the cache, not the file once more after the load. It sets no
-    `worked`: it builds all it has to. A pass with only the summary behind (after a cancel) runs that stage alone, no
+    `worked`: it builds all it has to. A pass with only the time summary behind (after a cancel) runs that stage alone, no
     operation. No progress and no operation of its own; a pass that grew it, or after which it is of no use, says so
     (`PassFinished.timesChanged` → `TimeSummaryChanged`, however it ended: the File Info page shows the range anew); a
     summary that can't grow stops being built, only a lost file fails the pass. It is read for the order of the times
@@ -524,12 +524,17 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     gives by the tests of the contract (`formats/registry` `timedSamples`, `Records.timeOf` against `decode`). A reader
     reads the records after the blocks by their time alone (`domain/time_search.summaryTail`, past it a sample and
     decoding).
-  - the count of the records by level (`LogIndex.countLevels`, `domain/index/level_counts`): a pass of its own, once
-    wanted (`Document.wantLevels`: the File Info page is shown, as the count decodes the whole log) and nothing
+  - the count of the records for the summary of the File Info page, by level and by the values of the columns a format marks
+    `ColumnInfo.inSummary` (the ECU, the app and the type of DLT) (`LogIndex.countSummary`, `domain/index/summary_counts`): a pass of its own, once
+    wanted (`Document.wantSummary`: the File Info page is shown, as the count decodes the whole log) and nothing
     else is behind (the views, the order, the time summary), so it never holds a load or a filter; in portions
-    (`levelPortion`), told by `PassFinished.levelsChanged` → `LevelCountsChanged`, without an operation; the source is polled between them
-    (`LogDocument.startPassIfBehind`, `levelsOnlyBehind`). What was counted stays when no longer wanted. The counts are kept by spans of
-    records, so a trim of a stream takes whole spans out; another format counts anew (`LevelSummary.State`: `counting` till every record was
+    (`summaryPortion`), told by `PassFinished.summaryChanged` → `LogSummaryChanged`, without an operation; the source is polled between them
+    (`LogDocument.startPassIfBehind`, `summaryOnlyBehind`). What was counted stays when no longer wanted. The levels and the values are of the same
+    records always: one `SummaryCounts`, read by one call (`Document.summary`), every value of a column told (`ColumnCounts`): the few named on the page are chosen by `ui/summary_json`. A block counts into a `SummaryTally` (a `KeyTable` a
+    column); the sum knows at most `maxValues` values a column, each by a number, the records of the rest counted with no name. Of
+    a stream the counts are kept by spans of records too, arrays by those numbers with no names of their own, so a trim takes whole
+    spans out and frees the numbers of the values gone; a file lets nothing go and keeps none. No value is a value too, told by
+    `log_core/value_presence`, for the count and the filter alike. Another format counts anew (`LogSummary.State`: `counting` till every record was
     counted once by the format, `catchingUp` as the log grows after that);
   - the order stage, a sort by time (`LogIndex.orderPass`, over `orderViews` of `time_sort_run`: `sortByTime` of
     `time_sort`, then the indexes translated into the new ranks, `ViewIndexes.translateInto`, off the lock): once
@@ -539,7 +544,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     (`viewsBehind`) and the time summary covers their full blocks (`timesBehind`; the summary may tell they go by time
     already, the sort takes the blocks known in order). The pass of the views builds the summary as its last stage, so
     it is behind them only after a pass cut amid it whose records came with no new byte (ranges closed, the end of the
-    source): a pass of the summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
+    source): a pass of the time summary goes first then (`LogIndex.wantOrder`). A sort asked while a pass runs, the one of the load building the summary of its
     last part too, waits for its end (`OrderWait.otherPass`).
     It runs no operation and is not stopped by a cancel of the pass: what is
     asked meanwhile (a filter, a search, an anchor) waits for its end and runs over the new order; only

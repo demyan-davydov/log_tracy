@@ -41,7 +41,7 @@ Caveated!SpanSet blocks(LogSources logs, const Caveated!ComputedRecords base, co
     import P = log_algebra.predicate;
     import log_algebra.log_ref : mayGrow;
     import log_algebra.spans : noTime;
-    import log_algebra.utils.key_table : KeyTable;
+    import utils.key_table : KeyTable;
     import log_core.column_lookup : firstTimeColumn;
 
     enum op = "blocks";

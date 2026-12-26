@@ -14,6 +14,7 @@ module log_core.rule_filter;
 import log_core.log_filter;
 import log_core.log_format : ColumnInfo, ColumnKind;
 import log_core.log_message;
+import log_core.value_presence : ValuePresence;
 
 import std.algorithm.searching : countUntil;
 import std.format : format;
@@ -40,6 +41,17 @@ enum Check : ubyte
     Contains, // text: a substring (ignoreCase)
     Regex, // text: a regular expression found in it (ignoreCase)
     Range, // number or level: min <= value <= max
+
+    // ofControls:
+    OneOf, // text or enum: one of `values`, "" among them stands for no value (log_core/value_presence)
+    NoneOf, // the records OneOf doesn't take
+}
+
+//! The check is made by a control of the interface only (ui/quick_filters): it looks at Condition.values, and is never in
+//! a set of the user nor in a file (filter_file has no word for it)
+bool ofControls(Check check) pure nothrow @nogc @safe
+{
+    return check == Check.OneOf || check == Check.NoneOf;
 }
 
 //! A condition on one column of the format
@@ -51,6 +63,7 @@ struct Condition
     long min, max; // Range on numbers and levels
     bool ignoreCase;
     string lineStart; // ColumnInfo.lineStart of the column it was made on; "": the id alone tells the column
+    immutable(string)[] values; // OneOf, NoneOf
 }
 
 //! A rule: all its conditions must match
@@ -130,6 +143,7 @@ struct ColumnCondition
     //! Contains on texts: found as a text chip of the search is (one case folding for both)
     PlainText substring;
     RegexSet regexes; // Regex: one, or any of several (regexSetCondition)
+    ValueMatch values; // OneOf, NoneOf
 
     //! How much a check costs, roughly: a number, a field, the payload, a
     //! regular expression
@@ -146,6 +160,9 @@ struct ColumnCondition
             return 2 + payload;
         case Check.Regex:
             return 4 + payload;
+        case Check.OneOf:
+        case Check.NoneOf:
+            return 1;
         case Check.Range:
             return 0; // rejected by compileCondition
         }
@@ -153,6 +170,8 @@ struct ColumnCondition
 
     bool matches(scope ref const(LogMessage!wchar) item) const
     {
+        if (ofControls(check)) // of a record without the field too
+            return values.has(item) == (check == Check.OneOf);
         final switch (kind)
         {
         case ColumnKind.Text:
@@ -191,6 +210,33 @@ struct ColumnCondition
     {
         // Equals sets max = min
         return value >= min && value <= max;
+    }
+}
+
+//! Some values of a text or an enum column, no value among them or not: what Check.OneOf looks for
+private struct ValueMatch
+{
+    private ValuePresence _presence;
+    private bool _none; // no value is one of them
+    private immutable(wstring)[] _texts; // Text
+    private immutable(long)[] _numbers; // Enum: the places of the labels
+
+    bool has(scope ref const(LogMessage!wchar) item) const pure nothrow @nogc
+    {
+        if (!_presence.of(item))
+            return _none;
+        if (_presence.kind == ColumnKind.Enum)
+        {
+            foreach (number; _numbers)
+                if (item.number(_presence.field) == number)
+                    return true;
+            return false;
+        }
+        const value = item.text(_presence.field);
+        foreach (text; _texts)
+            if (value == text)
+                return true;
+        return false;
     }
 }
 
@@ -277,7 +323,34 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
             return new TrTextException(trText("{column}: can't match a regular expression", "column", column.title));
         case Check.Range:
             return new TrTextException(trText("{column}: has no range of values", "column", column.title));
+        case Check.OneOf:
+        case Check.NoneOf:
+            return new TrTextException(trText("{column}: can't be compared to a value", "column", column.title));
         }
+    }
+
+    long labelOf(string text)
+    {
+        const label = labelIndex(*column, text);
+        if (label < 0)
+            throw new TrTextException(trText("{column}: unknown value \"{value}\", expected one of {values}",
+                "column", column.title, "value", text, "values", format("%-(%s, %)", column.labels)));
+        return label;
+    }
+
+    if (ofControls(condition.check))
+    {
+        if (column.kind != ColumnKind.Text && column.kind != ColumnKind.Enum)
+            throw unsupported();
+        compiled.values._presence = ValuePresence(*column);
+        foreach (value; condition.values)
+            if (value.length == 0)
+                compiled.values._none = true;
+            else if (column.kind == ColumnKind.Enum)
+                compiled.values._numbers ~= labelOf(value);
+            else
+                compiled.values._texts ~= utf16Of(value).idup;
+        return compiled;
     }
 
     final switch (column.kind)
@@ -299,11 +372,7 @@ private ColumnCondition compileCondition(const(ColumnInfo)[] columns, ref const(
     case ColumnKind.Enum:
         if (condition.check != Check.Equals)
             throw unsupported();
-        const label = labelIndex(*column, condition.text);
-        if (label < 0)
-            throw new TrTextException(trText("{column}: unknown value \"{value}\", expected one of {values}",
-                "column", column.title, "value", condition.text, "values", format("%-(%s, %)", column.labels)));
-        compiled.min = compiled.max = label;
+        compiled.min = compiled.max = labelOf(condition.text);
         break;
     case ColumnKind.Level:
     case ColumnKind.Integer:
@@ -753,6 +822,39 @@ unittest
     assert(conditionMatches(text("tag", Check.Regex, "^T.g$"), Record()));
     assert(!conditionMatches(text("tag", Check.Regex, "^t"), Record()));
     assert(conditionMatches(text("tag", Check.Regex, "^t", true), Record()));
+}
+
+@("RuleFilter: one of some values and none of them share the records out, no value being the empty one")
+unittest
+{
+    import log_core.log_message : TimeKind;
+
+    immutable ColumnInfo[] summed = [ColumnInfo("app", "App", ColumnKind.Text, 0, noneText: "-"),
+        ColumnInfo("type", "Type", ColumnKind.Enum, 1, TimeKind.None, 0, ["LOG", "CTRL"])];
+
+    bool takes(string column, Check check, immutable(string)[] values, string app, long type)
+    {
+        LogMessage!wchar msg;
+        msg.beginRecord();
+        if (app !is null)
+            msg.setText(0, app);
+        if (type >= 0)
+            msg.setNumber(1, type);
+        Condition condition;
+        condition.columnId = column;
+        condition.check = check;
+        condition.values = values;
+        const one = compileCondition(summed, condition).matches(msg);
+        condition.check = check == Check.OneOf ? Check.NoneOf : Check.OneOf;
+        assert(compileCondition(summed, condition).matches(msg) != one, "the other check takes the rest");
+        return one;
+    }
+
+    assert(takes("app", Check.OneOf, ["A", "B"], "B", -1) && !takes("app", Check.OneOf, ["A", "B"], "b", -1));
+    assert(takes("type", Check.OneOf, ["CTRL"], null, 1) && !takes("type", Check.OneOf, ["CTRL"], null, 0));
+    foreach (none; [null, "", "-"])
+        assert(takes("app", Check.OneOf, ["A", ""], none, -1) && !takes("app", Check.OneOf, ["A"], none, -1));
+    assert(takes("type", Check.OneOf, [""], null, -1) && takes("type", Check.OneOf, [""], null, 7), "7 has no label");
 }
 
 @("RuleFilter: a record without the field of a condition doesn't match it")

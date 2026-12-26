@@ -77,7 +77,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   into a buffer as many whole characters as fit, `putUtf16` in pieces, `isUtf8`, `utf8StartLength`, `repairedUtf8`, one character by `encodeUtf8`; the
   record decoder of `LogMessage` and the UTF-16 logs go through it; the cold code and what talks to Sciter
   stay on `std.utf`), a 64-bit hash of a
-  stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), steps of time from an origin
+  stream (`utils/hash64`), actions run later at their time on one thread (`utils/alarms`), counts by group without the GC (`utils/group_table`), keys by their bytes with a number and a count each (`utils/key_table`), steps of time from an origin
   rounded down and saturated (`utils/time_steps`: `stepOf`, `stepStart`, `floorDiv`), a time in
   nanoseconds as ISO 8601 text (`utils/iso_time`: `isoTimeText`, `isoUtcText`, `fractionText`), arithmetic
   of times saturated at the ends of long (`utils/saturated`: the steps, the clock of the record
@@ -107,7 +107,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   path of a file in one (`utils/archive/`, `architecture-indexing.md`, Archives).
 - `log_core/`: what doesn't depend on a format (LogMessage, LogFormat, filters, ByteSource,
   column layout, `transport`, `tcp_transport`, `uart_transport`, `udp_transport` (with `datagram_framer`), `stream_address`, `source_open`, `shared_source`, `stream_source` (a stream spooled to a file), `archive_source` (a file of an archive unpacked as it is read) and `temp_folder` (where their temporary files go), the values of the columns of a record (`column_values`: the one place the
-  columns of a record are read as values to show; the log table writes the texts of its cells
+  columns of a record are read as values to show, while a filter and the count for File Info read them by `value_presence`; the log table writes the texts of its cells
   through it, `ui/row_cells`), the key of a record, what records
   are grouped by: `column_key` (the bytes of a key, `KeyBytes`: the values of some columns, or the
   template of the text and the values of the sender, as they are shown, a tag before each value
@@ -438,7 +438,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
 ## If You Need X, Start Here (backend)
 
 - Opening a file, tabs, views, search, settings as the script sees them: `ui/app_session`
-- The xcall dispatch: `ui/main_window`; the columns as JSON: `ui/columns_json`; the
+- The xcall dispatch: `ui/main_window`; the columns as JSON: `ui/columns_json`; the records summed up for File Info, with the choice of the values told by name: `ui/summary_json`; the
   value of each column of a record by its kind, for any reader: `log_core/column_values`
 - Columns of the table for a document: `ui/table_columns`, `log_core/column_layout`
 - The log table: the core `ptable` (`Table`, `ColumnHost`), text columns `ptable_text`, the log's
@@ -449,7 +449,7 @@ The index of a document, its thread and task pool, streams, reload, archives:
   column layouts; `AppSession.setSearchPinned`, `searchHistoryJson`), apart from the history of a file, which lives in its
   `RecentFile` and doesn't count them in its limit (`withSearch`). A key no format gives now is kept.
   Pinned and unpinned only while the format and its columns are told for good (`KnownFormat.forGood`)
-- Filter panel commands: `ui/filter_commands`; the sets, what the view shows of them and a cancel goes back to: `ui/viewed_filters`; the filters set by a control (the levels hidden): `ui/quick_filters`; search chips: `ui/search_chips`
+- Filter panel commands: `ui/filter_commands`; the sets, what the view shows of them and a cancel goes back to: `ui/viewed_filters`; the filters set by a control (the levels hidden, the values of a column hidden or the only ones shown): `ui/quick_filters`; search chips: `ui/search_chips`
 - The menu: `ui/app_menu` (model), `ui/main_menu_loader` (native macOS)
 - Indexes and background work: `domain/log_index`, `domain/index/`, `utils/background_slot`,
   `utils/parallel_scan` (`architecture-indexing.md`)

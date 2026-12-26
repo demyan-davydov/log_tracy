@@ -210,7 +210,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   least and the most time by `LogSource.timeExtent`, and the records of the log read, [from, end)), `materialize` (a page by `sliceByCount`,
   read by `rowsOf`), `sortBy` (stable, no value last) and `slice` / `sliceByCount` of a table, in memory; no
   limit on an aggregate that needs every record: a cut one is a wrong answer),
-  `log_algebra/utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
+  `utils/key_table` (`KeyTable`: keys by their bytes, exactly: the hash only picks a place;
   numbers from 0 in the order keys come, counts, first and last items (in order only when items
   come in order: `blocks` merges its two scans into one for the numbers); `merge` of a later part
   gives its numbers in this table; memory of its own, malloc, its bytes in an arena of blocks;

@@ -20,7 +20,7 @@ import domain.time_search : TimeInterval;
 import log_algebra.grouping : CompiledGrouping;
 import log_algebra.key : CompiledKey;
 import log_algebra.table : Cell;
-import log_algebra.utils.key_table : KeyTable;
+import utils.key_table : KeyTable;
 import log_algebra.utils.place_values : MessagePlaces;
 import log_core.log_filter : LogFilter;
 import log_core.log_format : ColumnInfo;
@@ -261,7 +261,7 @@ interface LogSource
     KeyedTime[] keyedTimesOf(const ComputedRecords set, const CompiledKey key, string where);
 
     //! @returns the groups of the records of `set` by `grouping`, keys told apart by their bytes
-    //!   (log_algebra/utils/key_table: the hash only picks a place): counts, first records and
+    //!   (utils/key_table: the hash only picks a place): counts, first records and
     //!   the cells of their keys, read from the bytes after the fold, of the groups `celled` chooses
     //!   (null: of every group); `keep` says what else it keeps (GroupKeep). Each record decoded once.
     //!   It tells its growth (ScanResources.grown) before the fold of what it is about to take

@@ -89,6 +89,11 @@ struct ColumnInfo
     //! searches (layoutKey)
     string lineStart;
     bool isApp; // names the app that wrote the record (an application of DLT, a tag of logcat): one column at most
+    //! The records are counted by its value for the File Info page (domain/index/summary_counts), and can be filtered by it
+    //! there. Of the kind Text or Enum only, maxSummaryColumns of a format at most, and only of a format that has a column of
+    //! the level: without one nothing is counted
+    bool inSummary;
+    string noneText; // Text: what the format writes for a record without the value ("-"), besides no text at all
 
     //! @returns true if the column shows a field, not the core
     bool isField() const pure nothrow @nogc @safe

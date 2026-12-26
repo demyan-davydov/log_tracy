@@ -24,3 +24,11 @@ export function scrollToShow({ scroll, shown, content, start, end }) {
 export function scrollWithin(scroll, shown, content) {
     return Math.max(0, Math.min(scroll, content - shown));
 }
+
+// Where to put a thing that stays in place beside a target, while the target scrolls in a view: its top from the top of the view.
+// It is where the target is with nothing scrolled, or higher if the view is too low to show the thing whole there.
+// `top` - of the target from the top of the view, as scrolled now; `scrolled` - how far the view is; `shown` - the height of the
+// view; `height` - of the thing; `gap` - left under it at least
+export function topUnscrolled({ top, scrolled, shown, height, gap }) {
+    return Math.max(0, Math.min(top + scrolled, shown - height - gap));
+}

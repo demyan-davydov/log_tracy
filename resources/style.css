@@ -1513,8 +1513,14 @@ span.text-link {
     width: *;
 }
 
-/* The levels hidden (on the File Info page), under the buttons, wrapped: a filter that is no set, with no switch */
-.filter-levels {
+/* The levels and the values hidden (on the File Info page), under the buttons, wrapped: filters that are no set, with no switch */
+.quick-filters {
+    width: *;
+    height: *; /* what the buttons leave: in a low panel the lines are scrolled */
+    overflow-y: auto;
+}
+
+.quick-filter {
     flow: horizontal;
     width: *;
     max-width: 200dip;
@@ -1522,9 +1528,10 @@ span.text-link {
     border-spacing: 4dip;
 }
 
-.filter-levels > .filter-name {
+.quick-filter > .filter-name {
     width: *;
     white-space: normal;
+    overflow-wrap: break-word; /* a long value doesn't push the cross out */
 }
 
 /* The message of the last command: an error, whole, wrapped, under the columns
@@ -1766,6 +1773,12 @@ input[type=text].filter-name-edit {
     color: var(--text-main);
 }
 
+/* Beside the buttons of the bars under it (.summary-buttons): on a low page they stand higher than the first bar, by these lines */
+.attachment-view.summed .file-info {
+    max-width: var(--summary-bar);
+    margin-right: calc(var(--summary-gap) + var(--summary-pair) + var(--summary-end));
+}
+
 /* The path (a stream's address) on a line of its own: cut in its middle, whole in the tooltip */
 .file-path {
     padding: 2pt 0;
@@ -1838,43 +1851,47 @@ input[type=text].filter-name-edit {
     width: *;
 }
 
-/* The records by level and the filter by them (level-panel.js) */
-.file-levels {
+/* The records by level and by the values of some columns, and the filter by them (summary-panel.js) */
+.log-summary {
     width: *;
     padding-top: 6dip;
+    padding-right: calc(var(--summary-gap) + var(--summary-pair) + var(--summary-end)); /* the room of the buttons */
     overflow-x: hidden;
 }
 
-.level-figure {
+.summary-figure {
     width: *;
-    max-width: 700dip;
+    max-width: var(--summary-bar);
     height: 14dip;
-    margin: 4dip 6dip; /* not a padding: the bar fills its element (chart.js) */
+    margin: 4dip 0 4dip var(--summary-side); /* not a padding: the bar fills its element (chart.js) */
 }
 
-/* The legend, at its right the buttons, at the end of the bar whatever the width of the numbers */
-.level-filter {
-    flow: horizontal;
-    width: *;
-    max-width: 700dip; /* that of the bar */
-    margin: 8dip 6dip 0 6dip; /* at the sides that of the bar; the outline of a focused checkbox has its room */
-    border-spacing: 8dip;
+/* What a bar is of, while there are several */
+.summary-title {
+    display: none;
+    margin: 0 6dip;
 }
 
-.level-filter > * {
-    vertical-align: top;
+.log-summary.several > .summary-blocks > .summary-block > .summary-title {
+    display: block;
+}
+
+.log-summary.several > .summary-blocks > .summary-block + .summary-block {
+    margin-top: 12dip;
 }
 
 /* The items go in the order of the segments, those that don't fit on the next line. The spacing: between the lines, then
    between the items (Sciter: the other way round from a table's) */
-.level-legend {
+.summary-legend {
     flow: horizontal-wrap;
     width: *;
+    max-width: var(--summary-bar);
+    margin: 8dip 0 0 var(--summary-side); /* at the sides that of the bar; the outline of a focused checkbox has its room */
     border-spacing: 4dip 16dip;
 }
 
 /* A checkbox of the color of the level and the name, under the name the count and the share. All of it is the checkbox */
-.level-item {
+.summary-item {
     flow: vertical;
     width: max-content;
     vertical-align: top;
@@ -1882,62 +1899,123 @@ input[type=text].filter-name-edit {
     cursor: pointer;
 }
 
-.level-item.none {
+.summary-item.zero {
     color: var(--text-hint);
 }
 
-.level-name {
+.summary-item-name {
     flow: horizontal;
     width: max-content;
     border-spacing: 6dip;
 }
 
+/* A long name (of DLT v2, up to 255 characters) is cut, whole in its tooltip. Of a class of its own: a max-width on every name
+   would make each item as wide as it (Sciter: max-content counts a child's max-width, not its text) */
+.summary-item-text.long {
+    width: 200dip;
+    overflow-x: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
 /* In the font of the tables: its digits are of one width, the items don't dance while the records are counted */
-.level-amount {
+.summary-amount {
     font-family: 'LogTracy Mono', 'Courier New', 'Liberation Mono', 'Nimbus Mono PS', Courier, monospace; /* the tables' (table.css) */
     font-size: var(--font-small);
     color: var(--text-hint);
 }
 
-.level-name > color-checkbox {
+.summary-item-name > color-checkbox {
     margin: * 0; /* in the middle of the line of the name */
 }
 
-.level-name > color-checkbox[level=fatal] { background-color: var(--level-share-fatal); }
-.level-name > color-checkbox[level=error] { background-color: var(--level-share-error); }
-.level-name > color-checkbox[level=warn] { background-color: var(--level-share-warn); }
-.level-name > color-checkbox[level=info] { background-color: var(--level-share-info); }
-.level-name > color-checkbox[level=debug] { background-color: var(--level-share-debug); }
-.level-name > color-checkbox[level=verbose] { background-color: var(--level-share-verbose); }
-.level-name > color-checkbox[level=none] { background-color: var(--level-share-none); }
+.summary-item-name > color-checkbox[share=level-share-fatal] { background-color: var(--level-share-fatal); }
+.summary-item-name > color-checkbox[share=level-share-error] { background-color: var(--level-share-error); }
+.summary-item-name > color-checkbox[share=level-share-warn] { background-color: var(--level-share-warn); }
+.summary-item-name > color-checkbox[share=level-share-info] { background-color: var(--level-share-info); }
+.summary-item-name > color-checkbox[share=level-share-debug] { background-color: var(--level-share-debug); }
+.summary-item-name > color-checkbox[share=level-share-verbose] { background-color: var(--level-share-verbose); }
+.summary-item-name > color-checkbox[share=level-share-none] { background-color: var(--level-share-none); }
+.summary-item-name > color-checkbox[share=value-share-1] { background-color: var(--value-share-1); }
+.summary-item-name > color-checkbox[share=value-share-2] { background-color: var(--value-share-2); }
+.summary-item-name > color-checkbox[share=value-share-3] { background-color: var(--value-share-3); }
+.summary-item-name > color-checkbox[share=value-share-4] { background-color: var(--value-share-4); }
+.summary-item-name > color-checkbox[share=value-share-5] { background-color: var(--value-share-5); }
+.summary-item-name > color-checkbox[share=value-share-6] { background-color: var(--value-share-6); }
+.summary-item-name > color-checkbox[share=value-share-7] { background-color: var(--value-share-7); }
+.summary-item-name > color-checkbox[share=value-share-8] { background-color: var(--value-share-8); }
+.summary-item-name > color-checkbox[share=value-share-none] { background-color: var(--value-share-none); }
+.summary-item-name > color-checkbox[share=value-share-others] { background-color: var(--value-share-others); }
 
 /* While the log is loaded: the words of the wait and its bar in place of the legend, the buttons and the count */
-.level-loading {
+.summary-loading {
     display: none;
     margin: 8dip 6dip 0 6dip; /* at the sides that of the bar */
 }
 
-.level-loading > progress {
+.summary-loading > progress {
     width: 200dip;
     margin-top: 6dip;
 }
 
-.file-levels.loading > .level-loading {
+.log-summary.loading > .summary-loading {
     display: block;
 }
 
-.file-levels.loading > .level-filter,
-.file-levels.loading > .level-state {
+.log-summary.loading .summary-block + .summary-block,
+.log-summary.loading .summary-title,
+.log-summary.loading .summary-legend,
+.log-summary.loading > .summary-state {
     display: none;
 }
 
 /* How much is counted, under all of it: nothing moves when it goes */
-.level-state {
+.summary-state {
     padding: 4dip 6dip 0 6dip;
 }
 
+/* Apply and Cancel of all the bars, one under the other right of the first one, over the part that scrolls: a line of no height
+   across the page with the room of a bar and after it that of the pair, so that the pair follows the end of the bar at once.
+   Only the pair is positioned and moved down (SummaryPanel.placeButtons). The line itself stays at the top of the page, before the
+   part that scrolls: positioned, it would take the mouse from the page; with a hit-margin against that the buttons would get no
+   clicks; with margins the page above the buttons would get none (.ai/knowledge/sciter.md, hit-margin) */
+.summary-buttons {
+    display: none;
+    flow: horizontal;
+    height: 0;
+    padding: 0 9pt; /* that of .attachment-view */
+}
+
+/* As wide as .summary-figure: what .log-summary leaves right of it the room of the pair and its margins take */
+.summary-bar-room {
+    width: *;
+    max-width: var(--summary-bar);
+    height: 0;
+    margin: 0 0 0 var(--summary-side);
+}
+
+.summary-pair-room {
+    flow: vertical;
+    width: var(--summary-pair);
+    height: 0;
+    margin: 0 var(--summary-end) 0 var(--summary-gap);
+}
+
+.summary-pair {
+    position: relative; /* over the page, for the mouse too. Moved by its margin, not by `top`: Sciter counts that twice here */
+    flow: vertical;
+    width: *;
+    height: max-content;
+    border-spacing: 4dip;
+}
+
+.summary-buttons.shown {
+    display: block;
+}
+
 /* Icons, their names in the tooltips */
-.level-filter > button {
+.summary-pair > button {
+    margin: 0;
     width: 14dip;
     padding: 4dip 7dip;
     foreground-repeat: no-repeat;
@@ -1945,20 +2023,20 @@ input[type=text].filter-name-edit {
     foreground-size: 12dip 12dip;
 }
 
-.level-filter > button:disabled {
+.summary-pair > button:disabled {
     opacity: 0.4;
 }
 
-.level-filter > .btn-levels-apply {
+.summary-pair > .btn-summary-apply {
     foreground-image: url(icons/check.svg);
     fill: var(--text-main);
 }
 
-.level-filter > .btn-levels-apply.primary {
+.summary-pair > .btn-summary-apply.primary {
     fill: var(--btn-primary-text);
 }
 
-.level-filter > .btn-levels-cancel {
+.summary-pair > .btn-summary-cancel {
     foreground-image: url(icons/back.svg);
     stroke: var(--text-main);
 }
@@ -2169,9 +2247,21 @@ input[type=text].filter-name-edit {
     font-style: italic;
 }
 
+/* The part right of the list: what is selected, which scrolls, and over it the buttons of the Summary, which don't. The measures the
+   bars, the lines above them and the buttons share are here, not per element (.ai/knowledge/sciter.md, custom properties) */
+.attachment-side {
+    height: *;
+    --summary-bar: 720dip; /* the widest bar */
+    --summary-side: 6dip; /* left of a bar */
+    --summary-gap: 8dip; /* between a bar and the buttons */
+    --summary-pair: 30dip; /* the buttons */
+    --summary-end: 4dip; /* right of them */
+}
+
 /* What is selected: the Summary, or the file (what it is and where its messages are). On the ground of the
    window, as a section of the Settings */
 .attachment-view {
+    width: *;
     flow: vertical; /* always: a flow changed at once with the file kind collapses the part in its frameset (Sciter) */
     height: *;
     padding: 6pt 9pt;

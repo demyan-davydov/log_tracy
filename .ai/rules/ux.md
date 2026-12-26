@@ -416,9 +416,9 @@ modules stay: without them an agent makes its own.
 ## Filters
 
 33. **The filters of a log live on the Filters page.** Another place may give quick access to one (the
-    levels on the File Info page, rule 43): what it hides is told on the Filters page too, under the buttons,
+    levels and the values of some columns on the File Info page, rule 43): what it hides is told on the Filters page too, under the buttons,
     with a cross that removes it and no switch, apart from the sets (user, 2026-12-24). The line names all it
-    hides (the records with no level too). Filter files are
+    hides (the records with no level too); once Rest is hidden it names what alone is shown. Filter files are
     added on top of the list (no "replace" load); each loaded filter has a delete (×) button. A whole
     filter and each of its rules can be switched on and off. Loaded filters are copied into the
     settings of the log, not referenced by path: a `.dlf` shared by two logs must not tie them
@@ -541,11 +541,21 @@ modules stay: without them an agent makes its own.
     under the name, in a smaller font, the count and after a comma its share, none for a count of zero (user, 2026-12-25).
     The records with no level are an item too, while there are some or they are hidden. The checkboxes choose
     the levels shown, a filter of its own, in force by Apply and taken back to the levels shown by Cancel: icons with
-    tooltips right of the legend, off till a checkbox changes and when it is back as it was. Enter on a checkbox applies,
+    tooltips, one under the other right of the bar, off till a checkbox changes and when it is back as it was. Enter on a checkbox applies,
     Escape takes back.
     While the log is loaded for the first time, whatever its filters do, the bar is empty and in place of the legend and
     the buttons stand the words that the records by level appear once the log is loaded, with a progress bar without a
     number: no numbers and nothing to choose till then (user, 2026-12-25).
+    A DLT log has such a bar and legend for the ECU, the app and the type too, each under the name of its column (user,
+    2026-12-26). Of many values the six most frequent are shown by name, the most frequent first, the others are one item, Rest, the last: hidden, it
+    leaves only the values shown by name, a value that comes later is hidden too. No value is an item always, with a count of zero too, right before
+    Rest. The places are given by frequency once the log is counted whole, and stay from then on, whatever the counts: a new value stands
+    at the end, before No value and Rest, or takes the place of the one it pushed out (user, 2026-12-26). A long name is cut, whole in
+    its tooltip. One Apply and one Cancel for all the bars: right of the first one, they
+    stay in place while the page is scrolled, seen with every checkbox, and follow the end of the bar as the window is
+    narrowed (user, 2026-12-26).
+    An item with no records is chosen as any other: any log may grow, and one hidden beforehand hides the records that come
+    (user, 2026-12-26).
     The pieces: the size (physical size with the record count next to it, of what is kept;
     for a stream whose earliest records its ring let go, "N earlier records removed" after it,
     muted, wrapped as one piece; "earlier records removed" with no count for a log opened anew
@@ -573,7 +583,7 @@ modules stay: without them an agent makes its own.
     that hides holds the keys (a file gone), they go to the list.
 44. **Filters in columns** (user, 2026-12-14). The Filters page is a row of columns. The
     leftmost holds New Filter and Load Filter, plain buttons one under the other, and under them the line
-    of the levels hidden (rule 33); it stays in
+    of the levels hidden and one for each column with values hidden (rule 33); it stays in
     place. Then the filter sets in columns: a set's head (switch, name, buttons) starts a
     column and its rules follow under it, one in a row (switch, a circle of the rule's color with its kind in it (+, −, ⚡),
     name). The circle is outlined whatever its color (a white one is seen on the light theme);

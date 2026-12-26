@@ -120,7 +120,7 @@ reaches the program). Both subpackages are source libraries: compiled with the p
 call of ldc2, under the program's flags, versions and build type. Each has its own runner of unittests, of its own modules only
 (`dub test log_tracy:engine`); `scripts/test.mjs` runs the tests of all in one program, a `--filter` only the runners
 whose sources have the module it names. A script that walks the D sources takes their folders from `scripts/utils/source-roots.mjs`.
-`log_algebra/utils/` holds the utilities of the algebra only (`key_table`); what the window shares
+`log_algebra/utils/` holds the utilities of the algebra only (`place_values`); what the window shares
 with them stays in `utils`.
 
 The script reaches the backend only through `resources/backend.js` (one function per xcall,

@@ -1046,6 +1046,31 @@ unittest
         "the timestamp of DLT: since its ECU started");
 }
 
+@("formatColumns: the columns summed up are of a kind that can be, no more than are counted, and of a log with levels")
+unittest
+{
+    import std.algorithm : count;
+    import domain.index.summary_counts : maxSummaryColumns;
+    import log_core.column_lookup : firstLevelColumn;
+    import log_core.log_format : ColumnInfo, ColumnKind;
+
+    void check(const(ColumnInfo)[] columns, string which)
+    {
+        const summed = columns.count!(c => c.inSummary);
+        assert(summed <= maxSummaryColumns, which);
+        assert(summed == 0 || firstLevelColumn(columns) >= 0, which ~ ": nothing is counted without a level");
+        foreach (ref column; columns)
+            assert(!column.inSummary || column.kind == ColumnKind.Text || column.kind == ColumnKind.Enum, which ~ ": " ~ column.id);
+    }
+
+    foreach (detector; detectors())
+    {
+        check(formatColumns(detector.info.id), detector.info.id);
+        foreach (variant; detector.variants())
+            check(detector.create(variant, null).columns, detector.info.id);
+    }
+}
+
 @("formatColumns: the variants of a format agree on the order of their common columns")
 unittest
 {
