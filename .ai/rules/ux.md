@@ -281,7 +281,8 @@ modules stay: without them an agent makes its own.
     exception: a line wider than the widest column (`maxFitWidth`) is cut and ends in `…`;
     selecting, copying and searching still take the whole record. Settings → Table → "Syntax
     highlighting in the payload" (on by default) tells the parts of the text of Payload apart by
-    color, or leaves it in one, at once in every table (user, 2026-12-26).
+    color, or leaves it in one, at once in every table (user, 2026-12-26). A URL in it is
+    underlined, a drawing only: no click, no hand cursor, no color of links (rule 61).
     The values of the auxiliary columns matter less than the Payload: they are smaller than the
     titles of the header and more muted than the Payload on purpose,
     on a selected row too; the levels keep their own colors.
