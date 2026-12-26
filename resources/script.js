@@ -31,10 +31,12 @@ import { commandOfKey, shortcutsOf, shortcutTextOf } from "menu-shortcuts.js";
 import { currentCatalog, pseudoLocale, setCatalog, tr, trc, trParts } from "i18n/i18n.js";
 import { translateTree } from "i18n/dom.js";
 import { logFileFilter } from "file-types.js";
+import { FileDrop, dropOutcome, filesToOpen } from "file-drop.js";
+import { dialogOpen } from "open-dialogs.js";
+import { hidePagePlates, showWindowPlate, showZoomPlate } from "notice-plate.js";
 import { requestedLocale } from "i18n/languages.js";
 import { showNotice } from "notice.js";
 import { wheelZoomWay, zoomedSize, zoomOfKey, wheelZooms, deferredZoomSave, zoomTurns } from "zoom.js";
-import { hidePlates, showZoomPlate } from "notice-plate.js";
 import { restorableFrame } from "window-frame.js";
 import { defaultRows, savedSizesOf, splittersOf } from "panel-sizes.js";
 import { liveJumps } from "go-to-message.js";
@@ -328,18 +330,23 @@ const archiveOpenings = new ArchiveOpenings();
 // What came of opening `path` (with `formatId`, null: as it was last time): an archive is listed (its
 // files are opened once it is, the same way: onArchiveListed), else it was opened or failed
 function opened(path, result, formatId) {
-    if (result.listing) {
-        // By the path the backend lists it by (not a file URL): onArchiveListed tells that one
-        if (archiveOpenings.started(result.archive, formatId)) showListingLater(result.archive);
-    }
+    if (result.listing) followListing(result.archive, formatId);
     else showOpenFailure(path, result);
 }
 
+// The backend began to list `archive`, the path it tells (not a file URL; onArchiveListed tells that one at the end):
+// remembers how to open its files (`formatId`, null: each as it was last time), and shows the progress if it takes long
+function followListing(archive, formatId) {
+    if (archiveOpenings.started(archive, formatId)) showListingLater(archive);
+}
+
 // The listing of an archive that takes long shows its progress in a modal window, with Cancel: a zip, a
-// tar is listed sooner and shows none. Its end comes after the window (onArchiveListed)
+// tar is listed sooner and shows none. Its end comes after the window (onArchiveListed). Never over another
+// dialog (of several archives dropped at once, that of the one before): it waits till that one is closed
 function showListingLater(archive) {
     setTimeout(() => {
         if (backend.archiveListing(archive).ended) return;
+        if (dialogOpen()) return showListingLater(archive);
         const done = platform.showModal("archive-progress.htm", {
             theme: currentTheme, catalog: currentCatalog(), archive,
             poll: () => backend.archiveListing(archive)
@@ -604,6 +611,62 @@ function openFileAction() {
     if (fn) openFile(fn);
 }
 
+// Files dragged from the system are opened wherever in the window they are dropped; while they are over it, a layer over
+// the whole window says so (.file-drop in style.css). An event of a drag the window doesn't take (a text over a field) is
+// left to others
+function setupFileDrop() {
+    const drop = new FileDrop({ isFile: backend.isFile, blocked: dialogOpen });
+    const page = document.body;
+    let layer = null; // while files are over the window
+    const show = () => {
+        if (layer) return;
+        layer = Element.create(<div class="file-drop"><div class="file-drop-text">{tr("Drop to open")}</div></div>);
+        page.append(layer);
+    };
+    const hide = () => {
+        layer?.remove();
+        layer = null;
+    };
+    // The layer follows the answer: a dialog may open and close while the files are over the window
+    const over = evt => {
+        const taken = drop.accepts(evt.detail);
+        if (taken) show();
+        else hide();
+        return taken;
+    };
+    const left = () => {
+        hide();
+        drop.left();
+        return false; // nothing waits for the answer
+    };
+    page.on("dragaccept", evt => drop.accepts(evt.detail)); // true: the window is the target of the drag
+    page.on("dragenter", over);
+    page.on("drag", over); // each move is answered too: refused at the last one, the system sends no drop
+    page.on("dragleave", left);
+    page.on("dragcancel", left);
+    page.on("drop", evt => {
+        hide();
+        const paths = drop.dropped(evt.detail);
+        console.log("Files dropped:", paths.length);
+        if (!paths.length) return false;
+        // On the next turn: not inside the drag of the system, which goes on until the handler returns
+        setTimeout(() => openDropped(paths), 0);
+        return true;
+    });
+}
+
+// Opens what was dropped: one file as Open File does; of several, a plate says what was left out and what failed. The start
+// screen is told of a failure last, and only if no tab came: a file opened later would clear the reason
+function openDropped(paths) {
+    const { files, total } = filesToOpen(paths, backend.isFile);
+    if (total === 1) return openFile(files[0]);
+    const results = files.map(path => backend.openFile(path));
+    for (const { listing, archive } of results) if (listing) followListing(archive, null);
+    const { text, failure } = dropOutcome(results, total);
+    if (failure) showOpenFailure(failure.path, { failure });
+    if (text) showWindowPlate(text);
+}
+
 // Called from the main menu (source/ui/app_menu.d): the native one on macOS
 globalThis.onMenuCommand = function (id) {
     switch (id) {
@@ -651,6 +714,7 @@ globalThis.onMenuCommand = function (id) {
 function setupEvents() {
     platform.onMediaChange(followSystemTheme);
     setupZoomInput();
+    setupFileDrop();
     document.on("click", "#btn-placeholder-open", openFileAction);
     document.on("click", "#btn-placeholder-stream", openStreamAction);
     document.on("click", "#start-views > button", (evt, button) => {
@@ -998,7 +1062,7 @@ let splitters = { rows: defaultRows, rowsState: null };
 function setShownPane(pane) {
     shownPane = pane;
     logTableShownDocument(pane ? pane.docId : null); // the log tables read the look from its main table
-    hidePlates(); // said of the page left; a notice by an element (a tab) may stay
+    hidePagePlates(); // said of the page left; a notice by an element (a tab) or of the window may stay
 }
 
 let toldDocumentShown = false; // what the backend heard last (setDocumentShown)

@@ -26,6 +26,11 @@
     "All cores": "Все ядра",
     "Always first": "Всегда первая",
     "Always last": "Всегда последняя",
+    "And {n} more file failed to open": {
+      "one": "И ещё {n} файл не открылся",
+      "few": "И ещё {n} файла не открылись",
+      "many": "И ещё {n} файлов не открылись"
+    },
     "Another file is being saved": "Сохраняется другой файл",
     "Appearance": "Внешний вид",
     "Apply": "Применить",
@@ -88,6 +93,7 @@
     "Done|call": "Готово",
     "Doubts: {doubts}": "Сомнения: {doubts}",
     "Download": "Скачать",
+    "Drop to open": "Отпустите, чтобы открыть",
     "Edit Rule": "Изменить правило",
     "Edit this rule (or double-click it)": "Изменить правило (или дважды щелкните по нему)",
     "Empty file": "Пустой файл",
@@ -317,6 +323,11 @@
     "The connection is tried again until it succeeds": "Соединение повторяется, пока не получится",
     "The file is no longer available": "Файл больше недоступен",
     "The finding is gone": "Находки больше нет",
+    "The first {n} file of {total} was taken": {
+      "one": "Взят первый {n} файл из {total}",
+      "few": "Взяты первые {n} файла из {total}",
+      "many": "Взяты первые {n} файлов из {total}"
+    },
     "The investigation went on since: the result may be out of date": "Расследование продолжилось, итог мог устареть",
     "The log changed since the AI read it": "Лог изменился после того, как его прочитал AI",
     "The log has no record {n}": "В логе нет записи {n}",

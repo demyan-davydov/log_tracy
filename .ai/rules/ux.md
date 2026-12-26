@@ -450,7 +450,7 @@ modules stay: without them an agent makes its own.
     is by the finding it was opened from, else on the New Tab above the recent files, with its name. A file that no longer exists stays listed, grayed,
     with a "File not found" note; a file that failed to open goes on top, marked "Failed to
     open" (or by its kind, rule 52) with the reason under it (error color), and the New Tab is brought up if a document
-    was shown; the reason disappears after a successful open or "+".
+    was shown (of several files dropped: rule 82); the reason disappears after a successful open or "+".
 36. **A file remembers its format.** A recent file opens in the format it was opened with last
     time, not by detection; with no saved format it is detected and then remembered, unless it was
     told by too few lines: such a file is detected at each open till it has enough (or an anchor), and
@@ -771,3 +771,16 @@ modules stay: without them an agent makes its own.
     While it changes, the size is told by a plate in the middle of the whole window that goes by
     itself, and at once when the page is left; the mouse goes through it. Without a document nothing zooms, and the commands of
     a document are disabled in the menu (Find, Go to Message, the bottom panel too).
+
+## Files Dropped on the Window
+
+82. **A file is opened by dropping it on the window** (user, 2026-12-26): anywhere in it, the start
+    screen or over an open log, the same way as by Open File; of several, each in a tab of its own.
+    While files are over the window, all of it says that a drop opens them, and nothing under it
+    moves. What can't be opened so (a folder, a text) is not taken and shows nothing (a folder
+    among files is left out without a word); nor is anything while a dialog is open. One drop takes the first 10 files at most; of more, a plate
+    in the middle of the window (it looks as that of rule 19a) says at once how many of how many were
+    taken (user, 2026-12-26). It stays while the tabs come and till a dialog over it is closed, the longer
+    the more lines it has. Of several files the plate names those that failed, with the reasons (some
+    by name, the rest by number). Once a file got a tab, only the plate tells of the failures: the New Tab isn't
+    brought up and the recent files don't mark them (rule 35). An archive that fails is told later, by rule 35.

@@ -5,6 +5,7 @@
 // the tests.
 import * as env from "@env";
 import { processingWhile } from "modal-processing.js";
+import { whileDialog } from "open-dialogs.js";
 
 // ── The OS ───────────────────────────────────────────────────────────────────
 
@@ -42,20 +43,20 @@ export function fetchJson(url, timeoutMs = 15000) {
 
 // The path of the file to open, null if cancelled
 // @param filter - "Name (*.ext)|*.ext|..." as Sciter takes it; "" for none: any file can be chosen
-export const chooseFileToOpen = filter => Window.this.selectFile(filter ? { mode: "open", filter } : { mode: "open" }) || null;
+export const chooseFileToOpen = filter => whileDialog(() => Window.this.selectFile(filter ? { mode: "open", filter } : { mode: "open" })) || null;
 
 // The path of the folder chosen, null if cancelled
-export const chooseFolder = () => Window.this.selectFolder({}) || null;
+export const chooseFolder = () => whileDialog(() => Window.this.selectFolder({})) || null;
 
 // The path to save to, null if cancelled
 // @param options - { caption, extension, filter, path (offered, without its extension) }
-export const chooseFileToSave = options => Window.this.selectFile({ ...options, mode: "save" }) || null;
+export const chooseFileToSave = options => whileDialog(() => Window.this.selectFile({ ...options, mode: "save" })) || null;
 
 // Opens the page `url` as a modal dialog in the middle of the window (alignment
 // -5: the centre of the parent; 1..9 would align it on the screen): what it
 // closes with (closeDialog), null if cancelled. The documents go on meanwhile (modal-processing.js)
 export const showModal = (url, parameters) =>
-    processingWhile(() => Window.this.modal({ url, alignment: -5, parameters }));
+    whileDialog(() => processingWhile(() => Window.this.modal({ url, alignment: -5, parameters })));
 
 // In a dialog: the parameters it was opened with, undefined if opened on its own
 export const dialogParameters = () => Window.this.parameters;

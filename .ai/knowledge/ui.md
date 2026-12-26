@@ -328,7 +328,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   macOS sends its commands while a dialog is open too, and they zoom: left so (`docs/backlog.md`).
 - The size is written once it settles: when the plate goes, the script says the settings changed
   (`backend.settingsChanged`), if the size did (`deferredZoomSave`), so a turning wheel writes no file.
-- What is shown changes in one place, `setShownPane` of `script.js`: the plates go. The menu enables
+- What is shown changes in one place, `setShownPane` of `script.js`: the plates said of the page go
+  (`hidePagePlates`), that of the window stays. The menu enables
   its commands of a document or not by `tellDocumentShown`, at the end of `showDocument`, once what
   is shown is settled.
 
@@ -407,7 +408,7 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Opening an archive (`script.js` `opened`, `onArchiveListed`, the decisions in `archive-open.js`:
   one window of progress per archive, its files opened as it was, one at once, of more a choice):
   the window of progress of a long listing `archive-progress.htm` (shown after
-  `listingDialogDelay`, asks `backend.archiveListing` itself by a timer, closes itself), the files
+  `listingDialogDelay`, never over another dialog: it waits till that one is closed; asks `backend.archiveListing` itself by a timer, closes itself), the files
   to choose `archive-dialog.htm` over `archive-tree.js` (the tree that doesn't fold, the files
   chosen in its order: the last one's tab is shown)
 - One document's panel: `document-pane.js`, `view-table.js`, `filter-panel.js`,
@@ -449,6 +450,9 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
 - Recent files: `recent-time.js`, `recent-file-menu.js`
+- Files dropped on the window: `setupFileDrop` and `openDropped` in `script.js` (the events, the layer, the opening),
+  `file-drop.js` (what of the drag is taken, `maxDropped`, what is said of it, `dropOutcome`; Sciter-free)
+- Whether a dialog of the window is open: `open-dialogs.js` (`dialogOpen`), told by `platform.js`
 - File Info page: a list on the left and what is selected on the right, for every log (`attachment-panel.js`
   `AttachmentPanel`, one per pane): the Summary pinned at the top of the list, the caption of the files
   (`filesCaption`, none at 0) and the files, which alone scroll; the selection is `summary` (`attachment-list.js`)
@@ -485,7 +489,8 @@ of the past), else who called last or why it was closed. The page hears the pres
 - Zoom of the tables: `zoom.js` (the sizes, the keys, the wheel), `notice-plate.js` (the plate); the slider of Settings
   takes its range from `zoom.js` (`fontSizeRange`)
 - Notices: by an element `notice.js`; with no element to stand by, a plate that fades (`notice-plate.js`): the zoom in the
-  middle of the window, a message in the middle of a table (a paste into the search field truncated, `SearchBar`). One is
+  middle of the window, a message in the middle of a table (a paste into the search field truncated, `SearchBar`) or of the
+  window (`showWindowPlate`: files dropped; it stays when the page changes and under a dialog, `held` of `FadingNotice`). One is
   shown at a time in a window, whatever shows it: `takeTurn` of `notice-turn.js` (pure; `FadingNotice`, the life of a
   plate, too), which a new kind of notice goes through as well. A popup by a place of the painted table, with no element of its own (`popupAtRect`): `rect-popup.js`
 - The tip of a column title: the full name of a short one (`hint` of `getColumns`), or the order of the date stuck over it

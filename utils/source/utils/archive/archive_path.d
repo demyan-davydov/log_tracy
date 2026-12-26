@@ -37,7 +37,7 @@ bool splitArchivePath(string path, scope bool delegate(string) isFile, out Archi
     return false;
 }
 
-//! Whether there is a file at `path` (not a folder)
+//! Whether there is a file at `path`, not a folder nor a pipe; false too if the disk can't tell
 bool isFileAt(string path) nothrow
 {
     import std.file : exists, isFile;

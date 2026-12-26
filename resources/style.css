@@ -2882,6 +2882,8 @@ body > .notice-layer {
     box-sizing: border-box;
     width: max-content;
     max-width: 36em;
+    white-space: pre-wrap; /* a line of its own for each file of a drop that failed */
+    overflow-wrap: break-word; /* a long name of a file */
     padding: 8dip 16dip;
     background-color: var(--bg-main);
     color: var(--text-main);
@@ -2893,6 +2895,38 @@ body > .notice-layer {
 .notice-layer,
 .notice-layer .notice-plate,
 .notice-layer .notice-plate-text {
+    hit-margin: -10000dip;
+}
+
+/* Files are dragged over the window (setupFileDrop in script.js): a tint over the whole of it, the page seen through, its
+   edge and what a drop does. The mouse goes through, as through a notice */
+.file-drop {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    size: auto; /* by the four edges */
+    flow: vertical;
+    z-index: 40; /* over everything, a notice too */
+    box-sizing: border-box;
+    border: 2dip solid var(--btn-primary-bg);
+    background-color: var(--bg-file-drop);
+}
+
+.file-drop-text {
+    margin: *;
+    width: max-content;
+    padding: 8dip 16dip;
+    border-radius: 6dip;
+    box-shadow: 0 2dip 6dip var(--shadow-color); /* the middle shadow */
+    font-size: var(--font-title);
+    background-color: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+}
+
+.file-drop,
+.file-drop-text {
     hit-margin: -10000dip;
 }
 

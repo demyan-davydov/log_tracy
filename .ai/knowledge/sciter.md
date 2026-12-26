@@ -262,6 +262,12 @@ was removed with the move to 6.0.5.7.
 - Mouse capture (`state.capture`) on an element recreated in the same mousedown went together
   with a segfault on tab drag; capture isn't needed for dragging: document-level
   `mousemove` / `mouseup` work.
+- Files dragged from the system come to the script (the SDK's `samples.sciter/drag-n-drop-system/`): an element that
+  returns true from `dragaccept` is the target and gets `dragenter`, `drag` (each move), `dragleave`, `dragcancel` and
+  `drop`. Return true from `drag` as well, as the samples do: without it the window lit up on macOS but a drop did
+  nothing (2026-12-26). `evt.detail` is
+  `{ dataType: "file", data }`, `data` a path or a list of them. The names are these, not the `will-accept-drop` of its
+  Event.md. Windows and Linux not tried.
 - A `selectable` element consumes the mouse press and release itself: neither `mousedown` nor
   `mouseup` bubbles to its parent, and `addEventListener(..., {capture: true})` doesn't help. A
   class handler in the sinking phase works: `["on ^mousedown"]` / `["on ^mouseup"]`

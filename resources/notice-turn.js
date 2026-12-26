@@ -18,14 +18,19 @@ export function takeTurn(remove) {
     };
 }
 
+const heldStep = 250; // how often a notice that can be held looks whether it is (ms)
+
 // A notice that holds for a while, fades and goes; shown again while it is seen, it is updated in place
 export class FadingNotice {
     // @param view - its look: render(content) makes it or updates it, in full view; fade() begins the fading; remove()
     //   takes it off the screen
     // @param fadeMs - how long the fading of the view lasts
-    constructor(view, fadeMs) {
+    // @param held - held(): whether something is over the notice now (a dialog): it doesn't go meanwhile, and then holds its
+    //   whole time anew. null: never
+    constructor(view, fadeMs, held = null) {
         this.view = view;
         this.fadeMs = fadeMs;
+        this.held = held;
         this.timer = 0;
         this.end = null; // hides it (takeTurn) while it is shown
         this.gone = null; // onGone of the last show
@@ -38,10 +43,18 @@ export class FadingNotice {
         this.end ??= takeTurn(() => this.removed());
         this.gone = onGone;
         this.view.render(content);
+        this.wait(ms, ms);
+    }
+
+    // Fades after `left` ms; held meanwhile, it waits the whole time `ms` anew. Called by show() alone
+    wait(ms, left) {
+        const step = this.held ? Math.min(left, heldStep) : left;
         this.timer = setTimeout(() => {
+            if (this.held?.()) return this.wait(ms, ms);
+            if (left > step) return this.wait(ms, left - step);
             this.view.fade();
             this.timer = setTimeout(() => this.hide(), this.fadeMs);
-        }, ms);
+        }, step);
     }
 
     // Takes it away at once, if it is shown

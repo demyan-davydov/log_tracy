@@ -1114,6 +1114,15 @@ final class AppSession
         return "";
     }
 
+    /// Whether `path` is a file on the disk now, not a folder nor a pipe; false too if the disk can't tell. Decides whether
+    /// what is dragged over the window is taken
+    static bool isFile(string path)
+    {
+        import utils.archive.archive_path : isFileAt;
+
+        return isFileAt(path);
+    }
+
     /// The recent files for the placeholder, the open ones marked
     string recentFilesJson()
     {
@@ -5887,6 +5896,35 @@ unittest
     assert(f.session.showInFolder(testPath("/logs/a.log")) == "");
     assert(f.records.shown == [testPath("/logs/a.log")]);
     assert(f.session.showInFolder(testPath("/logs/missing.log")) == "no such file");
+}
+
+@("AppSession: a file on the disk is told from a folder and from nothing")
+unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.uuid : randomUUID;
+
+    const folder = buildPath(tempDir, "log-tracy-is-file-" ~ randomUUID().toString());
+    mkdirRecurse(folder);
+    scope (exit)
+        rmdirRecurse(folder);
+    const file = buildPath(folder, "a.log");
+    write(file, "a");
+
+    assert(AppSession.isFile(file));
+    assert(!AppSession.isFile(folder));
+    assert(!AppSession.isFile(buildPath(folder, "missing.log")));
+    assert(!AppSession.isFile(""));
+    version (Posix)
+    {
+        import core.sys.posix.sys.stat : mkfifo;
+        import std.string : toStringz;
+
+        const pipe = buildPath(folder, "pipe");
+        assert(mkfifo(pipe.toStringz, 384) == 0); // 0600
+        assert(!AppSession.isFile(pipe), "a pipe is no log on the disk");
+    }
 }
 
 @("AppSession: a file of an archive is shown as its archive")
