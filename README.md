@@ -8,11 +8,12 @@ who gets a DLT capture with a bug report and has to find out what happened. It o
 (AUTOSAR Diagnostic Log and Trace), Android logcat, syslog and text logs of many gigabytes on
 macOS, Linux and Windows. It is free and open source, an alternative to COVESA DLT Viewer.
 
-[Download the latest release](https://github.com/demyan-davydov/log_tracy/releases/latest)
+[Download the latest release](https://github.com/demyan-davydov/log_tracy/releases/latest) ·
+[Website with videos](https://demyan-davydov.github.io/log_tracy/)
 
 ![Log Tracy: a DLT log searched for four expressions, each in a color of its own; found messages are tinted, anchored ones are marked in the log and in the results](docs/images/screenshot.png)
 
-## Ask an AI About Your Logs (MCP)
+## Ask an AI About Your Logs and Save Tokens (MCP)
 
 Log Tracy has an MCP server: Claude Code, Codex, Gemini CLI, VS Code, OpenCode, Cursor, Claude
 Desktop and other AI clients investigate your logs through the window you have open. They see your tabs with their filters,
@@ -39,17 +40,18 @@ Turn it on in Settings, MCP Server, and copy the command for your client from th
   find any of them, each highlighted in its own color; join chips with `&` to find them
   together in one message. A chip can be a regular expression (`.*`) or match case (`Aa`),
   each on its own. The results are listed under the log, which stays in view.
+- **Find more like this one.** Find Similar on a message finds every message of the same words,
+  whatever the numbers in it. A search worth keeping can be pinned: it is offered in every log
+  of the kind.
 - **Filter and color by rules.** Rules on any column show, hide or color messages. DLT logs
   also take `.dlf` filter files.
+- **Put time in order.** Records of several sources out of order? Sort the log by time, and go
+  back to the order of the file whenever you like.
 - **Keep the key events in sight.** Anchors are bookmarks that stay in the search results
   whatever you search for. Select one there, and the log scrolls to it with the messages
   around it.
-- **Open logs straight from archives.** Zip, tar, tar.gz and gz open like a folder, with no
-  unpacking by hand, even when split into volumes. Pick the logs you need from the archive's
-  tree; the rows appear while the file is still being unpacked.
-- **See the files sent in a DLT log.** Files carried by the DLT File Transfer service are
-  collected in a list: view a picture or the whole text of a file, then Copy or Save it, with
-  the window staying responsive.
+- **Open logs straight from archives,** with no unpacking by hand, even when split into volumes.
+- **See the files sent in a DLT log:** pictures and texts, right in the window.
 - **Read SOME/IP, in DLT and in captures.** SOME/IP messages of DLT network traces and of
   pcap/pcapng captures become one readable line: service, method, type, session, return code,
   Service Discovery entries. Load a FIBEX of services, and payloads get names and decoded
@@ -59,14 +61,9 @@ Turn it on in Settings, MCP Server, and copy the command for your client from th
 
 ## Investigating a Failure
 
-1. A tester reports a failure and attaches a DLT log.
-2. Open the file and start reading; there is no need to wait for the indexing to end.
-3. Search for the component, the error and the suspicious words together, one chip each, and
-   add rules to hide the noise or color what you watch for.
-4. Anchor the important messages and read what happened before and after each of them.
-5. Come back later: the filters, anchors and past searches of the file are still there.
-
-Log Tracy gets you from a huge capture to the messages that explain the failure.
+A tester reports a failure and attaches a DLT log. Open it and start reading; search for the
+component, the error and the suspicious words together, one chip each; hide the noise with
+rules; anchor the important messages and read what happened around each of them.
 
 ## DLT
 
@@ -97,8 +94,8 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
 ## Logs and Sources
 
 - **Formats.** DLT, Android logcat, kernel log (dmesg), syslog, web server access logs, CAN
-  traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP) and plain text. The format is detected by the content; see
-  [docs/formats.md](docs/formats.md).
+  traces (candump, Vector ASC), packet captures (pcap, pcapng, with SOME/IP) and plain text.
+  The format is detected by the content.
 - **Logs in archives.** Open a log straight from a zip, tar, tar.gz or gz archive, with no
   unpacking by hand: an archive opens like a folder. An archive split into volumes (`x.z01`… `x.zip`,
   `.001`…, `.aa`…) opens whole from any of them. A single log opens at once; with several,
@@ -109,7 +106,8 @@ Log Tracy gets you from a huge capture to the messages that explain the failure.
   carrying DLT with or without storage headers, or text. A dropped TCP connection is made
   again.
 - **Tabs.** Several logs open side by side, each with its own filters, search and anchors.
-- **Your layout.** Table columns arranged per format, light and dark themes, translations.
+- **Your layout.** Table columns arranged per format, text of any size, light and dark themes,
+  translations.
 
 ## Download
 
@@ -148,7 +146,6 @@ commands: [docs/building.md](docs/building.md).
 - [docs/mcp-debug.md](docs/mcp-debug.md): the MCP server for developers: debug modes, HTTP, the
   protocol revisions.
 - [docs/building.md](docs/building.md): building, testing, distributions.
-- [docs/formats.md](docs/formats.md): the formats supported and planned.
 - [docs/fibex.md](docs/fibex.md): what FIBEX is, how non-verbose DLT is decoded, the options
   considered.
 - [docs/ui-guidelines.md](docs/ui-guidelines.md): visual standards of the interface.
