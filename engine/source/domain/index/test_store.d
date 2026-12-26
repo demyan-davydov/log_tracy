@@ -1,6 +1,7 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
 //! grows and may be lost, one read as a file is that tells its reads (Reads), one that keeps only its last bytes (a stream's ring), a store of lines
-//! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes). Compiled for the unittests only.
+//! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes), one that counts the
+//! payloads it decodes (AppLines); and a block of a scan alone (inABlock). Compiled for the unittests only.
 module domain.index.test_store;
 
 version (unittest):
@@ -9,6 +10,19 @@ import domain.index.record_store : RecordStore;
 import domain.index.time_summary : TimeSummaryOptions;
 import log_core.byte_source : ByteSource, ReadableSource, RingSource;
 import log_core.log_format : LogFormat;
+import utils.parallel_scan : ScanStop;
+
+//! @brief Runs `block` as the one block of a scan: it is given what only a scan makes, the stop. Returns
+//! once it is done; what it throws reaches the caller
+void inABlock(scope void delegate(ScanStop stop) block)
+{
+    import utils.parallel_scan : parallelFold;
+
+    parallelFold!size_t(1, 1, (size_t lo, size_t hi, ScanStop stop) {
+        block(stop);
+        return size_t(0);
+    }, (size_t done, ref size_t part) => true);
+}
 
 //! @brief Bytes in memory that may grow and may be lost. A slice given stays readable: what
 //! is written later goes to a new array, the old one is kept by the GC

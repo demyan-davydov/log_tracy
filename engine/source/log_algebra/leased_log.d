@@ -614,6 +614,7 @@ final class LeasedLog : LogSource
         size_t keptBytes; // of the keys kept
         // What the pass builds besides them, weighed with them against the budget as its growth tells it
         const besides = asked.memoryBytes + roomBytes(numbersOf) + roomBytes(summed) + roomBytes(bytesOf);
+        // With the payload, whatever the grouping needs: the places are of the text of the records
         if (!foldRecordsAt!KeyedPlacesFold(records, 0, numbers.length, (size_t p) => cast(size_t) numbers.at(p),
                 (ref KeyedPlacesFold acc, size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                     uint id;

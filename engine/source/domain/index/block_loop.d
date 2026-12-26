@@ -5,8 +5,10 @@
 //! the loop of a record costs what it cost when each of them wrote it out.
 //! Two loops: `eachPosition` over bare positions, and `eachDecoded` over the records decoded, which reads their bytes
 //! ahead (read_ahead) and may stop there too. A change of the stop or the progress goes to both, and to the loop of the
-//! trees of record sets (log_algebra/node_scan), which can't be eachDecoded: a record that can't be decoded is skipped
-//! there, and is kept by a negated filter of a tree.
+//! trees of record sets: the stop to log_algebra/node_block (its module comment says what is asked and where), the
+//! progress to log_algebra/node_scan (blockNumbers). That loop can't be eachDecoded, which decodes the record of every
+//! position and skips one that can't be decoded: a tree decodes no record its sets tell alone, and its negated filter
+//! keeps one that can't be decoded.
 module domain.index.block_loop;
 
 import domain.index.record_store : Records;
@@ -120,17 +122,7 @@ bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi
 
 version (unittest)
 {
-    import domain.index.test_store : storeOf;
-    import utils.parallel_scan : parallelFold;
-
-    // `block` as the one block of a scan: it is given what only a scan makes, the stop
-    private void inABlock(scope void delegate(ScanStop stop) block)
-    {
-        parallelFold!size_t(1, 1, (size_t lo, size_t hi, ScanStop stop) {
-            block(stop);
-            return size_t(0);
-        }, (size_t done, ref size_t part) => true);
-    }
+    import domain.index.test_store : inABlock, storeOf;
 }
 
 @("eachPosition: every position of the block once, in order; the block counted when it is done")

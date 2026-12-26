@@ -494,8 +494,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     reports it to an MCP client, `run_script` has no progress. The loops of a block
     are in `block_loop`, with the check of a stop every `stopCheckRecords` and the progress, the body of a block a template
     argument: `eachDecoded` (`scanMatches`, `foldRecords`), which reads the bytes ahead and may stop there too, and
-    `eachPosition` (`foldTimes`), which decodes nothing. The scans of trees (`log_algebra/node_scan.blockNumbers`) take its
-    constants only and have a loop of their own, which reads ahead by itself: a change of the stop or the progress goes to all three. A scan in portions drains the blocks in flight at the end of a portion and starts none
+    `eachPosition` (`foldTimes`), which decodes nothing. The scans of trees take its
+    constants only and have a loop of their own: the stop and the reading ahead in `log_algebra/node_block` (its module comment: what is asked and where), the batches,
+    each begun by asking for the stop, and the progress in `log_algebra/node_scan.blockNumbers`; a change of the stop or the progress goes to all three. A scan in portions drains the blocks in flight at the end of a portion and starts none
     (`utils/parallel_scan.portioned`): no block is scanned twice, a portion runs over its time by the
     blocks in flight;
   - `foldRecords` (`record_fold`): the parallel fold of a range over `Records`, for another

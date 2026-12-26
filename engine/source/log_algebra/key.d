@@ -196,17 +196,14 @@ final class CompiledKey
     //! @returns whether openBytes and closeBytes may read the payload of a record (LogMessage.needsPayload)
     bool needsPayload() const pure nothrow @nogc
     {
-        import log_core.log_format : ColumnKind;
+        import log_core.column_lookup : firstPayloadColumn;
 
         final switch (_kind)
         {
         case KeyKind.none:
             return false;
         case KeyKind.columns:
-            foreach (ref column; _columns)
-                if (column.kind == ColumnKind.Payload)
-                    return true;
-            return false;
+            return firstPayloadColumn(_columns) >= 0;
         case KeyKind.extract:
             return _field < 0;
         }
