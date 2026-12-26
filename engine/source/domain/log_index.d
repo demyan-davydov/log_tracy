@@ -1412,7 +1412,7 @@ struct LogIndex
                 synchronized (mutex)
                     _counts.add(end, tally);
                 return true;
-            });
+            }, needsPayload: false);
         enforceSourceAvailable(); // it gave up for the lost file: no cancel
         return done;
     }

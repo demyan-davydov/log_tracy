@@ -179,60 +179,12 @@ struct ScanWindow
 
 version (unittest)
 {
-    import domain.index.test_store : TestSource, storeOf;
+    import domain.index.test_store : Reads, TestSource, storeOf;
     import formats.dlt.format : DltFormat;
     import formats.dlt.testing_utils : BuildV1;
     import formats.generator.generator : GenFormat, GenOptions, generateLog;
     import formats.registry : detectFormat;
-    import log_core.byte_source : ByteSource;
     import log_core.log_format : LogFormat;
-
-    //! Bytes in memory that are read by readAt only, and told of: the reads, the bytes, the longest
-    private final class Reads : ByteSource, ReadableSource
-    {
-        ubyte[] bytes;
-        bool complete = true;
-        size_t calls, total, longest;
-        size_t failFrom = size_t.max; // from there on a read gives nothing: the medium is gone
-        size_t lostFrom = size_t.max; // from there on a read gives zeros and the source is lost, as a file's is
-        bool lost;
-
-        this(const(ubyte)[] bytes)
-        {
-            this.bytes = bytes.dup;
-        }
-
-        override const(ubyte)[] data() const pure nothrow @nogc => bytes;
-        override bool isStream() const pure nothrow @nogc => false;
-        override State state() const nothrow @nogc
-            => State(bytes.length, complete ? Flow.ended : Flow.expectsMore, Link.online, lost);
-        override void close() nothrow @nogc {}
-
-        override size_t readAt(size_t offset, scope ubyte[] into) nothrow @nogc
-        {
-            if (offset >= bytes.length || offset >= failFrom)
-                return 0;
-            size_t count = into.length < bytes.length - offset ? into.length : bytes.length - offset;
-            if (offset + count > lostFrom)
-            {
-                lost = true;
-                const good = lostFrom > offset ? lostFrom - offset : 0;
-                into[0 .. good] = bytes[offset .. offset + good];
-                into[good .. count] = 0;
-                ++calls;
-                total += count;
-                return count;
-            }
-            if (failFrom - offset < count)
-                count = failFrom - offset;
-            into[0 .. count] = bytes[offset .. offset + count];
-            ++calls;
-            total += count;
-            if (count > longest)
-                longest = count;
-            return count;
-        }
-    }
 
     //! The records of `store` found through `window` and appended, as a pass does it
     private void scanThrough(RecordStore store, ref ScanWindow window, bool final_)

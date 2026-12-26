@@ -586,8 +586,12 @@ final class RuleFilter : LogFilter!wchar
 
     private this(immutable(Rule)[] includes, immutable(Rule)[] excludes) pure
     {
+        import std.algorithm.searching : any;
+
         _includes = includes;
         _excludes = excludes;
+        static bool readsPayload(Rule rule) => rule.any!(c => c.kind == ColumnKind.Payload);
+        needsPayload = includes.any!readsPayload || excludes.any!readsPayload;
     }
 
     //! @returns null if there is no enabled include or exclude rule to apply
@@ -1423,4 +1427,14 @@ unittest
     assert(other.canFind("C2"), other);
     column.lineStart = "";
     assert(errorWith("{time}[{}").length, "a format of its own c2");
+}
+
+@("RuleFilter: needs the payload if a rule reads it")
+unittest
+{
+    assert(!compileRules(rule(RuleKind.Exclude, text("tag", Check.Equals, "A"), number("level", Check.Range, 0, 3)))
+            .needsPayload);
+    assert(compileRules(rule(RuleKind.Exclude, text("tag", Check.Equals, "A")),
+            rule(RuleKind.Exclude, text("tag", Check.Equals, "B"), text("payload", Check.Contains, "x"))).needsPayload);
+    assert(compileRules(rule(RuleKind.Include, text("payload", Check.Contains, "x"))).needsPayload);
 }

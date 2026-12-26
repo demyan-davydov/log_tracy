@@ -76,7 +76,7 @@ bool scanMatches(T, Found delivered = Found.records)(Records records, size_t fro
             eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
                 if (anchors.has(record) || filter.matches(msg))
                     matches[n++] = cast(T)(delivered == Found.records ? record : position);
-            })(records, from, lo, hi, recordsOf, cancelled, stop, progress);
+            })(records, from, lo, hi, recordsOf, cancelled, stop, progress, filter.needsPayload);
             return n;
         },
         (size_t done, const(T)[] found) => !records.givesUp(cancelled) && deliver(from + done, found), pool,

@@ -1986,7 +1986,7 @@ version (unittest)
             return atomicLoad(_reached);
         }
 
-        bool matches(scope ref const(LogMessage!wchar) item) const
+        override bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import core.atomic : atomicLoad, atomicOp, atomicStore;
             import core.thread : Thread;
@@ -2003,17 +2003,17 @@ version (unittest)
             return true;
         }
 
-        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint(0);
         }
 
-        immutable(LogFilter!wchar) idup() const pure
+        override immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        LogFilter!wchar dup() const pure
+        override LogFilter!wchar dup() const pure
         {
             assert(false);
         }
@@ -2024,22 +2024,22 @@ version (unittest)
     {
         import std.typecons : Nullable;
 
-        bool matches(scope ref const(LogMessage!wchar) item) const
+        override bool matches(scope ref const(LogMessage!wchar) item) const
         {
             throw new Exception("the filter is broken");
         }
 
-        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint.init;
         }
 
-        immutable(LogFilter!wchar) idup() const pure
+        override immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        LogFilter!wchar dup() const pure
+        override LogFilter!wchar dup() const pure
         {
             assert(false);
         }
@@ -2057,22 +2057,22 @@ version (unittest)
             _result = result;
         }
 
-        bool matches(scope ref const(LogMessage!wchar) item) const
+        override bool matches(scope ref const(LogMessage!wchar) item) const
         {
             return _result;
         }
 
-        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return _result ? Nullable!uint(0) : Nullable!uint.init;
         }
 
-        immutable(LogFilter!wchar) idup() const pure
+        override immutable(LogFilter!wchar) idup() const pure
         {
             return cast(immutable) new ConstFilter(_result);
         }
 
-        LogFilter!wchar dup() const pure
+        override LogFilter!wchar dup() const pure
         {
             return new ConstFilter(_result);
         }
@@ -2091,24 +2091,24 @@ version (unittest)
             _step = step;
         }
 
-        bool matches(scope ref const(LogMessage!wchar) item) const
+        override bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import formats.dlt.fields : timestampSeconds;
 
             return item.timestampSeconds % _step == 0;
         }
 
-        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return matches(item) ? Nullable!uint(0) : Nullable!uint.init;
         }
 
-        immutable(LogFilter!wchar) idup() const pure
+        override immutable(LogFilter!wchar) idup() const pure
         {
             return cast(immutable) new EveryFilter(_step);
         }
 
-        LogFilter!wchar dup() const pure
+        override LogFilter!wchar dup() const pure
         {
             return new EveryFilter(_step);
         }
@@ -6639,7 +6639,7 @@ version (unittest)
             atomicStore(_open, true);
         }
 
-        bool matches(scope ref const(LogMessage!wchar) item) const
+        override bool matches(scope ref const(LogMessage!wchar) item) const
         {
             import core.atomic : atomicLoad;
             import core.thread : Thread;
@@ -6651,17 +6651,17 @@ version (unittest)
             return true;
         }
 
-        Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        override Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
         {
             return Nullable!uint(0);
         }
 
-        immutable(LogFilter!wchar) idup() const pure
+        override immutable(LogFilter!wchar) idup() const pure
         {
             assert(false);
         }
 
-        LogFilter!wchar dup() const pure
+        override LogFilter!wchar dup() const pure
         {
             assert(false);
         }

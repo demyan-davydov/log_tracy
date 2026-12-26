@@ -79,12 +79,17 @@ RecordsOf recordsArePositions() pure nothrow @nogc @safe
 
 //! @brief eachPosition over the records of the positions (`recordsOf`), each decoded into the message of the block:
 //! `visit(position, record, msg)` for each that could be decoded (the position absolute, as eachPosition gives it),
-//! one that couldn't is skipped
+//! one that couldn't is skipped. The bytes of the records are read ahead of them (ReadAhead)
+//! @param needsPayload - of the messages `visit` is given (LogMessage.needsPayload)
 //! @return false if the block gave up
 bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi, scope RecordsOf recordsOf,
-    scope bool delegate() cancelled, ScanStop stop, ScanProgress progress)
+    scope bool delegate() cancelled, ScanStop stop, ScanProgress progress, bool needsPayload = true)
 {
+    import domain.index.read_ahead : ReadAhead;
+
     LogMessage!wchar msg; // a buffer per block: blocks run on several threads
+    msg.needsPayload = needsPayload;
+    auto ahead = ReadAhead(records);
     size_t[stopCheckRecords] run = void; // the records of the positions from runFrom on
     size_t runFrom, runLength;
     return eachPosition!((size_t position) {
@@ -93,6 +98,7 @@ bool eachDecoded(alias visit)(Records records, size_t from, size_t lo, size_t hi
             runFrom = position;
             runLength = from + hi - position < stopCheckRecords ? from + hi - position : stopCheckRecords;
             recordsOf(position, run[0 .. runLength]);
+            ahead.before(run[0 .. runLength], from + hi - position);
         }
         const record = run[position - runFrom];
         if (records.decode(record, msg))
@@ -214,4 +220,45 @@ unittest
     assert(done);
     assert(sevens == [21, 14, 7, 0], "the lines with seven are the multiples of 7, found in the order of the positions");
     assert(positions.length == 27 && positions[0] == 3 && positions[$ - 1] == 29, "absolute: from + lo .. from + hi");
+}
+
+@("eachDecoded: the bytes of the records of a block are read ahead of them")
+unittest
+{
+    import domain.index.test_store : numberedLines, Reads;
+
+    auto source = new Reads(cast(const(ubyte)[]) numberedLines(0, 3 * stopCheckRecords));
+    auto records = storeOf(source).records;
+    bool done;
+    size_t readAtFirst;
+    inABlock((ScanStop stop) {
+        done = eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+            if (position == stopCheckRecords)
+                readAtFirst = source.total;
+        })(records, 0, stopCheckRecords, 2 * stopCheckRecords, recordsArePositions, () => false, stop, null);
+    });
+    assert(done && readAtFirst > 0, "before the first record is decoded");
+    assert(source.total == records.offsetOf(2 * stopCheckRecords) - records.offsetOf(stopCheckRecords),
+        "those of the block alone, once");
+}
+
+@("eachDecoded: the messages have no payload if none is needed")
+unittest
+{
+    import domain.index.test_store : TestSource;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : VerboseArgs;
+
+    auto records = storeOf(new TestSource(cast(string) VerboseArgs().str("hello").record().idup), new DltFormat()).records;
+    foreach (needed; [true, false])
+    {
+        size_t seen;
+        inABlock((ScanStop stop) {
+            eachDecoded!((size_t position, size_t record, ref const(LogMessage!wchar) msg) {
+                ++seen;
+                assert((msg.payloadText.length > 0) == needed);
+            })(records, 0, 0, 1, recordsArePositions, () => false, stop, null, needed);
+        });
+        assert(seen == 1);
+    }
 }

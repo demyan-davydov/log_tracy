@@ -214,6 +214,8 @@ bool parseDltItem(Char)(ref LogMessage!Char msg, const(ubyte)[] data, bool hasSt
         msg.messageId = headers.messageId;
 
     // ── Payload ─────────────────────────────────────────────────────────────
+    if (!msg.needsPayload)
+        return true;
     if (headers.extended && headers.extended.messageInfo.isVerbose())
     {
         // A SOME/IP message in a network trace as one line, else the arguments as they are
@@ -276,6 +278,8 @@ private bool decodeV2(Char)(ref LogMessage!Char msg, ref const StorageInfo stora
     if (h.hasMessageId)
         msg.messageId = h.messageId;
 
+    if (!msg.needsPayload)
+        return true;
     enum bool msbf = false;
     const(ubyte)[] payload = message[h.size .. h.length <= message.length ? h.length : $];
 
@@ -1903,6 +1907,33 @@ private:
     }
 
     enum uint u32 = TypeInfoFlags.TypeUnsigned | Tyle.Tyle32Bit;
+}
+
+@("parseDltItem: a message that needs no payload has none, its fields are the same")
+unittest
+{
+    import formats.dlt.testing_utils : sampleV2Message, VerboseArgs;
+
+    void check(const(ubyte)[] bytes, bool storage)
+    {
+        LogMessage!char whole, bare;
+        bare.needsPayload = false;
+        assert(parseDltItem(whole, bytes, storage) && parseDltItem(bare, bytes, storage));
+        assert(whole.payloadText.length && bare.payloadText.length == 0);
+        assert(bare.timeNs == whole.timeNs && bare.timeKind == whole.timeKind && bare.level == whole.level);
+        foreach (field; 0 .. LogMessage!char.maxFields)
+        {
+            assert(bare.hasField(field) == whole.hasField(field));
+            assert(bare.text(field) == whole.text(field) && bare.number(field) == whole.number(field));
+        }
+    }
+
+    BuildV1 plain;
+    plain.verbose = false;
+    plain.payload = bytesOf(7u, plain.msbf) ~ cast(ubyte[]) "data".dup;
+    check(VerboseArgs().str("hello").record(), true);
+    check(plain.bytes(), plain.storage);
+    check(sampleV2Message, false);
 }
 
 @("parseDltItem: the session ID is big-endian in a little-endian record")

@@ -1,4 +1,4 @@
-//! LogFilter: the interface of a condition on a record, for the filters and the search.
+//! LogFilter: the base of a condition on a record, for the filters and the search.
 module log_core.log_filter;
 
 import log_core.log_message;
@@ -10,16 +10,20 @@ import std.typecons : Nullable;
 //! threads at once (the blocks of a filter or a search, utils/parallel_scan,
 //! and the UI thread): they must not change the filter, and what they keep per
 //! thread stays per thread.
-interface LogFilter(T) if (isSomeChar!(T))
+abstract class LogFilter(T) if (isSomeChar!(T))
 {
     alias CharType = T;
 
-    bool matches(scope ref const(LogMessage!CharType) item) const;
+    //! `matches` and `matchIndex` read the payload of a record. False: they may be given a record without it
+    //! (LogMessage.needsPayload), which is cheaper to decode
+    bool needsPayload = true;
+
+    abstract bool matches(scope ref const(LogMessage!CharType) item) const;
 
     //! Scan all of rules and return index of first matched record or Nullable.init if no match
-    Nullable!uint matchIndex(scope ref const(LogMessage!CharType) item) const;
+    abstract Nullable!uint matchIndex(scope ref const(LogMessage!CharType) item) const;
 
-    immutable(LogFilter!CharType) idup() const pure;
+    abstract immutable(LogFilter!CharType) idup() const pure;
 
-    LogFilter!CharType dup() const pure;
+    abstract LogFilter!CharType dup() const pure;
 }

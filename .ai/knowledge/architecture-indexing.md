@@ -59,8 +59,12 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   or an archive: `ScanWindow` then serves from `data()` as before) and lets its buffer go at the end of
   a pass. A format that decides by bytes that the window moves out (more than `lead` before the place
   of the scan, bytes of a file rewritten in place) would break it: a log only grows. The other
-  stages (filter, search, the rows, the time summary) read through the mapping, the pages the scan
-  just read being in the cache of the system. A read that fails (its medium is gone) gives zeros and
+  stages read through the mapping. The scans that decode (the filter, the search, the count for the summary: all by
+  `eachDecoded` of `domain/index/block_loop`) first read the bytes of their records in big pieces and drop them
+  (`ReadAhead`, `domain/index/read_ahead`): the pages are in the cache of the system by the time the records are
+  decoded. It is a hint, so what a scan finds doesn't depend on it; records far from one another in the log (a view that
+  shows few) are not read ahead. On a log that is in the cache already it costs about a tenth of the scan. The rows and the time summary read the pages alone, those
+  the load just read being in the cache. A read that fails (its medium is gone) gives zeros and
   loses the file, as a fault of the mapping does (`enforceSourceAvailable` ends the pass).
 - An anchor is taken while a pass runs too, as a request: `LogDocument.setAnchor` changes
   `_anchors` at once (the rows show the mark), queues the message (`_pendingAnchors`), stops
