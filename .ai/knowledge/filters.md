@@ -4,9 +4,10 @@
 
 - Filters implement `LogFilter!wchar` (`log_core/log_filter`). `matches` is called from many
   threads at once (the blocks of `utils/parallel_scan` and the UI thread): a filter doesn't
-  change once built. `needsPayload()` tells whether it reads the payload (`ColumnFilter`: if a condition of its rules is on
-  it; the others: always, which is safe, true meaning only that it may) and goes with the scan to the message (`LogMessage.needsPayload`): false, DLT leaves the payload
-  undecoded, the fields being the same; other formats decode it as ever. The count for the statistics asks for none either.
+  change once built. `needsPayload()` tells whether it reads the payload (`ColumnFilter` and the `CompiledPredicate` of a program: if a
+  condition of theirs is on it; the others: always, which is safe, true meaning only that it may) and goes with the scan to the message (`LogMessage.needsPayload`): false, DLT leaves the payload
+  undecoded, the fields being the same; other formats decode it as ever. The count for the statistics asks for none either,
+  nor do the folds of a program whose key needs none (`CompiledKey`, `CompiledGrouping`).
 - Regular expressions go through `utils/text_regex` only (`TextRegex`, `RegexSet`): it is the one
   module that imports the engine (PCRE2 by the `pcre2` package of DUB, the 16-bit library with
   the JIT; what was found about it: `docs/experiments/2026-11-25-pcre2-d.md`), so the engine can be replaced there

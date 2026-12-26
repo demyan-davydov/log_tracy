@@ -25,10 +25,12 @@ package struct BlockContext
 
     @disable this(this);
 
-    this(Records records, bool delegate() cancelled)
+    // `needsPayload`: of the messages its filters are given (Plan.needsPayload)
+    this(Records records, bool delegate() cancelled, bool needsPayload)
     {
         this.records = records;
         this.cancelled = cancelled;
+        message.needsPayload = needsPayload;
     }
 
     // The message of the record `n`, decoded if it is not the one in the slot; false if it can't be decoded

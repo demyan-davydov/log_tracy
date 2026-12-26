@@ -259,6 +259,79 @@ final class UnreadableLines : imported!"log_core.text.text_format".TextFormat
     }
 }
 
+//! Lines "<seconds> <app> <text>", which leave the payload empty for a message that needs none (LogMessage.needsPayload)
+//! and count the payloads decoded: a reader of the payload that told it needs none finds no text
+final class AppLines : imported!"log_core.text.text_format".TextFormat
+{
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import log_core.log_message : LogMessage, TimeKind;
+
+    private static immutable ColumnInfo[] _columns = [
+        ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.Absolute),
+        ColumnInfo("app", "App", ColumnKind.Text, 0),
+        ColumnInfo("payload", "Text", ColumnKind.Payload),
+    ];
+    private shared(size_t)* _payloads;
+
+    this() pure nothrow @safe
+    {
+        super(false);
+        _payloads = new shared size_t;
+    }
+
+    //! @returns how many payloads were decoded since the last call
+    size_t takePayloads()
+    {
+        import core.atomic : atomicExchange;
+
+        return atomicExchange(_payloads, size_t(0));
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => FormatInfo("app-lines", "App lines", "TXT");
+
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        size_t digits;
+        for (; digits < line.length && line[digits] >= '0' && line[digits] <= '9'; ++digits)
+            ns = ns * 10 + (line[digits] - '0');
+        ns *= 1_000_000_000;
+        if (digits)
+            kind = TimeKind.Absolute;
+        return digits > 0;
+    }
+
+    protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+    {
+        import core.atomic : atomicOp;
+        import std.string : indexOf;
+
+        msg.beginRecord();
+        timeOfText(text, msg.timeNs, msg.timeKind);
+        const app = text[text.indexOf(' ') + 1 .. $];
+        const end = app.indexOf(' ');
+        msg.setText(0, app[0 .. end]);
+        if (!msg.needsPayload)
+            return true;
+        atomicOp!"+="(*cast(shared(size_t)*) _payloads, 1);
+        return decodeAsPlainText(msg, app[end + 1 .. $]);
+    }
+}
+
+//! @returns a store of `lines` lines of `format`: the seconds from 1, the apps a0, a1, a2 by turns, the text "line <i>",
+//!   " seven" after those divisible by 7
+RecordStore storeOf(AppLines format, size_t lines)
+{
+    import std.array : appender;
+    import std.format : formattedWrite;
+
+    auto text = appender!string;
+    foreach (i; 0 .. lines)
+        text.formattedWrite("%s a%s line %s%s\n", i + 1, i % 3, i, i % 7 == 0 ? " seven" : "");
+    return storeOf(new TestSource(text[]), format);
+}
+
 //! @returns a store of `lines` lines as storeOf(size_t) writes them, but those of a number ending in 3 unreadable
 //!   (UnreadableLines): "unreadable <i>"
 RecordStore unreadableStoreOf(size_t lines)

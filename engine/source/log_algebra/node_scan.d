@@ -329,7 +329,7 @@ bool countNode(ref NodeScanEnv env, const BoundNode root, out size_t count)
 private size_t blockNumbers(ref NodeScanEnv env, in Plan plan, uint lo, uint hi, uint[] room, ScanStop stop,
     bool onlyCount = false)
 {
-    auto block = BlockContext(env.records, env.cancel);
+    auto block = BlockContext(env.records, env.cancel, plan.needsPayload);
     auto run = BlockRun(plan, &block, lo, hi);
     size_t n, total;
     for (;;)
@@ -532,6 +532,41 @@ unittest
         assert(env.scan(node, reading) == expected, "the records of the tree " ~ i.to!string);
         assert(env.count(node, reading) == expected.length, "the count of the tree " ~ i.to!string);
     }
+}
+
+@("scanNode: the payload is decoded only for a tree some filter of which reads it, its records the same")
+unittest
+{
+    import domain.index.test_store : AppLines;
+    import log_core.condition_values : ModelValue;
+    import log_core.rule_filter : Check;
+
+    enum lines = 1000;
+    auto format = new AppLines;
+    auto records = storeOf(format, lines).records;
+    auto env = Env(records);
+    const reading = LogReading(log1, records.length);
+    const everything = RecordNode.all(log1);
+    RecordNode app(string name) => RecordNode.where(everything, Predicate.condition("app", Check.Equals, ModelValue(name)));
+    const sevens = RecordNode.where(everything, has("seven"));
+
+    // The payloads decoded for the scan of `node`, its records checked
+    size_t payloads(const RecordNode node)
+    {
+        const expected = naive(node, records, reading);
+        assert(expected.length);
+        format.takePayloads();
+        assert(env.scan(node, reading) == expected);
+        const scanned = format.takePayloads();
+        assert(env.count(node, reading) == expected.length && format.takePayloads() == scanned);
+        return scanned;
+    }
+
+    foreach (node; [app("a1"), RecordNode.unite(app("a1"), app("a2")), RecordNode.subtract(everything, app("a1"))])
+        assert(payloads(node) == 0);
+    foreach (node; [sevens, RecordNode.intersect(app("a1"), sevens), RecordNode.unite(app("a1"), sevens),
+            RecordNode.subtract(app("a1"), sevens), RecordNode.where(app("a1"), has("seven"))])
+        assert(payloads(node) == lines, "a record is decoded once for all the filters: with it for them all");
 }
 
 @("scanNode: a limit takes the first records from the start, the last from the end, each in order")

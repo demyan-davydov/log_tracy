@@ -193,6 +193,25 @@ final class CompiledKey
         }
     }
 
+    //! @returns whether openBytes and closeBytes may read the payload of a record (LogMessage.needsPayload)
+    bool needsPayload() const pure nothrow @nogc
+    {
+        import log_core.log_format : ColumnKind;
+
+        final switch (_kind)
+        {
+        case KeyKind.none:
+            return false;
+        case KeyKind.columns:
+            foreach (ref column; _columns)
+                if (column.kind == ColumnKind.Payload)
+                    return true;
+            return false;
+        case KeyKind.extract:
+            return _field < 0;
+        }
+    }
+
     //! @returns what the key is made of
     KeyKind kind() const pure nothrow @nogc
     {
@@ -447,6 +466,22 @@ unittest
     const re = PortableRegex.parse(`(\d+)`);
     assert(compile(Key.byExtract(re, re, 1), null, LogClock.init, "x").fields == [Field("value", CellType.text)]);
     assert(compile(Key.none, null, LogClock.init, "x").fields.length == 0);
+}
+
+@("CompiledKey: needs the payload for its column or a value extracted from the text of the record, not for other columns")
+unittest
+{
+    import domain.index.test_store : AppLines;
+
+    const columns = new AppLines().columns;
+    bool needs(const Key key) => compile(key, columns, LogClock.init, "blocks").needsPayload;
+
+    const re = PortableRegex.parse(`(\d+)`);
+    assert(!needs(Key.none));
+    assert(!needs(Key.byColumns(["time", "app"])));
+    assert(needs(Key.byColumns(["app", "payload"])));
+    assert(!needs(Key.byExtract(re, re, 1, "app")));
+    assert(needs(Key.byExtract(re, re, 1)) && needs(Key.byExtract(re, re, 1, "payload")));
 }
 
 @("compile: no key pairs every record; a column not there or not of text is a wrong argument, named by the operation")

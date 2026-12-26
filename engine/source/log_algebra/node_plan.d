@@ -78,6 +78,8 @@ package struct Plan
     Term[] terms; // each of those before it; the first two say yes and no
     size_t candidates; // the step that tells them
     size_t root; // the term that checks them
+    // some filter may read the payload of a record: a record is decoded once for them all, so with it then
+    bool needsPayload;
 }
 
 package enum SetOp
@@ -269,6 +271,7 @@ private struct Planner
         if (auto made = node in _filters)
             return *made;
         plan.terms ~= Term(TermKind.filter, 0, null, rebindable(node), true);
+        plan.needsPayload = plan.needsPayload || node.filter.needsPayload;
         return _filters[node] = plan.terms.length - 1;
     }
 
