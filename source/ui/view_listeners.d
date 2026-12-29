@@ -1,14 +1,14 @@
 //! What the session tells those who listen to the views of the documents (the painted tables): a view shown anew, with the version of
 //! its content (and whether it is the content before reordered: `ViewVersion.reordering`), the filter rules of a document changed, the
-//! columns changed, an anchor set or cleared (`anchorChanged`), the head of a stream's log gone, the same log read anew (`reread`), another document in its place (`replaced`), the order the views show (`OrderShown`: the
+//! columns changed, an anchor set or cleared (`anchorChanged`), the text of the last message grown (`textGrown`), the head of a stream's log gone, the same log read anew (`reread`), another document in its place (`replaced`), the order the views show (`OrderShown`: the
 //! sort marks of the tables, ui/log_table/order_marks); and the list of the
 //! listeners, each of one document. Knows no table: what a table makes of the views is ui/log_table/view_events, of the order ui/log_table/order_marks. The rule of the version is
-//! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; the ring of a
-//! stream lets rows go from its top under the same version (the document's HeadTrimmed, told at once, before the views shown of its
-//! round: `headTrimmed`). Free of Sciter.
+//! that of ReadyView.dataVersion (ui/main_view_fsm): under one version a view grows at its end, a new version replaces it; what else
+//! changes under the same version (listed there) is told here by itself, at once, before the views shown of its round
+//! (`anchorChanged`, `textGrown`, `headTrimmed`). Free of Sciter.
 module ui.view_listeners;
 
-import domain.document : AnchorRows;
+import domain.document : RecordRows, TextGrown;
 import domain.document_id : DocumentId;
 import std.sumtype : match;
 import ui.main_view_fsm : MainViewModel;
@@ -137,7 +137,10 @@ struct ViewListener
     /// later is told twice: as it is set, with no view, and when its row came or went. Told as the
     /// document changes, before any view shown after it: a view's rows are counted anew here, else the ones appended next
     /// would be taken for the row of the anchor, or for another list
-    void delegate(in AnchorRows rows) anchorChanged;
+    void delegate(in RecordRows rows) anchorChanged;
+    /// the text of the last message grew: its row is to be read and measured again, or it came into a view or left it
+    /// (TextGrown). Told as anchorChanged, before any view shown after it
+    void delegate(in TextGrown grown) textGrown;
 }
 
 /// The listeners to the views, each of one document: a view shown is told to those of its document, a change of the columns to all.
@@ -220,11 +223,20 @@ struct ViewListeners
     }
 
     /// An anchor of `doc` was set or cleared
-    void anchorChanged(DocumentId doc, in AnchorRows rows)
+    void anchorChanged(DocumentId doc, in RecordRows rows)
     {
         tell((ref Entry e) {
             if (e.doc == doc && e.listener.anchorChanged !is null)
                 e.listener.anchorChanged(rows);
+        });
+    }
+
+    /// The text of the last message of `doc` grew
+    void textGrown(DocumentId doc, in TextGrown grown)
+    {
+        tell((ref Entry e) {
+            if (e.doc == doc && e.listener.textGrown !is null)
+                e.listener.textGrown(grown);
         });
     }
 

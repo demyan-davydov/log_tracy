@@ -6,7 +6,7 @@
 // functions named ...Json give the text as it is. Messages for the user are ""
 // when there is none. The backend tells the script
 // what changed by calling the global functions of script.js (onDocumentOpened,
-// onMainViewChanged, onSearchViewChanged, onAnchorApplied, onAttachmentsChanged,
+// onMainViewChanged, onSearchViewChanged, onRowMoved, onAttachmentsChanged,
 // onAttachmentSaveProgress, onAttachmentSaved, onAttachmentText, onArchiveListed,
 // onFileInfoChanged, onFiltersChanged, onStreamStatusChanged, onDocumentReopened, onOrderChangeEnded, getAppState),
 // never from inside one of these calls. Kept free of Sciter but for Window:
@@ -200,7 +200,7 @@ export const columns = docId => parsed(xcall("getColumns", docId), []);
 // refused: "limit" | "unavailable" | "gone" (nothing changed then), null if done; max: the
 // anchor limit; full: no room for another anchor (the text: anchorRefusalText in
 // pane-commands.js); pending: taken while a pass runs, the views
-// list it later. The tables are told by D; onAnchorApplied comes whenever a row came or went, now or later
+// list it later. The tables are told by D; onRowMoved comes whenever a row came or went, now or later
 export const setAnchor = (docId, messageIndex, value) =>
     parsed(xcall("setAnchor", docId, messageIndex, value), { refused: null, stream: false, max: 0, full: false, pending: false });
 export const cancelMainView = docId => xcall("cancelMainView", docId);

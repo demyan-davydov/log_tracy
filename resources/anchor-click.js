@@ -13,7 +13,7 @@ export const anchorColumnId = "anchor";
 
 // The notice to show by the cell after `setAnchor` answered `answer` to a click `click` ({ id, anchored, rect }): why it was refused
 // (`click.rect`, [x, y, w, h] in the table; `text` of the refusal, made by `textOf(answer)`); null if it was not, or if the cell is not
-// known. What an anchor changed is told by the backend: to the tables, and to the script by `onAnchorApplied`
+// known. What an anchor changed is told by the backend: to the tables, and to the script by `onRowMoved`
 export function anchorNotice(click, answer, textOf = () => "") {
     if (!answer.refused) return null;
     const text = textOf(answer);

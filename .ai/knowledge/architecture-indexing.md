@@ -78,7 +78,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   `LogIndex.updateAnchor` lists or unlists a message only where an index covers it (the
   `scanned` of its `MatchStage`): the pass lists the rest by its snapshot of the anchors. A
   row it adds or takes out of the filtered main view moves the positions the search covers
-  with it. It tells the rows it changed (`AnchorRows`): in the answer of `LogDocument.setAnchor` when no
+  with it. It tells the rows it changed (`RecordRows`): in the answer of `LogDocument.setAnchor` when no
   pass ran, by `AnchorApplied` when it was pending (both reach the tables by `ViewListener.anchorChanged`), so the
   tables edit their rows by what changed, not by counting rows that grow meanwhile. With
   anchors and no search the search stage still follows the load (`LogIndex.partOf`), not a
@@ -87,6 +87,13 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   The anchors a file had last time (`importAnchors`, at open) are listed so too: a `quiet`
   search request (`PendingRequest`) builds the search stage anew with no operation told, so the
   view shows them as they come (`ContentGrown`) instead of a "Searching" it wasn't asked for.
+- The last record of a format that can tell what of it may be read (`UnfinishedRecordFormat`) is shown while it may
+  still grow, so what a filter and the search made of it may be otherwise once more text comes. The pass that read
+  the text tells it at once (`LastTextRead`: the row is measured again while a search goes on) and remembers the record;
+  `LogIndex.recheckGrown` checks it between passes, on the UI thread (`LogDocument.passFinished`, however the pass ended),
+  and puts its row in or takes it out as an anchor's (`LogIndex.place`, shared with `updateAnchor`). A text is another one by
+  its end or its last bytes (`Bunch.lastChanged`): a writer may write over an end mark of a file (`utils/rewrite_watch`), so
+  the end may go back. Views to be built anew are not checked: the pass reads the text itself.
 - A filter or a search asked while the sort by time runs waits for its end and is told so first
   (`OperationWaits`, once; the told mark is the request's, `PendingRequest.told`;
   `LogDocument.tellWaiting`): the machines show it waiting (`FilterWaits`, `SearchWaits`:
@@ -146,7 +153,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   taken as it is, an incomplete DLT record dropped, the open messages of a `PartedFormat`
   closed), and `LogIndex.behind` starts a pass for it without new bytes. What was taken
   stays: `Records.decode` gives the format the data up to the next record (the last one: up
-  to the bytes split when the `Records` was given), so a text record doesn't take the bytes
+  to the bytes split when the `Records` was given, or read of it while it is unfinished), so a text record doesn't take the bytes
   written after it. The document is complete (`DocumentState.complete`, computed:
   `!expectsMore && indexed`, no event yet: the interface will tell it when it shows it) when
   nothing is on its way and every record of the bytes taken is found; `loaded` is once for good,

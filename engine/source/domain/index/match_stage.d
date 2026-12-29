@@ -77,7 +77,7 @@ struct MatchStage
     }
 
     //! @brief `position` is the one it scans next: it is taken now, a row the caller
-    //! lists itself (an anchor, listed whatever the stage finds)
+    //! lists, or not, itself (an anchor, a record whose text grew)
     //! @return true if taken
     bool takeNext(size_t position) pure nothrow @nogc @safe
     {

@@ -4,7 +4,7 @@
 //! and knows no Sciter: the behavior that shows it (ui/log_table_behavior) joins it to an element.
 module ui.log_table.log_table;
 
-import domain.document : AnchorRows, Document;
+import domain.document : Document, RecordRows;
 import domain.document_id : DocumentId;
 import ptable.columnar : ColumnarModel;
 import ptable.columnhost : ColumnHost;
@@ -133,7 +133,7 @@ final class LogTable
         showOrder(source.session.lastOrderShown(source.docId)); // a table made later starts as its document shows
         ViewListener ears;
         ears.orderChanged = (in OrderShown order) { showOrder(order); };
-        ears.anchorChanged = (in AnchorRows rows) { anchorChanged(source.search ? rows.search : rows.main); };
+        ears.anchorChanged = (in RecordRows rows) { anchorChanged(source.search ? rows.search : rows.main); };
         _viewsHandle = source.session.subscribeViews(source.docId, ears);
         _lookHandle = look.subscribe((const LookChange change) {
             host.setMargins(sidesOf(look)); // nothing told when they are the same

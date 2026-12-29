@@ -1,6 +1,7 @@
 //! How a table's model turns the views of a document it hears (ui/view_listeners) into `ModelChange`s, and where its rows begin
 //! among the positions of the view. Free of Sciter. The rule is that of ReadyView.dataVersion (ui/main_view_fsm): under one version
-//! a view grows at its end and the ring of a stream lets rows go from its top (`headGone`), a new version replaces it; the version
+//! a view grows at its end, the ring of a stream lets rows go from its top (`headGone`), a row comes or goes in place (`recount`,
+//! `textGrown`), a new version replaces it; the version
 //! right after (or a few after, told as one: ViewVersion.steps), of its records reordered (ViewVersion.reordering), is the rows there were, and maybe more, in another order
 //! (`reordered`: a log that grows had records that waited for a batch), or the rows there were and more as records were merged into a sorted log (Reorder.tailMerged: the window stays where it was).
 module ui.log_table.view_events;
@@ -105,6 +106,28 @@ struct ViewChangeTracker
     size_t recount(size_t end)
     {
         return _count = rows(end);
+    }
+
+    /// The text of the record at `position` grew. `moved`: that brought its row into the view there, or took it out from there,
+    /// under the same version: the positions end at `end` now, and what is appended next is counted from them. Returns false if
+    /// the model has nothing to hear: it doesn't know the row yet, or the row went from the top
+    bool textGrown(size_t position, bool moved, size_t end, out ModelChange change)
+    {
+        import std.algorithm.comparison : min;
+
+        size_t row;
+        const held = rowOf(position, row);
+        if (moved)
+        {
+            // The rows appended that the model wasn't told of are new to it too
+            change = ModelChange(ModelChange.Kind.tailReplaced, min(row, _count));
+            _count = rows(end);
+            return true;
+        }
+        if (!held || row >= _count)
+            return false;
+        change = ModelChange(ModelChange.Kind.rows, row, row + 1);
+        return true;
     }
 
     /// The head of the log went: the view begins at `first` now, read of it. Rows went from the top if it begins later than the
@@ -261,4 +284,19 @@ unittest
     t.next(ViewVersion(true, 1), 10, 0, c);
     t.restart();
     assert(t.next(ViewVersion(true, 1), 12, 0, c) && c.kind == ModelChange.Kind.everything);
+}
+
+@("ViewChangeTracker: a text grown is its row read again, or the rows from it on others if it came or went; a row not told yet is counted later")
+unittest
+{
+    ViewChangeTracker t;
+    ModelChange c;
+    t.begin(ViewVersion(true, 1), 15, 5);
+    assert(t.textGrown(14, false, 15, c) && c == ModelChange(ModelChange.Kind.rows, 9, 10), "the rows begin at position 5");
+    assert(!t.textGrown(15, false, 16, c), "it came and grew at once");
+    assert(!t.textGrown(4, false, 16, c), "gone from the top");
+    assert(t.textGrown(14, true, 14, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "left");
+    assert(!t.next(ViewVersion(true, 1), 14, 5, c), "the rows it left are counted");
+    assert(t.textGrown(16, true, 17, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "with two rows not told before it");
+    assert(t.next(ViewVersion(true, 1), 18, 5, c) && c == ModelChange(ModelChange.Kind.count, 12, 13));
 }

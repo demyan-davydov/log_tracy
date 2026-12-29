@@ -146,7 +146,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   more records could come after these when it was taken (bytes not split yet, a source not
   complete), taken by `RecordStore.lease` on the holder's thread, which polls the source: the
   one definition of a growing log. Knows formats only through `LogFormat`, `formats/registry` (detecting, choosing and creating a format) and the interfaces a format may add, asked by a cast (`PartedFormat`,
-  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat` and `DatedFormat`).
+  `TransferringFormat`, both a `MarkedFormat`; `TimedFormat`, and of it `ScanTimedFormat` and `DatedFormat`; `UnfinishedRecordFormat`).
 - `log_algebra/`: the engine of the record sets, pure D; `log_script/`: the programs of AI over
   them (QuickJS-NG). Both: `.ai/knowledge/architecture-scripts.md`.
 - `mcp/`: the core of the MCP server: sessions, tools, investigations and findings:
@@ -235,11 +235,15 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   the view grows too. The session tells the tables at once (`ViewListener.anchorChanged`: from
   `setAnchor`, or at the dispatch of `AnchorApplied`), before the views shown after it: the table
   reads that row again before it counts the rows the view grew by. The script only asks the numbers
-  of the records anew (`onAnchorApplied`, queued whenever a row came or went). Another exception: the ring of a stream lets rows go from the top
+  of the records anew (`onRowMoved`, queued whenever a row came or went). So does the last message when more text comes to it, shown while
+  it could still grow (`TextGrown`, `ViewListener.textGrown`): told as the text is read (the table
+  reads the row again), and once more after the pass if its row came or went (the table replaces its tail from it on,
+  `tailReplaced`; what is picked above it stays). Both are delivered in their round as `HeadTrimmed`.
+  Another exception: the ring of a stream lets rows go from the top
   of the views under the same version (their positions are absolute: the rows left keep theirs).
   The document tells it by `HeadTrimmed`, published before any event that follows the trim (the
   ends of the operations a pass ends with, the events of later passes) and delivered in the round
-  of the trim (the document dispatches its events again while a trim is to tell: in such a round
+  of the trim (the document dispatches its events again while a trim, or a text grown, is to tell: in such a round
   the events published in its first dispatch come a round earlier, after it); where each view begins now is read of it (`DocumentView.firstPosition`: a view
   built anew begins at its own first, 0 after a filter or a search, the first record left with
   no filter). The session tells the tables at once (`ViewListener.headTrimmed`, before the views

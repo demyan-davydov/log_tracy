@@ -2934,6 +2934,40 @@ unittest
     assert(!f.table.hasTextSelected);
 }
 
+@("Table: rows replaced from one on, fewer now (tailReplaced): what is above stays, the current row that went is none; only a table that follows its end moves")
+unittest
+{
+    // A guard: the table did so before the contract of tailReplaced said that there may be fewer
+    import std.array : array;
+    import std.range : iota;
+
+    foreach (follows; [false, true])
+    {
+        auto f = make(1000);
+        f.table.followEnd(true);
+        f.table.paint(f.canvas);
+        f.table.selectRow(2, Pick.replace);
+        f.table.selectRow(4, Pick.extend);
+        if (follows)
+            f.table.setFollowingEnd(true);
+        else
+            f.table.scrollTo(100);
+        f.table.paint(f.canvas);
+        const before = f.table.position;
+        f.model.reorderGrown(iota(999UL).array, 999);
+        f.table.paint(f.canvas);
+        long row;
+        assert(f.table.currentRow(row) && row == 4 && f.table.selectedCount == 3);
+        assert(f.table.isFollowingEnd == follows && (f.table.position == before) == !follows);
+        assert(!follows || f.table._viewport.endInView, "the last row left is in view");
+
+        f.table.selectRow(998, Pick.replace);
+        f.model.reorderGrown(iota(998UL).array, 998);
+        f.table.paint(f.canvas);
+        assert(!f.table.currentRow(row) && f.table.selectedCount == 0);
+    }
+}
+
 @("Table: rows reordered as they grew that touch what is picked keep a scroll under way: the window is not moved")
 unittest
 {

@@ -350,10 +350,10 @@ final class AppSession
     /// The calls of the script queued since the last time, in order: the news
     /// of the save of a file (onAttachmentSaved), the ends of the reads of the
     /// text of a file (onAttachmentText), then the documents opened and
-    /// the anchors applied (onAnchorApplied), as they came, then the views that
+    /// the rows an anchor or a text grown moved (onRowMoved), as they came, then the views that
     /// changed, each followed by the order its views show (to the tables drawn by D, ViewListener.orderChanged: a
-    /// reorder after the rows reordered). The tables hear of an anchor before all of them, as its document tells it
-    /// (ViewListener.anchorChanged): the row of the anchor is edited in place before the rows its view grew by are
+    /// reorder after the rows reordered). The tables hear of an anchor, and of a text grown, before all of them, as the document
+    /// tells it (ViewListener.anchorChanged, textGrown): the row of the anchor is edited in place before the rows its view grew by are
     /// counted, which take that row in already
     ScriptCall[] takeScriptCalls()
     {
@@ -1199,7 +1199,7 @@ final class AppSession
 
     /// Sets or clears the anchor of a message. The tables of the document are told here (ViewListener.anchorChanged): the
     /// row of the message looks another way, and may have come into a view or left it; of an anchor the views take later,
-    /// they are told that once it is applied. The script hears `onAnchorApplied` whenever a row came or went, now or then.
+    /// they are told that once it is applied. The script hears `onRowMoved` whenever a row came or went, now or then.
     /// Returns: JSON `{"refused": null | "limit" | "unavailable" | "gone" (the
     /// message went with the earlier records of a stream), "stream": <of a
     /// stream>, "max": <the anchor limit>, "full": <no room for another anchor now>, "pending": <the
@@ -1221,7 +1221,7 @@ final class AppSession
         {
             saveAnchors(docId);
             // Pending: no row came or went yet, but the mark is there already
-            tellAnchor(docId, AnchorRows(cast(size_t) messageIndex, change.rows.main, change.rows.search));
+            tellAnchor(docId, RecordRows(cast(size_t) messageIndex, change.rows.main, change.rows.search));
         }
         JSONValue json = ["full": doc.anchorsFull];
         json["max"] = Anchors.MaxAnchors;
@@ -2375,6 +2375,12 @@ final class AppSession
         events.subscribe((const DocumentEvent!AnchorApplied e) {
             tellAnchor(e.docId, e.event.rows);
         });
+        // The text of the last message grew: likewise, before the views of the round
+        events.subscribe((const DocumentEvent!TextGrown e) {
+            _viewListeners.textGrown(e.docId, e.event);
+            if (e.event.rows.moved)
+                _scriptCalls ~= ScriptCall("onRowMoved", idOf(e.docId));
+        });
         // Why a stream shows no record: a state of its main view, said over the empty table
         events.subscribe((const DocumentEvent!StreamWaitChanged e) {
             processDocumentEvent(e.docId, e.event);
@@ -2450,11 +2456,11 @@ final class AppSession
 
     // An anchor of the document was set or cleared, or its row came into the views later: the tables hear it at once, the script when a row
     // came or went (the numbers of the records are others)
-    private void tellAnchor(DocumentId docId, in AnchorRows rows)
+    private void tellAnchor(DocumentId docId, in RecordRows rows)
     {
         _viewListeners.anchorChanged(docId, rows);
         if (rows.moved)
-            _scriptCalls ~= ScriptCall("onAnchorApplied", idOf(docId));
+            _scriptCalls ~= ScriptCall("onRowMoved", idOf(docId));
     }
 
     private void processDocumentEvent(E)(DocumentId docId, in E e)
@@ -6297,29 +6303,29 @@ unittest
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     auto doc = f.docOf(testPath("/logs/a.log"));
 
-    AnchorRows[] told;
+    RecordRows[] told;
     ViewListener ears;
-    ears.anchorChanged = (in AnchorRows rows) { told ~= rows; };
+    ears.anchorChanged = (in RecordRows rows) { told ~= rows; };
     f.session.subscribeViews(id, ears);
     f.session.takeScriptCalls();
-    size_t scriptTold() { return f.session.takeScriptCalls().filter!(c => c.name == "onAnchorApplied").array.length; }
+    size_t scriptTold() { return f.session.takeScriptCalls().filter!(c => c.name == "onRowMoved").array.length; }
 
     AnchorChange applied;
-    applied.rows = AnchorRows(4, true, false);
+    applied.rows = RecordRows(4, true, false);
     doc.anchorChange = applied;
     auto answer = parseJSON(f.session.setAnchor(id, 4, true));
-    assert(!answer["pending"].boolean && told == [AnchorRows(4, true, false)]);
+    assert(!answer["pending"].boolean && told == [RecordRows(4, true, false)]);
     assert(scriptTold == 1, "the numbers of the records are others");
 
     AnchorChange pending;
     pending.pending = true;
     doc.anchorChange = pending;
     answer = parseJSON(f.session.setAnchor(id, 4, true));
-    assert(answer["pending"].boolean && told.length == 2 && told[1] == AnchorRows(4, false, false));
+    assert(answer["pending"].boolean && told.length == 2 && told[1] == RecordRows(4, false, false));
 
     doc.anchorChange = AnchorChange.init; // as asked already, or no view moved
     answer = parseJSON(f.session.setAnchor(id, 4, false));
-    assert(!answer["pending"].boolean && told.length == 3 && told[2] == AnchorRows(4, false, false), "no row came or went");
+    assert(!answer["pending"].boolean && told.length == 3 && told[2] == RecordRows(4, false, false), "no row came or went");
 
     doc.anchorChange = AnchorChange(AnchorRefusal.limit);
     f.session.setAnchor(id, 5, true);
@@ -6334,10 +6340,52 @@ unittest
     const id = f.session.openFile(testPath("/logs/a.log")).docId;
     f.session.takeScriptCalls();
 
-    f.docOf(testPath("/logs/a.log")).bus.publish(AnchorApplied(AnchorRows(7, false, true)));
+    f.docOf(testPath("/logs/a.log")).bus.publish(AnchorApplied(RecordRows(7, false, true)));
     f.session.dispatchEvents();
-    const calls = f.session.takeScriptCalls().filter!(c => c.name == "onAnchorApplied").array;
+    const calls = f.session.takeScriptCalls().filter!(c => c.name == "onRowMoved").array;
     assert(calls.length == 1 && calls[0].docId == id.toInt());
+}
+
+@("DocumentRows: a text grown is told before the views of the round: its row read again, or the rows from it on others; rows that came are counted after")
+unittest
+{
+    import domain.document : TextGrown;
+    import std.conv : to;
+    import ui.log_table.document_model : DocumentRows;
+
+    auto f = Fixture.make();
+    const path = testPath("/logs/a.log");
+    const id = f.session.openFile(path).docId;
+    auto doc = f.docOf(path);
+    doc.view.end = 100;
+    doc.bus.publish(OperationStarted(Document.Operation.BuildOffsetIndex));
+    doc.bus.publish(OperationFinished(Document.Operation.BuildOffsetIndex));
+    f.session.dispatchEvents();
+    f.session.takeScriptCalls();
+    auto rows = new DocumentRows(f.session, id, false);
+    ModelChange[] heard;
+    const handle = rows.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heard ~= c; });
+    scope (exit)
+        rows.unsubscribe(handle);
+    // What the table hears and how often the script is told to count the records anew
+    size_t round(TextGrown grown, size_t end)
+    {
+        heard = null;
+        doc.view.end = end;
+        doc.bus.publish(ContentGrown());
+        doc.bus.publish(grown);
+        f.session.dispatchEvents();
+        return f.session.takeScriptCalls().filter!(c => c.name == "onRowMoved").array.length;
+    }
+
+    assert(round(TextGrown(RecordRows(99), 99), 102) == 0);
+    assert(heard == [ModelChange(ModelChange.Kind.rows, 99, 100), ModelChange(ModelChange.Kind.count, 100, 102)], heard.to!string);
+    assert(round(TextGrown(RecordRows(101, true), 101), 101) == 1, "left the view");
+    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 101)], heard.to!string);
+    assert(round(TextGrown(RecordRows(120, true), 101), 104) == 1, "came, and two more");
+    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 101)], heard.to!string);
+    assert(round(TextGrown(RecordRows(120, false, true), TextGrown.nowhere, 3), 104) == 1);
+    assert(heard == [], "of the other view");
 }
 
 @("AppSession: the tables hear of an anchor applied before the views that changed in the same round")
@@ -6351,12 +6399,12 @@ unittest
     string[] heard;
     ViewListener ears;
     ears.viewShown = (bool search, ViewVersion v) { heard ~= search ? "search" : "main"; };
-    ears.anchorChanged = (in AnchorRows rows) { heard ~= "anchor"; };
+    ears.anchorChanged = (in RecordRows rows) { heard ~= "anchor"; };
     f.session.subscribeViews(id, ears);
 
     auto bus = f.docOf(testPath("/logs/a.log")).bus;
     bus.publish(OperationProgress(Document.Operation.BuildOffsetIndex, 0.5f)); // the view grew
-    bus.publish(AnchorApplied(AnchorRows(7, true, false)));
+    bus.publish(AnchorApplied(RecordRows(7, true, false)));
     f.session.dispatchEvents();
     f.session.takeScriptCalls();
     const anchor = heard.countUntil("anchor"), view = heard.countUntil("main");

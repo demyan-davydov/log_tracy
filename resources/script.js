@@ -1252,9 +1252,9 @@ globalThis.onFiltersChanged = function (docId) {
     panes.get(docId)?.filtersChanged();
 };
 
-// Native: an anchor brought a row into a view or took one out, at once or, set while a load, a filter or a search
-// ran, now (the tables were told by D). An anchored message is listed in the search results
-globalThis.onAnchorApplied = function (docId) {
+// Native: a row came into a view or left it, as an anchor was set or cleared (at once or, set while a load, a filter or a
+// search ran, now) or as the text of the last message grew (the tables were told by D). An anchored message is listed in the search results
+globalThis.onRowMoved = function (docId) {
     panes.get(docId)?.updateCounts();
 };
 

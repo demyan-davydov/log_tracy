@@ -89,8 +89,9 @@ struct ModelChange
         /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
-        /// the items from `first` on are others, and there may be more; those before it the same, each item with the id it
-        /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew).
+        /// the items from `first` on are others, and there may be more or fewer; those before it the same, each item with the id it
+        /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew, a
+        /// record that came into the view or left it as its text grew).
         /// The table's window stays where it was, as does a scroll under way; what is picked stays if all of it is before
         /// `first`, else the current row alone, by its id (`Table.replaceTail`). `last` and `keepsFollowing` are not used
         tailReplaced,
@@ -190,7 +191,7 @@ version (unittest)
             tell(ModelChange(ModelChange.Kind.reordered));
         }
 
-        /// The items show the numbers of `numbers`, of which there are more: the rows from `first` on replaced as the
+        /// The items show the numbers of `numbers`, of which there may be more or fewer: the rows from `first` on replaced as the
         /// rows grew (`ModelChange.Kind.tailReplaced`)
         void reorderGrown(ulong[] numbers, size_t first)
         {
