@@ -89,7 +89,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   view shows them as they come (`ContentGrown`) instead of a "Searching" it wasn't asked for.
 - The last record of a format that can tell what of it may be read (`UnfinishedRecordFormat`) is shown while it may
   still grow, so what a filter and the search made of it may be otherwise once more text comes. The pass that read
-  the text tells it at once (`LastTextRead`: the row is measured again while a search goes on) and remembers the record;
+  the text tells it at once (`LastRecordGrown`: the row is measured again while a search goes on) and remembers the record;
   `LogIndex.recheckGrown` checks it between passes, on the UI thread (`LogDocument.passFinished`, however the pass ended),
   and puts its row in or takes it out as an anchor's (`LogIndex.place`, shared with `updateAnchor`). A text is another one by
   its end or its last bytes (`Bunch.lastChanged`): a writer may write over an end mark of a file (`utils/rewrite_watch`), so

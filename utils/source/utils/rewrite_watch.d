@@ -4,15 +4,16 @@ module utils.rewrite_watch;
 
 import utils.mapped_file : MappedFile;
 
+//! How many of the last bytes of a file a writer may write over by each append: "]" of an array, "</log4j:events>".
+//! RewriteWatch takes that for no rewrite, so who shows a text that ends there is to notice it itself
+enum size_t endMarkRoom = 64;
+
 //! @brief Remembers the last bytes of a mapped file and compares them once the file was written since.
 //! The last ones: a log written anew has other times there even if it starts the same, and a format
 //! that keeps its length in a header changes its first bytes as it grows. One thread, as
 //! MappedFile.grow
 struct RewriteWatch
 {
-    // What a writer may write over at the end by each append: "]" of an array, "</log4j:events>"
-    private enum size_t endMarkRoom = 64;
-
     private ubyte[512] _last; // the last bytes of the file, _count of them
     private size_t _count;
     private size_t _end; // where they end: the length of the file then

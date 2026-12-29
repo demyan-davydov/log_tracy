@@ -63,6 +63,7 @@ import log_core.log_format : ColumnInfo, LogFormat, MarkedFormat, PartedFormat, 
     TransferMessage, TransferringFormat, UnfinishedRecordFormat;
 import log_core.log_message : LogMessage, maxRecordLength, TimeKind, timeSet;
 import utils.chunked_array : lowerBoundBy;
+import utils.rewrite_watch : endMarkRoom;
 
 import std.typecons : Rebindable;
 
@@ -663,11 +664,10 @@ final class RecordStore
     }
 
     // What the text of an unfinished record ends with: with where it ends, tells whether it reads otherwise. The last
-    // bytes of a file may be others though it only grows: an end mark written over (utils/rewrite_watch, endMarkRoom)
+    // bytes of a file may be others though it only grows: an end mark written over (endMarkRoom)
     private static ulong tailOf(const(ubyte)[] text) pure nothrow @nogc
     {
-        enum room = 64;
-        return hashOf(text[$ > room ? $ - room : 0 .. $]);
+        return hashOf(text[$ > endMarkRoom ? $ - endMarkRoom : 0 .. $]);
     }
 
     // Finds records by the format into the offsets of `bunch`, with their times to count by

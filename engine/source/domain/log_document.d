@@ -482,7 +482,7 @@ class LogDocument : Document
         // external subscribers see the events that follow
         _events.subscribe((const PassProgress e) { passProgress(e); });
         _events.subscribe((const IndexGrown e) { indexGrown(e); });
-        _events.subscribe((const LastTextRead e) { lastTextRead(e.record); });
+        _events.subscribe((const LastRecordGrown e) { lastRecordGrown(e.record); });
         _events.subscribe((const PassFinished e) { passFinished(e); });
         _events.subscribe((const DescriptionsLoaded e) { descriptionsLoaded(e); });
         _descriptionsSlot = BackgroundSlot(null);
@@ -613,7 +613,7 @@ class LogDocument : Document
 
     //! A pass read more text of the last record: its row, where a view shows it, is told in the round to be read again. The
     //! pass goes on; whether it is still in the views is for recheckGrown
-    private void lastTextRead(size_t record)
+    private void lastRecordGrown(size_t record)
     {
         auto grown = TextGrown(RecordRows(record));
         if (!_index.mainViewPositionOf(record, grown.mainAt))

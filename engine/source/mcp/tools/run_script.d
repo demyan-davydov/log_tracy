@@ -985,10 +985,9 @@ unittest
         ~ `return log.waitRecords(3, {timeoutMs: 5000}) ? log.count() : -1;`), () => f.growStream(id, bytes("10:02 c\n"), 3));
     assert(!came.isError && came.structured["value"].integer == 3, came.text);
     const grown = whileWaiting(f, Fixture.program(`return openLogById(` ~ id
-        ~ `).records().where(text(re("fault"))).waitFirst({timeoutMs: 1000});`), () {
-        f.growStream(id, bytes(" fault\n"), 3); // no record more: nothing to wait for but the end of the wait
-        waitUntil(() => f.scans.waitingForLogs == 0, "the end of the wait for a record", () { f.store.dispatchEvents(); });
-    });
+        ~ `).records().where(text(re("fault"))).waitFirst({timeoutMs: 5000});`),
+        // The record after it ends the wait; the text alone doesn't, only the time (log_script/script_run, "waitFirst: the last record...")
+        () => f.growStream(id, bytes(" fault\n10:03 d\n"), 4));
     assert(!grown.isError && grown.text.startsWith("Record #2 of log " ~ id), grown.text);
 }
 

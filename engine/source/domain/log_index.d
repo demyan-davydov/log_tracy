@@ -65,7 +65,7 @@ struct IndexGrown
 //! A pass read more text of the last record, shown while unfinished (RecordStore.findUnfinished): its rows read it from now
 //! on. Told at once, before the stages after go on, however long they take: what the filter and the search make of the text
 //! is checked once the pass ended (LogIndex.recheckGrown). Published from the worker thread
-struct LastTextRead
+struct LastRecordGrown
 {
     size_t record;
 }
@@ -138,7 +138,7 @@ struct LogIndex
     //! size_t.max: none asked. Of the UI thread while no pass runs, of the worker of a pass
     private size_t _closeRangesFrom = size_t.max;
     private enum noRecord = size_t.max;
-    // The record whose text a pass read more of (LastTextRead), till the views follow it (recheckGrown). Of the worker of a
+    // The record whose text a pass read more of (LastRecordGrown), till the views follow it (recheckGrown). Of the worker of a
     // pass, of the UI thread while none runs
     private size_t _grownRecord = noRecord;
     private Anchors _anchors; // as they were when last told: the worker reads them
@@ -926,7 +926,7 @@ struct LogIndex
             return place(msgIndex, main, search);
     }
 
-    //! @brief The views follow the text that came to the last record, shown while unfinished (LastTextRead):
+    //! @brief The views follow the text that came to the last record, shown while unfinished (LastRecordGrown):
     //! what a filter and the search made of the text before may be otherwise now. An anchored record stays; a filter or
     //! a search stopped keeps what it has. The record is remembered however the pass that read the text ended, till this
     //! call, which forgets it, or till the views are built anew (setViewFilter).
@@ -1401,7 +1401,7 @@ struct LogIndex
             if (bunch.lastChanged)
             {
                 _grownRecord = last;
-                _events.publish(LastTextRead(last));
+                _events.publish(LastRecordGrown(last));
             }
             if (!appended)
             {
@@ -4629,14 +4629,14 @@ version (unittest)
         return index.recheckGrown(&index._anchors.has, grown);
     }
 
-    //! The records whose text the passes read more of since the last call (LastTextRead)
+    //! The records whose text the passes read more of since the last call (LastRecordGrown)
     private size_t[] textsRead(ref LogIndex index)
     {
         import utils.event_bus.event_bus_async : EventBusAsync;
 
         size_t[] records;
         auto events = cast(EventBusAsync) index._events;
-        events.subscribe((const LastTextRead e) { records ~= e.record; });
+        events.subscribe((const LastRecordGrown e) { records ~= e.record; });
         events.dispatch();
         return records;
     }
@@ -4692,7 +4692,7 @@ unittest
     assert(mainRecords(index) == [0, 2] && foundRecords(index) == [0, 2] && !index.behind);
 }
 
-@("LogIndex: more text of the last record is told as it is read (LastTextRead), nothing to follow if it moves no row; closed with no more text, nothing is")
+@("LogIndex: more text of the last record is told as it is read (LastRecordGrown), nothing to follow if it moves no row; closed with no more text, nothing is")
 unittest
 {
     auto source = new GrowingSource(4096);
