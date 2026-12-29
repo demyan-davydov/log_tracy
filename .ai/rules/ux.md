@@ -661,12 +661,15 @@ modules stay: without them an agent makes its own.
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
     a `<button>` with its look taken off: what is left of a button's style (the height, the font
     of the control, the baseline) shows as a link that does not sit in its line.
-60. **A record cut by the end of a file is shown when it is whole.** A log being written shows
-    a line, or a record of another format, once its end has come; a file is never taken as
-    finished, so what is cut by its end waits for as long as the file does not grow. Known
+60. **A line cut by the end of a file is shown when it is whole; the last record, by the whole lines it has.** A log being
+    written shows a line, or a record of another format, once its end has come; a file is never taken as
+    finished, so what is cut by its end waits for as long as the file does not grow. The last record of a
+    format whose record ends where the next begins (kmsg, custom text with stack traces) is shown at once by its whole
+    lines, and the lines that come go on with it in its row: the filter and the search are asked of it again, so the row
+    may come, or go (a rule of what a message must not have), while the table keeps its place and the other rows picked (the
+    user, 2026-12-29: the last message of a program that crashed is often the one looked for). Known
     limitation, the user accepted it: the last line of a file with no line break after it stays
-    out (so does the last record of a format whose record ends where the next begins: kmsg), and
-    nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
+    out, and nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
 55. **A log read another way keeps its search.** When a log opens anew by itself because its first
     bytes, or the lines that came since, told another format (a stream, a log empty or short when opened), the query it was searched by
     runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks

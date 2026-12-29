@@ -18,7 +18,11 @@ import core.stdc.string : memchr;
 //! continuation line that doesn't fit starts a record, and a line longer than
 //! that is cut into records of that size, so any data has records of bounded size.
 //! The first line of the data always starts a record.
-abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
+//!
+//! The last record of a multiline format waits for the line after it, which may go on with it; it is read
+//! up to its last whole line meanwhile (UnfinishedRecordFormat). So the lines after the first one must be of the
+//! payload alone (decodeText).
+abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat, UnfinishedRecordFormat
 {
     //! A record longer than this is cut at its next line, a line longer than
     //! this is cut into records of this size (see log_core.log_message)
@@ -41,7 +45,9 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
         return true;
     }
 
-    //! @brief Decodes the text of a record: its lines without the last line break
+    //! @brief Decodes the text of a record: its lines without the last line break. The time, the level and every field but the
+    //! payload are told by the first line alone: the last record of a multiline format is shown before all its lines came
+    //! (shownEnd), and what is told of it then must not change (the contract test of formats/registry)
     protected abstract bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc;
 
     //! @brief The time of a record by the first line of its text (its continuation lines
@@ -126,6 +132,11 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
     {
         return timeIn!(TextEncoding.utf8)(this, data, offset, ns, kind);
     }
+
+    final override size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        return shownEndIn!(TextEncoding.utf8)(this, data, offset);
+    }
 }
 
 //! @brief The dates of the records of a text format as DatedFormat tells them, by `keyOf` of the start of a text: for a format
@@ -172,7 +183,7 @@ LogFormat inEncoding(TextFormat format, TextEncoding encoding) pure nothrow @saf
 
 //! A text format reading UTF-16: it finds the lines and records in UTF-16 and
 //! gives the format their text in UTF-8
-private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat, DatedFormat
+private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat, DatedFormat, UnfinishedRecordFormat
 {
     private const TextFormat _text;
 
@@ -221,6 +232,11 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTime
     override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
     {
         return timeIn!encoding(_text, data, offset, ns, kind);
+    }
+
+    override size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        return shownEndIn!encoding(_text, data, offset);
     }
 
     override bool givesDateKeys() const pure nothrow @nogc
@@ -321,6 +337,27 @@ private const(ubyte)[] recordIn(TextEncoding encoding)(const TextFormat format, 
     if (offset >= data.length)
         return null;
     return data[offset .. recordEnd!encoding(format, data, offset, true)];
+}
+
+//! @returns the end of the last whole line of the unfinished record at `offset` (UnfinishedRecordFormat.shownEnd): the scan
+//! stopped there, so every whole line after its start goes on with it. The line after them, cut by the end of the data, may
+//! start another record: it is left out. 0: no whole line yet, or a format of one line a record, which the scan finds whole
+private size_t shownEndIn(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t offset) nothrow @nogc
+{
+    enum unit = unitSize!encoding;
+    if (!format._multiline)
+        return 0;
+    // From the end: the data after `offset` are less than two records
+    for (size_t end = data.length - data.length % unit; end >= offset + unit; end -= unit)
+    {
+        static if (encoding == TextEncoding.utf8)
+            const breaks = data[end - 1] == '\n';
+        else
+            const breaks = unitAt!encoding(data, end - 2) == '\n';
+        if (breaks)
+            return end;
+    }
+    return 0;
 }
 
 //! @returns the time of the record at `offset` by its first line (TextFormat.timeOfText)
@@ -751,6 +788,32 @@ unittest
     assert(r.count == 1 && offsets[0] == 0 && r.next == 6);
     r = multi.scanRecords(bytes("#a\n x\n#b\n"), r.next, offsets[], true);
     assert(r.count == 1 && offsets[0] == 6 && r.next == 9);
+}
+
+@("TextFormat.shownEnd: a multiline record that waits for its end is read up to its last whole line; a format of lines has none to read")
+unittest
+{
+    import std.conv : text;
+
+    // With characters whose UTF-16 has a 0x0A byte, no line break
+    enum log = "#a \u0A0A\r\n \u0A0Ax\n\n goes on";
+    enum wholeLines = "#a \u0A0A\r\n \u0A0Ax\n\n";
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        const(ubyte)[] of(string s) => encoding == TextEncoding.utf8 ? bytes(s) : utf16Bytes(s, encoding);
+        auto multi = cast(const UnfinishedRecordFormat) inEncoding(new HashFormat(true), encoding);
+        auto lines = cast(const UnfinishedRecordFormat) inEncoding(new HashFormat(false), encoding);
+        assert(multi !is null && lines !is null);
+        const before = of("#0\n"), data = before ~ of(log);
+        const first = before.length + of("#a \u0A0A\r\n").length, second = before.length + of("#a \u0A0A\r\n \u0A0Ax\n").length;
+        const last = before.length + of(wholeLines).length;
+        foreach (length; before.length .. data.length + 1)
+        {
+            const expected = length < first ? 0 : length < second ? first : length < last ? second : last;
+            assert(multi.shownEnd(data[0 .. length], before.length) == expected, text(encoding, ", ", length));
+            assert(lines.shownEnd(data[0 .. length], before.length) == 0, "a whole line is a record found");
+        }
+    }
 }
 
 @("TextFormat: the UTF-8 byte order mark is skipped")

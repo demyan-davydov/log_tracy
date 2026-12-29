@@ -1423,6 +1423,84 @@ version (unittest)
         }
         assert(dated is null || !dated.givesDateKeys || dates.length > 2, what ~ ": dates of other days and months with their keys");
     }
+
+    //! Asserts, of `data` cut anywhere, that what `format` gives to read of its last record is that record: found as one
+    //! record by the scan, of the time, the level and the fields of the whole one, whose payload goes on from it
+    //! @returns whether anything was given to read
+    private bool assertShownAsWhole(const LogFormat format, const(ubyte)[] data, string what)
+    {
+        import std.algorithm.searching : startsWith;
+        import std.conv : text;
+
+        const unfinished = cast(const UnfinishedRecordFormat) format;
+        if (unfinished is null || cast(const MarkedFormat) format !is null)
+            return false; // of a marked one the store shows whole records only
+        bool shown;
+        LogMessage!wchar part, whole;
+        foreach (length; 0 .. data.length + 1)
+        {
+            const cut = data[0 .. length], at = text(what, ", cut at ", length);
+            size_t[64] offsets;
+            size_t from;
+            for (;;) // to where the scan stops, passing nothing over
+            {
+                const r = format.scanRecords(cut, from, offsets[], false);
+                if (r.count == 0 && r.next == from)
+                    break;
+                from = r.next;
+            }
+            const end = from < length ? unfinished.shownEnd(cut, from) : 0;
+            if (end == 0)
+                continue;
+            shown = true;
+            assert(end > from && end <= length, at);
+            const r = format.scanRecords(cut[0 .. end], from, offsets[], true);
+            assert(r.count == 1 && offsets[0] == from && r.next == end, at ~ ": one record");
+            assert(format.decode(part, format.recordAt(cut[0 .. end], from)), at);
+            assert(format.decode(whole, format.recordAt(data, from)), at);
+            assert(part.timeKind == whole.timeKind && (part.timeKind == TimeKind.None || part.timeNs == whole.timeNs), at ~ ": its time");
+            assert(part.level == whole.level, at ~ ": its level");
+            foreach (ref column; format.columns)
+            {
+                if (column.field < 0)
+                    continue;
+                assert(part.hasField(column.field) == whole.hasField(column.field), at ~ ": " ~ column.id);
+                if (!part.hasField(column.field))
+                    continue;
+                if (column.kind == ColumnKind.Text)
+                    assert(part.text(column.field) == whole.text(column.field), at ~ ": " ~ column.id);
+                else
+                    assert(part.number(column.field) == whole.number(column.field), at ~ ": " ~ column.id);
+            }
+            assert(whole.payloadText.startsWith(part.payloadText), at ~ ": its payload");
+        }
+        return shown;
+    }
+}
+
+@("UnfinishedRecordFormat: what a format gives to read of a record cut anywhere is that record, but for the rest of its payload")
+unittest
+{
+    import formats.custom_text.format : customTextFormatInfo;
+    import formats.dmesg : DmesgFormat, dmesgFormatInfo;
+    import log_core.text_encoding : utf16Bytes;
+    import std.conv : text;
+
+    foreach (sample; timedSamples())
+    {
+        const what = text(sample.id, " ", sample.variant);
+        auto detector = detectors().filter!(d => d.info.id == sample.id).front;
+        auto format = createdBy(detector, FormatChoice(sample.id, sample.variant, TextEncoding.utf8, null, sample.lineTemplate),
+            sample.data);
+        const multiline = sample.id == customTextFormatInfo.id
+            || sample.id == dmesgFormatInfo.id && sample.variant == DmesgFormat.Variant.Kmsg;
+        assert(assertShownAsWhole(format, sample.data, what) == multiline, what ~ (multiline ? ": shows nothing of its last record"
+            : ": shows its last record unfinished: a multiline format is to be named in `multiline`"));
+        if (cast(TextFormat) format !is null)
+            foreach (encoding; [TextEncoding.utf16le, TextEncoding.utf16be])
+                assert(assertShownAsWhole(withEncoding(format, encoding), utf16Bytes(cast(string) sample.data, encoding),
+                    text(what, " in ", encoding)) == multiline, what);
+    }
 }
 
 @("TimedFormat: a joined message of DLT has the time of its first part, as decodeParts gives it")

@@ -240,11 +240,17 @@ final class LeasedLog : LogSource
 
     override TextsRead textsOf(size_t records) const
     {
-        import std.algorithm.comparison : max;
-
         checkOpen("log");
-        // those gone from the head of a stream have no end any more: that of the last one gone
-        return TextsRead(_lease.records.decoding, _lease.records.endBefore(max(records, _lease.records.first)));
+        const all = _lease.records;
+        // Told only where a text may change: elsewhere the end is where the split came to, past bytes of no record or the
+        // parts of a message not whole yet, and moves with no text changed. Of records all gone from the head there is no text
+        return TextsRead(all.decoding, all.mayBeUnfinished && records > all.first ? all.endBefore(records) : 0);
+    }
+
+    override bool settled(size_t records) const
+    {
+        checkOpen("log");
+        return records < _lease.records.length || !_lease.records.lastUnfinished;
     }
 
     //! @throws CoreException (logClosed) once closed
@@ -1116,6 +1122,41 @@ unittest
     assert(now(2) == grown, "whole now, its text the same");
     store.replaceFormat(new ContinuedLines);
     assert(now(2) != grown && now(1) != one, "decoded another way");
+}
+
+@("LeasedLog.textsOf: the same while a log of whole records grows, whatever bytes wait at its end")
+unittest
+{
+    import domain.index.test_store : scanRest;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.array : replicate;
+
+    BuildV1 r;
+    const record = cast(string) r.bytes().idup;
+    auto source = new TestSource(record ~ "x".replicate(1000));
+    auto store = new RecordStore(source, new DltFormat());
+    scanRest(store, false);
+    const one = TestLog(store).log.textsOf(1);
+    source.write(record);
+    scanRest(store, false);
+    assert(store.length == 2 && TestLog(store).log.textsOf(1) == one, "the split went past the record, its text is the same");
+}
+
+@("LeasedLog.settled: whether the last of the records is whole")
+unittest
+{
+    import domain.index.test_store : ContinuedLines, scanRest;
+
+    auto source = new TestSource("10:00 a\n10:01 b\n");
+    auto store = new RecordStore(source, new ContinuedLines);
+    scanRest(store, false);
+    bool settled(size_t records) => TestLog(store).log.settled(records);
+    assert(settled(0) && settled(1) && !settled(2));
+    source.write("10:02 c\n");
+    scanRest(store, false);
+    assert(settled(2) && !settled(3));
+    assert(TestLog(storeOf(3)).log.settled(3), "a line is whole");
 }
 
 @("LeasedLog.reclock: the reading by the clock given from then on, read as the log's time column")

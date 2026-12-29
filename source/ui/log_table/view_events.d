@@ -108,19 +108,30 @@ struct ViewChangeTracker
         return _count = rows(end);
     }
 
-    /// The text of the record at `position` grew. `moved`: that brought its row into the view there, or took it out from there,
-    /// under the same version: the positions end at `end` now, and what is appended next is counted from them. Returns false if
+    /// What a text grown made of the row of its message
+    enum GrownRow : ubyte
+    {
+        stayed, /// it is where it was: it reads otherwise
+        came, /// into the view
+        left,
+    }
+
+    /// The text of the record at `position` grew: its row there `moved` so, under the same version. If it came or left, the
+    /// positions end at `end` now, and what is appended next is counted from them. Returns false if
     /// the model has nothing to hear: it doesn't know the row yet, or the row went from the top
-    bool textGrown(size_t position, bool moved, size_t end, out ModelChange change)
+    bool textGrown(size_t position, GrownRow moved, size_t end, out ModelChange change)
     {
         import std.algorithm.comparison : min;
 
         size_t row;
         const held = rowOf(position, row);
-        if (moved)
+        if (moved != GrownRow.stayed)
         {
-            // The rows appended that the model wasn't told of are new to it too
-            change = ModelChange(ModelChange.Kind.tailReplaced, min(row, _count));
+            // After the rows the model was told of: they stay, the rows appended that it wasn't told of are new to it too
+            if (!held || row >= _count)
+                change = ModelChange(ModelChange.Kind.tailReplaced, min(row, _count));
+            else
+                change = ModelChange(moved == GrownRow.came ? ModelChange.Kind.rowCame : ModelChange.Kind.rowLeft, row);
             _count = rows(end);
             return true;
         }
@@ -286,17 +297,20 @@ unittest
     assert(t.next(ViewVersion(true, 1), 12, 0, c) && c.kind == ModelChange.Kind.everything);
 }
 
-@("ViewChangeTracker: a text grown is its row read again, or the rows from it on others if it came or went; a row not told yet is counted later")
+@("ViewChangeTracker: a text grown is its row read again, or that row came or left; a row not told yet is counted later")
 unittest
 {
     ViewChangeTracker t;
     ModelChange c;
     t.begin(ViewVersion(true, 1), 15, 5);
-    assert(t.textGrown(14, false, 15, c) && c == ModelChange(ModelChange.Kind.rows, 9, 10), "the rows begin at position 5");
-    assert(!t.textGrown(15, false, 16, c), "it came and grew at once");
-    assert(!t.textGrown(4, false, 16, c), "gone from the top");
-    assert(t.textGrown(14, true, 14, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "left");
+    alias Row = ViewChangeTracker.GrownRow;
+    assert(t.textGrown(14, Row.stayed, 15, c) && c == ModelChange(ModelChange.Kind.rows, 9, 10), "the rows begin at position 5");
+    assert(!t.textGrown(15, Row.stayed, 16, c), "it came and grew at once");
+    assert(!t.textGrown(4, Row.stayed, 16, c), "gone from the top");
+    assert(t.textGrown(14, Row.left, 14, c) && c == ModelChange(ModelChange.Kind.rowLeft, 9), "left");
     assert(!t.next(ViewVersion(true, 1), 14, 5, c), "the rows it left are counted");
-    assert(t.textGrown(16, true, 17, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "with two rows not told before it");
+    assert(t.textGrown(16, Row.came, 17, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "with two rows not told before it");
     assert(t.next(ViewVersion(true, 1), 18, 5, c) && c == ModelChange(ModelChange.Kind.count, 12, 13));
+    assert(t.textGrown(8, Row.came, 20, c) && c == ModelChange(ModelChange.Kind.rowCame, 3), "amid the rows (sorted by time), and one more");
+    assert(!t.next(ViewVersion(true, 1), 20, 5, c));
 }

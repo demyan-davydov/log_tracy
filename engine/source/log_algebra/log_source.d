@@ -197,7 +197,8 @@ struct TextsRead
 {
     uint decoding; //!< which decoding of the records it is: another one once their format was replaced (descriptions taken or let go)
     //! Where the text of the last of them ended: all of the records before it are whole. Another text of the same end (the
-    //! end mark of a file written over by as many bytes) is not told apart
+    //! end mark of a file written over by as many bytes) is not told apart. 0 where no text can change so: a format whose
+    //! records are whole once found, records all gone from the head of a stream
     size_t end;
 }
 
@@ -214,6 +215,10 @@ interface LogSource
     //! @returns what the texts of its first `records` records are read as now, `records` no more than it has: asked with the
     //!   snapshot of a value kept, not told by the value, which remembers what it was found by
     TextsRead textsOf(size_t records) const;
+
+    //! @returns whether the last of its first `records` records is whole, as all before it are; false: more text may come to
+    //!   it (an unfinished record, domain/index/record_store), and so may what is chosen by it change
+    bool settled(size_t records) const;
 
     //! @brief For a long rule over what its passes gave (log_algebra/changes_news): stops it as a cancel stops a pass
     //! @throws CoreException: cancelled, met by `where`, once the evaluation is stopped (ScanResources.cancelled)

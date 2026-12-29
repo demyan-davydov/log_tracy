@@ -6346,7 +6346,7 @@ unittest
     assert(calls.length == 1 && calls[0].docId == id.toInt());
 }
 
-@("DocumentRows: a text grown is told before the views of the round: its row read again, or the rows from it on others; rows that came are counted after")
+@("DocumentRows: a text grown is told before the views of the round: its row read again, or that row came or left; rows that came are counted after")
 unittest
 {
     import domain.document : TextGrown;
@@ -6381,7 +6381,7 @@ unittest
     assert(round(TextGrown(RecordRows(99), 99), 102) == 0);
     assert(heard == [ModelChange(ModelChange.Kind.rows, 99, 100), ModelChange(ModelChange.Kind.count, 100, 102)], heard.to!string);
     assert(round(TextGrown(RecordRows(101, true), 101), 101) == 1, "left the view");
-    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 101)], heard.to!string);
+    assert(heard == [ModelChange(ModelChange.Kind.rowLeft, 101)], heard.to!string);
     assert(round(TextGrown(RecordRows(120, true), 101), 104) == 1, "came, and two more");
     assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 101)], heard.to!string);
     assert(round(TextGrown(RecordRows(120, false, true), TextGrown.nowhere, 3), 104) == 1);

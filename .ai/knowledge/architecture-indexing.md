@@ -147,8 +147,9 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   with no document open, as in the recent list). A file is
   never expected to grow and never ended: it is found grown when it is
   polled, and a record cut by its end waits for its rest where it is (the scan stops at its
-  start, `LogIndex._tailWaitedAt`), a text line without its line break and the last record of a
-  multiline format (dmesg kmsg) included. A source that ended (a stream whose connection is
+  start, `LogIndex._tailWaitedAt`), a text line without its line break included. The last record of a
+  multiline text format (dmesg kmsg, custom text) waits so too, but is shown by its whole lines meanwhile
+  (`UnfinishedRecordFormat`). A source that ended (a stream whose connection is
   gone for good, a source whole in memory) lets the record out (`final_`: a text line is
   taken as it is, an incomplete DLT record dropped, the open messages of a `PartedFormat`
   closed), and `LogIndex.behind` starts a pass for it without new bytes. What was taken

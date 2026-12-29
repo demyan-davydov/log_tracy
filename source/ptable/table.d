@@ -400,6 +400,12 @@ final class Table
             invalidate();
             return;
         }
+        if (change.kind == ModelChange.Kind.rowCame || change.kind == ModelChange.Kind.rowLeft)
+        {
+            moveRow(change);
+            invalidate();
+            return;
+        }
         if (change.kind == ModelChange.Kind.looks || change.kind == ModelChange.Kind.headGone)
             _passOfTick = false; // the next paint reads the rows again, even of a frame whose tick read them
         if (_store.modelChanged(change))
@@ -447,6 +453,21 @@ final class Table
         // `_placed` stays: the table moved nothing (followStep)
     }
 
+    // One row came at `change.first`, or left it (`ModelChange.Kind.rowCame`, `rowLeft`): the window stays, as in `replaceTail`; the
+    // others stay picked, numbered as they are now, nobody told (the current row is the same row, or none). The text selected and a press
+    // stay if they are above it: those on rows that moved are let go
+    private void moveRow(const ModelChange change)
+    {
+        const text = textFrom(change.first), press = pressFrom(change.first);
+        _store.modelChanged(change);
+        if (text)
+            setSelection(false);
+        if (press)
+            letPressGo();
+        _picker.moveRow(change.first, change.kind == ModelChange.Kind.rowCame);
+        _goal.replacedFrom(change.first); // as in replaceTail
+    }
+
     // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
     // (picked if it was) and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
     // would take it for a pick of the user's); the row the user
@@ -483,15 +504,22 @@ final class Table
     // Whether something picked is at the row `row` or after it: the rows picked, the text selected, a press
     private bool picksFrom(size_t row) const
     {
-        const at = cast(long) row;
         const ranges = _picker.rows.ranges;
-        if (ranges.length && ranges[$ - 1].last >= row)
-            return true;
-        if (_picker.text.hasText && _picker.text.range.end.row >= row)
-            return true;
+        return ranges.length && ranges[$ - 1].last >= row || textFrom(row) || pressFrom(row);
+    }
+
+    // Whether the text selected reaches the row `row` or one after it
+    private bool textFrom(size_t row) const
+    {
+        return _picker.text.hasText && _picker.text.range.end.row >= row;
+    }
+
+    // Whether a press, the table's or the host's, is at the row `row` or after it, or where is not known
+    private bool pressFrom(size_t row) const
+    {
         if (_picker.text.pressed && (!_picker.text.pressHasPosition || _picker.text.pressPosition.row >= row))
             return true;
-        return _mouse.heldRow >= at;
+        return _mouse.heldRow >= cast(long) row;
     }
 
     // The current row moved (`PickPorts.moved`): its id is read now, while the rows are those the index was of
@@ -1290,8 +1318,13 @@ final class Table
     {
         setSelection(false);
         _picker.selectRow(-1, Pick.replace);
-        // the press was on rows that are gone: the mouse first, so the host hears it cancelled and the mouse over nothing (not the old row
-        // again) until the next paint asks what is under the point now; then the table's own press
+        letPressGo();
+    }
+
+    // The press was on rows that are gone: the mouse first, so the host hears it cancelled and the mouse over nothing (not the old row
+    // again) until the next paint asks what is under the point now; then the table's own press
+    private void letPressGo()
+    {
         const pressedRow = _mouse.heldRow, pressedColumn = _mouse.heldColumn;
         captured(_mouse.reset());
         if (pressedRow >= 0)
@@ -2966,6 +2999,66 @@ unittest
         f.table.paint(f.canvas);
         assert(!f.table.currentRow(row) && f.table.selectedCount == 0);
     }
+}
+
+@("Table: a row that left takes itself alone from the rows picked, one that came is not picked; the current row is the same row or none")
+unittest
+{
+    import std.algorithm.iteration : filter;
+    import std.array : array;
+    import std.range : chain, iota, only;
+
+    foreach (upwards; [false, true]) // the current row is the last picked, or the first
+    {
+        auto f = make(100);
+        f.table.paint(f.canvas);
+        f.table.selectRow(upwards ? 99 : 50, Pick.replace);
+        f.table.selectRow(upwards ? 50 : 99, Pick.extend);
+        f.table.scrollTo(40);
+        f.table.paint(f.canvas);
+        const before = f.table.position;
+        f.model.moveRow(iota(99UL).array, false, 99);
+        f.table.paint(f.canvas);
+        long row;
+        assert(f.table.selectedRanges == [RowRange(50, 98)] && f.table.position == before);
+        assert(upwards ? f.table.currentRow(row) && row == 50 : !f.table.currentRow(row), "the one that left was current");
+
+        // Amid the rows picked (a log sorted by time), with rows appended too
+        f.model.moveRow(chain(iota(60UL), iota(61UL, 99UL), iota(200UL, 203UL)).array, false, 60);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(50, 97)]);
+        f.model.moveRow(chain(iota(55UL), only(300UL), iota(55UL, 60UL), iota(61UL, 99UL), iota(200UL, 203UL)).array, true, 55);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(50, 54), RowRange(56, 98)], "the row that came is not picked");
+        assert(!upwards || f.table.currentRow(row) && row == 50);
+    }
+}
+
+@("Table: a row that left or came lets go of the text selected and of a press only from it on")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(100);
+    f.table.paint(f.canvas);
+    f.table.selectRow(2, Pick.replace);
+    f.table.selectBetween(30, 21 + 3, 60, 21 + 16 + 3); // the text of rows 0 to 1
+    const text = f.table.copyText();
+    f.model.moveRow(iota(99UL).array, false, 99);
+    f.table.paint(f.canvas);
+    assert(f.table.hasTextSelected && f.table.copyText() == text, "above the row that left");
+    f.model.moveRow([0UL] ~ iota(2UL, 99UL).array, false, 1);
+    f.table.paint(f.canvas);
+    long row;
+    assert(!f.table.hasTextSelected && f.table.currentRow(row) && row == 1 && f.table.selectedCount == 1);
+
+    f.table.mouseDown(30, 21 + 16 * 4 + 3, Pick.replace); // row 4
+    assert(f.table._picker.text.pressed);
+    f.model.moveRow([0UL] ~ iota(2UL, 98UL).array, false, 97);
+    assert(f.table._picker.text.pressed, "a press above goes on");
+    f.model.moveRow([0UL] ~ iota(3UL, 98UL).array, false, 1);
+    assert(!f.table._picker.text.pressed, "its row is another one: no click of it");
 }
 
 @("Table: rows reordered as they grew that touch what is picked keep a scroll under way: the window is not moved")

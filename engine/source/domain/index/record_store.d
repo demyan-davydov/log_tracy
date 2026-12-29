@@ -131,8 +131,8 @@ private struct FormatFacets
         parted = cast(const PartedFormat) format;
         transferring = cast(const TransferringFormat) format;
         marked = cast(const MarkedFormat) format;
-        unfinished = cast(const UnfinishedRecordFormat) format;
-        assert(unfinished.get is null || marked.get is null, "what a record is to others is told of a whole one");
+        if (marked.get is null) // what a record is to others is told of a whole one
+            unfinished = cast(const UnfinishedRecordFormat) format;
         const column = format is null ? -1 : firstTimeColumn(format.columns);
         if (column >= 0)
         {
@@ -522,7 +522,7 @@ final class RecordStore
     Records records() const pure nothrow @nogc
     {
         const end = _unfinishedEnd != 0 ? _unfinishedEnd : _scannedBytes;
-        return Records(this, _format, _offsets.first, length, _parts.seen, end);
+        return Records(this, _format, _offsets.first, length, _parts.seen, end, _unfinishedEnd != 0);
     }
 
     //! @brief A lease of the records found so far (records()): they stay open while it is
@@ -914,6 +914,7 @@ struct Records
     private size_t _length;
     private JoinsSeen _joins; // of the joined records below _length (MessageParts.seen)
     private size_t _end; // where the last one ended when they were given: the bytes split into records, or read of an unfinished one
+    private bool _lastUnfinished; // the last one was unfinished then: lastUnfinished()
     private TimeBlocks _timeBlocks; // of the summary, below _length: taken with them
     // The marks of the records below _length together (RecordStore._anyMarks), taken with them: a mark there may be of a record
     // gone with the head of a ring; a shortcut to no mark, never an answer
@@ -925,7 +926,7 @@ struct Records
     //! By the store (records()), under the lock of its holder: the blocks of its time summary
     //! built so far are read then
     private this(const RecordStore store, FormatFacets format, size_t first, size_t length, JoinsSeen joins,
-        size_t end) pure nothrow @nogc
+        size_t end, bool lastUnfinished) pure nothrow @nogc
     {
         _store = store;
         _format = format;
@@ -934,6 +935,7 @@ struct Records
         _length = length;
         _joins = joins;
         _end = end;
+        _lastUnfinished = lastUnfinished;
         _timeBlocks = store._times.blocks(length);
         _anyMarks = store._anyMarks;
         _periods = store._periods.seen;
@@ -965,6 +967,20 @@ struct Records
     uint decoding() const pure nothrow @nogc
     {
         return _decoding;
+    }
+
+    //! The last of them was shown before its end was known (RecordStore.findUnfinished) when they were given: more text may
+    //! come to it
+    bool lastUnfinished() const pure nothrow @nogc
+    {
+        return _lastUnfinished;
+    }
+
+    //! Their format may show a record before its end is known (UnfinishedRecordFormat): the text of a record given earlier
+    //! may be longer now. False: a record given is whole
+    bool mayBeUnfinished() const pure nothrow @nogc
+    {
+        return _format.unfinished.get !is null;
     }
 
     //! The bytes can't be read any more: a record read may be zeros, see decode()
@@ -2657,8 +2673,8 @@ unittest
         return (ns - start) / 3_600_000_000_000;
     }
 
-    // Lines of the next morning; the last line waits for its end. With those of the evening before them
-    // the last bunch found is short, full, of one record
+    // Lines of the next morning; the last one is unfinished, in a bunch of its own. With those of the evening before them
+    // the last bunch of whole records is short, full, of one record
     enum morning = 5;
     enum full = RecordStore.bunchSize - (morning - 1);
     foreach (evening; [full - 1, full, full + 1])
@@ -2668,7 +2684,7 @@ unittest
         scope (exit)
             store.release();
         scanRest(store, false);
-        assert(store.length == evening + morning - 1 && hours(store) == 15, "the last line waits for its end");
+        assert(store.length == evening + morning && hours(store) == 15);
         assert(store.timesToBuild[1] <= evening, "no block of a time that may change");
     }
 
@@ -2676,13 +2692,13 @@ unittest
     auto store = new RecordStore(source, createFormat(choice, null));
     scope (exit)
         store.release();
-    foreach (i; 0 .. 100) // two clocks, a line a poll
+    foreach (i; 0 .. 99) // two clocks, a line a poll
     {
         source.write(i % 2 ? "10:00:00 a\n" : "07:00:00 b\n");
         scanRest(store, false);
     }
     assert(hours(store) == -3 + 24, "the last one alone may be of the next day");
-    source.write("10:00:00 a\nmore");
+    source.write("10:00:00 a\n");
     scanRest(store, false);
     assert(hours(store) == 0);
 }

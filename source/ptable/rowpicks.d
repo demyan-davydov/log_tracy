@@ -161,6 +161,42 @@ struct RowPicks
             anchor = current;
     }
 
+    /// A row came at `index`, those from there on are one lower: what was picked stays so, the row that came is not. A drag goes on
+    /// from where it is
+    void rowCame(size_t index)
+    {
+        moveRows((ref RowRanges r) { r.rowCame(index); }, (long row) => row >= cast(long) index ? row + 1 : row);
+    }
+
+    /// The row `index` went, those after it are one higher: the others stay picked. A current row that went is none (-1); an anchor
+    /// that went is the row next to it in its range, so that Shift goes on from the rows picked, else the current row
+    void rowLeft(size_t index)
+    {
+        const atAnchor = anchor == cast(long) index;
+        const before = atAnchor && index > 0 && ranges.has(index) && ranges.has(index - 1);
+        const after = atAnchor && ranges.has(index) && ranges.has(index + 1);
+        moveRows((ref RowRanges r) { r.rowLeft(index); },
+            (long row) => row == cast(long) index ? -1 : row > cast(long) index ? row - 1 : row);
+        if (atAnchor)
+            anchor = before ? cast(long) index - 1 : after ? cast(long) index : current;
+    }
+
+    // Every row it holds moves: the sets of them by `ofSet`, the single ones by `ofRow`
+    private void moveRows(scope void delegate(ref RowRanges) ofSet, scope long delegate(long) ofRow)
+    {
+        ofSet(ranges);
+        anchor = ofRow(anchor);
+        current = ofRow(current);
+        _dragRow = ofRow(_dragRow);
+        if (_base.length)
+        {
+            RowRanges base;
+            base.assign(_base);
+            ofSet(base);
+            _base = base.ranges.dup;
+        }
+    }
+
     /// The rows before `gone` went from the top of the list: the others stay picked, `gone` lower; a current row that went is none (-1),
     /// and so is an anchor, unless rows of the range it is in are left: the range starts at the first of them then, so Shift goes on
     /// from the rows picked, not from the one under the mouse. A drag goes on from where it is
@@ -204,6 +240,39 @@ unittest
     assert(!p.assign([RowRange(10, 14)]), "the same: nothing changed");
     p.pick(11, Pick.extend);
     assert(p.ranges.ranges == [RowRange(11, 14)], "Shift+Down lets the first row go, the others stay");
+}
+
+@("RowPicks.rowLeft, rowCame: the others stay picked and current where they went; an anchor that left is the next row of its range")
+unittest
+{
+    RowPicks p;
+    p.click(10);
+    p.pick(14, Pick.extend);
+    p.rowLeft(14);
+    assert(p.ranges.ranges == [RowRange(10, 13)] && p.current == -1 && p.anchor == 10, "the current one left");
+    p.rowCame(3);
+    assert(p.ranges.ranges == [RowRange(11, 14)] && p.current == -1 && p.anchor == 11);
+
+    RowPicks up;
+    up.click(14);
+    up.pick(10, Pick.extend);
+    up.rowLeft(14);
+    assert(up.current == 10 && up.anchor == 13, "picked from the bottom up");
+    up.pick(9, Pick.extend);
+    assert(up.ranges.ranges == [RowRange(9, 13)], "Shift goes on from the rows picked");
+    up.rowLeft(5);
+    assert(up.ranges.ranges == [RowRange(8, 12)] && up.current == 8 && up.anchor == 12);
+
+    RowPicks drag;
+    drag.click(2);
+    drag.pick(6, Pick.toggle);
+    drag.beginDrag(true);
+    drag.dragTo(9);
+    drag.rowLeft(9);
+    assert(drag.ranges.ranges == [RowRange(2, 2), RowRange(6, 8)]);
+    drag.rowCame(0);
+    drag.dragTo(8);
+    assert(drag.ranges.ranges == [RowRange(3, 3), RowRange(7, 8)], "the rows kept under the drag went with it");
 }
 
 @("RowPicks.dropHead: the rows left stay picked and current where they went; a current row or an anchor gone is none")

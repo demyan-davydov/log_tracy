@@ -314,9 +314,11 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   them alone; made once a run,
   `KeptQueries`), or the query alone if it is cut by a slice; a set chosen by a condition (`node_reading.readsRecords`) that can
   gain no record is the list it was while its texts are read as then (`KeptQuery.texts` against `LogSource.textsOf` its snapshot,
-  a `TextsRead`: the decoding, and where the text of the last record of the snapshot ended), and read as one that grows
-  once that record got more text; any is found anew by its query once the log is decoded another way (descriptions given
-  or let go), or if its numbers were chosen by texts that changed while its program waited (`KeptQueries.outdated`, kept
+  a `TextsRead`: the decoding, and where the text of the last record of the snapshot ended, told only of a format that shows
+  one unfinished) and that record is whole (`LogSource.settled`: else its text may come while the program waits), and read as
+  one that grows otherwise; so the numbers kept are of whole records, and only another decoding makes them wrong: any is
+  found anew by its query once the log is decoded another way (descriptions given
+  or let go), or was so while its program waited (`KeptQueries.outdated`, kept
   as `KeptQuery.outdated`); such a union stays in the tree, its other side
   shared in its place (`node_bind` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,

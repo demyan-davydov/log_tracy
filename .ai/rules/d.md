@@ -99,7 +99,9 @@ crashes of the MCP server in the journal of the experiment mcp-assist, 2026-12-1
   (`lock_nothrow`, `unlock_nothrow`), as `mcp/running_calls` does (`countOut`).
 - On Windows shutting a socket down doesn't return a `receive` that waits on it (POSIX does): the thread that
   reads waits in `select` on the socket and on the `WakeSignal` its stop fires (`log_core/tcp_transport`).
-- `scanRecords` must keep resuming and leaving an incomplete last record for a later call.
+- `scanRecords` must keep resuming and leaving an incomplete last record for a later call. What of it can be read meanwhile
+  a format tells apart (`UnfinishedRecordFormat.shownEnd`): only a part whose time, level and fields are those of the whole
+  record, whatever comes after.
 - `scanRecords` may get a window of the file, not the whole data (`domain/index/scan_window`): a `from`
   within the first bytes of its data (0, or below the size of a file header) is the start of the file, and
   nothing before `from - ScanWindow.lead` is seen. Decide about a record by the bytes after it, as a file

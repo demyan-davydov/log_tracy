@@ -134,6 +134,18 @@ final class RowPicker
         _picks.tailReplaced(first, currentNow);
     }
 
+    /// One row came at `index` (`came`), or left it: the others stay picked (`RowPicks.rowCame`, `RowPicks.rowLeft`); nobody is told
+    void moveRow(size_t index, bool came)
+    {
+        const before = _picks.current;
+        scope (exit)
+            movedFrom(before);
+        if (came)
+            _picks.rowCame(index);
+        else
+            _picks.rowLeft(index);
+    }
+
     /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last
     /// (`RowPicks.assign`); nobody is told, nothing shown
     void pickRanges(const(RowRange)[] picked)

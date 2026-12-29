@@ -3560,7 +3560,7 @@ unittest
 version (unittest)
 {
     // Lines of times of a day with no date (custom text), at `minutes` of it: the payload "A<n>" of an odd one, "B<n>" else.
-    // The last line of a log that grows is no record yet: the next one may go on with it
+    // The last line of a log that grows is a record too, unfinished: the next one may go on with it
     private string clockAt(const(size_t)[] minutes)
     {
         import std.format : format;
@@ -3594,15 +3594,15 @@ unittest
     waitForOperation(index, () => true);
     index.wantOrder(ViewOrder.byTime);
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3], "the next day, as far as is known");
+    assert(mainRecords(index) == [1, 0, 2, 3, 4], "the next day, as far as is known");
 
     source.write(clockAt([at10 + 4, at10 + 5])); // back to where it was: 08:30 and 08:31 came late
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 2), "the rows stay till a batch");
+    assert(mainRecords(index) == [1, 0, 2, 3, 4] && index.unshown == LogIndex.Unshown(5, 2), "the rows stay till a batch");
     assert(!index.behind);
     index.markBatchDue();
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [3, 4, 1, 0, 2, 5] && index.unshown.count == 0);
+    assert(mainRecords(index) == [3, 4, 1, 0, 2, 5, 6] && index.unshown.count == 0);
 }
 
 @("LogIndex: sorted, a batch due as bytes come is merged once they are split: by the days they tell")
@@ -3639,10 +3639,10 @@ unittest
 
     source.write(clockAt([510, 511, 512]));
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 2), "the day of two isn't told");
+    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 3), "the day of three isn't told");
     index.markBatchDue(); // the log may never go on: they are shown as known
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3, 4, 5] && index.unshown.count == 0);
+    assert(mainRecords(index) == [1, 0, 2, 3, 4, 5, 6] && index.unshown.count == 0);
 
     // The next day indeed: enough records of it (ClockDays.soon), all shown at once
     size_t[] day;
@@ -3650,7 +3650,7 @@ unittest
         day ~= 513 + i;
     source.write(clockAt(day));
     waitForOperation(index, () => index.runPass());
-    assert(index.unshown.count == 0 && index.mainViewItemsCount == 26);
+    assert(index.unshown.count == 0 && index.mainViewItemsCount == 27);
 }
 
 @("LogIndex: sorted, a log of times with no date grown by batches is shown as sorted anew, filter, search and anchors")

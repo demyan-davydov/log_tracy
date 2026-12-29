@@ -986,15 +986,8 @@ unittest
     assert(!came.isError && came.structured["value"].integer == 3, came.text);
     const grown = whileWaiting(f, Fixture.program(`return openLogById(` ~ id
         ~ `).records().where(text(re("fault"))).waitFirst({timeoutMs: 1000});`), () {
-        import core.thread : Thread;
-        import core.time : msecs;
-
         f.growStream(id, bytes(" fault\n"), 3); // no record more: nothing to wait for but the end of the wait
-        while (f.scans.waitingForLogs != 0)
-        {
-            f.store.dispatchEvents();
-            Thread.sleep(1.msecs);
-        }
+        waitUntil(() => f.scans.waitingForLogs == 0, "the end of the wait for a record", () { f.store.dispatchEvents(); });
     });
     assert(!grown.isError && grown.text.startsWith("Record #2 of log " ~ id), grown.text);
 }

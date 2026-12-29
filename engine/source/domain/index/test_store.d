@@ -346,9 +346,8 @@ final class AppLines : imported!"log_core.text.text_format".TextFormat
 }
 
 //! Lines "<hh>:<mm> <text>", a time of a day with no date; a line that starts with a space goes on with the record before
-//! it. The last record is read up to its last line break while it may still grow (UnfinishedRecordFormat)
-final class ContinuedLines : imported!"log_core.text.text_format".TextFormat,
-    imported!"log_core.log_format".UnfinishedRecordFormat
+//! it: as any multiline format, its last record is read while it may still grow (UnfinishedRecordFormat)
+final class ContinuedLines : imported!"log_core.text.text_format".TextFormat
 {
     import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
     import log_core.log_message : LogMessage, noYearStart, TimeKind;
@@ -366,15 +365,6 @@ final class ContinuedLines : imported!"log_core.text.text_format".TextFormat,
     override FormatInfo info() const pure nothrow @nogc => FormatInfo("continued-lines", "Continued lines", "TXT");
 
     override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
-
-    override size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc
-    {
-        // The record is unfinished: every whole line after its start goes on with it
-        size_t end = data.length;
-        while (end > offset && data[end - 1] != '\n')
-            --end;
-        return end > offset ? end : 0;
-    }
 
     protected override bool isRecordStart(const(char)[] line) const nothrow @nogc
         => line.length == 0 || line[0] != ' ';

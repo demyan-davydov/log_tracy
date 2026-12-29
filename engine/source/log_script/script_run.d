@@ -1070,6 +1070,33 @@ unittest
         }
 }
 
+@("runScript: a field of the investigation: a set asked before and after a wait is of the text of now, as the same set written in the program")
+unittest
+{
+    import std.format : format;
+
+    foreach (more; [false, true])
+        foreach (name, code; byWord)
+        {
+            auto g = Growing.ofContinued("10:00 a fault\n10:01 b\n");
+            g.run(`return ` ~ code ~ `;`, name);
+            enum around = `const s = %s; s.count(); openLogById(1).waitRecords(3); return %s;`;
+            foreach (again; ["s", `investigation.` ~ name]) // the set held, and the field read again
+            {
+                const comes = more ? " fault\n10:02 c\n" : " fault\n";
+                auto written = Growing.ofContinued("10:00 a fault\n10:01 b\n");
+                written.comes = comes;
+                const expected = name == "list" ? [size_t(0)] : recordsOf(written.run(format!around(code, "s")));
+                auto read = Growing.ofContinued("10:00 a fault\n10:01 b\n");
+                read.kept = g.kept;
+                read.comes = comes;
+                const found = recordsOf(read.run(format!around(`investigation.` ~ name, again)));
+                // snapshot() asked anew in a program is of the records it found then: so is the set kept
+                assert(found == expected, format!"%s, %s: %s, not %s"(name, again, found, expected));
+            }
+        }
+}
+
 @("runScript: a field of the investigation: a set of records whose last one got more text is not searched anew: that record alone is read")
 unittest
 {
@@ -1392,6 +1419,39 @@ unittest
             return r === null ? -1 : openLogById(1).records().indexOf(r);`);
         assert(numberOf(found) == 1, format!"%s"(numberOf(found)));
     }
+}
+
+@("waitFirst: a set cut before a number waits for the text of its last record too: till a record comes after it, or the time is out")
+unittest
+{
+    import std.format : format;
+    import std.typecons : Nullable;
+
+    foreach (more; [false, true])
+    {
+        auto g = Growing.ofContinued("10:00 a\n10:01 b\n");
+        string[] parts = ["10:02 c\n", more ? " fault\n10:03 d\n" : " fault\n"];
+        auto host = testHost(g.t.evaluation, new ScriptStop(10.seconds));
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+            assert(parts.length, "waited once more than there is to wait for");
+            g.write(parts[0]);
+            parts = parts[1 .. $];
+            return parts.length || more;
+        };
+        const found = runScript(`const r = openLogById(1).records(0, 3).where(text(re("fault"))).waitFirst({timeoutMs: 1000});
+            return r === null ? -1 : openLogById(1).records().indexOf(r);`, host);
+        assert(found.ok && numberOf(found) == 2, format!"%s"(found.ok ? numberOf(found) : -2));
+    }
+    // Nothing found: over once its last record is whole
+    auto g = Growing.ofContinued("10:00 a\n10:01 b\n");
+    size_t waits;
+    auto host = testHost(g.t.evaluation, new ScriptStop(10.seconds));
+    host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        g.write(++waits == 1 ? "10:02 c\n" : "10:03 d\n");
+        return true;
+    };
+    const none = runScript(`return openLogById(1).records(0, 3).where(text(re("fault"))).waitFirst() === null ? 1 : 0;`, host);
+    assert(none.ok && numberOf(none) == 1 && waits == 2, format!"%s waits"(waits));
 }
 
 @("waitFirst: null once the time is out or the log won't grow")

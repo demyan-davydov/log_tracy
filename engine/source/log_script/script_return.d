@@ -150,7 +150,8 @@ private struct Walk
                 const found = force(*run, node, "return");
                 auto result = leaf(Datum(found.value), found.caveats);
                 // Kept (a field), a set that may gain records goes on with its log, and one chosen by what is in the
-                // records is found anew once their texts are read otherwise: its query goes with it. A set
+                // records is chosen again where their texts changed (all of them once the log is decoded another way, the
+                // last one once it got more text): its query goes with it. A set
                 // of this run read of a query kept (a field) is rebuilt as that query, so the query of one found of it
                 // holds no numbers of this run
                 const query = RecordNode.rebuiltWith(node, (const RecordNode n) => run.queries.queryOf(n));

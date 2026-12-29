@@ -390,9 +390,15 @@ final class DocumentRows : RowSource!LogRow
     // The text of the last message grew: its row is read and measured again, or came into the view, or left it
     private void textGrown(in TextGrown grown)
     {
+        alias Row = ViewChangeTracker.GrownRow;
         const at = _search ? grown.searchAt : grown.mainAt;
+        if (at == TextGrown.nowhere)
+            return;
+        size_t position;
+        const moved = !(_search ? grown.rows.search : grown.rows.main) ? Row.stayed
+            : view().positionOf(grown.rows.message, position) ? Row.came : Row.left;
         ModelChange change;
-        if (at != TextGrown.nowhere && _tracker.textGrown(at, _search ? grown.rows.search : grown.rows.main, view().itemsCount(), change))
+        if (_tracker.textGrown(at, moved, view().itemsCount(), change))
             tell(change);
     }
 

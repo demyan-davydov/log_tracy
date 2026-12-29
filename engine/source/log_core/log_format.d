@@ -323,9 +323,10 @@ interface DatedFormat : TimedFormat
 }
 
 //! A LogFormat whose last record can be read before its end is known: scanRecords stops before it, since the lines still to
-//! come may go on with it, yet all of it but the payload is final (an unfinished record, domain/index/record_store). Not of
+//! come may go on with it, yet all of it but the payload is final (an unfinished record, domain/index/record_store). Not asked of
 //! a MarkedFormat: what a part or a message of a transfer is to the others is told once, of a whole record. Asked of a
-//! format by a cast; immutable like the LogFormat it is.
+//! format by a cast, which tells no more than that it may answer: every text format does, one of a line a record always
+//! by 0. Immutable like the LogFormat it is.
 interface UnfinishedRecordFormat
 {
     //! @brief How far the unfinished record can be read now. scanRecords, given the data up to there and `final_`, finds that
@@ -336,7 +337,8 @@ interface UnfinishedRecordFormat
     //! @param data - up to the end of what the source has: not a window short of it. It may begin amid the log, as that
     //!   of scanRecords (domain/index/scan_window): only one from the start of the log has its byte order mark
     //! @param offset - where in `data` scanRecords stopped without `final_`, finding nothing and passing nothing over
-    //! @returns the end of the part to read, counted in `data` as `offset` is; 0: nothing of it can be read yet
+    //! @returns the end of the part to read, counted in `data` as `offset` is; 0: nothing of it can be read yet, or
+    //!   never: the format shows whole records only
     size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 }
 

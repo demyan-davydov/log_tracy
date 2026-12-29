@@ -277,7 +277,11 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 ## Text Formats
 
 - `TextFormat` (`log_core/text/text_format`) is the line-based base: multiline records, the
-  record length limit.
+  record length limit. The last record of a multiline format, which the next line may go on with, is given to read up to its
+  last whole line (`shownEnd`, `UnfinishedRecordFormat`; UTF-16 likewise), so `decodeText` takes the time, the level and the
+  fields from the first line alone, the lines after it are of the payload. The contract test of `formats/registry` cuts the
+  samples of `timedSamples` at every byte and compares the part with the whole record; a new multiline format is named there (one with no time, which has no such
+  sample, calls `assertShownAsWhole` itself).
 - Parsing helpers (numbers, times, dates) live in `log_core/text/text_parsing`.
 - `TextFormat` is a `TimedFormat` once for all: `timeOf` gives the first line of a record (its
   continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't

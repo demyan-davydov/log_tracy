@@ -1,7 +1,8 @@
 //! A program waiting for records: set.waitFirst({timeoutMs}), the first record of a set, waited for if it has
 //! none yet. Each time the log has grown only what was written since is looked at (a range from there, of a cache
 //! for that one run: TreeCache.ofTail), with the last record of the look before: it may have got more text. That alone
-//! doesn't end the wait for the log, a new record does: one more look is taken once the time is out. The tree of that range
+//! doesn't end the wait for the log, a new record does: one more look is taken once the time is out. A set cut before a
+//! number is waited for till its last record is whole too, though no record more can be of it. The tree of that range
 //! is no value of the program, and not counted in its uses: a set it is built on is not shared for it, read over those
 //! records alone; the program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
 //! is read here (timeoutOf): log.waitLoaded and log.waitRecords are of script_logs.
@@ -66,7 +67,9 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
     for (bool first = true;; first = false)
     {
         const snapshot = run.host.logs.of(id, op).reading.snapshot;
-        const gains = mayGain(node, snapshot);
+        // The last record while it may get more text counts for one to come: it may yet be of the set
+        const settled = snapshot == 0 || run.host.logs.of(id, op).settled(snapshot);
+        const gains = mayGain(node, settled ? snapshot : snapshot - 1);
         if (first && !gains)
             throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), a field kept of a snapshot, "
                 ~ "a group, timeRange, timeRangeBootMs of a log whose time is since boot, within, precededBy and the like, "

@@ -3931,10 +3931,9 @@ unittest
     scope (exit)
         anew.destroy();
     assert(doc.isSameLog(anew));
-    // The last record waits for the line after it, which may go on with it: the same capture brings that line
-    dispatchUntil(anew, () => anew.messageCount == 2 * enoughLines);
-    send(client, columnsLine);
     dispatchUntil(anew, () => anew.messageCount == 1 + 2 * enoughLines);
+    send(client, columnsLine); // brought by the same capture
+    dispatchUntil(anew, () => anew.messageCount == 2 + 2 * enoughLines);
     assert(!anew.knownFormat.guess && anew.knownFormat.detected);
 }
 
@@ -8572,6 +8571,36 @@ unittest
         DocumentItem item;
         assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two\n more\n and more");
     }
+}
+
+@("LogDocument: the last record of /dev/kmsg is shown, in UTF-16 with a byte order mark too, and its dictionary once it comes")
+unittest
+{
+    import formats.dmesg : DmesgFormat;
+    import log_core.text.text_format : inEncoding;
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
+    import std.conv : to;
+
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+        foreach (records; [1, 2])
+        {
+            string of(string s) => encoding == TextEncoding.utf8 ? s : cast(string) utf16Bytes(s, encoding);
+            auto source = new MemorySource(size_t(4096));
+            source.write(of("\uFEFF" ~ (records == 2 ? "6,1,100,-;first\n" : "") ~ "3,2,200,-;panic\n"));
+            auto doc = new LogDocument(source, inEncoding(new DmesgFormat(DmesgFormat.Variant.Kmsg), encoding));
+            waitIdle(doc);
+            string last()
+            {
+                DocumentItem item;
+                assert(doc.mainView.itemsCount == records && doc.mainView.fetchItem(records - 1, item), encoding.to!string);
+                return item.message.payloadText.to!string;
+            }
+
+            assert(last == "panic");
+            source.write(of(" SUBSYSTEM=usb\n DEV"));
+            waitIdle(doc);
+            assert(last == "panic\n SUBSYSTEM=usb");
+        }
 }
 
 @("LogDocument: a row a growth took out of the views is told in the round it goes, with the rows that came")
