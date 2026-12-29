@@ -19,7 +19,7 @@ struct PickPorts
     void delegate(size_t item, bool delayed) told; /// the host is told that the row `item` is the current one; `delayed`: a drag or a key moved it, it may move on (the host waits for it to rest)
     void delegate() invalidate; /// the table is to be painted again
     /// the current row is another one now (`currentRow`, -1 for none), however it moved, the host told or not; not the same row
-    /// numbered lower when rows went from the top (`dropHead`), unless it went with them. May be null
+    /// numbered otherwise as rows went from the top or one came or left (`dropHead`, `moveRow`), unless it went itself. May be null
     void delegate(long current) moved;
 }
 
@@ -56,10 +56,16 @@ final class RowPicker
         return _picks.followed;
     }
 
-    /// The row of the last pick, picked or not: the keys move from it; -1 if none
+    /// The row of the last pick, picked or not; -1 if none
     long currentRow() const
     {
         return _picks.current;
+    }
+
+    /// The row the keys move from (`RowPicks.keysFrom`); -1 if none
+    long keysFrom() const
+    {
+        return _picks.keysFrom;
     }
 
     /// The rows picked
@@ -137,13 +143,14 @@ final class RowPicker
     /// One row came at `index` (`came`), or left it: the others stay picked (`RowPicks.rowCame`, `RowPicks.rowLeft`); nobody is told
     void moveRow(size_t index, bool came)
     {
-        const before = _picks.current;
-        scope (exit)
-            movedFrom(before);
+        const had = _picks.current >= 0;
         if (came)
             _picks.rowCame(index);
         else
             _picks.rowLeft(index);
+        // The same row is not told: read by its number it may be another one, of a model that is a change ahead already
+        if (had && _picks.current < 0 && _ports.moved !is null)
+            _ports.moved(-1);
     }
 
     /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last

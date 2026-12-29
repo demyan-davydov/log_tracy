@@ -68,7 +68,7 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
     {
         const snapshot = run.host.logs.of(id, op).reading.snapshot;
         // The last record while it may get more text counts for one to come: it may yet be of the set
-        const settled = snapshot == 0 || run.host.logs.of(id, op).settled(snapshot);
+        const settled = run.host.logs.of(id, op).settled(snapshot);
         const gains = mayGain(node, settled ? snapshot : snapshot - 1);
         if (first && !gains)
             throw badArgument(op, "the set can't grow: it is of records found already (snapshot(), a field kept of a snapshot, "

@@ -161,14 +161,14 @@ struct RowPicks
             anchor = current;
     }
 
-    /// A row came at `index`, those from there on are one lower: what was picked stays so, the row that came is not. A drag goes on
+    /// A row came at `index`, the numbers from there on are one more: what was picked stays so, the row that came is not. A drag goes on
     /// from where it is
     void rowCame(size_t index)
     {
         moveRows((ref RowRanges r) { r.rowCame(index); }, (long row) => row >= cast(long) index ? row + 1 : row);
     }
 
-    /// The row `index` went, those after it are one higher: the others stay picked. A current row that went is none (-1); an anchor
+    /// The row `index` went, the numbers after it are one less: the others stay picked. A current row that went is none (-1); an anchor
     /// that went is the row next to it in its range, so that Shift goes on from the rows picked, else the current row
     void rowLeft(size_t index)
     {
@@ -179,6 +179,16 @@ struct RowPicks
             (long row) => row == cast(long) index ? -1 : row > cast(long) index ? row - 1 : row);
         if (atAnchor)
             anchor = before ? cast(long) index - 1 : after ? cast(long) index : current;
+    }
+
+    /// The row the keys move from: the current one; if it went, the end of the range it was picked with, away from the anchor, so that
+    /// Shift goes on from what is left; -1 if there is none
+    long keysFrom() const
+    {
+        if (current >= 0 || anchor < 0 || !ranges.has(cast(size_t) anchor))
+            return current;
+        const range = ranges.rangeOf(cast(size_t) anchor);
+        return cast(long)(range.first == anchor ? range.last : range.first);
     }
 
     // Every row it holds moves: the sets of them by `ofSet`, the single ones by `ofRow`
@@ -250,6 +260,7 @@ unittest
     p.pick(14, Pick.extend);
     p.rowLeft(14);
     assert(p.ranges.ranges == [RowRange(10, 13)] && p.current == -1 && p.anchor == 10, "the current one left");
+    assert(p.keysFrom == 13, "the end of what is left, away from the anchor");
     p.rowCame(3);
     assert(p.ranges.ranges == [RowRange(11, 14)] && p.current == -1 && p.anchor == 11);
 

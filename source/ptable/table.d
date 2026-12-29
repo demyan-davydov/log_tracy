@@ -453,18 +453,22 @@ final class Table
         // `_placed` stays: the table moved nothing (followStep)
     }
 
-    // One row came at `change.first`, or left it (`ModelChange.Kind.rowCame`, `rowLeft`): the window stays, as in `replaceTail`; the
+    // One row came at `change.first`, or left it (`ModelChange.Kind.rowCame`, `rowLeft`): the window stays on the rows it showed; the
     // others stay picked, numbered as they are now, nobody told (the current row is the same row, or none). The text selected and a press
     // stay if they are above it: those on rows that moved are let go
     private void moveRow(const ModelChange change)
     {
         const text = textFrom(change.first), press = pressFrom(change.first);
+        const came = change.kind == ModelChange.Kind.rowCame;
         _store.modelChanged(change);
+        const before = _viewport.state;
+        _viewport.moveRow(change.first, came);
+        _placed.moveRow(change.first, came, before, _viewport.state); // the table moved the rows, nobody else did
         if (text)
             setSelection(false);
         if (press)
             letPressGo();
-        _picker.moveRow(change.first, change.kind == ModelChange.Kind.rowCame);
+        _picker.moveRow(change.first, came);
         _goal.replacedFrom(change.first); // as in replaceTail
     }
 
@@ -1733,9 +1737,9 @@ final class Table
         if (count == 0)
             return false;
         const page = cast(long) max(1UL, _viewport.slots.length - 1);
-        // from the row with the marker, picked or not; without one the arrows start from the rows on screen: down lands on the first
+        // from the row with the marker, picked or not, or the end of the rows left picked when it went; without one the arrows start from the rows on screen: down lands on the first
         // whole one, up on the last whole one (the step of `navigate` is taken from the row before or after it), the rest from the first
-        long at = _picker.currentRow;
+        long at = _picker.keysFrom;
         if (at < 0)
             at = k == Key.down ? wholeRowInSight(false) - 1 : k == Key.up ? wholeRowInSight(true) + 1 : cast(long) _viewport.state.first;
         setSelection(false);
@@ -2967,10 +2971,9 @@ unittest
     assert(!f.table.hasTextSelected);
 }
 
-@("Table: rows replaced from one on, fewer now (tailReplaced): what is above stays, the current row that went is none; only a table that follows its end moves")
+@("Table: a row that left under the window: only a table that follows its end moves")
 unittest
 {
-    // A guard: the table did so before the contract of tailReplaced said that there may be fewer
     import std.array : array;
     import std.range : iota;
 
@@ -2987,17 +2990,84 @@ unittest
             f.table.scrollTo(100);
         f.table.paint(f.canvas);
         const before = f.table.position;
-        f.model.reorderGrown(iota(999UL).array, 999);
+        f.model.moveRow(iota(999UL).array, false, 999);
         f.table.paint(f.canvas);
         long row;
         assert(f.table.currentRow(row) && row == 4 && f.table.selectedCount == 3);
         assert(f.table.isFollowingEnd == follows && (f.table.position == before) == !follows);
         assert(!follows || f.table._viewport.endInView, "the last row left is in view");
+    }
+}
 
-        f.table.selectRow(998, Pick.replace);
-        f.model.reorderGrown(iota(998UL).array, 998);
+@("Table: a row that came or left above the window leaves it on the rows it showed; at the top of the list the window stays at the top")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota, only;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.scrollBy(6); // the first row on the screen is cut
+    f.table.paint(f.canvas);
+    const at = f.table.position;
+    assert(at == ViewState(100, 6));
+    f.model.moveRow(chain(iota(50UL), iota(51UL, 1000UL)).array, false, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(99, 6), "a row above it left");
+    f.model.moveRow(iota(1000UL).array, true, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == at, "and came back");
+    f.model.moveRow(chain(iota(100UL), only(2000UL), iota(100UL, 1000UL)).array, true, 100);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(101, 6), "right above the first one");
+    f.model.moveRow(chain(iota(100UL), only(2000UL), iota(101UL, 1000UL)).array, false, 101);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(101, 0), "the first one itself: the next one is whole");
+
+    f.table.scrollTo(0);
+    f.table.paint(f.canvas);
+    f.model.moveRow(chain(only(3000UL), iota(100UL), only(2000UL), iota(101UL, 1000UL)).array, true, 0);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(0, 0), "the top of the list");
+}
+
+@("Table: a row that came or left moves the current row, which is the same row, though the model answers by a later order already")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(300, Pick.replace);
+    // 50 left, and 5 rows were merged at 200 in the same round: told one after the other, the model is of after both
+    auto numbers = chain(iota(50UL), iota(51UL, 200UL), iota(2000UL, 2005UL), iota(200UL, 1000UL)).array;
+    f.model.moveRow(numbers, false, 50);
+    f.model.reorderGrown(numbers, 199);
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && f.model.order[cast(size_t) row] == 300, "the row that was current");
+}
+
+@("Table: the keys go on from the end of the rows picked when the current row left")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    foreach (upwards; [false, true])
+    {
+        auto f = make(1000);
         f.table.paint(f.canvas);
-        assert(!f.table.currentRow(row) && f.table.selectedCount == 0);
+        f.table.selectRow(upwards ? 14 : 10, Pick.replace);
+        f.table.selectRow(upwards ? 10 : 14, Pick.extend);
+        const gone = upwards ? 10 : 14;
+        f.model.moveRow(chain(iota(cast(ulong) gone), iota(gone + 1UL, 1000UL)).array, false, gone);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(10, 13)]);
+        f.table.key(upwards ? Key.up : Key.down, Pick.extend);
+        assert(f.table.selectedRanges == [upwards ? RowRange(9, 13) : RowRange(10, 14)]);
     }
 }
 

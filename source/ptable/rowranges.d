@@ -30,6 +30,13 @@ struct RowRanges
         return at == size_t.max ? -1 : cast(long) _ranges[at].last;
     }
 
+    /// The range the row `index` is in: it is in the set
+    RowRange rangeOf(size_t index) const pure nothrow @nogc @safe
+    in (has(index))
+    {
+        return _ranges[rangeAt(index)];
+    }
+
     /// The number of rows in the set
     ulong count() const pure nothrow @nogc @safe
     {
@@ -139,7 +146,7 @@ struct RowRanges
         return lost;
     }
 
-    /// A row came at `index`: it is not in the set, those from there on are one lower. The range it came into splits
+    /// A row came at `index`: it is not in the set, the numbers from there on are one more. The range it came into splits
     void rowCame(size_t index)
     {
         RowRange[] moved;
@@ -155,7 +162,7 @@ struct RowRanges
         _ranges = moved;
     }
 
-    /// The row `index` went: it leaves the set, those after it are one higher. The ranges on its two sides may touch now: they join
+    /// The row `index` went: it leaves the set, the numbers after it are one less. The ranges on its two sides may touch now: they join
     void rowLeft(size_t index)
     {
         remove(index);
@@ -225,7 +232,7 @@ unittest
     assert(set.dropHead(100) && set.empty);
 }
 
-@("RowRanges.rowCame, rowLeft: the rows after are one lower or higher, a range splits at the row that came, joins over the one that left")
+@("RowRanges.rowCame, rowLeft: the numbers after are one more or one less, a range splits at the row that came, joins over the one that left")
 unittest
 {
     RowRanges set;
@@ -236,7 +243,7 @@ unittest
     set.rowLeft(6);
     assert(set.ranges == [RowRange(1, 2), RowRange(5, 8)], "as it was");
     set.rowCame(5);
-    assert(set.ranges == [RowRange(1, 2), RowRange(6, 9)], "at the first row of a range: all of it lower");
+    assert(set.ranges == [RowRange(1, 2), RowRange(6, 9)], "at the first row of a range: all of it moves");
     set.rowCame(10);
     assert(set.ranges == [RowRange(1, 2), RowRange(6, 9)], "after the last: nothing moves");
     set.rowLeft(9);

@@ -138,7 +138,8 @@ struct LogIndex
     //! size_t.max: none asked. Of the UI thread while no pass runs, of the worker of a pass
     private size_t _closeRangesFrom = size_t.max;
     private enum noRecord = size_t.max;
-    // The record whose text a pass read more of (LastTextRead), till the views follow it (recheckGrown)
+    // The record whose text a pass read more of (LastTextRead), till the views follow it (recheckGrown). Of the worker of a
+    // pass, of the UI thread while none runs
     private size_t _grownRecord = noRecord;
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
@@ -986,7 +987,7 @@ struct LogIndex
         size_t rank, position; // what the filter covers are ranks; where the main view shows the record, or would
         _views.rankOf(record, rank);
         bool shown = _views.mainPositionOf(record, _store.length, position);
-        // A stopped filter is left as it is, no pass adds to it: an anchor is put there
+        // No pass gets to the rows of a stopped filter any more: the record is put there, or taken out, here
         if (_views.mainFiltered && !_view.stopped && !_view.covers(rank))
             return rows;
         if (_views.mainFiltered && main != Place.asIs)

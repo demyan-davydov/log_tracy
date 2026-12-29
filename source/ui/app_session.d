@@ -6383,7 +6383,7 @@ unittest
     assert(round(TextGrown(RecordRows(101, true), 101), 101) == 1, "left the view");
     assert(heard == [ModelChange(ModelChange.Kind.rowLeft, 101)], heard.to!string);
     assert(round(TextGrown(RecordRows(120, true), 101), 104) == 1, "came, and two more");
-    assert(heard == [ModelChange(ModelChange.Kind.tailReplaced, 101)], heard.to!string);
+    assert(heard == [ModelChange(ModelChange.Kind.count, 101, 104)], heard.to!string);
     assert(round(TextGrown(RecordRows(120, false, true), TextGrown.nowhere, 3), 104) == 1);
     assert(heard == [], "of the other view");
 }

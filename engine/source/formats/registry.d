@@ -1501,6 +1501,11 @@ unittest
                 assert(assertShownAsWhole(withEncoding(format, encoding), utf16Bytes(cast(string) sample.data, encoding),
                     text(what, " in ", encoding)) == multiline, what);
     }
+    // Multiline with no time, so in no sample of them
+    auto byLevel = FormatChoice(customTextFormatInfo.id);
+    byLevel.lineTemplate = "{level} {word}: {rest}";
+    assert(assertShownAsWhole(createFormat(byLevel, null), cast(const(ubyte)[]) "INFO net: up\nERROR disk: failed\n at read\n at main\nINFO net: down\n",
+        "custom text by its level"));
 }
 
 @("TimedFormat: a joined message of DLT has the time of its first part, as decodeParts gives it")

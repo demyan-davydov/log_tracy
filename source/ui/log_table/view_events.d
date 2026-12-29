@@ -116,27 +116,24 @@ struct ViewChangeTracker
         left,
     }
 
-    /// The text of the record at `position` grew: its row there `moved` so, under the same version. If it came or left, the
-    /// positions end at `end` now, and what is appended next is counted from them. Returns false if
-    /// the model has nothing to hear: it doesn't know the row yet, or the row went from the top
+    /// The text of the record at `position` grew: its row there `moved` so, under the same version, whose positions end at `end`
+    /// now. A row that stayed is read again; one that came or left is told as such, what is appended next counted after it, but
+    /// after the rows the model was told of it is among the rows appended, counted with them. Returns false if the model has
+    /// nothing to hear: no row more of those, a row that stayed not told yet, or a row gone from the top
     bool textGrown(size_t position, GrownRow moved, size_t end, out ModelChange change)
     {
-        import std.algorithm.comparison : min;
-
         size_t row;
         const held = rowOf(position, row);
+        if (!held || row >= _count && moved == GrownRow.stayed)
+            return false;
         if (moved != GrownRow.stayed)
         {
-            // After the rows the model was told of: they stay, the rows appended that it wasn't told of are new to it too
-            if (!held || row >= _count)
-                change = ModelChange(ModelChange.Kind.tailReplaced, min(row, _count));
-            else
-                change = ModelChange(moved == GrownRow.came ? ModelChange.Kind.rowCame : ModelChange.Kind.rowLeft, row);
+            const told = _count;
             _count = rows(end);
-            return true;
+            change = row >= told ? ModelChange(ModelChange.Kind.count, told, _count)
+                : ModelChange(moved == GrownRow.came ? ModelChange.Kind.rowCame : ModelChange.Kind.rowLeft, row);
+            return row < told || _count != told;
         }
-        if (!held || row >= _count)
-            return false;
         change = ModelChange(ModelChange.Kind.rows, row, row + 1);
         return true;
     }
@@ -309,8 +306,9 @@ unittest
     assert(!t.textGrown(4, Row.stayed, 16, c), "gone from the top");
     assert(t.textGrown(14, Row.left, 14, c) && c == ModelChange(ModelChange.Kind.rowLeft, 9), "left");
     assert(!t.next(ViewVersion(true, 1), 14, 5, c), "the rows it left are counted");
-    assert(t.textGrown(16, Row.came, 17, c) && c == ModelChange(ModelChange.Kind.tailReplaced, 9), "with two rows not told before it");
+    assert(t.textGrown(16, Row.came, 17, c) && c == ModelChange(ModelChange.Kind.count, 9, 12), "with two rows not told before it");
     assert(t.next(ViewVersion(true, 1), 18, 5, c) && c == ModelChange(ModelChange.Kind.count, 12, 13));
+    assert(!t.textGrown(18, Row.left, 18, c), "it left before it was told");
     assert(t.textGrown(8, Row.came, 20, c) && c == ModelChange(ModelChange.Kind.rowCame, 3), "amid the rows (sorted by time), and one more");
     assert(!t.next(ViewVersion(true, 1), 20, 5, c));
 }

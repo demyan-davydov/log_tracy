@@ -3,7 +3,7 @@
 //! indexes, the filter, search and format requests given to the passes of the index (a
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
-//! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
+//! it (a record cut by its end waits for its rest, the last one of a multiline text format shown so far: TextGrown), and asks its holder to open it anew when
 //! it is truncated or written anew, or its first bytes tell another format (ReopenWanted); one told by a few lines is
 //! detected again as more come (FormatRecheck), a better one offered (BetterFormatFound). A stream that keeps
 //! only some of its bytes (RingSource) has the head of its log trimmed between passes

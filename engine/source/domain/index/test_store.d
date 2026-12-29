@@ -223,7 +223,8 @@ final class RingMemory : ByteSource, RingSource
 }
 
 //! @brief Finds the records of the bytes `store` has not scanned yet and appends them
-//! @param final_ - false: as of a file, whose last record may still grow and waits
+//! @param final_ - false: as of a file, whose last record may still grow: it waits, shown so far if its format can
+//!   (UnfinishedRecordFormat)
 void scanRest(RecordStore store, bool final_ = true)
 {
     for (;;)

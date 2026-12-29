@@ -639,7 +639,8 @@ final class RecordStore
     }
 
     //! @brief Finds the unfinished record (see the module) the bytes left are, for append() to take: after findRecords() of
-    //! the same window, not `final_`, that found nothing and passed nothing over; of any other bunch it does nothing
+    //! the same window, not `final_` (the caller's to keep to: it can't be told here), that found nothing and passed nothing
+    //! over; of a bunch that found or passed over something it does nothing
     //! @param window - as of findRecords, but it reaches the end of what the source has: in a window short of it the lines
     //!   that would close the record may not be seen
     void findUnfinished(const(ubyte)[] window, size_t base, ref Bunch bunch) const nothrow @nogc

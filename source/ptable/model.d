@@ -89,16 +89,16 @@ struct ModelChange
         /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
-        /// the items from `first` on are others, and there may be more or fewer; those before it the same, each item with the id it
+        /// the items from `first` on are others, and there may be more; those before it the same, each item with the id it
         /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew).
         /// The table's window stays where it was, as does a scroll under way; what is picked stays if all of it is before
         /// `first`, else the current row alone, by its id (`Table.replaceTail`). `last` and `keepsFollowing` are not used
         tailReplaced,
-        /// one item came at `first`, those from there on are one lower; more may have come after the last (a record that came into
-        /// the view as its text grew). The table's window stays where it was, as does a scroll under way; the rows picked stay
+        /// one item came at `first`, the numbers from there on are one more; others may have come after the last (a record that came
+        /// into the view as its text grew). The table's window stays on the rows it showed, as does a scroll under way; the rows picked stay
         /// picked, the one that came is not (`Table.moveRow`). `last` and `keepsFollowing` are not used
         rowCame,
-        /// the item `first` went, those after it are one higher; more may have come after the last. As `rowCame`; the row that went
+        /// the item `first` went, the numbers after it are one less; others may have come after the last. As `rowCame`; the row that went
         /// is picked no more, and if it was the current one there is none
         rowLeft,
     }
@@ -197,7 +197,7 @@ version (unittest)
             tell(ModelChange(ModelChange.Kind.reordered));
         }
 
-        /// The items show the numbers of `numbers`, of which there may be more or fewer: the rows from `first` on replaced as the
+        /// The items show the numbers of `numbers`, of which there may be more: the rows from `first` on replaced as the
         /// rows grew (`ModelChange.Kind.tailReplaced`)
         void reorderGrown(ulong[] numbers, size_t first)
         {
