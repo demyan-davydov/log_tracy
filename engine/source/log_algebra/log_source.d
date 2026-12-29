@@ -189,6 +189,18 @@ struct TreeCount
     LogReading reading; //!< the reading the tree was run by (node_reading.readingOf)
 }
 
+//! What the texts of the first records of a log were read as (LogSource.textsOf). The records of a log and their numbers stay;
+//! their texts are others once the log is decoded another way, and the last record may get more text while it may still
+//! grow (domain/index/record_store, the unfinished record). What is kept of the texts past an evaluation, a set chosen by
+//! them or a ranking of them, holds while this is the same
+struct TextsRead
+{
+    uint decoding; //!< which decoding of the records it is: another one once their format was replaced (descriptions taken or let go)
+    //! Where the text of the last of them ended: all of the records before it are whole. Another text of the same end (the
+    //! end mark of a file written over by as many bytes) is not told apart
+    size_t end;
+}
+
 //! @brief A log as the record sets see it. A scan reads the records of one reading of the log,
 //! held for an evaluation
 interface LogSource
@@ -199,9 +211,9 @@ interface LogSource
     //! @returns the columns its records are decoded with
     const(ColumnInfo)[] columns() const;
 
-    //! @returns which decoding of its records this is: another one once their format was replaced (descriptions taken or
-    //!   let go), the records the same. What is kept of their texts or fields past the evaluation holds for one alone
-    uint decoding() const;
+    //! @returns what the texts of its first `records` records are read as now, `records` no more than it has: asked with the
+    //!   snapshot of a value kept, not told by the value, which remembers what it was found by
+    TextsRead textsOf(size_t records) const;
 
     //! @brief For a long rule over what its passes gave (log_algebra/changes_news): stops it as a cancel stops a pass
     //! @throws CoreException: cancelled, met by `where`, once the evaluation is stopped (ScanResources.cancelled)

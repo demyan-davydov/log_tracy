@@ -971,6 +971,34 @@ unittest
     assert(none.structured["ranges"].array[0]["to"].integer == 20, "looked as far as that");
 }
 
+@("run_script: a last record that may still grow is a record of the log: waited for by its number, found by the text that comes to it")
+unittest
+{
+    import domain.index.test_store : ContinuedLines;
+
+    auto f = Fixture.make("wait_continued");
+    scope (exit)
+        f.close();
+    auto bytes(string text) => cast(const(ubyte)[]) text;
+    const id = f.openStream(bytes("10:00 a\n10:01 b\n"), 2, new ContinuedLines);
+    const came = whileWaiting(f, Fixture.program(`const log = openLogById(` ~ id ~ `); `
+        ~ `return log.waitRecords(3, {timeoutMs: 5000}) ? log.count() : -1;`), () => f.growStream(id, bytes("10:02 c\n"), 3));
+    assert(!came.isError && came.structured["value"].integer == 3, came.text);
+    const grown = whileWaiting(f, Fixture.program(`return openLogById(` ~ id
+        ~ `).records().where(text(re("fault"))).waitFirst({timeoutMs: 1000});`), () {
+        import core.thread : Thread;
+        import core.time : msecs;
+
+        f.growStream(id, bytes(" fault\n"), 3); // no record more: nothing to wait for but the end of the wait
+        while (f.scans.waitingForLogs != 0)
+        {
+            f.store.dispatchEvents();
+            Thread.sleep(1.msecs);
+        }
+    });
+    assert(!grown.isError && grown.text.startsWith("Record #2 of log " ~ id), grown.text);
+}
+
 @("run_script: waitFirst of a finished file with nothing to find is null at once")
 unittest
 {

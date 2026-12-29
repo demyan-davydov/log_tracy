@@ -212,7 +212,8 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
     const compiled = compile(Grouping.byTemplate(per), source.columns, source.reading.clock, op);
     // The ranking: kept, or counted and kept
     immutable(RankedMessage)[] ranked;
-    const kept = ranks !is null && ranks.find(a.value, source.decoding, per, least, ranked);
+    const texts = source.textsOf(a.value.reading.snapshot);
+    const kept = ranks !is null && ranks.find(a.value, texts, per, least, ranked);
     if (!kept)
         ranked = countedRanking(source, a.value, compiled, least, op);
     // The page within its budget as the ranking weighs it, its keys read from the first record of each message
@@ -247,7 +248,7 @@ Caveated!Table topMessages(LogSources logs, const Caveated!ComputedRecords a, si
         readPage();
     }
     if (ranks !is null && (!kept || recount || dropped))
-        ranks.keep(a.value, source.decoding, per, least, ranked);
+        ranks.keep(a.value, texts, per, least, ranked);
     chosen = chosen[0 .. foundPrefix(keys)];
     keys = keys[0 .. chosen.length];
     auto keyBytes = new immutable(ubyte)[][keys.length];
@@ -575,6 +576,10 @@ version (unittest)
         return texts;
     }
 
+    // What the texts of the log of `set` are as the evaluation of `t` reads them: what its rankings are kept by
+    private auto textsOf(ref TestEvaluation t, const ComputedRecords set)
+        => t.evaluation.of(set.reading.log.log, "x").textsOf(set.reading.snapshot);
+
     private string[] fieldNames(const Table table)
     {
         string[] names;
@@ -700,7 +705,7 @@ unittest
     auto ranks = new MessageRankings(1 << 20);
     const first = topMessages(t.evaluation, set, 1, null, false, TopPage.init, ranks).value;
     immutable(RankedMessage)[] kept;
-    assert(ranks.find(set.value, decoding: 0, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+    assert(ranks.find(set.value, textsOf(t, set.value), null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
     assert(kept[0].keyBytes > 0 && kept[1].keyBytes > kept[0].keyBytes, "the bytes of their keys: \"line # seven\" longer");
     assert(column(first, "template") == ["line #"]);
     const second = topMessages(t.evaluation, set, 5, null, false, TopPage(1), ranks).value;
@@ -710,7 +715,7 @@ unittest
         && column(second, "records") == column(fresh, "records"), "the same page as one counted anew");
     // A ranking planted: the page follows it, not a count of the set
     auto planted = new MessageRankings(1 << 20);
-    planted.keep(set.value, decoding: 0, null, false, [RankedMessage(7, 0), RankedMessage(3, 1)]);
+    planted.keep(set.value, textsOf(t, set.value), null, false, [RankedMessage(7, 0), RankedMessage(3, 1)]);
     const byPlanted = topMessages(t.evaluation, set, 1, null, false, TopPage.init, planted).value;
     assert(column(byPlanted, "template") == ["line # seven"] && column(byPlanted, "count") == ["7"]
         && byPlanted.total == 2, "its count as the ranking says, its records and places of the set");
@@ -719,10 +724,38 @@ unittest
     assert(column(least, "template") == ["line # seven"] && column(least, "count") == ["5"], "another order counted");
     // A first record of the page no longer there (the head of a stream gone): counted anew, its ranking kept anew
     auto gone = new MessageRankings(1 << 20);
-    gone.keep(set.value, decoding: 0, null, false, [RankedMessage(7, 999), RankedMessage(3, 1)]);
+    gone.keep(set.value, textsOf(t, set.value), null, false, [RankedMessage(7, 999), RankedMessage(3, 1)]);
     const anew = topMessages(t.evaluation, set, 1, null, false, TopPage.init, gone).value;
     assert(column(anew, "template") == ["line #"] && column(anew, "count") == ["25"]);
-    assert(gone.find(set.value, decoding: 0, null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+    assert(gone.find(set.value, textsOf(t, set.value), null, false, kept) && countsAndFirsts(kept) == [[25, 1], [5, 0]]);
+}
+
+@("topMessages: a ranking kept is counted anew once the last record of its set got more text, with records after it or none")
+unittest
+{
+    import domain.index.test_store : ContinuedLines, scanRest;
+    import log_algebra.message_ranks : MessageRankings;
+
+    foreach (more; [false, true])
+    {
+        auto source = new TestSource("10:00 a\n10:01 b\n");
+        source.complete(false);
+        auto store = new RecordStore(source, new ContinuedLines);
+        scanRest(store, false);
+        auto t = TestEvaluation([one: store]);
+        const set = all(t.evaluation, one); // a list a program kept: the same after the log grows
+        auto ranks = new MessageRankings(1 << 20);
+        topMessages(t.evaluation, set, 5, null, false, TopPage.init, ranks);
+        source.write(more ? " fault\n10:02 c\n" : " fault\n");
+        scanRest(store, false);
+        t.evaluation.release();
+        const now = topMessages(t.evaluation, set, 5, null, false, TopPage.init, ranks).value;
+        const fresh = topMessages(t.evaluation, set, 5, null, false, TopPage.init).value;
+        assert(now.total == 2 && column(now, "template") == column(fresh, "template"), "the text of now");
+        assert(ranks.length == 2, "a ranking of the text of now");
+        topMessages(t.evaluation, set, 5, null, false, TopPage.init, ranks);
+        assert(ranks.length == 2, "found again");
+    }
 }
 
 @("topMessages: a page within a budget a pass may build as its caller weighs it: shorter, not stopped")
@@ -774,7 +807,7 @@ unittest
         auto ranks = new MessageRankings(1 << 30);
         topMessages(t.evaluation, all(t.evaluation, one), 1, null, false, TopPage.init, ranks);
         immutable(RankedMessage)[] ranked;
-        assert(ranks.find(all(t.evaluation, one).value, decoding: 0, null, false, ranked) && ranked.length == 100);
+        assert(ranks.find(all(t.evaluation, one).value, textsOf(t, all(t.evaluation, one).value), null, false, ranked) && ranked.length == 100);
         foreach (m; ranked)
             keys += m.keyBytes;
     }

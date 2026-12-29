@@ -1,8 +1,9 @@
 //! A program waiting for records: set.waitFirst({timeoutMs}), the first record of a set, waited for if it has
 //! none yet. Each time the log has grown only what was written since is looked at (a range from there, of a cache
-//! for that one run: TreeCache.ofTail). The tree of that range is no value of the program, and not counted in its
-//! uses: a set it is built on is not shared for it, read over those records alone; the
-//! program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
+//! for that one run: TreeCache.ofTail), with the last record of the look before: it may have got more text. That alone
+//! doesn't end the wait for the log, a new record does: one more look is taken once the time is out. The tree of that range
+//! is no value of the program, and not counted in its uses: a set it is built on is not shared for it, read over those
+//! records alone; the program's logs are let go while it waits (script_api.letLogsGo). The timeout of every wait of a program
 //! is read here (timeoutOf): log.waitLoaded and log.waitRecords are of script_logs.
 module log_script.script_wait;
 
@@ -60,7 +61,8 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
 {
     const id = node.log.log;
     const deadline = MonoTime.currTime + timeout;
-    size_t looked; // the records before it were looked at
+    size_t looked; // the records before it were looked at, and are whole
+    bool over; // the time is out, or no more records come: the last look
     for (bool first = true;; first = false)
     {
         const snapshot = run.host.logs.of(id, op).reading.snapshot;
@@ -73,14 +75,13 @@ private Caveated!(Nullable!RecordRef) firstWaited(ref ScriptRun run, const Recor
                 ~ "log.records().where(p).after(r).waitFirst()");
         const found = looked == 0 ? recordAt(run, node, 0, op) : firstSince(run, node, looked, op);
         const left = deadline - MonoTime.currTime;
-        if (!found.value.isNull || !gains || left <= Duration.zero)
+        if (!found.value.isNull || !gains || over || left <= Duration.zero)
             return found;
         if (run.host.waitLog is null)
             throw badArgument(op, "this run waits for no logs", "set.at(0): the first record the set has");
-        looked = snapshot;
+        looked = snapshot > 0 ? snapshot - 1 : 0;
         letLogsGo(run);
-        if (!run.host.waitLog(id, Nullable!size_t(snapshot + 1), left))
-            return found;
+        over = !run.host.waitLog(id, Nullable!size_t(snapshot + 1), left);
     }
 }
 
