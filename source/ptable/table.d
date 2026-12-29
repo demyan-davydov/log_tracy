@@ -2999,6 +2999,24 @@ unittest
     }
 }
 
+@("Table: the only row picked left a list that picks none in its place: nothing is picked, the keys go on from the nearest row")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(999, Pick.replace);
+    size_t told;
+    f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
+    f.model.rowLeft(iota(999UL).array, 999, true);
+    f.table.paint(f.canvas);
+    assert(f.table.selectedCount == 0 && told == 0);
+    f.table.key(Key.up);
+    assert(f.table.selectedRanges == [RowRange(997, 997)], "not a jump over the rows");
+}
+
 @("Table: a row that left or came lets go of the text selected and of a press only from it on")
 unittest
 {

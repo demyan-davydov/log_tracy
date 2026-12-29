@@ -142,11 +142,12 @@ final class RowPicker
     }
 
     /// The row `index` left, `count` items are there now: the others stay picked; if it was the current one, the nearest row that can be picked
-    /// is instead (`RowPicks.rowLeft`), the one above it first. The host is not told: no pick of the user's
-    void rowLeft(size_t index, size_t count)
+    /// is instead (`RowPicks.rowLeft`), the one above it first; picked in its place unless `leavesNonePicked`. The host is not
+    /// told: no pick of the user's
+    void rowLeft(size_t index, size_t count, bool leavesNonePicked = false)
     {
         const wasCurrent = _picks.current == cast(long) index;
-        _picks.rowLeft(index, wasCurrent ? nearestTo(index, count) : -1);
+        _picks.rowLeft(index, wasCurrent ? nearestTo(index, count) : -1, leavesNonePicked);
         if (wasCurrent && _ports.moved !is null)
             _ports.moved(_picks.current);
     }

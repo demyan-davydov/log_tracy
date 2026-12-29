@@ -6386,6 +6386,16 @@ unittest
     assert(heard == [ModelChange(ModelChange.Kind.count, 101, 104)], heard.to!string);
     assert(round(TextGrown(120, GrownRow.init, GrownRow(GrownRow.Fate.came, 3)), 104) == 1);
     assert(heard == [], "of the other view");
+
+    // The search table picks no other row in the place of one that left it; the main table does
+    auto found = new DocumentRows(f.session, id, true);
+    ModelChange[] heardFound;
+    const foundHandle = found.subscribe((const ModelChange c) { if (c.kind != ModelChange.Kind.looks) heardFound ~= c; });
+    scope (exit)
+        found.unsubscribe(foundHandle);
+    round(TextGrown(120, GrownRow(GrownRow.Fate.left, 103), GrownRow(GrownRow.Fate.left, 103)), 103);
+    assert(heard.length == 1 && heard[0].kind == ModelChange.Kind.rowLeft && !heard[0].leavesNonePicked, heard.to!string);
+    assert(heardFound.length == 1 && heardFound[0].kind == ModelChange.Kind.rowLeft && heardFound[0].leavesNonePicked, heardFound.to!string);
 }
 
 @("AppSession: the tables hear of an anchor applied before the views that changed in the same round")

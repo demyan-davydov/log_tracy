@@ -130,7 +130,7 @@ final class RowChanges
         _viewport.rowLeft(row);
         _standing.placed.rowLeft(row, before, _viewport.state);
         letGo(held);
-        _picker.rowLeft(row, _store.itemCount());
+        _picker.rowLeft(row, _store.itemCount(), change.leavesNonePicked);
         _standing.goal.replacedFrom(row);
     }
 

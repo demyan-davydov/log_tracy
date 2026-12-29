@@ -170,8 +170,8 @@ struct RowPicks
 
     /// The row `index` went, the numbers after it are one less: the others stay picked. A current row that went gives its place to the next
     /// row of its range, else to `nearest`, the row nearest to it as the rows are numbered now (-1: none is left); if it was the only
-    /// one picked, that one is picked instead. An anchor that went goes to the next row of its range too, else to the current row
-    void rowLeft(size_t index, long nearest)
+    /// one picked, that one is picked instead, or none with `leavesNonePicked`. An anchor that went goes to the next row of its range too, else to the current row
+    void rowLeft(size_t index, long nearest, bool leavesNonePicked = false)
     {
         const wasCurrent = current == cast(long) index, wasAnchor = anchor == cast(long) index;
         const wasPicked = ranges.has(index);
@@ -182,7 +182,7 @@ struct RowPicks
         if (wasCurrent)
         {
             current = inRange >= 0 ? inRange : nearest;
-            if (wasPicked && ranges.empty && current >= 0)
+            if (wasPicked && ranges.empty && current >= 0 && !leavesNonePicked)
                 ranges.only(cast(size_t) current);
         }
         if (wasAnchor)
@@ -310,6 +310,17 @@ unittest
     letGo.clearRows();
     letGo.rowLeft(99, 98);
     assert(letGo.ranges.empty && letGo.current == 98, "one that was not picked is not picked after it");
+
+    RowPicks none;
+    none.click(99);
+    none.rowLeft(99, 98, true);
+    assert(none.ranges.empty && none.current == 98 && none.anchor == 98, "none picked in its place, as asked: only the place of the keys");
+
+    RowPicks others;
+    others.click(5);
+    others.pick(99, Pick.toggle);
+    others.rowLeft(99, 98, true);
+    assert(others.ranges.ranges == [RowRange(5, 5)] && others.current == 98, "the others stay picked all the same");
 
     RowPicks last;
     last.click(0);

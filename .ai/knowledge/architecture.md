@@ -238,7 +238,7 @@ program at full speed meanwhile, `ui/full_speed`). Its texts for the user are En
   of the records anew (`onRowMoved`, queued whenever a row came or went). So does the last message when more text comes to it, shown while
   it could still grow (`TextGrown`, `ViewListener.textGrown`): told as the text is read (the table
   reads the row again), and once more after the pass if its row came or went (what became of it in each view is
-  `GrownRow`; `ModelChange.Kind.rowCame`, `rowLeft`: the other rows stay picked, a current one that went gives its place to the nearest). Both are delivered in their round as `HeadTrimmed`.
+  `GrownRow`; `ModelChange.Kind.rowCame`, `rowLeft`: the other rows stay picked, a current one that went gives its place to the nearest, which the search table leaves unpicked: `leavesNonePicked`). Both are delivered in their round as `HeadTrimmed`.
   Another exception: the ring of a stream lets rows go from the top
   of the views under the same version (their positions are absolute: the rows left keep theirs).
   The document tells it by `HeadTrimmed`, published before any event that follows the trim (the

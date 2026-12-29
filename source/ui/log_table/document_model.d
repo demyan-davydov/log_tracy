@@ -387,12 +387,16 @@ final class DocumentRows : RowSource!LogRow
             tell(ModelChange(ModelChange.Kind.rows, row, row + 1));
     }
 
-    // The text of the last message grew: its row is read and measured again, or came into the view, or left it
+    // The text of the last message grew: its row is read and measured again, or came into the view, or left it. The main table picks the
+    // nearest row in the place of one that left; the search table none: its own nearest is another record (rule 60 of .ai/rules/ux.md)
     private void textGrown(in TextGrown grown)
     {
         ModelChange change;
         if (_tracker.textGrown(_search ? grown.search : grown.main, view().itemsCount(), change))
+        {
+            change.leavesNonePicked = _search && change.kind == ModelChange.Kind.rowLeft;
             tell(change);
+        }
     }
 
     private void tell(const ModelChange change)

@@ -99,7 +99,7 @@ struct ModelChange
         /// picked, the one that came is not (`RowChanges.rowCame`). `last` and `keepsFollowing` are not used
         rowCame,
         /// the item `first` went, the numbers after it are one less; others may have come after the last. As `rowCame`; if the row that
-        /// went was the current one, the row nearest to it is now (`RowPicks.rowLeft`)
+        /// went was the current one, the row nearest to it is now, picked in its place or not by `leavesNonePicked` (`RowPicks.rowLeft`)
         rowLeft,
     }
 
@@ -107,6 +107,8 @@ struct ModelChange
     size_t first, last;
     /// of `everything`: the same rows read anew (a log opened again), not another list: following the end goes on
     bool keepsFollowing;
+    /// of `rowLeft`: when the only row picked went, none is picked after it, the nearest one is only current (the keys go on from it)
+    bool leavesNonePicked;
 }
 
 alias ModelListener = void delegate(const ModelChange change);
@@ -214,12 +216,13 @@ version (unittest)
             tell(ModelChange(ModelChange.Kind.rowCame, row));
         }
 
-        /// The items show the numbers of `numbers`: the row `row` left
-        void rowLeft(ulong[] numbers, size_t row)
+        /// The items show the numbers of `numbers`: the row `row` left (`leavesNonePicked`: `ModelChange.leavesNonePicked`)
+        void rowLeft(ulong[] numbers, size_t row, bool leavesNonePicked = false)
         {
             order = numbers;
             count = numbers.length;
-            tell(ModelChange(ModelChange.Kind.rowLeft, row));
+            ModelChange change = {kind: ModelChange.Kind.rowLeft, first: row, leavesNonePicked: leavesNonePicked};
+            tell(change);
         }
 
         size_t subscribe(ModelListener listener)
