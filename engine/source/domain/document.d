@@ -50,7 +50,7 @@ struct DescriptionsState
 }
 
 //! The views the row of a message came into or left in place, the other rows as they were: an anchor was set or cleared
-//! (AnchorChange), or its text grew (TextGrown). False of a view that shows the message as before, though its row may read
+//! (AnchorChange). False of a view that shows the message as before, though its row may read
 //! otherwise, or still doesn't show it
 struct RecordRows
 {
@@ -744,20 +744,43 @@ struct AnchorApplied
     RecordRows rows;
 }
 
-//! More text came to the last message, shown while it could still grow (RecordStore.findUnfinished): its number, time, level
-//! and fields are the same, its payload is longer (or an end mark of the log it was shown with was written over). Told as the
-//! text is read, `rows` of none: its row, where a view shows it, reads otherwise, and is to be measured again. The pass that
-//! read it goes on, a search over the lines after it for long maybe. Told again with `rows` once it ended, if a filter or
-//! the search makes something else of the new text: the row came into a view, or left it (a rule of what a message must not
-//! have). Not so of views to be built anew. That one goes before the ends of the operations of the pass; both are
-//! delivered in the round they are published in, as HeadTrimmed
+//! The row of the message of a TextGrown in one view
+struct GrownRow
+{
+    enum Fate : ubyte
+    {
+        none, //!< the view shows no row of it
+        stayed, //!< it is where it was, and reads otherwise
+        came, //!< into the view: the new text is what its filter, or the search, looks for
+        left, //!< the new text is what they leave out
+    }
+
+    Fate fate;
+    size_t position; //!< of the row in the view; of one that left, where it was
+
+    //! The rows after it are numbered otherwise now
+    bool moved() const pure nothrow @nogc @safe
+    {
+        return fate == Fate.came || fate == Fate.left;
+    }
+}
+
+//! The last message, shown while it could still grow (RecordStore.findUnfinished), got more text (or an end mark of the log it
+//! was shown with was written over). Its number, time, level and fields are the same, its payload is not: its row is to be read
+//! and measured again. Published up to twice for one growth, each in its round as HeadTrimmed:
+//! - as the text is read, the pass still going on (a search over the lines after it, for long maybe): its rows `stayed`;
+//! - after the pass, before the ends of its operations, only if a row `came` or `left`. Not of views to be built anew
 struct TextGrown
 {
-    enum size_t nowhere = size_t.max;
+    size_t message; //!< (DocumentItem.realIndex)
+    GrownRow main; //!< its row in the main view
+    GrownRow search; //!< and in the search view
 
-    RecordRows rows;
-    size_t mainAt = nowhere; //!< the position of the message in the main view, or where it was before it left; nowhere: neither
-    size_t searchAt = nowhere; //!< likewise in the search view
+    //! A row came or went in a view
+    bool moved() const pure nothrow @nogc @safe
+    {
+        return main.moved || search.moved;
+    }
 }
 
 //! The ring of a stream let the head of the log go (the records before the first left, their rows

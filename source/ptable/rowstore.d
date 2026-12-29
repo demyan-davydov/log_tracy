@@ -141,7 +141,7 @@ final class RowStore : ColumnClient
             || change.kind == ModelChange.Kind.rowLeft)
         {
             tailReplaced(change.first);
-            return true; // what is picked is the table's to keep or let go (`Table.replaceTail`, `Table.moveRow`)
+            return true; // what is picked is the table's to keep or let go (`RowChanges`)
         }
         _fitDirty = true;
         final switch (change.kind)

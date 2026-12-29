@@ -232,11 +232,10 @@ void scanRest(RecordStore store, bool final_ = true)
         auto bunch = store.findRecords(store.data, final_);
         if (!final_)
             store.findUnfinished(store.data, 0, bunch);
-        // No more: a bunch of none may have skipped bytes that are no record
-        const last = bunch.found.count == 0 && bunch.found.next == store.scannedBytes;
-        if (!last || bunch.unfinishedEnd != 0)
+        const waits = store.restWaits(bunch); // before the append: it is of the bytes scanned so far
+        if (store.takes(bunch))
             assert(store.append(bunch));
-        if (last)
+        if (waits || store.scannedBytes == store.data.length && !(final_ && store.holding))
             break;
     }
 }

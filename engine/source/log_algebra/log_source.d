@@ -203,6 +203,12 @@ struct TextsRead
     size_t end;
 }
 
+//! @returns which decoding the texts of `log` are read by now: that of all its records, however many are asked of
+uint decodingOf(const LogSource log)
+{
+    return log.textsOf(0).decoding;
+}
+
 //! @brief A log as the record sets see it. A scan reads the records of one reading of the log,
 //! held for an evaluation
 interface LogSource

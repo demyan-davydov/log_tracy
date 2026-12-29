@@ -73,7 +73,7 @@ struct ScanWindow
     //! the whole data, in the bytes of the source up to `tail`: the next block is read when the window holds
     //! too few of them. Nothing found and nothing passed over means the bytes up to `tail` hold no record
     //! yet: a record still to come (the same as of RecordStore.findRecords), or one unfinished, with the part of it
-    //! to read (Bunch.unfinishedEnd, RecordStore.findUnfinished). A record the window can't hold
+    //! to read (Bunch.unfinished, RecordStore.findUnfinished). A record the window can't hold
     //! (`limit`) is looked for in the mapping, as it is with no source to read
     //! @param tail - where the bytes of the source end: the length of what it holds (ByteSource.State.tail)
     //! @param final_ - no more bytes will come after `tail`
@@ -95,7 +95,7 @@ struct ScanWindow
             if (!final_ && _base + held == tail)
                 store.findUnfinished(_buffer[0 .. held], _base, bunch);
             // Nothing found and nothing passed over, short of the end: the record may need more bytes
-            const needsMore = !reaches && bunch.found.count == 0 && bunch.found.next == from && !bunch.end;
+            const needsMore = !reaches && store.restWaits(bunch);
             if (!needsMore)
                 return bunch;
             if (store.lost)
@@ -207,8 +207,8 @@ version (unittest)
         {
             const tail = store.data.length;
             const bunch = window.findRecords(store, tail, final_);
-            const waits = bunch.found.count == 0 && bunch.found.next == store.scannedBytes && !bunch.end;
-            if (!waits || bunch.unfinishedEnd != 0)
+            const waits = store.restWaits(bunch); // before the append: it is of the bytes scanned so far
+            if (store.takes(bunch))
                 assert(store.append(bunch));
             if (waits)
                 return;

@@ -3,8 +3,8 @@
 //! documents: a field of an investigation keeps a log so). One
 //! value returned alone is a structure of one leaf. It is what an answer shows, a field of an investigation keeps and
 //! gives back read again: as it was, but a set kept with its query (KeptQuery), which a field read gives
-//! with the records its query finds since and its last record chosen again by the text it has got, or found anew once its log
-//! is decoded another way.
+//! with the records its query finds since and its last record chosen again by the text it has got, or found anew if it is
+//! cut by a slice and may have changed, or once its log is decoded another way.
 //! A field keeps each array and object of plain values (isPlain) as one
 //! node of JSON (packed: a value of the engine weighs hundreds of bytes, a number in JSON a few).
 module log_script.script_result;

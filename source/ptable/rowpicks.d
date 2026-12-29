@@ -168,27 +168,25 @@ struct RowPicks
         moveRows((ref RowRanges r) { r.rowCame(index); }, (long row) => row >= cast(long) index ? row + 1 : row);
     }
 
-    /// The row `index` went, the numbers after it are one less: the others stay picked. A current row that went is none (-1); an anchor
-    /// that went is the row next to it in its range, so that Shift goes on from the rows picked, else the current row
-    void rowLeft(size_t index)
+    /// The row `index` went, the numbers after it are one less: the others stay picked. A current row that went gives its place to the next
+    /// row of its range, else to `nearest`, the row nearest to it as the rows are numbered now (-1: none is left); if it was the only
+    /// one picked, that one is picked instead. An anchor that went goes to the next row of its range too, else to the current row
+    void rowLeft(size_t index, long nearest)
     {
-        const atAnchor = anchor == cast(long) index;
-        const before = atAnchor && index > 0 && ranges.has(index) && ranges.has(index - 1);
-        const after = atAnchor && ranges.has(index) && ranges.has(index + 1);
+        const wasCurrent = current == cast(long) index, wasAnchor = anchor == cast(long) index;
+        const wasPicked = ranges.has(index);
+        const inRange = !wasPicked ? -1 : index > 0 && ranges.has(index - 1) ? cast(long) index - 1
+            : ranges.has(index + 1) ? cast(long) index : -1;
         moveRows((ref RowRanges r) { r.rowLeft(index); },
             (long row) => row == cast(long) index ? -1 : row > cast(long) index ? row - 1 : row);
-        if (atAnchor)
-            anchor = before ? cast(long) index - 1 : after ? cast(long) index : current;
-    }
-
-    /// The row the keys move from: the current one; if it went, the end of the range it was picked with, away from the anchor, so that
-    /// Shift goes on from what is left; -1 if there is none
-    long keysFrom() const
-    {
-        if (current >= 0 || anchor < 0 || !ranges.has(cast(size_t) anchor))
-            return current;
-        const range = ranges.rangeOf(cast(size_t) anchor);
-        return cast(long)(range.first == anchor ? range.last : range.first);
+        if (wasCurrent)
+        {
+            current = inRange >= 0 ? inRange : nearest;
+            if (wasPicked && ranges.empty && current >= 0)
+                ranges.only(cast(size_t) current);
+        }
+        if (wasAnchor)
+            anchor = inRange >= 0 ? inRange : current;
     }
 
     // Every row it holds moves: the sets of them by `ofSet`, the single ones by `ofRow`
@@ -252,38 +250,71 @@ unittest
     assert(p.ranges.ranges == [RowRange(11, 14)], "Shift+Down lets the first row go, the others stay");
 }
 
-@("RowPicks.rowLeft, rowCame: the others stay picked and current where they went; an anchor that left is the next row of its range")
+@("RowPicks.rowLeft, rowCame: the others stay picked; a current row or an anchor that left is the next row of its range")
 unittest
 {
     RowPicks p;
     p.click(10);
     p.pick(14, Pick.extend);
-    p.rowLeft(14);
-    assert(p.ranges.ranges == [RowRange(10, 13)] && p.current == -1 && p.anchor == 10, "the current one left");
-    assert(p.keysFrom == 13, "the end of what is left, away from the anchor");
+    p.rowLeft(14, 13);
+    assert(p.ranges.ranges == [RowRange(10, 13)] && p.current == 13 && p.anchor == 10, "the current one left");
     p.rowCame(3);
-    assert(p.ranges.ranges == [RowRange(11, 14)] && p.current == -1 && p.anchor == 11);
+    assert(p.ranges.ranges == [RowRange(11, 14)] && p.current == 14 && p.anchor == 11);
 
     RowPicks up;
     up.click(14);
     up.pick(10, Pick.extend);
-    up.rowLeft(14);
+    up.rowLeft(14, 13);
     assert(up.current == 10 && up.anchor == 13, "picked from the bottom up");
     up.pick(9, Pick.extend);
     assert(up.ranges.ranges == [RowRange(9, 13)], "Shift goes on from the rows picked");
-    up.rowLeft(5);
-    assert(up.ranges.ranges == [RowRange(8, 12)] && up.current == 8 && up.anchor == 12);
+    up.rowLeft(9, 8);
+    assert(up.ranges.ranges == [RowRange(9, 12)] && up.current == 9 && up.anchor == 12, "the top end left: the next one down, not the one above");
+    up.rowLeft(5, 4);
+    assert(up.ranges.ranges == [RowRange(8, 11)] && up.current == 8 && up.anchor == 11);
 
     RowPicks drag;
     drag.click(2);
     drag.pick(6, Pick.toggle);
     drag.beginDrag(true);
     drag.dragTo(9);
-    drag.rowLeft(9);
+    drag.rowLeft(9, 8);
     assert(drag.ranges.ranges == [RowRange(2, 2), RowRange(6, 8)]);
     drag.rowCame(0);
     drag.dragTo(8);
     assert(drag.ranges.ranges == [RowRange(3, 3), RowRange(7, 8)], "the rows kept under the drag went with it");
+}
+
+@("RowPicks.rowLeft: the current row that left gives its place to the row nearest to it, however it was picked: no jump over the rows")
+unittest
+{
+    RowPicks alone;
+    alone.click(99);
+    alone.rowLeft(99, 98);
+    assert(alone.ranges.ranges == [RowRange(98, 98)] && alone.current == 98 && alone.anchor == 98, "the only one picked: picked in its place");
+
+    RowPicks all;
+    all.click(99);
+    all.all(100);
+    all.rowLeft(99, 98);
+    assert(all.ranges.ranges == [RowRange(0, 98)] && all.current == 98 && all.anchor == 98, "not the far end of the rows picked");
+
+    RowPicks apart;
+    apart.click(5);
+    apart.pick(99, Pick.toggle);
+    apart.rowLeft(99, 98);
+    assert(apart.ranges.ranges == [RowRange(5, 5)] && apart.current == 98, "the others stay picked, none is added to them");
+
+    RowPicks letGo;
+    letGo.click(99);
+    letGo.clearRows();
+    letGo.rowLeft(99, 98);
+    assert(letGo.ranges.empty && letGo.current == 98, "one that was not picked is not picked after it");
+
+    RowPicks last;
+    last.click(0);
+    last.rowLeft(0, -1);
+    assert(last.ranges.empty && last.current == -1 && last.anchor == -1, "no row is left");
 }
 
 @("RowPicks.dropHead: the rows left stay picked and current where they went; a current row or an anchor gone is none")

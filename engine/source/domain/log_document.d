@@ -615,12 +615,7 @@ class LogDocument : Document
     //! pass goes on; whether it is still in the views is for recheckGrown
     private void lastRecordGrown(size_t record)
     {
-        auto grown = TextGrown(RecordRows(record));
-        if (!_index.mainViewPositionOf(record, grown.mainAt))
-            grown.mainAt = TextGrown.nowhere;
-        if (!_index.searchViewPositionOf(record, grown.searchAt))
-            grown.searchAt = TextGrown.nowhere;
-        _events.publish(grown);
+        _events.publish(_index.grownInPlace(record));
         _tellInRound = true;
     }
 
@@ -636,9 +631,8 @@ class LogDocument : Document
         if (_pendingSearch.requested)
         {
             // The rows of a search asked for go with its old results
-            grown.rows.search = false;
-            grown.searchAt = TextGrown.nowhere;
-            if (!grown.rows.moved)
+            grown.search = GrownRow.init;
+            if (!grown.moved)
                 return;
         }
         _events.publish(grown);
@@ -8567,7 +8561,7 @@ unittest
         waitIdle(doc);
         source.write(" and more\n");
         waitIdle(doc);
-        assert(told == [TextGrown(RecordRows(1), 1), TextGrown(RecordRows(1), 1)], "though no row moved");
+        assert(told == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1)), TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1))], "though no row moved");
         DocumentItem item;
         assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two\n more\n and more");
     }
@@ -8608,11 +8602,11 @@ unittest
 {
     MemorySource source;
     auto doc = unfinishedDocument(source);
-    runAndWait(doc, () => doc.applyViewFilter(new PayloadFilter("more", true)));
+    runAndWait(doc, () => doc.applyViewFilter(new PayloadFilter("more", lacks: true)));
     runAndWait(doc, () => doc.applySearchFilter(new PayloadFilter("o")));
     assert(realIndexes(doc.searchView) == [0, 1]);
     TextGrown[] told;
-    doc.events.subscribe((const TextGrown e) { if (e.rows.moved) told ~= e; });
+    doc.events.subscribe((const TextGrown e) { if (e.moved) told ~= e; });
 
     source.write(" more\n10:02 oh\n");
     // Each round leaves the views with the row untouched or told: never gone untold
@@ -8622,7 +8616,7 @@ unittest
         assert(gone == (told.length == 1));
         return gone;
     });
-    assert(told == [TextGrown(RecordRows(1, true, true), 1, 1)]);
+    assert(told == [TextGrown(1, GrownRow(GrownRow.Fate.left, 1), GrownRow(GrownRow.Fate.left, 1))]);
     waitIdle(doc);
     assert(realIndexes(doc.mainView) == [0, 2] && realIndexes(doc.searchView) == [0, 2] && told.length == 1);
 }
@@ -8632,19 +8626,19 @@ unittest
 {
     MemorySource source;
     auto doc = unfinishedDocument(source);
-    auto search = new PayloadFilter("more", false, true);
+    auto search = new PayloadFilter("more", held: true);
     scope (exit)
         search.open(); // a failed check mustn't leave the pass held: the document joins it
     runAndWait(doc, () => doc.applySearchFilter(search));
     TextGrown[] told;
-    doc.events.subscribe((const TextGrown e) { if (e.rows.moved) told ~= e; });
+    doc.events.subscribe((const TextGrown e) { if (e.moved) told ~= e; });
 
     source.write(" more\n10:02 hold\n");
     dispatchUntil(doc, () => search.reached);
     assert(doc.setAnchor(0, true).pending, "the pass is asked to stop");
     search.open();
     waitIdle(doc);
-    assert(told.length == 1 && told[0] == TextGrown(RecordRows(1, false, true), 1, 0));
+    assert(told.length == 1 && told[0] == TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0)));
     assert(realIndexes(doc.searchView) == [0, 1]);
 }
 
@@ -8653,12 +8647,12 @@ unittest
 {
     MemorySource source;
     auto doc = unfinishedDocument(source);
-    auto search = new PayloadFilter("more", false, true);
+    auto search = new PayloadFilter("more", held: true);
     scope (exit)
         search.open();
     runAndWait(doc, () => doc.applySearchFilter(search));
     size_t told;
-    doc.events.subscribe((const TextGrown e) { told += e.rows.moved; });
+    doc.events.subscribe((const TextGrown e) { told += e.moved; });
 
     source.write(" more\n10:02 hold\n");
     dispatchUntil(doc, () => search.reached);
@@ -8673,7 +8667,7 @@ unittest
 {
     MemorySource source;
     auto doc = unfinishedDocument(source);
-    auto search = new PayloadFilter("more", false, true);
+    auto search = new PayloadFilter("more", held: true);
     scope (exit)
         search.open(); // a failed check mustn't leave the pass held: the document joins it
     runAndWait(doc, () => doc.applySearchFilter(search));
@@ -8683,10 +8677,10 @@ unittest
     source.write(" more\n10:02 hold\n");
     dispatchUntil(doc, () => search.reached);
     doc.dispatchEvents(); // what was told before the search began
-    assert(doc.passRunning && told == [TextGrown(RecordRows(1), 1)], "its row is read again at once");
+    assert(doc.passRunning && told == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1))], "its row is read again at once");
     search.open();
     waitIdle(doc);
-    assert(told[1 .. $] == [TextGrown(RecordRows(1, false, true), 1, 0)], "found by its new text");
+    assert(told[1 .. $] == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0))], "found by its new text");
 }
 
 @("LogDocument: an anchor set while the pass that read a growth runs keeps its row: it doesn't go and come back")
@@ -8694,12 +8688,12 @@ unittest
 {
     MemorySource source;
     auto doc = unfinishedDocument(source);
-    auto filter = new PayloadFilter("more", true, true);
+    auto filter = new PayloadFilter("more", lacks: true, held: true);
     scope (exit)
         filter.open(); // a failed check mustn't leave the pass held: the document joins it
     runAndWait(doc, () => doc.applyViewFilter(filter));
     size_t moved;
-    doc.events.subscribe((const TextGrown e) { moved += e.rows.main; });
+    doc.events.subscribe((const TextGrown e) { moved += e.main.moved; });
     doc.events.subscribe((const AnchorApplied e) { moved += e.rows.main; });
 
     source.write(" more\n10:02 hold\n");

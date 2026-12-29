@@ -32,7 +32,7 @@ import utils.background_slot;
 import utils.big_memory : BigBuffer;
 import utils.fatal : dieOn;
 import domain.document_item;
-import domain.document : AttachmentsChanged, Document, DocumentState, OperationFinished, RecordRows, TextGrown, ViewCounts;
+import domain.document : AttachmentsChanged, Document, DocumentState, GrownRow, OperationFinished, RecordRows, TextGrown, ViewCounts;
 
 import utils.event_bus.event_bus_interface : SignalProducer;
 
@@ -140,7 +140,7 @@ struct LogIndex
     private enum noRecord = size_t.max;
     // The record whose text a pass read more of (LastRecordGrown), till the views follow it (recheckGrown). Of the worker of a
     // pass, of the UI thread while none runs
-    private size_t _grownRecord = noRecord;
+    private size_t _recordToRecheck = noRecord;
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
@@ -257,7 +257,7 @@ struct LogIndex
             _views.filterMain(filter !is null);
         _view.restart(filter, _store.first); // from the first record left
         _search.restart(null, _views.mainFirst); // the search asked for went with the view it ran over
-        _grownRecord = noRecord; // a pass checks every record
+        _recordToRecheck = noRecord; // a pass checks every record
         _anchors = anchors;
         _batchDue = false;
     }
@@ -938,8 +938,8 @@ struct LogIndex
     bool recheckGrown(scope bool delegate(size_t record) const pure nothrow @nogc hasAnchor, out TextGrown grown)
     {
         assert(!busy, "a pass is running");
-        const record = _grownRecord;
-        _grownRecord = noRecord;
+        const record = _recordToRecheck;
+        _recordToRecheck = noRecord;
         if (record == noRecord || record < _store.first || record >= _views.recordsInOrder(_store.length))
             return false;
         // Before the lock: it decodes
@@ -954,16 +954,39 @@ struct LogIndex
             return false; // decoded of zeros
         synchronized (mutex)
         {
-            size_t mainBefore, searchBefore;
-            const inMain = _views.mainPositionOf(record, _store.length, mainBefore);
-            const inSearch = _views.searchPositionOf(record, searchBefore);
-            grown.rows = place(record, main, search);
-            if (!_views.mainPositionOf(record, _store.length, grown.mainAt))
-                grown.mainAt = inMain ? mainBefore : TextGrown.nowhere;
-            if (!_views.searchPositionOf(record, grown.searchAt))
-                grown.searchAt = inSearch ? searchBefore : TextGrown.nowhere;
+            const before = rowsOf(record);
+            place(record, main, search);
+            const after = rowsOf(record);
+            grown = TextGrown(record, movedRow(before.main, after.main), movedRow(before.search, after.search));
         }
-        return grown.rows.moved;
+        return grown.moved;
+    }
+
+    //! @returns the rows of the last record, whose text grew, where the views show it now
+    TextGrown grownInPlace(size_t record)
+    {
+        synchronized (mutex)
+            return rowsOf(record);
+    }
+
+    // The rows of the record as the views are: stayed, or none. Under the mutex
+    private TextGrown rowsOf(size_t record) const nothrow @nogc
+    {
+        auto grown = TextGrown(record);
+        if (_views.mainPositionOf(record, _store.length, grown.main.position))
+            grown.main.fate = GrownRow.Fate.stayed;
+        if (_views.searchPositionOf(record, grown.search.position))
+            grown.search.fate = GrownRow.Fate.stayed;
+        return grown;
+    }
+
+    // What became of a row of a view, by where it was and where it is
+    private static GrownRow movedRow(GrownRow before, GrownRow after) pure nothrow @nogc
+    {
+        if (before.fate == after.fate)
+            return after;
+        return after.fate == GrownRow.Fate.stayed ? GrownRow(GrownRow.Fate.came, after.position)
+            : GrownRow(GrownRow.Fate.left, before.position);
     }
 
     //! What place() makes of a record in a view
@@ -1381,7 +1404,7 @@ struct LogIndex
 
             const bunch = _window.findRecords(_store, bytes.data.length, bytes.final_);
             enforceSourceAvailable(); // zeros of a lost file are no record waiting for its end
-            if (bunch.found.next == _store.scannedBytes && bunch.found.count == 0 && !bunch.end)
+            if (_store.restWaits(bunch))
             {
                 assert(!bytes.final_, "scanning must make progress");
                 bytes.tailWaits = true;
@@ -1394,13 +1417,13 @@ struct LogIndex
                 // that has it
                 if (bytes.tailWaits)
                     _tailWaitedAt = bytes.data.length;
-                if (!bytes.tailWaits || bunch.unfinishedEnd != 0)
+                if (_store.takes(bunch))
                     appended = _store.append(bunch);
             }
             // Of a store full too: the bunch refused closed it
             if (bunch.lastChanged)
             {
-                _grownRecord = last;
+                _recordToRecheck = last;
                 _events.publish(LastRecordGrown(last));
             }
             if (!appended)
@@ -4676,19 +4699,20 @@ unittest
         waitForOperation(index, () => index.runPass());
         TextGrown grown;
         assert(recheck(index, grown));
-        assert(grown == (bySearch ? TextGrown(RecordRows(1, false, true), 1, 0) : TextGrown(RecordRows(1, true, true), 0, 0)));
+        assert(grown == (bySearch ? TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0))
+            : TextGrown(1, GrownRow(GrownRow.Fate.came, 0), GrownRow(GrownRow.Fate.came, 0))));
         assert(mainRecords(index) == (bySearch ? [0, 1] : [1]) && foundRecords(index) == [1]);
         assert(!index.behind, "the search took the row that came: no pass is left to find it untold");
         assert(!recheck(index, grown), "once");
     }
 
     auto source = new GrowingSource(4096);
-    auto index = unfinishedIndex(source, new PayloadFilter("more", true), new PayloadFilter("o"));
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("o"));
     assert(mainRecords(index) == [0, 1] && foundRecords(index) == [0, 1]);
     source.write(" more\n10:02 oh\n");
     waitForOperation(index, () => index.runPass());
     TextGrown grown;
-    assert(recheck(index, grown) && grown == TextGrown(RecordRows(1, true, true), 1, 1), "where it was");
+    assert(recheck(index, grown) && grown == TextGrown(1, GrownRow(GrownRow.Fate.left, 1), GrownRow(GrownRow.Fate.left, 1)), "where it was");
     assert(mainRecords(index) == [0, 2] && foundRecords(index) == [0, 2] && !index.behind);
 }
 
@@ -4712,7 +4736,7 @@ unittest
     Anchors anchors;
     anchors.set(1, true);
     auto source = new GrowingSource(4096);
-    auto index = unfinishedIndex(source, new PayloadFilter("more", true), new PayloadFilter("more", true), anchors);
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("more", lacks: true), anchors);
     source.write(" more\n");
     waitForOperation(index, () => index.runPass());
     TextGrown grown;
@@ -4723,7 +4747,7 @@ unittest
 unittest
 {
     auto source = new GrowingSource(4096);
-    auto index = unfinishedIndex(source, new PayloadFilter("more", true), new PayloadFilter("two"));
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("two"));
     index.stopViewFilter();
     source.write(" more\n");
     waitForOperation(index, () => index.runPass());
@@ -4763,14 +4787,14 @@ unittest
     waitForOperation(index, () => true);
     index.wantOrder(ViewOrder.byTime);
     waitForOperation(index, () => index.runPass());
-    index.setViewFilter(new PayloadFilter("more", true), Anchors.init);
+    index.setViewFilter(new PayloadFilter("more", lacks: true), Anchors.init);
     waitForOperation(index, () => index.runPass());
     assert(mainRecords(index) == [0, 2, 1]);
 
     source.write(" more\n");
     waitForOperation(index, () => index.runPass());
     TextGrown grown;
-    assert(recheck(index, grown) && grown.rows.main && grown.mainAt == 1 && mainRecords(index) == [0, 1]);
+    assert(recheck(index, grown) && grown.main == GrownRow(GrownRow.Fate.left, 1) && mainRecords(index) == [0, 1]);
 
     source.write("10:06 late\n"); // before the last rank: it waits
     waitForOperation(index, () => index.runPass());

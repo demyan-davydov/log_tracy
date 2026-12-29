@@ -490,7 +490,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
     the indexes' buckets from that of the first rank on (`SortedNumbers.replaceFrom`), by `ViewIndexes.appendOrderTail`
     and `replaceOrderTail`. `IndexGrown.tailMerged` → `OrderReplaced(tailMerged)` with the first row replaced of each
     view, whose tables reorder keeping their scroll, and what is picked if it is all above that row
-    (`ModelChange.Kind.tailReplaced`, `Table.replaceTail`);
+    (`ModelChange.Kind.tailReplaced`, `RowChanges.tailReplaced`);
   - `MatchStage` (`match_stage`): how far the filter or the search of a pass has got;
   - `scanMatches` (`match_scan`): the parallel scan of a range for the anchored and
     matching records, over `Records` only: what another reader of the records (a search

@@ -60,15 +60,25 @@ struct Whereabouts
         return _up || _moved && (now.first < _put.first || now.first == _put.first && now.offset < _put.offset);
     }
 
-    /// One row came at `index` (`came`), or left it, and the table kept the rows it showed: `before` is where they stood by the old
-    /// numbers, `after` by the new ones
-    void moveRow(size_t index, bool came, ViewState before, ViewState after)
+    /// One row came at `index`, and the table kept the rows it showed: `before` is where they stood by the old numbers, `after` by the new ones
+    void rowCame(size_t index, ViewState before, ViewState after)
     {
         const up = movedUp(before);
         if (_put == before)
             _put = after;
-        else if (_put.first >= index && (came || _put.first > index))
-            _put.first = came ? _put.first + 1 : _put.first - 1;
+        else if (_put.first >= index)
+            ++_put.first;
+        _up = up;
+    }
+
+    /// The row `index` left: as `rowCame`
+    void rowLeft(size_t index, ViewState before, ViewState after)
+    {
+        const up = movedUp(before);
+        if (_put == before)
+            _put = after;
+        else if (_put.first > index)
+            --_put.first;
         _up = up;
     }
 
@@ -111,17 +121,17 @@ unittest
     assert(rows.movedUp(ViewState(0, 0)), "up, though the rows it went to are gone");
 }
 
-@("Whereabouts.moveRow: a row that came or left above is no move; a move up made before it is one after it")
+@("Whereabouts.rowCame, rowLeft: a row that came or left above is no move; a move up made before it is one after it")
 unittest
 {
     Whereabouts rows;
     rows.put(ViewState(20, 5));
-    rows.moveRow(3, false, ViewState(20, 5), ViewState(19, 5));
+    rows.rowLeft(3, ViewState(20, 5), ViewState(19, 5));
     rows.noteMove();
     assert(!rows.movedUp(ViewState(19, 5)) && rows.movedUp(ViewState(18, 5)), "by the new numbers");
     rows.put(ViewState(20, 5));
     rows.noteMove();
-    rows.moveRow(3, true, ViewState(10, 0), ViewState(11, 0));
+    rows.rowCame(3, ViewState(10, 0), ViewState(11, 0));
     assert(rows.movedUp(ViewState(11, 0)));
 }
 

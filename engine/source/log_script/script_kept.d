@@ -3,13 +3,13 @@
 //! the run), each set and record of it on its log as it is now (rebound), numbers, times, tables,
 //! windows and texts as they were, a log as a Log of the run (a log let go stops the program as it is read); a set kept
 //! with its query read as the records kept and those of the query from the last record of then on (it may have got
-//! more text, others may have been written since), or found anew if its log is decoded another way now, or was while the
-//! program that kept it waited; one set for the run however many times it is read (KeptQueries)
+//! more text, others may have been written since), or found anew if it is cut by a slice and may have changed, or its log is
+//! decoded another way now, or was while the program that kept it waited; one set for the run however many times it is read (KeptQueries)
 module log_script.script_kept;
 
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
-import log_algebra.log_source : LogSource;
+import log_algebra.log_source : decodingOf, LogSource;
 import log_algebra.record_node : RecordNode;
 import log_algebra.table : Table;
 import log_algebra.value : Moment, RecordRef;
@@ -72,7 +72,7 @@ package struct KeptQueries
             seen[n] = true;
             if (auto held = n in _held)
             {
-                found = now.textsOf(0).decoding != *held;
+                found = decodingOf(now) != *held;
                 return;
             }
             foreach (source; n.sources)
@@ -161,7 +161,8 @@ private Exception internalError(string op)
 // A set kept with its query, as a set of this run: the records kept, as the log is now, if it can gain none and its texts
 // are those it was chosen by, for good. Else the records kept before the last one of then, whole since, and those of the
 // query from that one on: it may have got more text, or get it while this program waits, and others may have been written
-// since. Found anew by its query if it is cut by a slice (positions move), or if the log is decoded another way since
+// since. The last record of an unfinished format is never settled, though its file grows no more: such a set is read so by every
+// program (the cost is not measured, docs/backlog.md). Found anew by its query if it is cut by a slice (positions move), or if the log is decoded another way since
 // (descriptions given or let go: every record kept was chosen by other texts). One set for the run however many times it is read
 private Value keptQuery(ref Context context, ref ScriptRun run, ref const ScriptResult kept, string op)
 {

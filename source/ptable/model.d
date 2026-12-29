@@ -86,20 +86,20 @@ struct ModelChange
         /// table keeps of them (the place of the window, the rows picked, the text selected, the press) goes with them
         headGone,
         /// the same items in another order, maybe with more come among them: each with the id it had (`RowData.id`), `indexOf` answers by the new order
-        /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
+        /// already. The table keeps its current row and the row it showed first by their ids (`RowChanges.reordered`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
         /// the items from `first` on are others, and there may be more; those before it the same, each item with the id it
         /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew).
         /// The table's window stays where it was, as does a scroll under way; what is picked stays if all of it is before
-        /// `first`, else the current row alone, by its id (`Table.replaceTail`). `last` and `keepsFollowing` are not used
+        /// `first`, else the current row alone, by its id (`RowChanges.tailReplaced`). `last` and `keepsFollowing` are not used
         tailReplaced,
         /// one item came at `first`, the numbers from there on are one more; others may have come after the last (a record that came
         /// into the view as its text grew). The table's window stays on the rows it showed, as does a scroll under way; the rows picked stay
-        /// picked, the one that came is not (`Table.moveRow`). `last` and `keepsFollowing` are not used
+        /// picked, the one that came is not (`RowChanges.rowCame`). `last` and `keepsFollowing` are not used
         rowCame,
-        /// the item `first` went, the numbers after it are one less; others may have come after the last. As `rowCame`; the row that went
-        /// is picked no more, and if it was the current one there is none
+        /// the item `first` went, the numbers after it are one less; others may have come after the last. As `rowCame`; if the row that
+        /// went was the current one, the row nearest to it is now (`RowPicks.rowLeft`)
         rowLeft,
     }
 
@@ -206,12 +206,20 @@ version (unittest)
             tell(ModelChange(ModelChange.Kind.tailReplaced, first));
         }
 
-        /// The items show the numbers of `numbers`: one came at the row `row` (`came`), or left it
-        void moveRow(ulong[] numbers, bool came, size_t row)
+        /// The items show the numbers of `numbers`: one came at the row `row`
+        void rowCame(ulong[] numbers, size_t row)
         {
             order = numbers;
             count = numbers.length;
-            tell(ModelChange(came ? ModelChange.Kind.rowCame : ModelChange.Kind.rowLeft, row));
+            tell(ModelChange(ModelChange.Kind.rowCame, row));
+        }
+
+        /// The items show the numbers of `numbers`: the row `row` left
+        void rowLeft(ulong[] numbers, size_t row)
+        {
+            order = numbers;
+            count = numbers.length;
+            tell(ModelChange(ModelChange.Kind.rowLeft, row));
         }
 
         size_t subscribe(ModelListener listener)

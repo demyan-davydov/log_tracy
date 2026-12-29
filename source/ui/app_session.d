@@ -2378,7 +2378,7 @@ final class AppSession
         // The text of the last message grew: likewise, before the views of the round
         events.subscribe((const DocumentEvent!TextGrown e) {
             _viewListeners.textGrown(e.docId, e.event);
-            if (e.event.rows.moved)
+            if (e.event.moved)
                 _scriptCalls ~= ScriptCall("onRowMoved", idOf(e.docId));
         });
         // Why a stream shows no record: a state of its main view, said over the empty table
@@ -6349,7 +6349,7 @@ unittest
 @("DocumentRows: a text grown is told before the views of the round: its row read again, or that row came or left; rows that came are counted after")
 unittest
 {
-    import domain.document : TextGrown;
+    import domain.document : GrownRow, TextGrown;
     import std.conv : to;
     import ui.log_table.document_model : DocumentRows;
 
@@ -6378,13 +6378,13 @@ unittest
         return f.session.takeScriptCalls().filter!(c => c.name == "onRowMoved").array.length;
     }
 
-    assert(round(TextGrown(RecordRows(99), 99), 102) == 0);
+    assert(round(TextGrown(99, GrownRow(GrownRow.Fate.stayed, 99)), 102) == 0);
     assert(heard == [ModelChange(ModelChange.Kind.rows, 99, 100), ModelChange(ModelChange.Kind.count, 100, 102)], heard.to!string);
-    assert(round(TextGrown(RecordRows(101, true), 101), 101) == 1, "left the view");
+    assert(round(TextGrown(101, GrownRow(GrownRow.Fate.left, 101)), 101) == 1, "left the view");
     assert(heard == [ModelChange(ModelChange.Kind.rowLeft, 101)], heard.to!string);
-    assert(round(TextGrown(RecordRows(120, true), 101), 104) == 1, "came, and two more");
+    assert(round(TextGrown(120, GrownRow(GrownRow.Fate.came, 101)), 104) == 1, "came, and two more");
     assert(heard == [ModelChange(ModelChange.Kind.count, 101, 104)], heard.to!string);
-    assert(round(TextGrown(RecordRows(120, false, true), TextGrown.nowhere, 3), 104) == 1);
+    assert(round(TextGrown(120, GrownRow.init, GrownRow(GrownRow.Fate.came, 3)), 104) == 1);
     assert(heard == [], "of the other view");
 }
 

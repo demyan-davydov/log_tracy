@@ -667,7 +667,9 @@ modules stay: without them an agent makes its own.
     format whose record ends where the next begins (kmsg, custom text with stack traces) is shown at once by its whole
     lines, and the lines that come go on with it in its row: the filter and the search are asked of it again, so the row
     may come, or go (a rule of what a message must not have), while the table keeps its place and the other rows picked (the
-    user, 2026-12-29: the last message of a program that crashed is often the one looked for). Known
+    user, 2026-12-29: the last message of a program that crashed is often the one looked for). When the row that goes is the
+    current one, the row nearest to it takes its place, picked if it was the only one picked: the keys go on from there and never
+    jump over the log (the user, 2026-12-29). Known
     limitation, the user accepted it: the last line of a file with no line break after it stays
     out, and nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
 55. **A log read another way keeps its search.** When a log opens anew by itself because its first

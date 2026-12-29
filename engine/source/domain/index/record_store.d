@@ -79,10 +79,9 @@ struct Bunch
     ubyte anyMarks; // the marks of all the records together
     TimesToCount!(RecordStore.bunchSize) times; // of a format of counted times (CountedTimes): the day or year goes by them
 
-    //! Where the part of the unfinished record to read ends (RecordStore.findUnfinished), 0: none was found. It is not of
-    //! `found`, which is empty then: it starts at found.next, and its time to count by is the first of `times`
-    size_t unfinishedEnd;
-    ulong unfinishedTail; //!< what the text read of it ends with (RecordStore.tailOf)
+    //! The part of the unfinished record to read (RecordStore.findUnfinished). It is not of `found`, which is empty then: it
+    //! starts at found.next, and its time to count by is the first of `times`
+    UnfinishedPart unfinished;
     //! The record shown while unfinished reads otherwise once these are appended: more text came to it, whether it stays
     //! unfinished or is closed, or an end mark of the log it was shown with was written over
     bool lastChanged;
@@ -102,6 +101,27 @@ struct Bunch
             offsets[i] = offsets[i + 1];
             times.ns[i] = times.ns[i + 1];
         }
+    }
+}
+
+//! The part of an unfinished record (see the module) that is read: two that are equal read the same
+struct UnfinishedPart
+{
+    size_t end; //!< where it ends in the source; 0: there is no unfinished record
+    //! Of the bytes it ends with: the last ones of a file may be others though it only grows (an end mark written over, endMarkRoom)
+    private ulong _tail;
+
+    //! @param text - the part, which ends at `end` in the source
+    this(const(ubyte)[] text, size_t end) pure nothrow @nogc
+    {
+        this.end = end;
+        _tail = hashOf(text[$ > endMarkRoom ? $ - endMarkRoom : 0 .. $]);
+    }
+
+    //! Whether there is an unfinished record
+    bool exists() const pure nothrow @nogc
+    {
+        return end != 0;
     }
 }
 
@@ -168,10 +188,7 @@ final class RecordStore
     private uint _decoding; // how many times replaceFormat took another format
     private OffsetIndex _offsets;
     private size_t _scannedBytes; // the bytes of the source split into records
-    // Of the last record while it is unfinished (see the module), which starts at _scannedBytes: where the part of it that
-    // is read ends. 0: every record is whole
-    private size_t _unfinishedEnd;
-    private ulong _unfinishedTail; // what that part ends with (tailOf)
+    private UnfinishedPart _unfinished; // of the last record, which starts at _scannedBytes; none: every record is whole
     private size_t _liveFrom; // the bytes before it were let go: the head at first, then by trim()
     // The offsets held (RecordHold), from which the bytes never go: by the leases, asked to give
     // their room (askRoom), and by the others
@@ -451,7 +468,7 @@ final class RecordStore
             if (_scannedBytes < head)
             {
                 _scannedBytes = head;
-                _unfinishedEnd = 0; // it started before the cut
+                _unfinished = UnfinishedPart.init; // it started before the cut
             }
             if (_lastFound < head)
                 _lastFound = head;
@@ -522,8 +539,8 @@ final class RecordStore
     //! being appended
     Records records() const pure nothrow @nogc
     {
-        const end = _unfinishedEnd != 0 ? _unfinishedEnd : _scannedBytes;
-        return Records(this, _format, _offsets.first, length, _parts.seen, end, _unfinishedEnd != 0);
+        const end = _unfinished.exists ? _unfinished.end : _scannedBytes;
+        return Records(this, _format, _offsets.first, length, _parts.seen, end, _unfinished.exists);
     }
 
     //! @brief A lease of the records found so far (records()): they stay open while it is
@@ -593,9 +610,7 @@ final class RecordStore
     }
 
     //! @brief Finds the records of `data` after scannedBytes(), bunchSize of them at most,
-    //! without changing the store (LogFormat.scanRecords). Nothing found, and `next` where
-    //! it started: the bytes left are the start of a record still to come (not `final_`), or an unfinished
-    //! one (findUnfinished). An unfinished record closed by what follows it is not among the found: it has its number.
+    //! without changing the store (LogFormat.scanRecords); what is left may be a record still to come (restWaits). An unfinished record closed by what follows it is not among the found: it has its number.
     //! @param data - the bytes of the source, as data() gave them
     //! @param final_ - the source ended (state().ended)
     Bunch findRecords(const(ubyte)[] data, bool final_) const nothrow @nogc
@@ -615,11 +630,11 @@ final class RecordStore
         Bunch bunch;
         const from = _scannedBytes - base;
         bunch.found = scan(window, from, final_, bunch);
-        if (_unfinishedEnd != 0 && bunch.found.count != 0)
+        if (_unfinished.exists && bunch.found.count != 0)
         {
             assert(bunch.offsets[0] == from, "the unfinished record is found where it starts");
             const end = bunch.found.count > 1 ? bunch.offsets[1] : bunch.found.next;
-            bunch.lastChanged = base + end != _unfinishedEnd || tailOf(window[from .. end]) != _unfinishedTail;
+            bunch.lastChanged = UnfinishedPart(window[from .. end], base + end) != _unfinished;
             bunch.dropFirst();
         }
         bunch.end = final_ && bunch.found.next == window.length;
@@ -646,9 +661,9 @@ final class RecordStore
     //!   that would close the record may not be seen
     void findUnfinished(const(ubyte)[] window, size_t base, ref Bunch bunch) const nothrow @nogc
     {
-        if (_format.unfinished.get is null || bunch.found.count != 0 || bunch.found.next != _scannedBytes || bunch.end)
+        if (_format.unfinished.get is null || !restWaits(bunch))
             return;
-        if (_unfinishedEnd == 0 && !fits(1))
+        if (!_unfinished.exists && !fits(1))
             return; // it has no number: it waits, the limit is met once it is whole
         const from = _scannedBytes - base;
         const end = _format.unfinished.shownEnd(window, from);
@@ -657,17 +672,21 @@ final class RecordStore
         // By the same scan as the whole one will be: its place and its time to count by are the same
         const found = scan(window[0 .. end], from, true, bunch);
         assert(found.count == 1 && bunch.offsets[0] == from, "the part to read is the one record");
-        bunch.unfinishedEnd = base + end;
-        bunch.unfinishedTail = tailOf(window[from .. end]);
-        bunch.lastChanged = _unfinishedEnd != 0
-            && (bunch.unfinishedEnd != _unfinishedEnd || bunch.unfinishedTail != _unfinishedTail);
+        bunch.unfinished = UnfinishedPart(window[from .. end], base + end);
+        bunch.lastChanged = _unfinished.exists && bunch.unfinished != _unfinished;
     }
 
-    // What the text of an unfinished record ends with: with where it ends, tells whether it reads otherwise. The last
-    // bytes of a file may be others though it only grows: an end mark written over (endMarkRoom)
-    private static ulong tailOf(const(ubyte)[] text) pure nothrow @nogc
+    //! @returns whether the bytes not split yet are the start of a record still to come: `bunch`, which findRecords() gave of
+    //!   them, found nothing and passed nothing over, and more bytes may come. The scan stops till they do
+    bool restWaits(ref const Bunch bunch) const pure nothrow @nogc
     {
-        return hashOf(text[$ > endMarkRoom ? $ - endMarkRoom : 0 .. $]);
+        return bunch.found.count == 0 && bunch.found.next == _scannedBytes && !bunch.end;
+    }
+
+    //! @returns whether append() has something of `bunch` to take: all but a rest that waits with nothing of it to show yet
+    bool takes(ref const Bunch bunch) const pure nothrow @nogc
+    {
+        return !restWaits(bunch) || bunch.unfinished.exists;
     }
 
     // Finds records by the format into the offsets of `bunch`, with their times to count by
@@ -683,10 +702,12 @@ final class RecordStore
     //! a record but a fragment of its head; the records from the head of a message still
     //! open on can't be read (length()) until it closes: when its last part came, when it
     //! can't grow (domain/index/part_joiner), at the end of the data (Bunch.end). The unfinished record
-    //! (Bunch.unfinishedEnd) is appended once, then only its end moves on; it is whole once the bytes after it are split.
-    //! @return false if the index can't grow (too many records, not enough memory):
-    //! nothing changes then; for a PartedFormat the store takes nothing more from then on. A stream that
-    //! numbers no more is `full`: what it held is let out, its unfinished record closed with all its text (Bunch.lastChanged)
+    //! (Bunch.unfinished) is appended once, then only its end moves on; it is whole once the bytes after it are split.
+    //! @return false if the records can't be taken; Bunch.lastChanged is to be told all the same:
+    //! - the index can't grow (too many records in a file, not enough memory): nothing changes, but for a PartedFormat
+    //!   the store takes nothing more from then on;
+    //! - a stream numbers no more: it is `full` from now on, what it held is let out, and its unfinished record, closed by the
+    //!   records refused, is whole
     bool append(ref const Bunch bunch) nothrow @nogc
     {
         if (_broken || _full)
@@ -698,16 +719,16 @@ final class RecordStore
             {
                 _full = true;
                 _parts.flush();
-                if (_unfinishedEnd != 0)
+                if (_unfinished.exists)
                 {
                     // The record closed by those refused is whole: it ends where they begin
                     _scannedBytes = bunch.records[0];
-                    _unfinishedEnd = 0;
+                    _unfinished = UnfinishedPart.init;
                 }
             }
             return false;
         }
-        if (bunch.unfinishedEnd != 0)
+        if (bunch.unfinished.exists)
             return appendUnfinished(bunch);
         OffsetIndexItem[bunchSize] items;
         size_t count = 0;
@@ -731,7 +752,7 @@ final class RecordStore
             return false;
         }
         if (_scannedBytes != bunch.found.next)
-            _unfinishedEnd = 0;
+            _unfinished = UnfinishedPart.init;
         _scannedBytes = bunch.found.next;
         _anyMarks |= bunch.anyMarks;
         if (bunch.found.count != 0)
@@ -750,7 +771,7 @@ final class RecordStore
     // append() of a bunch of the unfinished record alone
     private bool appendUnfinished(ref const Bunch bunch) nothrow @nogc
     {
-        if (_unfinishedEnd == 0)
+        if (!_unfinished.exists)
         {
             const record = _offsets.length;
             const OffsetIndexItem[1] item = [OffsetIndexItem(_scannedBytes)];
@@ -759,8 +780,7 @@ final class RecordStore
             if (_format.counted.kind != TimeKind.None)
                 _periods.add(record, bunch.times, 1);
         }
-        _unfinishedEnd = bunch.unfinishedEnd;
-        _unfinishedTail = bunch.unfinishedTail;
+        _unfinished = bunch.unfinished;
         return true;
     }
 
@@ -897,7 +917,7 @@ final class RecordStore
         _broken = false;
         _anyMarks = 0;
         _scannedBytes = 0;
-        _unfinishedEnd = 0;
+        _unfinished = UnfinishedPart.init;
         _liveFrom = 0;
         _lastFound = 0;
     }
@@ -1326,8 +1346,7 @@ version (unittest)
         for (;;)
         {
             const bunch = store.findRecords(store.data, final_);
-            // As a pass: nothing found and nothing passed over is a record still to come
-            if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes && !bunch.end)
+            if (store.restWaits(bunch))
                 return;
             assert(store.append(bunch));
             if (store.scannedBytes == store.data.length && !(final_ && store.holding))

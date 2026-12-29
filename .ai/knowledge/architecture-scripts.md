@@ -314,8 +314,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   them alone; made once a run,
   `KeptQueries`), or the query alone if it is cut by a slice; a set chosen by a condition (`node_reading.readsRecords`) that can
   gain no record is the list it was while its texts are read as then (`KeptQuery.texts` against `LogSource.textsOf` its snapshot,
-  a `TextsRead`: the decoding, and where the text of the last record of the snapshot ended, told only of a format that shows
-  one unfinished) and that record is whole (`LogSource.settled`: else its text may come while the program waits), and read as
+  a `TextsRead`: the decoding, and where the text of the last record of the snapshot ended, told of every text
+  format: 0 of a binary one, whose records are whole) and that record is whole (`LogSource.settled`: else its text may come while the program waits), and read as
   one that grows otherwise; so the numbers kept are of whole records, and only another decoding makes them wrong: any is
   found anew by its query once the log is decoded another way (descriptions given
   or let go), or was so while its program waited (`KeptQueries.outdated`, kept

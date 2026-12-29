@@ -19,7 +19,7 @@ struct PickPorts
     void delegate(size_t item, bool delayed) told; /// the host is told that the row `item` is the current one; `delayed`: a drag or a key moved it, it may move on (the host waits for it to rest)
     void delegate() invalidate; /// the table is to be painted again
     /// the current row is another one now (`currentRow`, -1 for none), however it moved, the host told or not; not the same row
-    /// numbered otherwise as rows went from the top or one came or left (`dropHead`, `moveRow`), unless it went itself. May be null
+    /// numbered otherwise as rows went from the top or one came or left (`dropHead`, `rowCame`, `rowLeft`), unless it went itself. May be null
     void delegate(long current) moved;
 }
 
@@ -60,12 +60,6 @@ final class RowPicker
     long currentRow() const
     {
         return _picks.current;
-    }
-
-    /// The row the keys move from (`RowPicks.keysFrom`); -1 if none
-    long keysFrom() const
-    {
-        return _picks.keysFrom;
     }
 
     /// The rows picked
@@ -140,17 +134,33 @@ final class RowPicker
         _picks.tailReplaced(first, currentNow);
     }
 
-    /// One row came at `index` (`came`), or left it: the others stay picked (`RowPicks.rowCame`, `RowPicks.rowLeft`); nobody is told
-    void moveRow(size_t index, bool came)
+    /// One row came at `index`: the others stay picked (`RowPicks.rowCame`); nobody is told
+    void rowCame(size_t index)
     {
-        const had = _picks.current >= 0;
-        if (came)
-            _picks.rowCame(index);
-        else
-            _picks.rowLeft(index);
-        // The same row is not told: read by its number it may be another one, of a model that is a change ahead already
-        if (had && _picks.current < 0 && _ports.moved !is null)
-            _ports.moved(-1);
+        // The current row is the same row, `moved` is not told: read by its number it may be another one, of a model that is a change ahead already
+        _picks.rowCame(index);
+    }
+
+    /// The row `index` left, `count` items are there now: the others stay picked; if it was the current one, the nearest row that can be picked
+    /// is instead (`RowPicks.rowLeft`), the one above it first. The host is not told: no pick of the user's
+    void rowLeft(size_t index, size_t count)
+    {
+        const wasCurrent = _picks.current == cast(long) index;
+        _picks.rowLeft(index, wasCurrent ? nearestTo(index, count) : -1);
+        if (wasCurrent && _ports.moved !is null)
+            _ports.moved(_picks.current);
+    }
+
+    // The row nearest to where the row `index` was, of the `count` items there now: above it, else below; -1 if there is none
+    private long nearestTo(size_t index, size_t count)
+    {
+        foreach_reverse (item; 0 .. index < count ? index : count)
+            if (!_ports.isVirtual(item))
+                return item;
+        foreach (item; index .. count)
+            if (!_ports.isVirtual(item))
+                return item;
+        return -1;
     }
 
     /// The rows of `picked` (sorted, disjoint, not touching) are picked alone, the first current, the anchor the last
@@ -463,4 +473,25 @@ unittest
     assert(fake.moves[$ - 1] == -1, "it went with the rows gone");
     picker.selectRow(-1, Pick.replace);
     assert(fake.moves[$ - 1] == -1, "none");
+}
+
+@("RowPicker.rowLeft: the current row that left gives its place to the nearest one that can be picked, above it first; the table hears it, the host not")
+unittest
+{
+    auto fake = new Fake;
+    auto picker = new RowPicker(new TableSelection(null), fake.ports);
+    picker.selectRow(8, Pick.replace);
+    fake.virtual_[7] = true;
+    fake.calls = null;
+    fake.moves = null;
+    picker.rowLeft(8, 19);
+    assert(picker.selected == 6 && fake.moves == [6] && fake.calls is null);
+    picker.rowLeft(12, 18);
+    assert(picker.selected == 6 && fake.moves == [6], "the same row");
+    picker.rowLeft(6, 0);
+    assert(picker.selected == -1 && picker.currentRow == -1 && fake.moves == [6, -1], "no row is left");
+
+    picker.selectRow(0, Pick.replace);
+    picker.rowLeft(0, 5);
+    assert(picker.selected == 0, "none above: the one that took its number");
 }
