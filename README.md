@@ -171,3 +171,7 @@ Software, Inc. The Sciter binaries (`libs/`, and the copy shipped with the progr
 distributed as their authors publish them, on their own terms: the MIT License of Log Tracy
 doesn't cover them. The C API binding in `sciter-capi/source/sciter/capi` follows the headers of the
 Sciter SDK, which is under the [BSD 3-Clause License](sciter-capi/LICENSE).
+
+## Author
+
+[LinkedIn](https://www.linkedin.com/in/demyan-davydov)
