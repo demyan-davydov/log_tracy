@@ -992,7 +992,7 @@ struct LogIndex
     //! What place() makes of a record in a view
     private enum Place
     {
-        asIs, // it stays, or stays out
+        asIs, // it stays, or stays out; of the search too, but for a record the main view doesn't show: it is no result
         listed,
         unlisted,
     }

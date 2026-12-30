@@ -158,8 +158,8 @@ final class Table
         _hits = new RowHits(_store, _viewport, rows);
         _mouse = new TablePointer;
         _standing = new Standing;
-        _changes = new RowChanges(_store, _viewport, _picker, _mouse, _standing);
-        _changes.ports = RowChangePorts(&rowId, &halt, () { setSelection(false); }, &letPressGo, &forgetPicks);
+        _changes = new RowChanges(_store, _viewport, _picker, _mouse, _standing,
+            RowChangePorts(&rowId, &halt, () { setSelection(false); }, &letPressGo, &forgetPicks));
         _store.listen((const ModelChange change) { modelChanged(change); }, (const LayoutChange change) { layoutChanged(change); });
     }
 

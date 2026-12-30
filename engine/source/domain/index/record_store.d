@@ -677,7 +677,8 @@ final class RecordStore
     }
 
     //! @returns whether the bytes not split yet are the start of a record still to come: `bunch`, which findRecords() gave of
-    //!   them, found nothing and passed nothing over, and more bytes may come. The scan stops till they do
+    //!   them, found nothing and passed nothing over, and more bytes may come. The scan stops till they do. Asked before append() of
+    //!   `bunch`: it goes by the bytes split so far, which append() moves
     bool restWaits(ref const Bunch bunch) const pure nothrow @nogc
     {
         return bunch.found.count == 0 && bunch.found.next == _scannedBytes && !bunch.end;

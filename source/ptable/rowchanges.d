@@ -42,18 +42,13 @@ final class RowChanges
     // others by then
     private RowKey _current;
 
-    this(RowStore store, RowViewport viewport, RowPicker picker, TablePointer mouse, Standing standing)
+    this(RowStore store, RowViewport viewport, RowPicker picker, TablePointer mouse, Standing standing, RowChangePorts ports)
     {
         _store = store;
         _viewport = viewport;
         _picker = picker;
         _mouse = mouse;
         _standing = standing;
-    }
-
-    /// Sets what the table does of itself: before the first change
-    void ports(RowChangePorts ports)
-    {
         _ports = ports;
     }
 

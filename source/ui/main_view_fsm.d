@@ -51,7 +51,7 @@ struct ReadyView
     enum status = "ready";
     /// The content of the view: changes when it is replaced (a load, a filter
     /// starts), the table reloads then. Under one version the content only
-    /// grows: rows are appended, none moves or goes away, so the table keeps
+    /// grows: rows are appended, none moves or goes away but by the three changes below, so the table keeps
     /// its rows, scroll and selection and only counts the new ones. A view of
     /// a source that never ends stays ready and grows.
     /// Three changes come under the same version, each told to the tables by itself, before the views shown after it

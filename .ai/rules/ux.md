@@ -316,7 +316,9 @@ modules stay: without them an agent makes its own.
     the window that comes from above (only its bottom seen) ends at the bottom of the window
     (the far part of the way is jumped over, the last screen or so scrolls animated, so the eye
     sees which way the rows went; Go to Message and the keys bring a row into view the same
-    way). Multiple selection: the last clicked/dragged-to/arrowed row. A click follows at once; a drag and the arrow keys only
+    way). Multiple selection: the last clicked/dragged-to/arrowed row. The other table follows as the
+    user selects: a record that comes into it later (a new search, more text of the last record) is not selected there by
+    itself. A click follows at once; a drag and the arrow keys only
     after the row rests 500 ms. The keyboard focus stays in the table where the user selects.
 29. **Text is selected across cells and rows.** A plain drag in any cell (not the anchor)
     selects text from the press to the mouse, across cells and rows, auto-scrolling at the
