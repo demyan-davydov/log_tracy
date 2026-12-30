@@ -449,7 +449,8 @@ of the past), else who called last or why it was closed. The page hears the pres
   `MainViewTable.goToMessage`
 - Find (Navigation menu, Cmd+F / Ctrl+F): `DocumentPane.focusSearch` shows the Search page and
   puts the caret at the end of the query (`SearchEditor.focusAtEnd`)
-- Recent files: `recent-time.js`, `recent-file-menu.js`
+- Recent files and folders: `recent-time.js`, `recent-file-menu.js` (the menus of both), drawn by `renderPlaceholder` and
+  `renderRecentFolders` of `script.js`: a row of either is a `.recent-item`, with `.recent-file` or `.recent-folder`
 - Files dropped on the window: `setupFileDrop` and `openDropped` in `script.js` (the events, the layer, the opening),
   `file-drop.js` (what of the drag is taken, `maxDropped`, what is said of it, `dropOutcome`; Sciter-free)
 - Whether a dialog of the window is open: `open-dialogs.js` (`dialogOpen`), told by `platform.js`

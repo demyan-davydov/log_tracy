@@ -448,7 +448,8 @@ The index of a document, its thread and task pool, streams, reload, archives:
 - The log table: the core `ptable` (`Table`, `ColumnHost`), text columns `ptable_text`, the log's
   model, columns and look `ui/log_table/`, Sciter `ui/log_table_behavior` and `ui/sciter_table/`,
   the script's calls `ui/table_script` (`architecture-table.md`, `docs/stories/painted-table.md`)
-- Settings model and recent files: `ui/app_settings`, `ui/recent_files`
+- Settings model, recent files and recent folders (a list apart, filled by `AppSession.rememberOpened`): `ui/app_settings`,
+  `ui/recent_files`, `ui/recent_folders`
 - The queries pinned for the logs of a kind: `ui/pinned_searches` (`AppSettings.pinnedSearches`, by `layoutKey` as the
   column layouts; `AppSession.setSearchPinned`, `searchHistoryJson`), apart from the history of a file, which lives in its
   `RecentFile` and doesn't count them in its limit (`withSearch`). A key no format gives now is kept.

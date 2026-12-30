@@ -53,6 +53,7 @@ import utils.file_type : FileKind;
 import utils.interval_set : addJoined, Interval;
 import std.datetime.timezone : TimeZone;
 import utils.date_order : DateOrder;
+static import ui.recent_folders;
 static import utils.file_manager;
 version (unittest) import utils.test_wait : waitUntil;
 
@@ -1099,7 +1100,26 @@ final class AppSession
         return true;
     }
 
-    /// Shows a file in the file manager. Returns: "" or why it can't be
+    /// Removes a folder from the recent folders; the files of it stay in theirs
+    void removeRecentFolder(string folder)
+    {
+        _settings.recentFolders = ui.recent_folders.withoutRecentFolder(_settings.recentFolders, folder);
+        settingsChanged();
+    }
+
+    /// The recent folders for the start screen (ui.recent_folders.recentFoldersJson)
+    string recentFoldersJson()
+    {
+        return ui.recent_folders.recentFoldersJson(_settings.recentFolders);
+    }
+
+    /// Whether a folder is at `path` on the disk now (a recent folder listed as not found may have come back)
+    static bool isFolder(string path)
+    {
+        return ui.recent_folders.isFolder(path);
+    }
+
+    /// Shows a file or a folder in the file manager (utils.file_manager). Returns: "" or why it can't be
     /// (the message of the system, untranslated)
     string showInFolder(string path)
     {
@@ -2644,11 +2664,14 @@ final class AppSession
         return _mcp !is null && _mcp.removedAtExit(path);
     }
 
-    /// The file at `path`, just opened or shown by the tab `docId`, on top of the list it is remembered in, with its format
+    /// The file at `path`, just opened or shown by the tab `docId`, on top of the list it is remembered in, with its format;
+    /// its folder on top of the recent folders, unless it is a copy Log Tracy removes itself
     private void rememberOpened(string path, DocumentId docId)
     {
         const saved = savedFormat(rememberedIn(path), path);
         const choice = choiceToKeep(path, _documents.doc(docId));
+        if (!removedAtExit(path))
+            _settings.recentFolders = ui.recent_folders.withRecentFolder(_settings.recentFolders, ui.recent_folders.folderOf(path));
         rememberOnTop(RecentFile(path, choice, nowMs()));
         // With no format the list keeps the one it has (withRecentFile): not for a guess
         if (saved.isSet && !choice.isSet && rememberFormat(docId))
@@ -3297,6 +3320,35 @@ unittest
     const calls = f.session.takeScriptCalls();
     assert(calls.length >= 1 && calls[0] == ScriptCall("onDocumentOpened", cast(int) result.docId.toInt()));
     assert(f.session.takeScriptCalls().length == 0, "taken once");
+}
+
+@("AppSession: a file opened puts its folder on top of the recent folders, a list apart from the files")
+unittest
+{
+    auto f = Fixture.make();
+    f.session.openFile(testPath("/logs/a.log"));
+    f.session.openFile(testPath("/other/b.log"));
+    assert(f.session.settings.recentFolders == [testPath("/other"), testPath("/logs")]);
+
+    const a = f.session.openFile(testPath("/logs/a.log")).docId; // its tab shown again
+    assert(f.session.settings.recentFolders == [testPath("/logs"), testPath("/other")]);
+    f.session.closeTab(cast(int) a.toInt());
+    assert(f.session.removeRecentFile(testPath("/logs/a.log")));
+    assert(f.session.settings.recentFolders == [testPath("/logs"), testPath("/other")], "the folder of a file removed stays");
+
+    f.session.removeRecentFolder(testPath("/other"));
+    assert(f.session.settings.recentFolders == [testPath("/logs")]);
+    assert(f.session.settings.recentFiles.pathsOf == [testPath("/other/b.log")], "the file of a folder removed stays");
+    assert(parseJSON(f.session.recentFoldersJson()).array[0]["path"].str == testPath("/logs"));
+}
+
+@("AppSession: a stream and a file that failed to open have no recent folder")
+unittest
+{
+    auto f = Fixture.make();
+    f.session.openFile("tcp://h:3490");
+    f.session.openFile(testPath("/logs/missing.log"));
+    assert(f.session.settings.recentFolders == []);
 }
 
 @("AppSession: the listeners of the views hear the views of their document and the columns, until they unsubscribe")
@@ -6955,6 +7007,7 @@ unittest
     {
         assert(f.session.settings.recentFiles.pathsOf == [log], when ~ ": " ~ f.session.settings.recentFiles.pathsOf.to!string);
         assert(parseJSON(f.session.recentFilesJson()).array.length == 1, when);
+        assert(f.session.settings.recentFolders == [ui.recent_folders.folderOf(log)], when ~ ": no folder of the copy");
     }
 
     const first = opened();

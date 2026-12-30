@@ -132,6 +132,11 @@ export function recentFileRemoved(state, path) {
     });
 }
 
+// The recent folders are not as rendered (one was removed, or one not found came back): they are rendered anew
+export function recentFoldersChanged(state) {
+    return next(state, { placeholderVersion: renderPlaceholder(state) });
+}
+
 // The active document of the backend; null if none
 export function activeDocId(state) {
     return state.docs.find(doc => doc.active)?.id ?? null;

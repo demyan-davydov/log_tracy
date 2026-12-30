@@ -128,7 +128,14 @@ export const appVersion = () => message(xcall("getAppVersion"));
 // Removes a file from the recent files, with its saved filters and searches:
 // whether it was removed (an open file isn't)
 export const removeRecentFile = path => xcall("removeRecentFile", path) === true;
-// Shows the file in the file manager of the system: why it can't, "" if shown
+// The recent folders (those files were opened from, a list apart from the files), the latest first:
+// [{ path, name, dir (the folder it is in, "" of a root), exists (as this was asked) }]
+export const recentFolders = () => parsed(xcall("getRecentFolders"), []);
+// Removes a folder from the recent folders; the recent files of it stay
+export const removeRecentFolder = path => { xcall("removeRecentFolder", path); };
+// Whether `path` is a folder on the disk now. A network share that doesn't answer holds the window meanwhile
+export const isFolder = path => xcall("isFolder", path) === true;
+// Shows the file (or folder) in the file manager of the system: why it can't, "" if shown
 export const showInFolder = path => message(xcall("showInFolder", path));
 // Whether `path` (a file URL too) is a file on the disk now, not a folder; false too if the disk can't tell
 export const isFile = path => xcall("isFile", path) === true;

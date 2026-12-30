@@ -2,7 +2,7 @@
 // Run: node --test tests/js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clickOpensRecentFile, recentFileMenu } from "../../resources/recent-file-menu.js";
+import { clickOpensRecent, recentFileMenu, recentFolderMenu, recentFolderOpens } from "../../resources/recent-file-menu.js";
 
 const commands = items => items.map(({ command, enabled }) => [command, enabled]);
 
@@ -34,15 +34,31 @@ test("Open as is for a file that was found: not when the system refused it, what
     assert.equal(openAs(undefined), true, "not failed");
 });
 
+test("a folder of the list is shown, its path copied, removed; one not found can't be shown", () => {
+    assert.deepEqual(commands(recentFolderMenu({ exists: true })),
+        [["show-in-folder", true], ["copy-path", true], ["remove", true]]);
+    assert.deepEqual(commands(recentFolderMenu({ exists: false })),
+        [["show-in-folder", false], ["copy-path", true], ["remove", true]]);
+});
+
+test("a folder opens at once; one listed as not found is looked for again, and opens if it came back", () => {
+    let asked = 0;
+    const answers = there => () => { asked++; return there; };
+    assert.equal(recentFolderOpens(true, answers(false)), true);
+    assert.equal(asked, 0, "the disk is not asked: a share that doesn't answer would hold the window");
+    assert.equal(recentFolderOpens(false, answers(true)), true);
+    assert.equal(recentFolderOpens(false, answers(false)), false);
+});
+
 test("a click on a row opens its file, one on its menu button doesn't", () => {
-    const inMenu = { closest: selector => selector === ".recent-file-menu" ? {} : null };
+    const inMenu = { closest: selector => selector === ".recent-item-menu" ? {} : null };
     const inRow = { closest: () => null };
-    assert.equal(clickOpensRecentFile(inRow), true);
-    assert.equal(clickOpensRecentFile(inMenu), false);
+    assert.equal(clickOpensRecent(inRow), true);
+    assert.equal(clickOpensRecent(inMenu), false);
 });
 
 test("a click whose target is gone opens nothing: it may have been on the menu", () => {
-    assert.equal(clickOpensRecentFile(null), false);
+    assert.equal(clickOpensRecent(null), false);
 });
 
 test("the address of a stream has no folder: Show in Folder isn't there at all", () => {

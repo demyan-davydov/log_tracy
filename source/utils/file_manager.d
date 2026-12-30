@@ -1,4 +1,4 @@
-//! Shows a file in the file manager of the system (Finder, Explorer, the file
+//! Shows a file or a folder in the file manager of the system (Finder, Explorer, the file
 //! manager of a Linux desktop): the command for each system and its start.
 module utils.file_manager;
 
@@ -22,10 +22,10 @@ DesktopOs hostOs() pure nothrow @nogc @safe
 }
 
 
-/// The command that shows `path` in the file manager of `os`: selected in its
-/// folder (Finder, Explorer); a Linux desktop has no common way to select a
-/// file, its folder is opened
-string[] showInFolderCommand(DesktopOs os, string path) pure @safe
+/// The command that shows `path`, a file or a folder (`isFolder`), in the file manager of `os`: selected in
+/// the folder it is in (Finder, Explorer); a Linux desktop has no common way to select, so the folder of a
+/// file is opened, a folder itself
+string[] showInFolderCommand(DesktopOs os, string path, bool isFolder = false) pure @safe
 {
     import std.path : dirName;
 
@@ -36,7 +36,7 @@ string[] showInFolderCommand(DesktopOs os, string path) pure @safe
     case DesktopOs.windows:
         return ["explorer.exe", "/select,", path];
     case DesktopOs.linux:
-        return ["xdg-open", path.dirName];
+        return ["xdg-open", isFolder ? path : path.dirName];
     }
 }
 
@@ -44,9 +44,10 @@ string[] showInFolderCommand(DesktopOs os, string path) pure @safe
 /// Throws if the command can't be started.
 void showInFolder(string path)
 {
+    import std.file : exists, isDir;
     import std.process : Config, spawnProcess;
 
-    spawnProcess(showInFolderCommand(hostOs(), path), null, Config.detached | Config.suppressConsole);
+    spawnProcess(showInFolderCommand(hostOs(), path, path.exists && path.isDir), null, Config.detached | Config.suppressConsole);
 }
 
 @("showInFolderCommand: Finder selects the file in its folder")
@@ -67,4 +68,11 @@ unittest
 {
     assert(showInFolderCommand(DesktopOs.linux, "/logs/a b.dlt") == ["xdg-open", "/logs"]);
     assert(showInFolderCommand(DesktopOs.linux, "/a.dlt") == ["xdg-open", "/"]);
+}
+
+@("showInFolderCommand: a folder itself is opened on Linux, selected in its parent elsewhere")
+unittest
+{
+    assert(showInFolderCommand(DesktopOs.linux, "/logs/a", true) == ["xdg-open", "/logs/a"]);
+    assert(showInFolderCommand(DesktopOs.macOS, "/logs/a", true) == ["open", "-R", "/logs/a"]);
 }
