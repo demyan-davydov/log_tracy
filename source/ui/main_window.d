@@ -275,6 +275,16 @@ class MainWindow : SciterWindow
             // removeRecentFile(path) -> whether it was removed (not an open file)
             resultView = _session.removeRecentFile(param!string(0));
             return true;
+        case "getRecentFolders":
+            answer(_session.recentFoldersJson());
+            return true;
+        case "isFolder":
+            // isFolder(path) -> whether it is a folder on the disk now
+            resultView = AppSession.isFolder(param!string(0));
+            return true;
+        case "removeRecentFolder":
+            _session.removeRecentFolder(param!string(0));
+            return true;
         case "showInFolder":
             // showInFolder(path) -> "" or why the file manager can't be started
             answer(_session.showInFolder(param!string(0)));

@@ -36,7 +36,7 @@ async function start(more = {}) {
     const stage = await openStage();
     await stage.until(`document.$(".recent-file")`);
     // The folder of this machine is nobody's business
-    await stage.run(`for (const dir of document.$$(".recent-file-dir")) dir.innerText = "~/tickets/"; 1`);
+    await stage.run(`for (const dir of document.$$(".recent-item-dir")) dir.innerText = "~/tickets/"; 1`);
     return stage;
 }
 

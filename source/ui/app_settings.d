@@ -1,6 +1,7 @@
 //! The settings of the application, kept in settings.json next to the
 //! executable (in the user's folder for an installed copy): the window, the theme, the font size of the tables, the
-//! layouts of the columns (column_layout.layoutKey), the pinned searches (ui.pinned_searches) and the recent files (ui.recent_files);
+//! layouts of the columns (column_layout.layoutKey), the pinned searches (ui.pinned_searches), the recent files (ui.recent_files) and
+//! folders (ui.recent_folders);
 //! read, merged with the state of the script, written.
 module ui.app_settings;
 
@@ -19,6 +20,7 @@ import log_core.search_filter : ChipKind, SearchChip;
 static import ui.pinned_searches;
 import ui.pinned_searches : PinnedSearches, pinnedSearchesFromJson, pinnedSearchesToJson;
 public import ui.recent_files; // the recent list is a part of the settings
+import ui.recent_folders : recentFoldersFromJson;
 
 // One overload set of the copies of the parts of the settings
 alias copyOf = ui.recent_files.copyOf;
@@ -331,6 +333,7 @@ struct AppSettings
     FileState[] files;
     string activeFile;
     RecentFile[] recentFiles; /// files opened recently, the newest first
+    string[] recentFolders; /// the folders files were opened from, the latest first (ui.recent_folders)
     string theme;
     int tableFontSize = 100; /// font size of the log tables, % of the normal one
     bool singleLineRows; /// every row of the log tables one line high, the payload cut
@@ -352,6 +355,7 @@ struct AppSettings
         this.files = rhs.files.dup;
         this.activeFile = rhs.activeFile;
         this.recentFiles = copyOf(rhs.recentFiles);
+        this.recentFolders = rhs.recentFolders.dup;
         this.theme = rhs.theme;
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
@@ -373,6 +377,7 @@ struct AppSettings
         this.files = rhs.files.dup;
         this.activeFile = rhs.activeFile;
         this.recentFiles = copyOf(rhs.recentFiles);
+        this.recentFolders = rhs.recentFolders.dup;
         this.theme = rhs.theme;
         this.tableFontSize = rhs.tableFontSize;
         this.singleLineRows = rhs.singleLineRows;
@@ -394,6 +399,7 @@ struct AppSettings
             files == rhs.files &&
             activeFile == rhs.activeFile &&
             recentFiles == rhs.recentFiles &&
+            recentFolders == rhs.recentFolders &&
             theme == rhs.theme &&
             tableFontSize == rhs.tableFontSize &&
             singleLineRows == rhs.singleLineRows &&
@@ -415,6 +421,7 @@ struct AppSettings
         hash = hashOf(files, hash);
         hash = hashOf(activeFile, hash);
         hash = hashOf(recentFiles, hash);
+        hash = hashOf(recentFolders, hash);
         hash = hashOf(theme, hash);
         hash = hashOf(tableFontSize, hash);
         hash = hashOf(singleLineRows, hash);
@@ -559,6 +566,7 @@ static JSONValue toJSON(in AppSettings settings)
     j.object["files"] = JSONValue(fileArray);
     j.object["activeFile"] = JSONValue(settings.activeFile);
     j.object["recentFiles"] = recentFilesToJson(settings.recentFiles);
+    j.object["recentFolders"] = JSONValue(settings.recentFolders);
     j.object["theme"] = JSONValue(settings.theme);
     j.object["tableFontSize"] = JSONValue(settings.tableFontSize);
     j.object["singleLineRows"] = JSONValue(settings.singleLineRows);
@@ -628,6 +636,8 @@ static AppSettings loadSettings(string path = defaultSettingsPath())
             settings.recentFiles = withRecentFile(settings.recentFiles, f.path);
         settings.recentFiles = withRecentFile(settings.recentFiles, settings.activeFile);
     }
+
+    ifTold(j, "recentFolders", (in JSONValue folders) { settings.recentFolders = recentFoldersFromJson(folders); });
 
     readPreferences(j, settings);
     ifTold(j, "columnLayouts", (in JSONValue layouts) { settings.columnLayouts = columnLayoutsFromJson(layouts); });
@@ -989,6 +999,21 @@ unittest
     auto list = loadSettings(path).recentFiles;
     assert(list.length == recentFilesMax + 3, "more than are shown: they were open when it was written");
     assert(list[0 .. 2].pathsOf == [testPath("/a.dlt"), testPath("/0")]);
+}
+
+@("settings: the recent folders survive a save and a load; settings written before them have none, whatever the files")
+unittest
+{
+    const path = buildPath(tempDir(), "log_tracy_settings_recent_folders_test.json");
+    scope (exit) if (exists(path)) remove(path);
+
+    AppSettings settings;
+    settings.recentFolders = [testPath("/logs"), testPath("/other")];
+    saveSettings(settings, path);
+    assert(loadSettings(path).recentFolders == settings.recentFolders);
+
+    std.file.write(path, `{"recentFiles": ["/logs/a.dlt"]}`);
+    assert(loadSettings(path).recentFolders == []);
 }
 
 @("settings: the time a file was used survives a save and a load; a broken one is unknown")

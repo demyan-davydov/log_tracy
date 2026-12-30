@@ -126,6 +126,7 @@
     "Find Similar": "Найти похожие",
     "Findings": "Находки",
     "Fix the marked conditions": "Исправьте отмеченные условия",
+    "Folder not found": "Папка не найдена",
     "Font size": "Размер шрифта",
     "For Cursor, Claude Desktop, Cline, Windsurf, Qwen Code and others: paste it in the file of the client's MCP servers. If the file has mcpServers already, add only the log-tracy entry to it.": "Для Cursor, Claude Desktop, Cline, Windsurf, Qwen Code и других: вставьте в файл MCP-серверов клиента. Если в нём уже есть mcpServers, добавьте туда только запись log-tracy.",
     "Format": "Формат",
@@ -241,6 +242,7 @@
     "Reading...": "Чтение...",
     "Receiving": "Принимаются данные",
     "Recent files": "Недавние файлы",
+    "Recent folders": "Недавние папки",
     "Recent:": "Недавние:",
     "Record": {
       "one": "Запись",

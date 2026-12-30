@@ -58,7 +58,8 @@ was removed with the move to 6.0.5.7.
   `PLATFORM`), `Clipboard`, `Window.screens` and `Window.screenBox`, `Window.this.modal` (the
   dialogs of Settings and of a rule), `selectFile` opening its dialog, `SciterEval`, `fetch` of
   an https URL (6.0.5.8; with no options: `headers` fails with "not a function"). The path
-  `selectFile` gives once a file is chosen, Windows and Linux are not checked. While a native
+  `selectFile` gives once a file is chosen, Windows and Linux are not checked. With `mode: "open"` its
+  `path` is the folder the dialog starts in (6.0.5.9, macOS, 2026-12-30). While a native
   file dialog is open the window's thread runs its loop: a `postToWindowThread` task waits for
   the dialog to close (the debug channel times out).
 - `import()` doesn't work in code of `SciterEval` ("no function filename for import()").
@@ -263,7 +264,7 @@ was removed with the move to 6.0.5.7.
 - A `click` may come with `evt.target` null (6.0.5.5, macOS, seen once in a user's log, not
   reproduced again): a failed open of a recent file had drawn the list again inside its click,
   the next click on the list got no target, and the clicks after it seemed lost. A delegated
-  handler checks the target (`clickOpensRecentFile`); a change made by a click on the recent
+  handler checks the target (`clickOpensRecent`); a change made by a click on the recent
   files draws the list after the click (`refreshTabsSoon` in `script.js`). Suspected, not
   confirmed: the redraw in the middle of a click.
 - Mouse capture (`state.capture`) on an element recreated in the same mousedown went together

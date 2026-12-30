@@ -190,7 +190,42 @@ header {
     font-weight: 400;
 }
 
-.recent-files {
+/* The recent files in the middle of the window, the folders in the room at their right, the left side empty.
+   Without folders the two sides are equal. With them the left one is told its width: what the files (420dip) and
+   the folders at their full width with their margins (376dip) leave, never more than a half of the room beside the
+   files. So as the window narrows the left side goes first, and only then the folders get narrower */
+.placeholder-recents {
+    flow: horizontal;
+    width: *;
+}
+
+.placeholder-recents > .placeholder-column {
+    margin: 0;
+}
+
+.recent-side {
+    flow: vertical;
+    width: *;
+}
+
+.placeholder-recents.with-folders > .recent-side.left {
+    width: calc(100% - 796dip);
+    min-width: 0;
+    max-width: calc(50% - 210dip);
+}
+
+.placeholder-recents.with-folders > .recent-side.right {
+    min-width: 100dip;
+}
+
+.recent-side > .recent-folders {
+    width: *;
+    max-width: 340dip;
+    margin: 0 16dip 0 20dip; /* the right one: the gap to the edge of the window */
+}
+
+.recent-files,
+.recent-folders {
     flow: vertical;
     padding-bottom: 24dip;
 }
@@ -214,28 +249,28 @@ header {
     color: var(--text-hint);
 }
 
-.recent-files-header {
+.recent-header {
     margin: 0 10dip 6dip;
     font-size: var(--font-small);
     font-weight: 600;
     color: var(--text-label);
 }
 
-.recent-file {
-    position: relative; /* for its .recent-file-menu */
+.recent-item {
+    position: relative; /* for its .recent-item-menu */
     flow: horizontal;
     padding: 6dip 10dip;
     border-radius: 6dip;
     cursor: default;
 }
 
-/* The file the keys are on; under the mouse it is lit as the others: the hover goes after */
-.recent-file:focus {
+/* The file or folder the keys are on; under the mouse it is lit as the others: the hover goes after */
+.recent-item:focus {
     background: var(--bg-item-selected);
     outline: none;
 }
 
-.recent-file:hover {
+.recent-item:hover {
     background: var(--bg-tab-hover);
 }
 
@@ -255,6 +290,18 @@ header {
     white-space: nowrap;
 }
 
+/* The icon of a folder: lighter than the badge of a file, the column is the secondary one */
+.recent-folder-icon {
+    size: 16dip;
+    margin: 1dip 10dip 0 0;
+    foreground-image: url(icons/folder.svg);
+    foreground-repeat: no-repeat;
+    foreground-position: 50% 50%;
+    foreground-size: 16dip;
+    fill: var(--text-hint);
+    stroke: none;
+}
+
 /* No format saved (never opened yet, an archive, an entry of old settings): the same square
    dashed and empty, so the place doesn't look as a badge gone missing */
 .recent-file-badge.empty {
@@ -263,23 +310,28 @@ header {
 }
 
 /* Takes the rest of the item and no more: long names and folders are cut */
-.recent-file-text {
+.recent-item-text {
     flow: vertical;
     width: *;
 }
 
-.recent-file-name,
-.recent-file-dir {
+/* In a side that shares the room: a long path would widen it */
+.recent-folders .recent-item-text {
+    overflow-x: hidden;
+}
+
+.recent-item-name,
+.recent-item-dir {
     width: *;
     overflow-x: hidden;
     white-space: nowrap;
 }
 
-.recent-file-head {
+.recent-item-head {
     flow: horizontal;
 }
 
-.recent-file-name {
+.recent-item-name {
     width: *;
     text-overflow: ellipsis;
 }
@@ -294,11 +346,11 @@ header {
     font-weight: 600;
 }
 
-/* The menu of a file (Show in Folder, Copy Path, Remove from Recent): its
+/* The menu of a file or a folder (Show in Folder, Copy Path, Remove from Recent): its
    button stands at the bottom right, under the time of the file, shown on
    hover of the file and while its menu is open. The lines beside it keep its
    place free, so nothing moves */
-.recent-file-menu {
+.recent-item-menu {
     position: absolute;
     right: 10dip;
     bottom: 5dip;
@@ -320,37 +372,37 @@ header {
     visibility: hidden;
 }
 
-.recent-file:hover .recent-file-menu,
-.recent-file-menu:owns-popup {
+.recent-item:hover .recent-item-menu,
+.recent-item-menu:owns-popup {
     visibility: visible;
 }
 
-.recent-file-menu:hover,
-.recent-file-menu:owns-popup {
+.recent-item-menu:hover,
+.recent-item-menu:owns-popup {
     background: var(--tab-close-hover);
 }
 
-/* A file not found stays listed, grayed, with a note under its path; so does
+/* A file or a folder not found stays listed, grayed, with a note under its path; so does
    a file that failed to open, with the reason */
-.recent-file.missing .recent-file-name {
+.recent-item.missing .recent-item-name {
     color: var(--text-hint);
 }
 
-.recent-file-note {
+.recent-item-note {
     width: *;
-    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
+    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-item-menu */
     overflow-x: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
 
-.recent-file.failed .recent-file-note {
+.recent-item.failed .recent-item-note {
     color: var(--log-error);
 }
 
 /* Folders have separators: path-ellipsis cuts them in the middle */
-.recent-file-dir {
-    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-file-menu */
+.recent-item-dir {
+    margin: 2dip 28dip 0 0; /* the right one: the place of .recent-item-menu */
     text-overflow: path-ellipsis;
 }
 

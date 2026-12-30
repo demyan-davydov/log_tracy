@@ -6,11 +6,11 @@ import { wheelAtLimit } from "geometry.js";
 import { lastStream } from "stream-form.js";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
-    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId,
+    documentOpened, openFailed, documentClosed, recentFileRemoved, recentFoldersChanged, shown, activeDocId,
     startViewChosen, mcpFollowed
 } from "window-state.js";
 import { lastUsedText } from "recent-time.js";
-import { clickOpensRecentFile, recentFileMenu } from "recent-file-menu.js";
+import { clickOpensRecent, recentFileMenu, recentFolderMenu, recentFolderOpens } from "recent-file-menu.js";
 import { pressedKey } from "pressed-key.js";
 import { openAsListItems } from "open-as-menu.js";
 import { OrderWatch, orderEndMessage, orderEndNoticeMs, orderMenuItems } from "time-sort.js";
@@ -174,6 +174,16 @@ function getRecentFiles() {
     }
 }
 
+// The recent folders, the latest first: a list of the backend's own, as the files (backend.recentFolders)
+function getRecentFolders() {
+    try {
+        return backend.recentFolders();
+    } catch (e) {
+        console.error("Failed to get recent folders:", e);
+        return [];
+    }
+}
+
 // Fills the placeholder: the start screen while no document is open, the
 // content of the New Tab otherwise
 function renderPlaceholder() {
@@ -196,13 +206,26 @@ function renderPlaceholder() {
         <div class="placeholder-failure-note error-note">{unlisted.note}</div>
     </div>);
     const filesPane = $("#placeholder-scroll");
-    filesPane.content(<div class="placeholder-column" />);
+    const recentFolders = getRecentFolders();
+    // The left side is empty: with it the files are in the middle, the folders at their right (style.css)
+    filesPane.content(<div class="placeholder-recents">
+        <div class="recent-side left" />
+        <div class="placeholder-column" />
+        <div class="recent-side right" />
+    </div>);
+    if (recentFolders.length) {
+        // Without files (all removed from the list) the folders take their place in the middle
+        const place = filesPane.$(recentFiles.length ? ".recent-side.right" : ".placeholder-column");
+        if (recentFiles.length) filesPane.$(".placeholder-recents").classList.add("with-folders");
+        place.append(<div class="recent-folders" />);
+        renderRecentFolders(place.$(".recent-folders"), recentFolders);
+    }
     if (!recentFiles.length) return;
     const formats = backend.formats(); // for the menus of the files: one call for all of them
 
     // Items one by one: append() of JSX is known to work, nested arrays aren't
     filesPane.$(".placeholder-column").append(<div class="recent-files">
-        <div class="recent-files-header">{tr("Recent files")}</div>
+        <div class="recent-header">{tr("Recent files")}</div>
     </div>);
     const list = filesPane.$(".recent-files");
     const now = Date.now();
@@ -211,32 +234,52 @@ function renderPlaceholder() {
         const badge = format
             ? <div class="recent-file-badge" title={format.name}>{format.shortName}</div>
             : <div class="recent-file-badge empty"></div>;
-        const item = <div class="recent-file" path={path} title={path} tabindex="0">
+        const item = <div class="recent-item recent-file" path={path} title={path} tabindex="0">
             {badge}
-            <div class="recent-file-text">
-                <div class="recent-file-head">
-                    <div class="recent-file-name">{name}</div>
+            <div class="recent-item-text">
+                <div class="recent-item-head">
+                    <div class="recent-item-name">{name}</div>
                 </div>
-                <div class="recent-file-dir details">{dir}</div>
+                <div class="recent-item-dir details">{dir}</div>
             </div>
-            {recentFileMenuButton({ exists, opened, stream, failureKind: failureKindOf(path), formatId: format?.id, detectedId: detected, unfit, formats })}
+            {recentMenuButton(recentFileMenu({ exists, opened, stream, failureKind: failureKindOf(path) }),
+                { stream, formatId: format?.id, detectedId: detected, unfit, formats })}
         </div>;
         list.append(item);
         const added = list.lastElementChild;
         // Right of the name: an open file is only switched to; the others show
         // when they were worked with last, if that is known
         if (opened)
-            added.$(".recent-file-head").append(<div class="recent-file-when details opened">{tr("Opened")}</div>);
+            added.$(".recent-item-head").append(<div class="recent-file-when details opened">{tr("Opened")}</div>);
         else if (lastUsed)
-            added.$(".recent-file-head").append(<div class="recent-file-when details">{lastUsedText(lastUsed, now)}</div>);
+            added.$(".recent-item-head").append(<div class="recent-file-when details">{lastUsedText(lastUsed, now)}</div>);
         // Under the path: why the file can't be opened
         const failure = win.failure;
         const failed = failure && failure.path === path;
         if (failed || !exists) {
             added.classList.add(failed ? "failed" : "missing");
             const note = failed ? failureNote(failure) : tr("File not found");
-            added.$(".recent-file-text").append(<div class="recent-file-note details">{note}</div>);
+            added.$(".recent-item-text").append(<div class="recent-item-note details">{note}</div>);
         }
+    }
+}
+
+// Fills `list` with the recent folders: a click on one asks for a file of it
+function renderRecentFolders(list, folders) {
+    list.append(<div class="recent-header">{tr("Recent folders")}</div>);
+    for (const { path, name, dir, exists } of folders) {
+        list.append(<div class="recent-item recent-folder" path={path} title={path} tabindex="0">
+            <div class="recent-folder-icon"></div>
+            <div class="recent-item-text">
+                <div class="recent-item-name">{name}</div>
+                <div class="recent-item-dir details">{dir}</div>
+            </div>
+            {recentMenuButton(recentFolderMenu({ exists }))}
+        </div>);
+        if (exists) continue;
+        const added = list.lastElementChild;
+        added.classList.add("missing");
+        added.$(".recent-item-text").append(<div class="recent-item-note details">{tr("Folder not found")}</div>);
     }
 }
 
@@ -263,9 +306,10 @@ function openAsMenuItem(label, formats, formatId, detectedId, unfit, docId) {
     return <li command="open-as"><span>{label}</span><menu>{openAsListItems(formats, formatId, detectedId, unfit, docId)}</menu></li>;
 }
 
-// The "⋮" button at the right of a recent file, shown on hover: a dropdown of
-// what can be done with the file (recent-file-menu.js)
-function recentFileMenuButton(file) {
+// The "⋮" button at the right of a recent file or folder, shown on hover: a dropdown of
+// `commands` (recent-file-menu.js); of a file also { stream, formats, formatId, detectedId, unfit }: what "copy-path" and
+// "open-as" need (openAsMenuItem)
+function recentMenuButton(commands, file = {}) {
     const labels = {
         "show-in-folder": tr("Show in Folder"),
         "copy-path": file.stream ? tr("Copy Address") : tr("Copy Path"), // a stream has no file
@@ -274,7 +318,7 @@ function recentFileMenuButton(file) {
     };
     // Flat: nested arrays of JSX aren't known to work; Remove apart from the others
     const items = [];
-    for (const { command, enabled } of recentFileMenu(file)) {
+    for (const { command, enabled } of commands) {
         if (command === "remove") items.push(<hr />);
         if (command === "open-as" && enabled) {
             items.push(openAsMenuItem(tr("Open as"), file.formats, file.formatId, file.detectedId, file.unfit));
@@ -286,7 +330,7 @@ function recentFileMenuButton(file) {
     }
     // Its icon is its foreground (style.css), not a :before, which ignores visibility (sciter-quirks)
     // Out of the Tab order: it is hidden until the file is hovered
-    return <button type="menu" class="recent-file-menu" tabindex="-1">
+    return <button type="menu" class="recent-item-menu" tabindex="-1">
         <menu class="popup">{items}</menu>
     </button>;
 }
@@ -297,21 +341,54 @@ function recentFileCommand(command, path, item) {
         case "open-as-format":
             openFileAs(path, item.getAttribute("format") ?? ""); // an empty attribute may come back as none: "" is detection
             break;
-        case "show-in-folder": {
-            const error = backend.showInFolder(path);
-            if (error) console.error("Can't show", path, "in its folder:", error);
-            break;
-        }
-        case "copy-path":
-            platform.copyText(path);
-            break;
         case "remove":
             if (backend.removeRecentFile(path)) {
                 win = recentFileRemoved(win, path);
                 refreshTabsSoon();
             }
             break;
+        default: recentPathCommand(command, path);
     }
+}
+
+// The commands the menus of a file and of a folder share
+function recentPathCommand(command, path) {
+    if (command === "copy-path") platform.copyText(path);
+    else if (command === "show-in-folder") {
+        const error = backend.showInFolder(path);
+        if (error) console.error("Can't show", path, "in its folder:", error);
+    }
+}
+
+// A recent folder was just removed: the keys go to the folders once they are rendered anew, not to the files
+let keysToFolders = false;
+
+// A command of the menu of the recent folder `path`
+function recentFolderCommand(command, path) {
+    if (command !== "remove") {
+        recentPathCommand(command, path);
+        return;
+    }
+    backend.removeRecentFolder(path);
+    win = recentFoldersChanged(win);
+    keysToFolders = true;
+    refreshTabsSoon();
+}
+
+// Opens what the row of the recent files or folders stands for: a file, or the dialog in the folder; nothing for a
+// folder that is still not found (recentFolderOpens)
+function openRecent(item) {
+    const path = item.getAttribute("path");
+    if (item.classList.contains("recent-file")) {
+        openFile(path);
+        return;
+    }
+    const listed = !item.classList.contains("missing");
+    if (!recentFolderOpens(listed, () => backend.isFolder(path))) return;
+    openFileAction(path);
+    if (listed) return;
+    win = recentFoldersChanged(win); // it came back: no longer grey
+    refreshTabsSoon();
 }
 
 // Opens a file in a new tab. On failure the backend keeps it in the recent
@@ -617,8 +694,9 @@ function openStreamAction() {
     if (typeof address === "string") openFile(address);
 }
 
-function openFileAction() {
-    const fn = platform.chooseFileToOpen(logFileFilter(platform.isMac()));
+// `folder`: the one the dialog starts in, none: the system's choice
+function openFileAction(folder = "") {
+    const fn = platform.chooseFileToOpen(logFileFilter(platform.isMac()), folder);
     if (fn) openFile(fn);
 }
 
@@ -726,7 +804,7 @@ function setupEvents() {
     platform.onMediaChange(followSystemTheme);
     setupZoomInput();
     setupFileDrop();
-    document.on("click", "#btn-placeholder-open", openFileAction);
+    document.on("click", "#btn-placeholder-open", () => openFileAction());
     document.on("click", "#btn-placeholder-stream", openStreamAction);
     document.on("click", "#start-views > button", (evt, button) => {
         const view = button.getAttribute("value");
@@ -752,22 +830,24 @@ function setupEvents() {
         return true;
     });
 
-    document.on("click", ".recent-file", (evt, item) => {
-        if (clickOpensRecentFile(evt.target)) openFile(item.getAttribute("path"));
+    document.on("click", ".recent-item", (evt, item) => {
+        if (clickOpensRecent(evt.target)) openRecent(item);
     });
-    // The file with the focus: Enter opens it (one scrolled out of sight is shown first, the next Enter opens it), Up
-    // and Down give the focus to the one beside. Its menu open has the keys
-    document.on("keydown", ".recent-file", (evt, item) => {
-        if (item.$(".recent-file-menu:owns-popup")) return false;
+    // The file or folder with the focus: Enter opens it (one scrolled out of sight is shown first, the next Enter opens
+    // it), Up and Down give the focus to the one beside, Right and Left to the folders and back. Its menu open has the keys
+    document.on("keydown", ".recent-item", (evt, item) => {
+        if (item.$(".recent-item-menu:owns-popup")) return false;
         const key = pressedKey(evt);
         if (key === "Enter") {
             const view = filesPane.getBoundingClientRect(), row = item.getBoundingClientRect();
             const middle = (row.top + row.bottom) / 2;
-            if (middle > view.top && middle < view.bottom) openFile(item.getAttribute("path"));
+            if (middle > view.top && middle < view.bottom) openRecent(item);
             else item.scrollIntoView();
         }
-        else if (key === "ArrowDown") focusRecentFile(item.nextElementSibling);
-        else if (key === "ArrowUp") focusRecentFile(item.previousElementSibling);
+        else if (key === "ArrowDown") focusRecent(item.nextElementSibling);
+        else if (key === "ArrowUp") focusRecent(item.previousElementSibling);
+        else if (key === "ArrowRight" && item.classList.contains("recent-file")) focusRecentAcross(item);
+        else if (key === "ArrowLeft" && item.classList.contains("recent-folder")) focusRecentAcross(item);
         else return false;
         return true;
     });
@@ -779,9 +859,11 @@ function setupEvents() {
         focusStartView();
         return true;
     });
-    document.on("click", ".recent-file-menu li[command]", (evt, li) => {
+    document.on("click", ".recent-item-menu li[command]", (evt, li) => {
         if (li.hasAttribute("disabled")) return;
-        recentFileCommand(li.getAttribute("command"), li.closest(".recent-file").getAttribute("path"), li);
+        const item = li.closest(".recent-item"), path = item.getAttribute("path");
+        if (item.classList.contains("recent-folder")) recentFolderCommand(li.getAttribute("command"), path);
+        else recentFileCommand(li.getAttribute("command"), path, li);
     });
 
     // Context menus open by the mouse only, not by the keyboard (menu-gate.js)
@@ -1009,7 +1091,7 @@ function refreshTabs() {
     showDocument();
 }
 
-// Gives the keys to the view of the start screen shown, the recent files or the MCP Server page, so they never stay
+// Gives the keys to the view of the start screen shown, the recent files and folders or the MCP Server page, so they never stay
 // in a table hidden. Nothing if a document is on
 // screen: it may have come since this was asked (pressFocus waits for the end of a press)
 // `failed`: the row of the file that has just failed to open, it gets them; none: the first one seen
@@ -1017,19 +1099,31 @@ function focusStartView(failed = null) {
     if (shownPane) return;
     if (win.startView !== "files") mcpPage.takeKeys();
     else {
-        // The first file seen whole: Sciter scrolls to what gets the focus, the list stays where it is
+        // The first file seen whole (a folder without files, or if one was just removed): Sciter scrolls to what gets
+        // the focus, the list stays where it is
         const filesPane = $("#placeholder-scroll");
         const top = filesPane.getBoundingClientRect().top;
-        const seen = filesPane.$$(".recent-file").find(row => row.getBoundingClientRect().top >= top);
+        const firstSeen = selector => filesPane.$$(selector).find(row => row.getBoundingClientRect().top >= top);
+        const seen = (keysToFolders ? firstSeen(".recent-folder") : null) ?? firstSeen(".recent-item");
+        keysToFolders = false;
         (failed ?? seen ?? filesPane).state.focus = true;
     }
 }
 
-// Gives the focus to the recent file `row` and shows it; nothing past the ends of the list (none, or its header)
-function focusRecentFile(row) {
-    if (!row?.classList.contains("recent-file")) return;
+// Gives the focus to `row` of the recent files or folders and shows it; nothing past the ends of the list (none, or its header)
+function focusRecent(row) {
+    if (!row?.classList.contains("recent-item")) return;
     row.state.focus = true;
     row.scrollIntoView();
+}
+
+// From the row `item` of the recent files gives the focus to the row of the folders at the same place, or to the last
+// one, and from the folders to the files; nothing if the other list is empty
+function focusRecentAcross(item) {
+    const filesPane = $("#placeholder-scroll");
+    const files = filesPane.$$(".recent-file"), folders = filesPane.$$(".recent-folder");
+    const [own, other] = item.classList.contains("recent-file") ? [files, folders] : [folders, files];
+    focusRecent(other[Math.min(own.indexOf(item), other.length - 1)]);
 }
 
 // refreshTabs() once the event being handled is done, one for any number of

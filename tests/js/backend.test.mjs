@@ -27,6 +27,8 @@ test("a call is the xcall of its name, the document first", () => {
     assert.deepEqual(callOf(() => backend.settingsChanged()).call, ["settingsChanged"]);
     assert.deepEqual(callOf(() => backend.removeRecentFile("/a.log"), true),
         { call: ["removeRecentFile", "/a.log"], value: true });
+    assert.deepEqual(callOf(() => backend.removeRecentFolder("/logs")).call, ["removeRecentFolder", "/logs"]);
+    assert.deepEqual(callOf(() => backend.isFolder("/logs"), true), { call: ["isFolder", "/logs"], value: true });
     assert.deepEqual(callOf(() => backend.showInFolder("/a.log"), ""), { call: ["showInFolder", "/a.log"], value: "" });
     assert.deepEqual(callOf(() => backend.isFile("/a.log"), true), { call: ["isFile", "/a.log"], value: true });
     const query = [{ text: "a", kind: "text", matchCase: true }];
@@ -47,6 +49,8 @@ test("the names of the variables of the least widths come parsed, none when the 
 
 test("JSON results come parsed", () => {
     assert.deepEqual(callOf(() => backend.recentFiles(), `[{"path": "/a.log"}]`).value, [{ path: "/a.log" }]);
+    assert.deepEqual(callOf(() => backend.recentFolders(), `[{"path": "/logs"}]`),
+        { call: ["getRecentFolders"], value: [{ path: "/logs" }] });
     assert.deepEqual(callOf(() => backend.filters(3), `{"sets": []}`).value, { sets: [] });
     assert.deepEqual(callOf(() => backend.likeValues("a 1"), `[{"from":2,"to":3}]`),
         { call: ["getLikeValues", "a 1"], value: [{ from: 2, to: 3 }] });

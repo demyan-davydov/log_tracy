@@ -233,11 +233,11 @@ modules stay: without them an agent makes its own.
     strip, one at most; "+" again shows it) with the start screen: the program's
     hat, centered, under it the title, one line: "Open a file (⌘O) or a stream (UART, TCP,
     UDP)", whose words "file" and "stream" are links opening their dialogs, then the recent
-    files. A file opened from it takes its place; ⌘O /
+    files, the recent folders right of them (rule 38b). A file opened from it takes its place; ⌘O /
     File → Open open the dialog directly. Without files the start screen stays tabless and without "+"; the New Tab
     isn't saved between sessions.
     The hat, the title and why a file not in the list failed to open are always on screen: when
-    the recent files don't fit under them, only the files scroll, and their scrolling part is as
+    the recent files don't fit under them, only the files scroll, the folders with them, and their scrolling part is as
     wide as the window; the gap over them doesn't scroll away. The files start from the first one
     when the screen is entered and on "+", keep their place after "Remove from Recent", and a file
     that has just failed to open is brought into view (the user's, 2026-12-24).
@@ -481,6 +481,18 @@ modules stay: without them an agent makes its own.
     user's, 2026-12-24). The first file has the focus when the start screen is entered, a file that has just failed to
     open once it did. Up and Down move the focus, Enter opens the file as a click does (one scrolled out of sight is
     shown first, the next Enter opens it); Down enters the list when a press beside the files took the focus.
+38b. **Recent folders beside the files** (the user's, 2026-12-30). Right of the recent files is a list of the folders
+    files were opened from (newest first, max 10): the name, under it where the folder is. It is a list of its own:
+    it grows when a file is opened (of a file in an archive, the folder of the archive), is never made of the recent
+    files, and removing from one list leaves the other. A stream, a copy Log Tracy removes at its exit and a file that
+    failed to open add none. A click opens the dialog of File → Open in that folder. The menu "⋮" has Show in Folder,
+    Copy Path, then apart Remove from Recent; a folder not found is grayed with "Folder not found"; a click looks for it
+    again and opens the dialog if it came back, else does nothing (a folder found is not checked on a click: a
+    network share that does not answer would hold the window). After Remove from Recent the focus stays in the folders. The files stay in the middle of the window and the folders stand right of them, not the two centered
+    together: the folders are the emptier column. The folders keep their full width while there is empty room at the left: as the window narrows the files move left first, and only then the folders get
+    narrower, never touching its edge (the user's, 2026-12-30).
+    Without folders the screen is as it was; without files the folders stand in the middle. Right and Left move the
+    focus between the lists, the rest of the keys as in rule 38a.
 
 ## Settings
 

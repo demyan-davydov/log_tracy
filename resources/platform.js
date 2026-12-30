@@ -43,7 +43,10 @@ export function fetchJson(url, timeoutMs = 15000) {
 
 // The path of the file to open, null if cancelled
 // @param filter - "Name (*.ext)|*.ext|..." as Sciter takes it; "" for none: any file can be chosen
-export const chooseFileToOpen = filter => whileDialog(() => Window.this.selectFile(filter ? { mode: "open", filter } : { mode: "open" })) || null;
+// @param folder - the one it starts in; "" for none: the system's choice
+export const chooseFileToOpen = (filter, folder = "") => whileDialog(() => Window.this.selectFile({
+    mode: "open", ...(filter ? { filter } : {}), ...(folder ? { path: folder } : {})
+})) || null;
 
 // The path of the folder chosen, null if cancelled
 export const chooseFolder = () => whileDialog(() => Window.this.selectFolder({})) || null;

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     initialWindow, workspaceChanged, newTabRequested, newTabPressed, newTabClosed, documentPressed,
-    documentOpened, openFailed, documentClosed, recentFileRemoved, shown, activeDocId,
+    documentOpened, openFailed, documentClosed, recentFileRemoved, recentFoldersChanged, shown, activeDocId,
     startViewChosen, mcpFollowed
 } from "../../resources/window-state.js";
 
@@ -75,6 +75,14 @@ test("the placeholder is rendered again when what it shows changes", () => {
     assert.equal(documentOpened(initialWindow).placeholderVersion, start, "nothing to clear");
     assert.equal(workspaceChanged(initialWindow, docs(1, 1)).placeholderVersion, start,
         "not on every change of the documents: it would rebuild the list under the mouse");
+});
+
+test("the recent folders changed are rendered anew, the failure of a file stays", () => {
+    const failed = openFailed(initialWindow, { path: "/a", error: "e" });
+    const removed = recentFoldersChanged(failed);
+    assert.ok(removed.placeholderVersion > failed.placeholderVersion);
+    assert.equal(removed.recentsRewinds, failed.recentsRewinds, "the rest keeps its place");
+    assert.deepEqual(removed.failure, failed.failure);
 });
 
 test("a file removed from the recent files is rendered away, its failure with it", () => {
