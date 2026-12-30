@@ -4,6 +4,12 @@ name: build
 
 on:
   push: # every branch: work is merged locally, not through pull requests; a tag v<VERSION> releases
+    # no run for a push that changes only documentation for people: neither the build nor the
+    # tests read it (.ai/ and AGENTS.md are checked by the tests). GitHub applies no path
+    # filter to a tag, so a release always runs
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
   workflow_dispatch:
 
 jobs:
