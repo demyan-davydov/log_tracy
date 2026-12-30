@@ -1,7 +1,9 @@
-//! What is told apart in a text of a log: numbers (hex, times, sizes with their unit), strings in quotes, the keys of `key=value` and of
-//! JSON, addresses (IP, MAC, a URL), true/false/null. One pass over the text, no regular expressions, nothing allocated but the spans. A
-//! word is taken whole or not at all: an id of letters and digits (a hash, a UUID, `stream10`) stays usual, and so does a dump of bytes or a
-//! fingerprint, where a `00` would be a number and the `de` next to it would not. The colors are ids of the look (`LogColor`). Free of Sciter.
+//! What is told apart in a text of a log: numbers (hex, times; a unit right after one stays usual), strings in quotes, the keys of
+//! `key=value` and of JSON, addresses (IP, MAC, a URL), true/false/null. One pass over the text, no regular expressions, nothing allocated
+//! but the spans. A word is told apart whole or not at all: an id of letters and digits (a hash, a UUID, `stream10`) stays usual, and so
+//! does a dump of bytes or a fingerprint, where a `00` would be a number and the `de` next to it would not. The exception is a number with a
+//! short word right after it, taken for its unit: the number alone is told apart, the 3 of `3gpp` too. The colors are ids of the look
+//! (`LogColor`). Free of Sciter.
 module ui.log_table.log_syntax;
 
 import ptable.memory : Buffer;
@@ -27,7 +29,8 @@ final class LogSyntax : StyleParser
             if (at >= upTo)
                 break;
             const token = scan.tokenAt(at);
-            if (token.style != usual && scan.betweenCharacters(at) && scan.betweenCharacters(token.end))
+            const styleEnd = token.end - token.usualTail;
+            if (token.style != usual && scan.betweenCharacters(at) && scan.betweenCharacters(styleEnd))
             {
                 if (!put(done, at, usual))
                     return false;
@@ -39,9 +42,9 @@ final class LogSyntax : StyleParser
                         return false;
                     rest = url;
                 }
-                if (!put(rest, token.end, token.style))
+                if (!put(rest, styleEnd, token.style))
                     return false;
-                done = token.end;
+                done = styleEnd;
             }
             at = token.end;
         }
@@ -72,6 +75,7 @@ private struct Token
 {
     size_t end;
     TextStyle style;
+    size_t usualTail; // how much of its end stays usual: the unit of a number, read with it so that it begins no token of its own
 }
 
 // The reading of a text from its start on, a token after another. What was looked for ahead and not found is remembered, so that no text
@@ -321,7 +325,8 @@ private struct Scan
     }
 
     // The number that begins at `at`, its first digit at `first` (after a sign): hex; or digits joined by what joins those of a fraction, a
-    // time, a date, with a power or a unit after them. An IPv4 address is told apart here. What goes on as a word is one
+    // time (with its Z), a date, with a power after them, and a unit, which stays usual. An IPv4 address is told apart here. What goes on as a
+    // word is one, and so is what "=" and a value follow: a key
     private Token number(size_t at, size_t first) const nothrow @safe
     {
         size_t i = first;
@@ -330,9 +335,9 @@ private struct Scan
             i += 2;
             while (isHex(unit(i)))
                 ++i;
-            return i > first + 2 && !wordAt(i) ? Token(i, numberStyle) : name(at, i);
+            return i > first + 2 && !wordAt(i) && !valueFollows(i) ? Token(i, numberStyle) : name(at, i);
         }
-        size_t dots, dashes;
+        size_t dots, dashes, colons;
         for (;; ++i)
         {
             while (isDigit(unit(i)))
@@ -342,6 +347,7 @@ private struct Scan
                 break;
             dots += c == '.';
             dashes += c == '-';
+            colons += c == ':';
         }
         if (dots == 3 && first == at && !wordAt(i) && isIpv4(_text[at .. i]))
             return Token(i, addressStyle);
@@ -355,33 +361,50 @@ private struct Scan
             if (power > from && (signed || dots == 1)) // 12e4 may be a part of a hash
                 i = power;
         }
-        i = unitEnd(i, i - first);
-        return wordAt(i) || (unit(i) != ':' && isJoiner(unit(i)) && wordAt(i + 1)) ? name(at, i) : Token(i, numberStyle);
+        if (colons > 0 && unit(i) == 'Z' && !wordAt(i + 1))
+            ++i; // UTC: a part of the time, no unit
+        const numberEnd = i;
+        i = unitEnd(i, i - first == 1);
+        const goesOn = wordAt(i) || (unit(i) != ':' && isJoiner(unit(i)) && wordAt(i + 1));
+        return goesOn || valueFollows(i) ? name(at, i) : Token(i, numberStyle, i - numberEnd);
     }
 
-    // Where the unit of a number that ends at `at`, `length` units long, ends: "%", one or two letters (ms, KB), three as KiB or MHz, or one of
-    // `units`; not other letters a hash may have, nor the one that makes a byte of the only digit (3C). `at` if there is none
-    private size_t unitEnd(size_t at, size_t digits) const pure nothrow @nogc @safe
+    // Where the unit of measure right after a number that ends at `at` ends: "%", or a word of up to `longestUnit` letters of any script. One of
+    // hex letters only may be a part of a hash: it is a unit if it is one of `hexUnits`, and not where it makes a byte of the number of
+    // `oneDigit` (3C). `at` if there is none, a longer word too
+    private size_t unitEnd(size_t at, bool oneDigit) const pure nothrow @nogc @safe
     {
         if (unit(at) == '%')
             return at + 1;
         size_t i = at;
         bool hexOnly = true;
-        while (i - at < 5 && isLetter(unit(i)))
+        while (i - at < longestUnit && wordAt(i) && !isDigit(_text[i]) && _text[i] != '_')
             hexOnly &= isHex(_text[i++]);
-        const length = i - at;
-        if (length == 0 || length > 4 || wordAt(i) || (hexOnly && digits == 1 && length == 1))
+        if (i == at || wordAt(i))
             return at;
-        if (!hexOnly && (length < 3 || (length == 3 && (_text[at + 1 .. i] == "iB"w || _text[at + 1 .. i] == "Hz"w))))
+        if (!hexOnly)
             return i;
-        foreach (known; units)
+        if (oneDigit && i - at == 1)
+            return at;
+        foreach (known; hexUnits)
             if (_text[at .. i] == known)
                 return i;
         return at;
     }
 
-    // The units of hex letters only, and the long ones
-    private static immutable wstring[] units = ["B", "C", "A", "dB", "dBm", "min", "sec", "fps", "rpm", "bps", "kbps", "Kbps", "Mbps", "Gbps", "mAh"];
+    private enum size_t longestUnit = 7; // minutes, seconds
+
+    // The units of hex letters only; any other has a letter no hash has and needs no place here. No "F": it would cut ids of hex (12F, 8086F)
+    private static immutable wstring[] hexUnits = ["A", "B", "C", "dB", "dBA"];
+
+    // Whether "=" and a value right after it stand at `at`: the word before is a key. Not a comparison, an arrow, the end of base64
+    private bool valueFollows(size_t at) const pure nothrow @nogc @safe
+    {
+        if (unit(at) != '=')
+            return false;
+        const next = unit(at + 1);
+        return next != '=' && next != '~' && next != '>' && next > ' ';
+    }
 
     // The word that begins at `at` and is one up to `i` at least: a URL if it is its scheme, a key if "=" and a value follow it, a literal
     private Token name(size_t at, size_t i) const nothrow @safe
@@ -400,12 +423,8 @@ private struct Scan
             const end = urlEnd(i + 3);
             return end > i + 3 ? Token(end, urlStyle) : Token(i);
         }
-        if (unit(i) == '=' && i + 1 < _text.length)
-        {
-            const next = _text[i + 1];
-            if (next != '=' && next != '~' && next != '>' && next > ' ')
-                return Token(i, keyStyle);
-        }
+        if (valueFollows(i))
+            return Token(i, keyStyle);
         return Token(i, isLiteral(_text[at .. i]) ? literalStyle : usual);
     }
 
@@ -588,33 +607,47 @@ version (unittest)
     }
 }
 
-@("LogSyntax: numbers: whole ones, fractions, signed, hex, with a unit, times and dates each as one")
+@("LogSyntax: numbers: whole ones, fractions, signed, hex, times and dates each as one, a unit after one is usual")
 unittest
 {
     assert(told("took 12 of 3.5, -7") == ["n:12", "n:3.5", "n:-7"]);
     assert(told("at 0x1F, 0XdeadBEEF") == ["n:0x1F", "n:0XdeadBEEF"]);
-    assert(told("12ms 64KB 50% 5s") == ["n:12ms", "n:64KB", "n:50%", "n:5s"]);
+    assert(told("12ms 64KB 50% 5s") == ["n:12", "n:64", "n:50", "n:5"]);
     assert(told("1.5e-3 2.0E+10") == ["n:1.5e-3", "n:2.0E+10"]);
     assert(told("12:34:56.789 2026-12-26 2026/12/26") == ["n:12:34:56.789", "n:2026-12-26", "n:2026/12/26"]);
     assert(told("2026-12-26T10:20:30.123Z") == ["n:2026-12-26T10:20:30.123Z"]);
+    assert(told("at 12:30:45Z, 5Z") == ["n:12:30:45Z", "n:5"], "the Z of a time is a part of it");
     assert(told("(5) [6] <7> #8 9.") == ["n:5", "n:6", "n:7", "n:8", "n:9"]);
     assert(told("main.cpp:120") == ["n:120"]);
 }
 
-@("LogSyntax: a unit of hex letters is one where it is a known one, a longer one too; an id is no number with a unit")
+@("LogSyntax: a short word of letters after a number is its unit, one of hex letters only where it is a known one")
 unittest
 {
-    assert(told("512B 25C 3.5A 10dB -70dBm") == ["n:512B", "n:25C", "n:3.5A", "n:10dB", "n:-70dBm"]);
+    assert(told("512B 25C 3.5A 10dB 40dBA -70dBm") == ["n:512", "n:25", "n:3.5", "n:10", "n:40", "n:-70"]);
     assert(told("[1A, 2B, 3C, 4D] 0C 7F") == [], "bytes");
-    assert(told("5min 60fps 900rpm 9600bps 100Mbps 8KiB 5MHz") == ["n:5min", "n:60fps", "n:900rpm", "n:9600bps", "n:100Mbps", "n:8KiB", "n:5MHz"]);
-    assert(told("1a 12de 3gpp 4abc 7dBx 12B-7") == [], "ids");
+    assert(told("5min 60fps 900rpm 9600bps 100Mbps 8KiB 5MHz") == ["n:5", "n:60", "n:900", "n:9600", "n:100", "n:8", "n:5"]);
+    assert(told("speed: 0mm/s heading: 0.0deg 5deg") == ["n:0", "n:0.0", "n:5"], "a unit of any name, a compound one");
+    assert(told("5kPa 64bit 1.5e-3V 1.2beta 5seconds") == ["n:5", "n:64", "n:1.5e-3", "n:1.2", "n:5"]);
+    assert(told("10µs 10мс 5Ω"w) == ["n:10", "n:10", "n:5"], "letters of any script");
+    assert(told("3gpp") == ["n:3"], "a short word after a number is taken for a unit");
+    assert(told("12F#0011 8086F") == ["n:0011"], "hex without 0x");
+    assert(told("1a 12de 4abc 12.5abc 12B-7 5x2 5_ms 12abcdefgh 5kilobytes") == [], "ids, a word too long");
+}
+
+@("LogSyntax: before = and a value a word is a key, one that begins with a number or is one too")
+unittest
+{
+    assert(told("1stBoot=1 lastBoot=2") == ["k:1stBoot", "n:1", "k:lastBoot", "n:2"]);
+    assert(told("k=10ms 10ms=5 35=D 0x1F=on") == ["k:k", "n:10", "k:10ms", "n:5", "k:35", "k:0x1F"]);
+    assert(told("5ms== 5ms= 5 = 6") == ["n:5", "n:5", "n:5", "n:6"], "no value right after it");
 }
 
 @("LogSyntax: a word of letters and digits is taken whole: an id, a hash, a UUID, a version have no numbers in them")
 unittest
 {
     foreach (text; ["stream10"w, "c4a94898-6769-4257-a860-3ecdf93b0af7"w, "6769a948-6769-4257-a860-3ecdf93b0af7"w, "1a2b3c4d"w, "v1.2.3"w,
-        "foo_12"w, "stream10-5"w, "3gpp"w, "0x"w, "0xZZ"w, "python3.11"w])
+        "foo_12"w, "stream10-5"w, "0x"w, "0xZZ"w, "python3.11"w])
         assert(told(text) == [], "a part of a word told apart");
 }
 
@@ -750,7 +783,7 @@ unittest
 @("LogSyntax: the start of a text is told apart as in the whole of it: a string, a key, a word that end past the part asked for")
 unittest
 {
-    const text = `{"id":42, "text":"5 of id=7 \"x\"", ip=10.0.0.1 "http://a.b/c" 12 34 ab open " 0x1F`w;
+    const text = `{"id":42, "text":"5 of id=7 \"x\"", ip=10.0.0.1 "http://a.b/c" 12 34 ab 10ms 5kPa=1 open " 0x1F`w;
     TextStyle[] styles; // of each unit
     foreach (span; spansOf(text))
         while (styles.length < span.end)
