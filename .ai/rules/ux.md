@@ -663,18 +663,18 @@ modules stay: without them an agent makes its own.
     a `<span class="text-link">` (`behavior: button`: the click, the focus, Enter and Space), not
     a `<button>` with its look taken off: what is left of a button's style (the height, the font
     of the control, the baseline) shows as a link that does not sit in its line.
-60. **A line cut by the end of a file is shown when it is whole; the last record, by the whole lines it has.** A log being
-    written shows a line, or a record of another format, once its end has come; a file is never taken as
-    finished, so what is cut by its end waits for as long as the file does not grow. The last record of a
+60. **The last record of a text log is shown before its end comes, once only its message may still grow.** A line with no line
+    break yet is shown as soon as its columns but the message are told for good (plain text at once), and grows in its row (the
+    user, 2026-12-29). It waits for its line break where they are not: a format whose columns need the whole line (access log, CAN
+    traces), a line not written as its format is, custom text whose template can't tell. A file is never taken as finished, so
+    what waits does for as long as the file does not grow; so does a record of a binary format, shown once whole. The last record of a
     format whose record ends where the next begins (kmsg, custom text with stack traces) is shown at once by its whole
-    lines, and the lines that come go on with it in its row: the filter and the search are asked of it again, so the row
+    lines, and the whole lines that come go on with it in its row: the filter and the search are asked of it again, so the row
     may come, or go (a rule of what a message must not have), while the table keeps its place and the other rows picked (the
     user, 2026-12-29: the last message of a program that crashed is often the one looked for). When the row that goes is the
     current one, the row nearest to it takes its place: the keys go on from there and never jump over the log. If it was the only
     one picked, the main table picks that nearest row; the search table picks none, or the two would have different
-    records picked (the user, 2026-12-29). Known
-    limitation, the user accepted it: the last line of a file with no line break after it stays
-    out, and nothing tells that yet (`docs/backlog.md`). A stream that ended shows what it has.
+    records picked (the user, 2026-12-29). A stream that ended shows what it has.
 55. **A log read another way keeps its search.** When a log opens anew by itself because its first
     bytes, or the lines that came since, told another format (a stream, a log empty or short when opened), the query it was searched by
     runs again on the new rows; the user did nothing and loses nothing. The reopens the user asks

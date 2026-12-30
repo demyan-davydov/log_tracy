@@ -4,6 +4,7 @@
 //! The status is shown as it is; it also gives the level of the record
 //! (5xx Error, 4xx Warn, other Info) that colors its cell. "-" is an empty
 //! value. Fields after the combined ones (nginx $request_time...) are not read.
+//! A line waits for its end (TextFormat.columnsAreFinal): the status and the level are after the request, the payload.
 module formats.access_log;
 
 import log_core.log_format;

@@ -986,7 +986,7 @@ unittest
     assert(!came.isError && came.structured["value"].integer == 3, came.text);
     const grown = whileWaiting(f, Fixture.program(`return openLogById(` ~ id
         ~ `).records().where(text(re("fault"))).waitFirst({timeoutMs: 5000});`),
-        // The record after it ends the wait; the text alone doesn't, only the time (log_script/script_run, "waitFirst: the last record...")
+        // The record after it ends the wait; the text alone is seen as the last record is looked at again (log_script/script_run, "waitFirst: the last record...")
         () => f.growStream(id, bytes(" fault\n10:03 d\n"), 4));
     assert(!grown.isError && grown.text.startsWith("Record #2 of log " ~ id), grown.text);
 }

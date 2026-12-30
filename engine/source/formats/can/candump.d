@@ -6,6 +6,7 @@
 //!   "(1762179721.123456) can0 20000080#00..."         error frame: CAN_ERR_FLAG in the ID
 //! The time is a moment (seconds since the epoch); error frames have the
 //! level Error. Lines that don't fit keep their text as the payload.
+//! A line waits for its end (TextFormat.columnsAreFinal): the length is counted from the data.
 module formats.can.candump;
 
 import formats.can.frame;

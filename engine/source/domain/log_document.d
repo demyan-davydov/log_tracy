@@ -3,7 +3,7 @@
 //! indexes, the filter, search and format requests given to the passes of the index (a
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
-//! it (a record cut by its end waits for its rest, the last one of a multiline text format shown so far: TextGrown), and asks its holder to open it anew when
+//! it (a record cut by its end waits for its rest, the last one of a text format shown so far: TextGrown), and asks its holder to open it anew when
 //! it is truncated or written anew, or its first bytes tell another format (ReopenWanted); one told by a few lines is
 //! detected again as more come (FormatRecheck), a better one offered (BetterFormatFound). A stream that keeps
 //! only some of its bytes (RingSource) has the head of its log trimmed between passes
@@ -2805,7 +2805,7 @@ version (unittest)
     }
 }
 
-@("LogDocument: a file being written grows in the views, its cut line waits for its end")
+@("LogDocument: a file being written grows in the views, its cut line in its row")
 unittest
 {
     import core.time : msecs;
@@ -2821,11 +2821,9 @@ unittest
     size_t grown;
     doc.events.subscribe((const ContentGrown e) { ++grown; });
     waitIdle(doc);
-    assert(doc.messageCount == 1, "the cut line waits while the file may be written");
+    assert(doc.messageCount == 2, "the cut line is shown so far");
 
     pollAfter(doc, pastPoll);
-    pollAfter(doc, 10_000.msecs);
-    assert(doc.messageCount == 1, "a file is never ended: no pause lets the cut line out");
 
     appendTo(path, "o\nthree\n");
     pollAfter(doc, pastPoll);
@@ -2834,7 +2832,7 @@ unittest
 
     DocumentItem item;
     assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two",
-        "the line is a record once it is whole");
+        "the same line, whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
 }
@@ -2911,7 +2909,31 @@ unittest
     assert(doc.messageCount == 5 + polls);
 }
 
-@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, a sender gone doesn't end it")
+@("LogDocument: a file being written: no pause lets out a cut line that waits for its end")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const path = buildPath(tempDir(), "log_document_waiting_line_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\ntw");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("access-log"));
+    waitIdle(doc);
+    pollAfter(doc, pastPoll);
+    pollAfter(doc, 10_000.msecs);
+    assert(doc.messageCount == 1, "a file is never ended");
+
+    appendTo(path, "o\n");
+    pollAfter(doc, pastPoll);
+    assert(doc.messageCount == 2);
+}
+
+@("LogDocument: a tcp stream is a document: its lines are records, a cut one too, a sender gone doesn't end it")
 unittest
 {
     import core.thread : Thread;
@@ -2929,21 +2951,22 @@ unittest
         doc.destroy();
     auto client = server.accept();
     send(client, "one\ntw");
-    dispatchUntil(doc, () => doc.messageCount == 1);
-    assert(doc.messageCount == 1, "the cut line waits while the stream goes on");
+    dispatchUntil(doc, () => doc.messageCount == 2);
+    DocumentItem item;
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "tw", "the cut line is shown so far");
     assert(doc.state.expectsMore && !doc.state.complete);
 
     send(client, "o\nthree\n");
     dispatchUntil(doc, () => doc.messageCount == 3);
     assert(doc.messageCount == 3);
-    DocumentItem item;
     assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
 
     send(client, "fo");
     client.close(); // the server goes away, and the transport goes on trying: not the end
     Thread.sleep(300.msecs);
     doc.dispatchEvents();
-    assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
+    dispatchUntil(doc, () => doc.messageCount == 4);
+    assert(doc.state.expectsMore, "a stream that reconnects is not ended");
 }
 
 version (unittest)
@@ -3306,7 +3329,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("access-log"), ChoiceOrigin.picked); // it waits for a whole line
     scope (exit)
         doc.destroy();
     StreamWait[] told;
@@ -4021,7 +4044,7 @@ unittest
 
     appendTo(path, "th");
     pollAfter(doc, pastPoll);
-    assert(doc.messageCount == 2 && doc.state.complete, "the cut line waits where it is");
+    assert(doc.messageCount == 3 && doc.state.complete, "the cut line is shown so far");
     appendTo(path, "ree\n");
     pollAfter(doc, pastPoll);
     assert(doc.messageCount == 3 && doc.state.complete);
@@ -4030,11 +4053,11 @@ unittest
 @("LogDocument: a source with bytes on their way is not complete until it ends, then its cut line is let out")
 unittest
 {
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new MemorySource(1024);
     source.write("one\ntw");
-    auto doc = new LogDocument(source, new PlainTextFormat());
+    auto doc = new LogDocument(source, new AccessLogFormat(AccessLogFormat.Variant.init));
     waitIdle(doc);
     assert(doc.messageCount == 1);
     assert(!doc.state.complete && doc.state.indexed && doc.state.expectsMore);

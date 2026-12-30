@@ -322,11 +322,11 @@ interface DatedFormat : TimedFormat
     in (keys.length == offsets.length);
 }
 
-//! A LogFormat whose last record can be read before its end is known: scanRecords stops before it, since the lines still to
+//! A LogFormat whose last record can be read before its end is known: scanRecords stops before it, since what is still to
 //! come may go on with it, yet all of it but the payload is final (an unfinished record, domain/index/record_store). Not asked of
 //! a MarkedFormat: what a part or a message of a transfer is to the others is told once, of a whole record. Asked of a
-//! format by a cast, which tells no more than that it may answer: every text format does, one of a line a record always
-//! by 0. Immutable like the LogFormat it is.
+//! format by a cast, which tells no more than that it may answer: every text format does (TextFormat.columnsAreFinal).
+//! Immutable like the LogFormat it is.
 interface UnfinishedRecordFormat
 {
     //! @brief How far the unfinished record can be read now. scanRecords, given the data up to there and `final_`, finds that

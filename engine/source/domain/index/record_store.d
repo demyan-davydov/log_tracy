@@ -12,7 +12,7 @@
 //! Times with no date or no year are read with their day or year (domain/index/counted_periods), counted as the records are
 //! appended.
 //!
-//! The last record may be unfinished: what comes next may go on with it. A format that can tell
+//! The last record may be unfinished: what comes next may go on with it, be it more of its line or lines more. A format that can tell
 //! (UnfinishedRecordFormat) has it read already (findUnfinished): its start, number, time, level and fields are final, only
 //! the end of its payload moves on (or back, off an end mark of the log written over). It is in the offset index as any record, once, while the bytes split into records
 //! (scannedBytes) stop at its start: the next search finds it first, and it either stays unfinished with a further end or is
@@ -2941,18 +2941,29 @@ unittest
     assert(rowsOf(before) == ["10:00 one", "10:01 two"], "Records given before read what they read");
 }
 
-@("RecordStore.findUnfinished: a line without its line break is no record yet; the end of the source lets it out")
+@("RecordStore.findUnfinished: a line without its line break is read once its columns are told, and ends the record before it")
 unittest
 {
-    auto source = new TestSource("10:00 on");
+    auto source = new TestSource("10:00");
     auto store = new RecordStore(source, new ContinuedLines());
     scanRest(store, false);
-    assert(store.length == 0);
+    assert(store.length == 0, "its time may go on");
+    source.write(" on");
+    scanRest(store, false);
+    assert(rowsOf(store.records) == ["10:00 on"] && store.records.endBefore(1) == source.data.length);
     source.write("e\n mo");
     scanRest(store, false);
-    assert(rowsOf(store.records) == ["10:00 one"]);
+    assert(rowsOf(store.records) == ["10:00 one"], "a line that may go on with it waits for its end");
+    source.write("re\n10:0");
+    scanRest(store, false);
+    assert(rowsOf(store.records) == ["10:00 one\n more"]);
+    source.write("1 t");
+    scanRest(store, false);
+    assert(rowsOf(store.records) == ["10:00 one\n more", "10:01 t"]);
+    source.write("wo\n mo");
     scanRest(store, true);
-    assert(rowsOf(store.records) == ["10:00 one\n mo"] && store.scannedBytes == source.data.length);
+    assert(rowsOf(store.records) == ["10:00 one\n more", "10:01 two\n mo"] && store.scannedBytes == source.data.length,
+        "the end of the source lets out what waits");
 }
 
 @("RecordStore.findUnfinished: the records, their places and days are those of the whole log, however its bytes came")
@@ -3037,7 +3048,7 @@ unittest
     scanRest(store, false);
     assert(changes(source, store, " ]\n") && rowsOf(store.records) == ["10:01 two\n ]"]);
     assert(!changes(source, store, " ]\n") && !changes(source, store, " ]\n mo"), "it reads the same");
-    assert(changes(source, store, "10:02 lon") && rowsOf(store.records) == ["10:01 two"], "its end goes back");
+    assert(changes(source, store, "10:0") && rowsOf(store.records) == ["10:01 two"], "its end goes back");
     assert(!changes(source, store, "10:02 long\n") && rowsOf(store.records) == ["10:01 two", "10:02 long"], "closed as it was");
 
     auto other = new TestSource("10:01 two\n ]\n");

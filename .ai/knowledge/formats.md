@@ -277,11 +277,14 @@ Adding a format, step by step: `.ai/workflows/add-format.md`.
 ## Text Formats
 
 - `TextFormat` (`log_core/text/text_format`) is the line-based base: multiline records, the
-  record length limit. The last record of a multiline format, which the next line may go on with, is given to read up to its
-  last whole line (`shownEnd`, `UnfinishedRecordFormat`; UTF-16 likewise), so `decodeText` takes the time, the level and the
+  record length limit. The last record is given to read before its end is known (`shownEnd`, `UnfinishedRecordFormat`; UTF-16 likewise):
+  a line with no line break yet once `columnsAreFinal` tells that nothing after it changes its columns (never for the access log, candump and
+  Vector ASC, whose columns need the whole line; for custom text `LineTemplate.splitIsFinal`), a record of a multiline format, which the next line may
+  go on with, up to its last whole line. A cut line whose columns are final also ends the record before it (`recordEnd`); another one waits, it
+  may go on with that record. So `decodeText` takes the time, the level and the
   fields from the first line alone, the lines after it are of the payload. The contract test of `formats/registry` cuts the
-  samples of `timedSamples` at every byte and compares the part with the whole record; a new multiline format is named there (one with no time, which has no such
-  sample, calls `assertShownAsWhole` itself).
+  samples of `timedSamples` at every byte and compares the part with the whole record; a format whose lines wait for their end is named there in `waits` (one with no time, which has no such
+  sample, calls `assertShownAsWhole` itself), and `linePieces` makes random lines of the others.
 - Parsing helpers (numbers, times, dates) live in `log_core/text/text_parsing`.
 - `TextFormat` is a `TimedFormat` once for all: `timeOf` gives the first line of a record (its
   continuation lines hold no time) to the format's `timeOfText`, abstract, so a format can't

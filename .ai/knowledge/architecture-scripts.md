@@ -365,7 +365,7 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
   (`ScriptHost.waitLog`), and `log.loading` (`ScriptHost.loading`). Every wait of a program, these and
   `set.waitFirst` (`script_wait`, which then looks at the records written since only, from the last one it saw, which may have got more text; that text
-  alone doesn't end the wait, so it looks once more when the time is out), first lets the logs
+  alone doesn't end the wait of the host, so while that record is unfinished it is looked at again every `lookAgain`), first lets the logs
   go and drops what was computed of their sets (`script_api.letLogsGo`): the program sees them anew after
   it, the values it has stay (a `snapshot()` that is a slice of a bigger set's numbers
   (`RecordNumbers.isPart`) is a copy of its own, so that set is let go); its records are `log.records()` (or `records(from, to)`,

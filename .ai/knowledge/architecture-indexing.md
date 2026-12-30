@@ -148,7 +148,7 @@ Part of `.ai/knowledge/architecture.md` (the overview: data flow, packages, wher
   never expected to grow and never ended: it is found grown when it is
   polled, and a record cut by its end waits for its rest where it is (the scan stops at its
   start, `LogIndex._tailWaitedAt`), a text line without its line break included. The last record of a
-  multiline text format (dmesg kmsg, custom text) waits so too, but is shown by its whole lines meanwhile
+  text format is shown meanwhile: a cut line once its columns are final, a record of several lines (dmesg kmsg, custom text) by the whole ones
   (`UnfinishedRecordFormat`). A source that ended (a stream whose connection is
   gone for good, a source whole in memory) lets the record out (`final_`: a text line is
   taken as it is, an incomplete DLT record dropped, the open messages of a `PartedFormat`

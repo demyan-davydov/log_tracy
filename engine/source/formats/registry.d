@@ -1426,7 +1426,7 @@ version (unittest)
 
     //! Asserts, of `data` cut anywhere, that what `format` gives to read of its last record is that record: found as one
     //! record by the scan, of the time, the level and the fields of the whole one, whose payload goes on from it
-    //! @returns whether anything was given to read
+    //! @returns whether a line was given to read before its line break
     private bool assertShownAsWhole(const LogFormat format, const(ubyte)[] data, string what)
     {
         import std.algorithm.searching : startsWith;
@@ -1437,6 +1437,9 @@ version (unittest)
             return false; // of a marked one the store shows whole records only
         bool shown;
         LogMessage!wchar part, whole;
+        size_t[64] starts;
+        const records = format.scanRecords(data, 0, starts[], true);
+        assert(records.next == data.length, what ~ ": more records than the test takes");
         foreach (length; 0 .. data.length + 1)
         {
             const cut = data[0 .. length], at = text(what, ", cut at ", length);
@@ -1452,8 +1455,9 @@ version (unittest)
             const end = from < length ? unfinished.shownEnd(cut, from) : 0;
             if (end == 0)
                 continue;
-            shown = true;
+            shown |= cut[end - 1] != '\n' && cut[end > 2 ? end - 2 : 0 .. end] != [ubyte('\n'), ubyte(0)]; // UTF-16 too
             assert(end > from && end <= length, at);
+            assert(starts[0 .. records.count].canFind(from), at ~ ": a record starts there");
             const r = format.scanRecords(cut[0 .. end], from, offsets[], true);
             assert(r.count == 1 && offsets[0] == from && r.next == end, at ~ ": one record");
             assert(format.decode(part, format.recordAt(cut[0 .. end], from)), at);
@@ -1481,8 +1485,10 @@ version (unittest)
 @("UnfinishedRecordFormat: what a format gives to read of a record cut anywhere is that record, but for the rest of its payload")
 unittest
 {
+    import formats.access_log : accessLogFormatInfo;
+    import formats.can.candump : candumpFormatInfo;
+    import formats.can.vector_asc : ascFormatInfo;
     import formats.custom_text.format : customTextFormatInfo;
-    import formats.dmesg : DmesgFormat, dmesgFormatInfo;
     import log_core.text_encoding : utf16Bytes;
     import std.conv : text;
 
@@ -1492,20 +1498,179 @@ unittest
         auto detector = detectors().filter!(d => d.info.id == sample.id).front;
         auto format = createdBy(detector, FormatChoice(sample.id, sample.variant, TextEncoding.utf8, null, sample.lineTemplate),
             sample.data);
-        const multiline = sample.id == customTextFormatInfo.id
-            || sample.id == dmesgFormatInfo.id && sample.variant == DmesgFormat.Variant.Kmsg;
-        assert(assertShownAsWhole(format, sample.data, what) == multiline, what ~ (multiline ? ": shows nothing of its last record"
-            : ": shows its last record unfinished: a multiline format is to be named in `multiline`"));
+        // The binary ones, and those whose columns the end of a line tells: a payload after them is no end of it
+        const waits = cast(TextFormat) format is null
+            || [accessLogFormatInfo.id, candumpFormatInfo.id, ascFormatInfo.id].canFind(sample.id);
+        assert(assertShownAsWhole(format, sample.data, what) != waits, what ~ (waits
+            ? ": shows a record before its end: a format that does is not to be named in `waits`"
+            : ": shows nothing of a line before its end: TextFormat.columnsAreFinal, or name it in `waits` with the reason"));
         if (cast(TextFormat) format !is null)
             foreach (encoding; [TextEncoding.utf16le, TextEncoding.utf16be])
                 assert(assertShownAsWhole(withEncoding(format, encoding), utf16Bytes(cast(string) sample.data, encoding),
-                    text(what, " in ", encoding)) == multiline, what);
+                    text(what, " in ", encoding)) != waits, what);
     }
     // Multiline with no time, so in no sample of them
     auto byLevel = FormatChoice(customTextFormatInfo.id);
     byLevel.lineTemplate = "{level} {word}: {rest}";
     assert(assertShownAsWhole(createFormat(byLevel, null), cast(const(ubyte)[]) "INFO net: up\nERROR disk: failed\n at read\n at main\nINFO net: down\n",
         "custom text by its level"));
+}
+
+version (unittest)
+{
+    // A text format, how its lines begin, and what they may go on with
+    private struct LinePieces
+    {
+        FormatChoice choice;
+        string[] heads;
+        string[] pieces;
+        bool waits; // its lines are not shown before their end
+    }
+
+    private LinePieces[] linePieces()
+    {
+        import formats.custom_text.format : customTextFormatInfo;
+        import formats.dmesg : DmesgFormat, dmesgFormatInfo;
+        import formats.logcat : LogcatFormat, logcatFormatInfo;
+        import formats.plain_text : plainTextFormatInfo;
+        import formats.syslog.syslog : SyslogFormat, syslogFormatInfo;
+        import std.traits : EnumMembers;
+
+        LinePieces[] all;
+        all ~= LinePieces(FormatChoice(plainTextFormatInfo.id), [""], ["a", " ", "\r", "\u00E9", "\xE9", "\U0001F600", "]"]);
+        string[] tags = ["sshd", "[", "812", "]", ":", " ", "error", "a", "1", "\xEF\xBB\xBF", "\\", `"`, "=", "-", "info"];
+        foreach (kind; EnumMembers!(SyslogFormat.Kind))
+            all ~= LinePieces(FormatChoice(syslogFormatInfo.id, SyslogFormat.variantOf(kind, true)),
+                kind == SyslogFormat.Kind.Rfc5424 ? ["<34>1 2026-11-03T22:14:15Z host su 77 - ", "<34>1 - host su 77 id "]
+                    : ["<34>Nov  3 14:22:01 ", "Nov  3 14:22:01 host ", "2026-11-03T14:22:01 ", "2026-11-03T14:22:01Z host "], tags);
+        string[] logcat = ["I", "/", "Tag", "(", ")", ":", " ", "12", "x"];
+        foreach (variant; EnumMembers!(LogcatFormat.Variant))
+            all ~= LinePieces(FormatChoice(logcatFormatInfo.id, variant),
+                ["", "I/Tag( 12", "11-03 14:22:01.123  1234  1250 I ", "2026-11-03 14:22:01 1 "], logcat);
+        foreach (variant; EnumMembers!(DmesgFormat.Variant))
+            all ~= LinePieces(FormatChoice(dmesgFormatInfo.id, variant),
+                ["", "<30>", "kern  :err   : [1.5", "<30>[1.5", "6,1,100,", "[Tue Nov  3 14:22:01 2026"],
+                ["[", "]", " ", "1", ".5", ";", ",", "-", ":", "a", "<6>"]);
+        // Columns that end by what is after them: a sign in a word, a separator that begins a value, a number that goes on
+        // `head`: how a line of the template may begin; the random pieces go after it, after it but its last word, or at once
+        void byTemplate(string head, string columns, bool waits = false)
+        {
+            import std.string : lastIndexOf;
+
+            auto choice = FormatChoice(customTextFormatInfo.id);
+            choice.lineTemplate = columns ~ "{rest}";
+            const space = head.lastIndexOf(' ');
+            all ~= LinePieces(choice, ["", head, head, space < 0 ? head : head[0 .. space]],
+                ["a", "b", " ", " ", ":", "-", ">", "->", " - ", "|", "[", "]", "\t", ",", "5", "+01", "00", ".5", "E", "INFO", "EEST",
+                    "2026", "PM", "UTC", "10:00:01 "], waits);
+        }
+
+        byTemplate("a", "{word}: ");
+        byTemplate("a:b", "{word} : ");
+        byTemplate("a", "{text}{sep:-:}");
+        byTemplate("[a] b", "[{word}] {text}{sep:-:}");
+        byTemplate("a-", "{word}{sep:-:|}");
+        byTemplate("a|b", "{text}|{text}| ");
+        byTemplate("a b", "{text} - ");
+        byTemplate("1", "{number} ");
+        byTemplate("1 -a", "{number}{sep:-:}{word} ");
+        byTemplate("a\tb", `{word}\t{text}\t`);
+        byTemplate("E", "{level} ");
+        byTemplate("E", "{level}: ");
+        byTemplate("[E", "[{level}] ");
+        byTemplate("a [E] b", "{word} [{level}] {word}: ");
+        byTemplate("10:00:00", "{time:clock} ");
+        byTemplate("10:00:00", "{time:clock}{sep:-:}");
+        byTemplate("10:00:00 a", "{time:clock:12h} {word} ");
+        foreach (column; ["{word} ", "{number} ", "{level} "])
+            byTemplate("2026-10-24T07:56:46 " ~ (column == "{number} " ? "5" : "E"), "{time:ymd:absolute} " ~ column);
+        byTemplate("2026-10-24T07:56:46,a", "{time:ymd:comma},{text}, ");
+        byTemplate("[2026-10-24T07:56:46] a", "[{time:ymd}] {word}: ");
+        byTemplate("Oct 24 07:56:46 2026 [E", "{time:month:local} [{level}] ");
+        byTemplate("Oct 24 07:56:46 a", "{time:month} {word} ");
+        byTemplate("Oct 24 07:56:46] a", "{time:month:local}] {word} ");
+        // No space before the rest, or more than one sign to look at past a space
+        byTemplate("a", "{word}:", true);
+        byTemplate("Oct 24 07:56:46 PST 2", "{time:month:local}{sep:-:}PST ", true);
+        byTemplate("a ->", "{word} -> ", true);
+        byTemplate("a -> b", "{word} -> {word} ", true);
+        byTemplate("10:00:00", "{time:clock:12h} ", true);
+        byTemplate("2026-10-24T07:56:46", "{time:ymd:absolute} ", true);
+        byTemplate("2026-10-24T07:56:46", "{time:ymd:absolute}{sep:-:}", true);
+        foreach (column; ["", "{word} ", "{level} "])
+            byTemplate("Oct 24 07:56:46 INFO", "{time:month:local} " ~ column, true);
+        return all;
+    }
+}
+
+@("TextFormat.columnsAreFinal: lines of any pieces, cut anywhere, are shown as they are read whole")
+unittest
+{
+    import std.conv : text;
+    import std.random : Mt19937, uniform;
+
+    Mt19937 random;
+    random.seed(1);
+    foreach (of; linePieces())
+    {
+        auto format = createFormat(of.choice, null);
+        size_t shown;
+        foreach (_; 0 .. 400)
+        {
+            string data;
+            foreach (line; 0 .. uniform(1, 3, random))
+            {
+                data ~= of.heads[uniform(0, $, random)];
+                foreach (piece; 0 .. uniform(0, 12, random))
+                    data ~= of.pieces[uniform(0, $, random)];
+                data ~= "\n";
+            }
+            shown += assertShownAsWhole(format, cast(const(ubyte)[]) data, text(of.choice.id, " ", of.choice.variant, " ",
+                of.choice.lineTemplate, " of ", [data]));
+        }
+        assert((shown == 0) == of.waits, text(of.choice, of.waits ? ": shows a line before its end" : ": no line shown before its end"));
+    }
+}
+
+@("TextFormat.columnsAreFinal: a line is shown as soon as its columns are told")
+unittest
+{
+    import formats.custom_text.format : customTextFormatInfo;
+    import formats.dmesg : DmesgFormat, dmesgFormatInfo;
+    import formats.logcat : LogcatFormat, logcatFormatInfo;
+    import formats.plain_text : plainTextFormatInfo;
+    import formats.syslog.syslog : SyslogFormat, syslogFormatInfo;
+
+    // `waits` is not shown, `shown` is
+    static void check(FormatChoice choice, string waits, string shown)
+    {
+        const format = cast(const UnfinishedRecordFormat) createFormat(choice, null);
+        assert(format.shownEnd(cast(const(ubyte)[]) waits, 0) == 0, waits);
+        assert(format.shownEnd(cast(const(ubyte)[]) shown, 0) == shown.length, shown);
+    }
+
+    FormatChoice custom(string lineTemplate)
+    {
+        auto choice = FormatChoice(customTextFormatInfo.id);
+        choice.lineTemplate = lineTemplate;
+        return choice;
+    }
+
+    const bsd = FormatChoice(syslogFormatInfo.id, SyslogFormat.variantOf(SyslogFormat.Kind.Bsd, false));
+    check(FormatChoice(plainTextFormatInfo.id), "", "l");
+    check(bsd, "Nov  3 14:22:01 host sshd[812]: ", "Nov  3 14:22:01 host sshd[812]: d");
+    check(bsd, "Nov  3 14:22:01 host message", "Nov  3 14:22:01 host message ");
+    check(bsd, "Nov  3 14:22:01 sshd[812]:error:", "Nov  3 14:22:01 sshd[812]: error:");
+    check(FormatChoice(syslogFormatInfo.id, SyslogFormat.variantOf(SyslogFormat.Kind.Rfc5424, true)),
+        "<34>1 2026-11-03T22:14:15Z host su 77 - - ", "<34>1 2026-11-03T22:14:15Z host su 77 - - f");
+    check(FormatChoice(logcatFormatInfo.id, LogcatFormat.Variant.Threadtime), "11-03 14:22:01.123  1  2 I Tag:",
+        "11-03 14:22:01.123  1  2 I Tag: ");
+    check(FormatChoice(logcatFormatInfo.id, LogcatFormat.Variant.Brief), "I/Tag( 1)", "I/Tag( 1):");
+    check(FormatChoice(dmesgFormatInfo.id, DmesgFormat.Variant.Monotonic), "[    3.14", "[    3.14]");
+    check(FormatChoice(dmesgFormatInfo.id, DmesgFormat.Variant.Kmsg), "6,1,100,-", "6,1,100,-;");
+    check(custom("{time:ymd} {level} {word}: {rest}"), "2026-11-03 14:22:01 INFO net: ", "2026-11-03 14:22:01 INFO net: u");
+    check(custom("{time:ymd:absolute} [{level}] {rest}"), "2026-11-03 14:22:01Z [INFO]", "2026-11-03 14:22:01Z [INFO] u");
+    check(custom(null), "", "t");
 }
 
 @("TimedFormat: a joined message of DLT has the time of its first part, as decodeParts gives it")

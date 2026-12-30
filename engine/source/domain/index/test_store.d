@@ -379,6 +379,13 @@ final class ContinuedLines : imported!"log_core.text.text_format".TextFormat
         return true;
     }
 
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        long ns;
+        TimeKind kind;
+        return timeOfText(lineStart, ns, kind);
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

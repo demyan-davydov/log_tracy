@@ -26,6 +26,9 @@
 //! - `{text}`, may be empty, spaces in it but not about it: at the first place of the text or the `{sep}` that is
 //!   next; a soft sign counts there only next to a space (for a text, if the template has a space before it);
 //!   before a column, at the first space.
+//!
+//! The start of a line whose end has not come is split for good (splitIsFinal) once the rest has begun after a space: what
+//! ends a column is read by then. But by a template that looks further than the space, no start is (looksPastSpace).
 module formats.custom_text.line_template;
 
 import formats.custom_text.line_signs : beginsWith, blankRun, isBlank, isDigit, isHardSign, isLetter, isSoftSign, trimmed, wordLength;
@@ -193,6 +196,15 @@ struct LineTemplate
         return read(line, rules, into);
     }
 
+    //! @returns true if a line that begins with `lineStart` is split as it is, whatever comes after it: only the rest goes on
+    bool splitIsFinal(const(char)[] lineStart) const pure nothrow @nogc
+    in (isSet)
+    {
+        LineFields fields;
+        return split(lineStart, fields) && fields.rest.length != 0 && fields.rest.length < lineStart.length
+            && isBlank(lineStart[$ - fields.rest.length - 1]) && !looksPastSpace(rules);
+    }
+
     // Reads the first rules, `asked`; what ends a column may be in a rule after them
     private bool read(const(char)[] line, immutable(Rule)[] asked, ref LineFields into) const pure nothrow @nogc
     {
@@ -251,6 +263,31 @@ struct LineTemplate
         into.started = true;
         return true;
     }
+}
+
+// Whether what comes after the first sign past a space may change a column before that space:
+// - a text of several signs after a space: "a ->" ends a word, "a -" doesn't;
+// - a year after a time (TimeTail.year), with a column or a text of letters next: "PST 2" may be "PST 2026";
+// - a zone or PM after a time, with only the rest next: "U" may be "UTC"
+private bool looksPastSpace(immutable(Rule)[] rules) pure nothrow @nogc @safe
+{
+    foreach (i, ref rule; rules)
+    {
+        if (rule.kind == RuleKind.rest)
+            break; // the last of every template
+        const next = rules[i + 1 .. $];
+        if (rule.kind == RuleKind.blank && next[0].kind == RuleKind.literal && next[0].text.length > 1)
+            return true;
+        if (rule.kind != RuleKind.time)
+            continue;
+        size_t at;
+        while (next[at].kind == RuleKind.blank || next[at].kind == RuleKind.sep)
+            ++at;
+        const sign = next[at].kind == RuleKind.literal && !isLetter(next[at].text[0]) && !isDigit(next[at].text[0]);
+        if ((rule.tail.year && !sign) || ((rule.tail.zone || rule.tail.halfDay) && next[at].kind == RuleKind.rest))
+            return true;
+    }
+    return false;
 }
 
 // Whether `s` begins with a time that `last`, the rule a record starts by, doesn't read

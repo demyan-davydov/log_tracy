@@ -99,6 +99,20 @@ final class SyslogFormat : TextFormat
         return kind != TimeKind.None;
     }
 
+    //! A tag may turn out to be a part of a longer word, a host too ("sshd[812]:x"), till a space after it: the message has
+    //! begun after one. Without a tag its first word may yet become one ("ker" of "kernel: ") till it ends
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        import std.string : indexOf;
+
+        SyslogLine line;
+        if (!parseLine(_kind, lineStart, line) || line.message.length == 0)
+            return false;
+        if (_kind == Kind.Rfc5424)
+            return true; // the message has begun: each field before it ended with its space
+        return line.app.length ? lineStart[$ - line.message.length - 1] == ' ' : line.message.indexOf(' ') >= 0;
+    }
+
     override bool givesDateKeys() const pure nothrow @nogc
     {
         return _kind == Kind.Bsd;

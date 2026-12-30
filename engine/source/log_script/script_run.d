@@ -991,12 +991,16 @@ version (unittest)
             t.evaluation.release(); // a program reads the logs as they are when it starts
             const before = t.progress.positions;
             auto host = testHost(t.evaluation, new ScriptStop(10.seconds, null, null, limits), 0, investigationOf(kept.dup));
-            host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+            host.waitLog = (DocumentId, Nullable!size_t, Duration time) {
+                import core.thread : Thread;
+
                 if (comes.length)
                     write(comes);
                 else
                     write(written + grows);
                 comes = null;
+                if (!recordsCome)
+                    Thread.sleep(time); // false before the time is out would say that the log won't grow
                 return recordsCome;
             };
             auto outcome = runScript(code, host, limits);
@@ -1415,9 +1419,67 @@ unittest
         auto g = Growing.ofContinued("10:00 a\n10:01 b\n");
         g.comes = more ? " fault\n10:02 c\n" : " fault\n";
         g.recordsCome = more;
-        const found = g.run(`const r = openLogById(1).records().where(text(re("fault"))).waitFirst({timeoutMs: 1000});
+        const found = g.run(`const r = openLogById(1).records().where(text(re("fault"))).waitFirst({timeoutMs: 300});
             return r === null ? -1 : openLogById(1).records().indexOf(r);`);
         assert(numberOf(found) == 1, format!"%s"(numberOf(found)));
+    }
+}
+
+@("waitFirst: the text that comes to the last record alone is seen soon, not once the time is out")
+unittest
+{
+    import core.thread : Thread;
+    import std.typecons : Nullable;
+
+    auto g = Growing.ofContinued("10:00 a\n10:01 pan\n");
+    auto host = testHost(g.t.evaluation, new ScriptStop(10.seconds));
+    size_t waits;
+    host.waitLog = (DocumentId, Nullable!size_t, Duration time) {
+        assert(++waits == 1 && time < 5.seconds, "a part of the time, once");
+        g.write(" ic\n");
+        Thread.sleep(time); // no record comes
+        return false;
+    };
+    const found = runScript(`const r = openLogById(1).records().where(text(re("ic"))).waitFirst({timeoutMs: 5000});
+        return r === null ? -1 : openLogById(1).records().indexOf(r);`, host);
+    assert(found.ok && numberOf(found) == 1);
+}
+
+@("waitFirst: the app busy as the last record is looked at again doesn't end the wait, a cancel does")
+unittest
+{
+    import log_algebra.core_error : CoreError, CoreErrorKind, CoreException;
+    import log_algebra.evaluation : Evaluation;
+    import log_algebra.leased_log : ScanResources;
+    import std.typecons : Nullable;
+
+    foreach (cancel; [false, true])
+    {
+        auto g = Growing.ofContinued("10:00 a\n10:01 pan\n");
+        size_t opens, waits;
+        bool cancelled;
+        auto evaluation = new Evaluation((DocumentId id) {
+            if (++opens == 2)
+            {
+                cancelled = cancel;
+                throw new CoreException(CoreError(CoreErrorKind.cancelled, "logs", "the app is busy", "run it again"));
+            }
+            return g.t.logs.open(id);
+        }, ScanResources(g.t.pool, g.t.progress), &g.t.logs.describe);
+        scope (exit)
+            evaluation.close();
+        auto host = testHost(evaluation, new ScriptStop(10.seconds, () => cancelled));
+        host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+            if (++waits == 2)
+                g.write(" ic\n10:02 b\n");
+            return true;
+        };
+        const found = runScript(`const r = openLogById(1).records().where(text(re("ic"))).waitFirst({timeoutMs: 5000});
+            return r === null ? -1 : openLogById(1).records().indexOf(r);`, host);
+        if (cancel)
+            assert(!found.ok && found.error.kind == ScriptErrorKind.cancelled && waits == 1);
+        else
+            assert(found.ok && numberOf(found) == 1 && waits == 2, found.error.message);
     }
 }
 
@@ -1432,13 +1494,17 @@ unittest
         auto g = Growing.ofContinued("10:00 a\n10:01 b\n");
         string[] parts = ["10:02 c\n", more ? " fault\n10:03 d\n" : " fault\n"];
         auto host = testHost(g.t.evaluation, new ScriptStop(10.seconds));
-        host.waitLog = (DocumentId, Nullable!size_t, Duration) {
+        host.waitLog = (DocumentId, Nullable!size_t, Duration time) {
+            import core.thread : Thread;
+
             assert(parts.length, "waited once more than there is to wait for");
             g.write(parts[0]);
             parts = parts[1 .. $];
+            if (!parts.length && !more)
+                Thread.sleep(time);
             return parts.length || more;
         };
-        const found = runScript(`const r = openLogById(1).records(0, 3).where(text(re("fault"))).waitFirst({timeoutMs: 1000});
+        const found = runScript(`const r = openLogById(1).records(0, 3).where(text(re("fault"))).waitFirst({timeoutMs: 300});
             return r === null ? -1 : openLogById(1).records().indexOf(r);`, host);
         assert(found.ok && numberOf(found) == 2, format!"%s"(found.ok ? numberOf(found) : -2));
     }

@@ -2385,7 +2385,7 @@ unittest
     assert(index.searchViewItemsCount == 0, "the results of before are listed while the search is reset");
 }
 
-@("LogIndex: a file with a line cut by its end is complete, the line waits for its rest")
+@("LogIndex: a file with a line cut by its end is complete, the line goes on when its rest comes")
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
@@ -2403,7 +2403,7 @@ unittest
     auto source = new FileSource(path);
     auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
     waitForOperation(index, () => true);
-    assert(index.messageCount == 2, "the line cut by the end of the file waits");
+    assert(index.messageCount == 3, "the line cut by the end of the file is shown so far");
     assert(!index.sourceExpectsMore);
     assert(index.complete, "nothing is on its way and what can be split is");
     assert(!index.behind);
@@ -2441,11 +2441,11 @@ unittest
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new GrowingSource(1024);
     source.write("one\ntw");
-    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    auto index = LogIndex(source, new AccessLogFormat(AccessLogFormat.Variant.init), new EventBusAsync());
     waitForOperation(index, () => true);
     assert(index.messageCount == 1);
 
@@ -2461,11 +2461,11 @@ unittest
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new GrowingSource(1024);
     source.write("one\ntw");
-    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    auto index = LogIndex(source, new AccessLogFormat(AccessLogFormat.Variant.init), new EventBusAsync());
     waitForOperation(index, () => true);
     assert(index.messageCount == 1 && index.sourceExpectsMore);
     assert(!index.complete, "all that came is split, but more may come");
@@ -2478,7 +2478,7 @@ unittest
     assert(index.complete);
 }
 
-@("LogIndex: a StreamSource polled by the index: the cut line waits, the end of the stream lets it out")
+@("LogIndex: a StreamSource polled by the index: the cut line grows, the end of the stream makes it whole")
 unittest
 {
     import core.thread : Thread;
@@ -2511,12 +2511,12 @@ unittest
         transport.end();
 
     transport.feed("one\ntw");
-    settle(index, () => index.messageCount == 1 && index.liveBytes.length == 6);
-    assert(index.sourceExpectsMore && !index.complete, "the cut line waits for its rest");
+    settle(index, () => index.messageCount == 2 && index.liveBytes.length == 6);
+    assert(index.sourceExpectsMore && !index.complete, "the rest of the cut line may come");
 
     transport.feed("o\n");
-    settle(index, () => index.messageCount == 2);
-    assert(!index.complete, "more may come");
+    settle(index, () => index.liveBytes.length == 8 && !index.behind);
+    assert(index.messageCount == 2 && !index.complete, "more may come");
 
     transport.feed("thr");
     transport.end();
@@ -2585,7 +2585,7 @@ unittest
     auto fives = SearchFilter.fromChips([SearchChip("five")]);
     waitForOperation(index, () => index.runBuildFilterIndex(sevens, anchors));
     waitForOperation(index, () => index.runBuildSearchIndex(fives, anchors));
-    assert(index.messageCount == 3, "the line cut by the end of the data is waited for");
+    assert(index.messageCount == 4, "the line cut by the end of the data is read so far");
     assert(index.mainViewItemsCount == 2 && index.searchViewItemsCount == 1);
     assert(!index.behind);
     events.dispatch();
@@ -2596,6 +2596,8 @@ unittest
     source.write("ur seven five\nfive\nsix seven\n");
     assert(index.behind);
     waitForOperation(index, () => index.runPass());
+    TextGrown moved;
+    assert(index.recheckGrown(&anchors.has, moved), "the cut line has its row now");
     assert(index.messageCount == 6);
     assert(iota(index.mainViewItemsCount).map!(p => index._views.mainRecordAt(p)).array == [0, 2, 3, 5]);
     assert(iota(index.searchViewItemsCount).map!(p => index._views.searchRecordAt(p)).array == [2, 3]);
@@ -2603,10 +2605,10 @@ unittest
     events.dispatch();
     assert(grown == 1);
 
-    // The end of the source: what was left without its line end is a record
+    // A record of its own from the start, the end of the source changes nothing of it
     source.write("seven five");
     waitForOperation(index, () => index.runPass());
-    assert(index.messageCount == 6, "it may still get its end");
+    assert(index.messageCount == 7 && index.mainViewItemsCount == 5 && index.searchViewItemsCount == 3);
     source.finish();
     assert(index.behind, "complete, with no more bytes: the record cut by the end is let out");
     waitForOperation(index, () => index.runPass());

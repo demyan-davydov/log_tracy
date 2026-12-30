@@ -140,7 +140,7 @@ enum StreamWait
 {
     none, //! not a stream, or its records are there (or it ended, with nothing to say of that)
     connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
-    waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
+    waiting, //! connected, no record came yet (bytes may have: a line whose columns are not told)
     unkept, //! its bytes can't be kept (DocumentState.spoolFailed) and no record came of them
 }
 
