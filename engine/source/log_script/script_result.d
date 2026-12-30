@@ -3,7 +3,8 @@
 //! documents: a field of an investigation keeps a log so). One
 //! value returned alone is a structure of one leaf. It is what an answer shows, a field of an investigation keeps and
 //! gives back read again: as it was, but a set kept with its query (KeptQuery), which a field read gives
-//! with the records its query finds since, or found anew once its log is decoded another way.
+//! with the records its query finds since and its last record chosen again by the text it has got, or found anew if it is
+//! cut by a slice and may have changed, or once its log is decoded another way.
 //! A field keeps each array and object of plain values (isPlain) as one
 //! node of JSON (packed: a value of the engine weighs hundreds of bytes, a number in JSON a few).
 module log_script.script_result;
@@ -11,6 +12,7 @@ module log_script.script_result;
 import domain.document_id : DocumentId;
 import log_algebra.caveats : Caveats;
 import log_algebra.log_ref : LogRef;
+import log_algebra.log_source : TextsRead;
 import log_algebra.record_node : RecordNode;
 import log_algebra.value : EngineValue = Value;
 import std.typecons : Rebindable;
@@ -23,15 +25,18 @@ struct KeptQuery
     //! The set as it was described; null for a list of records (a snapshot(), a set of an operation computed at once),
     //! which stays the records it had
     Rebindable!(const RecordNode) node;
-    uint decoding; //!< the one of its log the records were found by (LogSource.decoding): by another the texts differ
-    //! Records written later may be of it (log_algebra/node_reading.mayGain); false: it is kept for the decoding alone
+    TextsRead texts; //!< of its log up to the snapshot of the set, as the set was returned (LogSource.textsOf)
+    //! Records written later may be of it (log_algebra/node_reading.mayGain); false: it is kept for the texts alone
     bool grows;
+    //! Some of its records were chosen by an earlier decoding than that of `texts` (KeptQueries.outdated): found anew when read
+    bool outdated;
 
-    this(const RecordNode node, uint decoding, bool grows) nothrow
+    this(const RecordNode node, in TextsRead texts, bool grows, bool outdated = false) nothrow
     {
         this.node = node;
-        this.decoding = decoding;
+        this.texts = texts;
         this.grows = grows;
+        this.outdated = outdated;
     }
 }
 
@@ -158,8 +163,8 @@ struct ScriptResult
         return kind == Kind.value && query.node !is null && query.grows;
     }
 
-    //! @brief Calls `each` for every value of the engine in it that a field read gives as it was kept: not a set that
-    //!   goes on with its log (follows)
+    //! @brief Calls `each` for every value of the engine in it that a field read gives as it was kept, or with its last record
+    //!   alone chosen again: not a set that goes on with its log (follows)
     void eachFixed(scope void delegate(ref const EngineValue) each) const
     {
         if (kind == Kind.value && !follows)

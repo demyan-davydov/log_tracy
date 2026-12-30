@@ -16,7 +16,7 @@
 //! domain/index/order_growth mergeIntoTail): the positions of the rows after the rank show other records from then on.
 //!
 //! Not thread-safe: its holder (LogIndex) synchronizes it. A change of an index (appending,
-//! the in-place changes for an anchor: listMain, unlistMain, listSearch, unlistSearch; clearing,
+//! the in-place changes for an anchor or a record whose text grew: listMain, unlistMain, listSearch, unlistSearch; clearing,
 //! trim; a new order, exchange; a tail replaced, replaceOrderTail) may move what it holds (utils/sorted_numbers),
 //! so another thread reads an index only under the holder's lock or while nothing changes it. A row read by its
 //! position (mainRecordAt, searchRecordAt) moves the cursor of its view, a write: only under the holder's lock,
@@ -218,7 +218,7 @@ struct ViewIndexes
         return true;
     }
 
-    //! @brief Lists `record` in place in the filtered main view (an anchor): the rows after
+    //! @brief Lists `record` in place in the filtered main view (an anchor, a record whose text grew): the rows after
     //! it move down by one
     //! @param position - where the view shows it, also when it was shown already
     //! @return true if the view didn't show it and does now

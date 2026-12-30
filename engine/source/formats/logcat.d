@@ -96,6 +96,19 @@ final class LogcatFormat : TextFormat
         return kind != TimeKind.None;
     }
 
+    //! The "):" of brief ends its tag; the ':' of threadtime does with the space after it, which may not have come (tagEnd)
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        LogcatLine line;
+        if (_variant == Variant.Brief)
+            return parseBrief(lineStart, line);
+        ThreadtimeHead head;
+        if (!readThreadtimeHead(lineStart, head))
+            return false;
+        const end = tagEnd(lineStart[head.tagAt .. $]);
+        return end != noTag && head.tagAt + end + 1 < lineStart.length;
+    }
+
     override bool givesDateKeys() const pure nothrow @nogc
     {
         return _variant == Variant.Threadtime;

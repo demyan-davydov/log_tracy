@@ -113,6 +113,13 @@ final class DmesgFormat : TextFormat
         return kind != TimeKind.None;
     }
 
+    //! What is before the message ends with a sign of its own, "]" or ";"
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        DmesgLine parsed;
+        return parseLine(_variant, lineStart, parsed);
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

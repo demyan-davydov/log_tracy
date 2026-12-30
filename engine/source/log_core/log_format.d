@@ -1,6 +1,6 @@
 //! What a log format is to the rest of the program: LogFormat (records of bytes, their
 //! decoding) and what more a format may tell of its records (MarkedFormat, PartedFormat,
-//! TransferringFormat, TimedFormat, ScanTimedFormat, DatedFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
+//! TransferringFormat, TimedFormat, ScanTimedFormat, DatedFormat, UnfinishedRecordFormat), with the columns of the table it declares (ColumnInfo), FormatDetector with what
 //! it tells of a format (FormatInfo, Detection), and the format a file was opened with
 //! (FormatChoice).
 module log_core.log_format;
@@ -320,6 +320,26 @@ interface DatedFormat : TimedFormat
     //! be read; noDate. The key of a record with no time means nothing else. Cheap: asked of every record as the log loads
     void dateKeysOf(const(ubyte)[] data, scope const(size_t)[] offsets, scope ulong[] keys) const nothrow @nogc
     in (keys.length == offsets.length);
+}
+
+//! A LogFormat whose last record can be read before its end is known: scanRecords stops before it, since what is still to
+//! come may go on with it, yet all of it but the payload is final (an unfinished record, domain/index/record_store). Not asked of
+//! a MarkedFormat: what a part or a message of a transfer is to the others is told once, of a whole record. Asked of a
+//! format by a cast, which tells no more than that it may answer: every text format does (TextFormat.columnsAreFinal).
+//! Immutable like the LogFormat it is.
+interface UnfinishedRecordFormat
+{
+    //! @brief How far the unfinished record can be read now. scanRecords, given the data up to there and `final_`, finds that
+    //! one record. The record cut there and the whole one, whatever comes after, start at one place and have one time, level
+    //! and fields; the payload of the whole one begins with that of the part. Only an end mark of the log ("]",
+    //! "</log4j:events>") written over by what comes takes back what was told: the end may be an earlier one then. That
+    //! the part ends with a line break is not promised. Asked once a pass, not of every record
+    //! @param data - up to the end of what the source has: not a window short of it. It may begin amid the log, as that
+    //!   of scanRecords (domain/index/scan_window): only one from the start of the log has its byte order mark
+    //! @param offset - where in `data` scanRecords stopped without `final_`, finding nothing and passing nothing over
+    //! @returns the end of the part to read, counted in `data` as `offset` is; 0: nothing of it can be read yet, or
+    //!   never: the format shows whole records only
+    size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc;
 }
 
 //! What a record is to a file its writer sends in the log (TransferringFormat.transferOf)

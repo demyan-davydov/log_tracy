@@ -51,9 +51,13 @@ struct ReadyView
     enum status = "ready";
     /// The content of the view: changes when it is replaced (a load, a filter
     /// starts), the table reloads then. Under one version the content only
-    /// grows: rows are appended, none moves or goes away, so the table keeps
+    /// grows: rows are appended, none moves or goes away but by the three changes below, so the table keeps
     /// its rows, scroll and selection and only counts the new ones. A view of
     /// a source that never ends stays ready and grows.
+    /// Three changes come under the same version, each told to the tables by itself, before the views shown after it
+    /// (ui/view_listeners): an anchor brings the row of its message in or takes it out, wherever it is
+    /// (anchorChanged); so does more text of the last message (textGrown); the ring of a stream lets rows go
+    /// from the top, the positions left stay (headTrimmed). So a version and a position don't name a record for good.
     uint dataVersion;
     /// How the content is that of the version before, its records in another order (a sort by time, or records
     /// merged into the order as the log grew: OrderReplaced): a table keeps its place and its current record by them.

@@ -3,7 +3,7 @@
 //! indexes, the filter, search and format requests given to the passes of the index (a
 //! format replaced keeps the records and builds the views again), the operations they
 //! run as its events tell them, and its anchors. It follows a file being written: polls
-//! it (a record cut by its end waits for its rest), and asks its holder to open it anew when
+//! it (a record cut by its end waits for its rest, the last one of a text format shown so far: TextGrown), and asks its holder to open it anew when
 //! it is truncated or written anew, or its first bytes tell another format (ReopenWanted); one told by a few lines is
 //! detected again as more come (FormatRecheck), a better one offered (BetterFormatFound). A stream that keeps
 //! only some of its bytes (RingSource) has the head of its log trimmed between passes
@@ -186,7 +186,7 @@ class LogDocument : Document
     private bool _stoppedTaking; // told the source to take no more: it trims no more
     private bool _givenUp; // its holder follows it no more (giveUp): lost from then on
     private bool _trimCancelAsked; // the running pass was asked to stop for a trim
-    private bool _trimToTell; // a trim of this round is to be delivered in it (dispatchEvents)
+    private bool _tellInRound; // rows gone or moved in this round (a trim, a text grown) are to be told in it (dispatchEvents)
 
     this() @disable;
 
@@ -482,6 +482,7 @@ class LogDocument : Document
         // external subscribers see the events that follow
         _events.subscribe((const PassProgress e) { passProgress(e); });
         _events.subscribe((const IndexGrown e) { indexGrown(e); });
+        _events.subscribe((const LastRecordGrown e) { lastRecordGrown(e.record); });
         _events.subscribe((const PassFinished e) { passFinished(e); });
         _events.subscribe((const DescriptionsLoaded e) { descriptionsLoaded(e); });
         _descriptionsSlot = BackgroundSlot(null);
@@ -523,12 +524,12 @@ class LogDocument : Document
         _events.dispatch();
         pollSource();
         trimRing();
-        // A trim, here or at the end of a pass, is told in its round: the tables don't draw the rows
+        // A trim, here or at the end of a pass, is told in its round, as is a row a text grown moved: the tables don't draw the rows
         // gone meanwhile, nor does the script take positions the tables don't have yet. Again while
         // one is told: a pass that ended meanwhile may trim at its end, in the dispatch that tells it
-        while (_trimToTell)
+        while (_tellInRound)
         {
-            _trimToTell = false;
+            _tellInRound = false;
             _events.dispatch();
         }
         // A source that got more bytes since the last pass (a file being
@@ -605,9 +606,37 @@ class LogDocument : Document
             return; // leased, or nothing to cut: a view may lose no row while its bytes go
         _anchors.dropBefore(_index.firstMessage);
         _events.publish(HeadTrimmed());
-        _trimToTell = true;
+        _tellInRound = true;
         if (rows.transfers)
             _events.publish(AttachmentsChanged());
+    }
+
+    //! A pass read more text of the last record: its row, where a view shows it, is told in the round to be read again. The
+    //! pass goes on; whether it is still in the views is for recheckGrown
+    private void lastRecordGrown(size_t record)
+    {
+        _events.publish(_index.grownInPlace(record));
+        _tellInRound = true;
+    }
+
+    //! @brief The views follow the text of the last record that grew (LogIndex.recheckGrown): a row it moved is told by
+    //! TextGrown in the round. Between passes. Not a view to be built anew by what was asked meanwhile: it reads the text itself
+    private void recheckGrown()
+    {
+        if (_pendingViewFilter.requested || _pendingFormat !is null)
+            return;
+        TextGrown grown;
+        if (!_index.recheckGrown(&_anchors.has, grown))
+            return;
+        if (_pendingSearch.requested)
+        {
+            // The rows of a search asked for go with its old results
+            grown.search = GrownRow.init;
+            if (!grown.moved)
+                return;
+        }
+        _events.publish(grown);
+        _tellInRound = true;
     }
 
     //! The document trims its log by its own policy no more: it failed, or its source is lost (given
@@ -1342,8 +1371,9 @@ class LogDocument : Document
             _events.publish(LogStatisticsChanged());
         if (ofOrder)
             return orderPassFinished(e);
-        // First: HeadTrimmed goes before the ends of the operations this pass ends with
+        // First: HeadTrimmed and TextGrown go before the ends of the operations this pass ends with
         trimRing();
+        recheckGrown();
         const bool cancelFilter = _cancelFilter, cancelSearch = _cancelSearch;
         _cancelFilter = false;
         _cancelSearch = false;
@@ -2775,7 +2805,7 @@ version (unittest)
     }
 }
 
-@("LogDocument: a file being written grows in the views, its cut line waits for its end")
+@("LogDocument: a file being written grows in the views, its cut line in its row")
 unittest
 {
     import core.time : msecs;
@@ -2791,11 +2821,9 @@ unittest
     size_t grown;
     doc.events.subscribe((const ContentGrown e) { ++grown; });
     waitIdle(doc);
-    assert(doc.messageCount == 1, "the cut line waits while the file may be written");
+    assert(doc.messageCount == 2, "the cut line is shown so far");
 
     pollAfter(doc, pastPoll);
-    pollAfter(doc, 10_000.msecs);
-    assert(doc.messageCount == 1, "a file is never ended: no pause lets the cut line out");
 
     appendTo(path, "o\nthree\n");
     pollAfter(doc, pastPoll);
@@ -2804,7 +2832,7 @@ unittest
 
     DocumentItem item;
     assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two",
-        "the line is a record once it is whole");
+        "the same line, whole");
     assert(grown >= 1, "the views are told to count their rows");
     assert(views.mainReady, "no operation: the view stays ready");
 }
@@ -2881,7 +2909,31 @@ unittest
     assert(doc.messageCount == 5 + polls);
 }
 
-@("LogDocument: a tcp stream is a document: its lines are records, a cut one waits, a sender gone doesn't end it")
+@("LogDocument: a file being written: no pause lets out a cut line that waits for its end")
+unittest
+{
+    import core.time : msecs;
+    import std.conv : to;
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const path = buildPath(tempDir(), "log_document_waiting_line_" ~ thisProcessID.to!string ~ ".log");
+    write(path, "one\ntw");
+    scope (exit)
+        remove(path);
+    auto doc = openWithTestClock(path, FormatChoice("access-log"));
+    waitIdle(doc);
+    pollAfter(doc, pastPoll);
+    pollAfter(doc, 10_000.msecs);
+    assert(doc.messageCount == 1, "a file is never ended");
+
+    appendTo(path, "o\n");
+    pollAfter(doc, pastPoll);
+    assert(doc.messageCount == 2);
+}
+
+@("LogDocument: a tcp stream is a document: its lines are records, a cut one too, a sender gone doesn't end it")
 unittest
 {
     import core.thread : Thread;
@@ -2899,21 +2951,22 @@ unittest
         doc.destroy();
     auto client = server.accept();
     send(client, "one\ntw");
-    dispatchUntil(doc, () => doc.messageCount == 1);
-    assert(doc.messageCount == 1, "the cut line waits while the stream goes on");
+    dispatchUntil(doc, () => doc.messageCount == 2);
+    DocumentItem item;
+    assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "tw", "the cut line is shown so far");
     assert(doc.state.expectsMore && !doc.state.complete);
 
     send(client, "o\nthree\n");
     dispatchUntil(doc, () => doc.messageCount == 3);
     assert(doc.messageCount == 3);
-    DocumentItem item;
     assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two");
 
     send(client, "fo");
     client.close(); // the server goes away, and the transport goes on trying: not the end
     Thread.sleep(300.msecs);
     doc.dispatchEvents();
-    assert(doc.messageCount == 3 && doc.state.expectsMore, "a stream that reconnects is not ended");
+    dispatchUntil(doc, () => doc.messageCount == 4);
+    assert(doc.state.expectsMore, "a stream that reconnects is not ended");
 }
 
 version (unittest)
@@ -3276,7 +3329,7 @@ unittest
     auto server = new LocalServer;
     scope (exit)
         server.close();
-    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("text"), ChoiceOrigin.picked);
+    auto doc = new LogDocument("tcp://127.0.0.1:" ~ server.port.to!string, FormatChoice("access-log"), ChoiceOrigin.picked); // it waits for a whole line
     scope (exit)
         doc.destroy();
     StreamWait[] told;
@@ -3895,10 +3948,9 @@ unittest
     scope (exit)
         anew.destroy();
     assert(doc.isSameLog(anew));
-    // The last record waits for the line after it, which may go on with it: the same capture brings that line
-    dispatchUntil(anew, () => anew.messageCount == 2 * enoughLines);
-    send(client, columnsLine);
     dispatchUntil(anew, () => anew.messageCount == 1 + 2 * enoughLines);
+    send(client, columnsLine); // brought by the same capture
+    dispatchUntil(anew, () => anew.messageCount == 2 + 2 * enoughLines);
     assert(!anew.knownFormat.guess && anew.knownFormat.detected);
 }
 
@@ -3992,7 +4044,7 @@ unittest
 
     appendTo(path, "th");
     pollAfter(doc, pastPoll);
-    assert(doc.messageCount == 2 && doc.state.complete, "the cut line waits where it is");
+    assert(doc.messageCount == 3 && doc.state.complete, "the cut line is shown so far");
     appendTo(path, "ree\n");
     pollAfter(doc, pastPoll);
     assert(doc.messageCount == 3 && doc.state.complete);
@@ -4001,11 +4053,11 @@ unittest
 @("LogDocument: a source with bytes on their way is not complete until it ends, then its cut line is let out")
 unittest
 {
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new MemorySource(1024);
     source.write("one\ntw");
-    auto doc = new LogDocument(source, new PlainTextFormat());
+    auto doc = new LogDocument(source, new AccessLogFormat(AccessLogFormat.Variant.init));
     waitIdle(doc);
     assert(doc.messageCount == 1);
     assert(!doc.state.complete && doc.state.indexed && doc.state.expectsMore);
@@ -5178,7 +5230,7 @@ version (unittest) private
     /// The anchors the document told it applied later (AnchorApplied)
     final class AppliedLog
     {
-        AnchorRows[] rows;
+        RecordRows[] rows;
     }
 
     AppliedLog recordApplied(LogDocument doc)
@@ -5327,11 +5379,11 @@ unittest
 
     auto change = doc.setAnchor(51, true);
     assert(change && !change.pending);
-    assert(change.rows == AnchorRows(51, true, true), "the main view and the search (its anchors) got it");
+    assert(change.rows == RecordRows(51, true, true), "the main view and the search (its anchors) got it");
     change = doc.setAnchor(50, true);
-    assert(change.rows == AnchorRows(50, false, true), "shown by the filter already");
+    assert(change.rows == RecordRows(50, false, true), "shown by the filter already");
     change = doc.setAnchor(51, false);
-    assert(change.rows == AnchorRows(51, true, true));
+    assert(change.rows == RecordRows(51, true, true));
 }
 
 @("LogDocument anchors: a refusal tells why: no such message, or the limit")
@@ -8497,4 +8549,180 @@ unittest
     doc.applySearchFilter(new ConstFilter(true));
     assert(!doc._searching && doc.passRunning, "the count runs, the search is over");
     dispatchUntil(doc, () => doc.statistics.state == LogStatistics.State.complete);
+}
+
+version (unittest)
+{
+    import domain.index.test_store : ContinuedLines, PayloadFilter;
+
+    /// A file of "one" and "two", the last unfinished, that grows by MemorySource.write
+    private LogDocument unfinishedDocument(out MemorySource source, bool stream = false)
+    {
+        source = new MemorySource(size_t(4096));
+        source.stream = stream;
+        source.write("10:00 one\n10:01 two\n");
+        auto doc = new LogDocument(source, new ContinuedLines());
+        waitIdle(doc);
+        return doc;
+    }
+}
+
+@("LogDocument: the last record of a file and of a stream is shown while it may still grow, each growth is told")
+unittest
+{
+    import std.conv : to;
+
+    foreach (stream; [false, true])
+    {
+        MemorySource source;
+        auto doc = unfinishedDocument(source, stream);
+        assert(realIndexes(doc.mainView) == [0, 1] && doc.state.loaded);
+        TextGrown[] told;
+        doc.events.subscribe((const TextGrown e) { told ~= e; });
+
+        source.write(" more\n");
+        waitIdle(doc);
+        source.write(" and more\n");
+        waitIdle(doc);
+        assert(told == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1)), TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1))], "though no row moved");
+        DocumentItem item;
+        assert(doc.mainView.fetchItem(1, item) && item.message.payloadText.to!string == "two\n more\n and more");
+    }
+}
+
+@("LogDocument: the last record of /dev/kmsg is shown, in UTF-16 with a byte order mark too, and its dictionary once it comes")
+unittest
+{
+    import formats.dmesg : DmesgFormat;
+    import log_core.text.text_format : inEncoding;
+    import log_core.text_encoding : TextEncoding, utf16Bytes;
+    import std.conv : to;
+
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+        foreach (records; [1, 2])
+        {
+            string of(string s) => encoding == TextEncoding.utf8 ? s : cast(string) utf16Bytes(s, encoding);
+            auto source = new MemorySource(size_t(4096));
+            source.write(of("\uFEFF" ~ (records == 2 ? "6,1,100,-;first\n" : "") ~ "3,2,200,-;panic\n"));
+            auto doc = new LogDocument(source, inEncoding(new DmesgFormat(DmesgFormat.Variant.Kmsg), encoding));
+            waitIdle(doc);
+            string last()
+            {
+                DocumentItem item;
+                assert(doc.mainView.itemsCount == records && doc.mainView.fetchItem(records - 1, item), encoding.to!string);
+                return item.message.payloadText.to!string;
+            }
+
+            assert(last == "panic");
+            source.write(of(" SUBSYSTEM=usb\n DEV"));
+            waitIdle(doc);
+            assert(last == "panic\n SUBSYSTEM=usb");
+        }
+}
+
+@("LogDocument: a row a growth took out of the views is told in the round it goes, with the rows that came")
+unittest
+{
+    MemorySource source;
+    auto doc = unfinishedDocument(source);
+    runAndWait(doc, () => doc.applyViewFilter(new PayloadFilter("more", lacks: true)));
+    runAndWait(doc, () => doc.applySearchFilter(new PayloadFilter("o")));
+    assert(realIndexes(doc.searchView) == [0, 1]);
+    TextGrown[] told;
+    doc.events.subscribe((const TextGrown e) { if (e.moved) told ~= e; });
+
+    source.write(" more\n10:02 oh\n");
+    // Each round leaves the views with the row untouched or told: never gone untold
+    size_t record;
+    dispatchUntil(doc, () {
+        const gone = !(doc.mainView.recordAt(1, record) && record == 1);
+        assert(gone == (told.length == 1));
+        return gone;
+    });
+    assert(told == [TextGrown(1, GrownRow(GrownRow.Fate.left, 1), GrownRow(GrownRow.Fate.left, 1))]);
+    waitIdle(doc);
+    assert(realIndexes(doc.mainView) == [0, 2] && realIndexes(doc.searchView) == [0, 2] && told.length == 1);
+}
+
+@("LogDocument: a growth is checked though its pass was stopped")
+unittest
+{
+    MemorySource source;
+    auto doc = unfinishedDocument(source);
+    auto search = new PayloadFilter("more", held: true);
+    scope (exit)
+        search.open(); // a failed check mustn't leave the pass held: the document joins it
+    runAndWait(doc, () => doc.applySearchFilter(search));
+    TextGrown[] told;
+    doc.events.subscribe((const TextGrown e) { if (e.moved) told ~= e; });
+
+    source.write(" more\n10:02 hold\n");
+    dispatchUntil(doc, () => search.reached);
+    assert(doc.setAnchor(0, true).pending, "the pass is asked to stop");
+    search.open();
+    waitIdle(doc);
+    assert(told.length == 1 && told[0] == TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0)));
+    assert(realIndexes(doc.searchView) == [0, 1]);
+}
+
+@("LogDocument: no row is told moved by a growth in views a filter asked meanwhile builds anew")
+unittest
+{
+    MemorySource source;
+    auto doc = unfinishedDocument(source);
+    auto search = new PayloadFilter("more", held: true);
+    scope (exit)
+        search.open();
+    runAndWait(doc, () => doc.applySearchFilter(search));
+    size_t told;
+    doc.events.subscribe((const TextGrown e) { told += e.moved; });
+
+    source.write(" more\n10:02 hold\n");
+    dispatchUntil(doc, () => search.reached);
+    doc.applyViewFilter(new PayloadFilter("more"));
+    search.open();
+    waitIdle(doc);
+    assert(told == 0 && realIndexes(doc.mainView) == [1]);
+}
+
+@("LogDocument: a growth is told as it is read, not after the search that goes on over the lines after it")
+unittest
+{
+    MemorySource source;
+    auto doc = unfinishedDocument(source);
+    auto search = new PayloadFilter("more", held: true);
+    scope (exit)
+        search.open(); // a failed check mustn't leave the pass held: the document joins it
+    runAndWait(doc, () => doc.applySearchFilter(search));
+    TextGrown[] told;
+    doc.events.subscribe((const TextGrown e) { told ~= e; });
+
+    source.write(" more\n10:02 hold\n");
+    dispatchUntil(doc, () => search.reached);
+    doc.dispatchEvents(); // what was told before the search began
+    assert(doc.passRunning && told == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1))], "its row is read again at once");
+    search.open();
+    waitIdle(doc);
+    assert(told[1 .. $] == [TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0))], "found by its new text");
+}
+
+@("LogDocument: an anchor set while the pass that read a growth runs keeps its row: it doesn't go and come back")
+unittest
+{
+    MemorySource source;
+    auto doc = unfinishedDocument(source);
+    auto filter = new PayloadFilter("more", lacks: true, held: true);
+    scope (exit)
+        filter.open(); // a failed check mustn't leave the pass held: the document joins it
+    runAndWait(doc, () => doc.applyViewFilter(filter));
+    size_t moved;
+    doc.events.subscribe((const TextGrown e) { moved += e.main.moved; });
+    doc.events.subscribe((const AnchorApplied e) { moved += e.rows.main; });
+
+    source.write(" more\n10:02 hold\n");
+    dispatchUntil(doc, () => filter.reached);
+    assert(doc.setAnchor(1, true).pending);
+    filter.open();
+    waitIdle(doc);
+    assert(moved == 0 && realIndexes(doc.mainView) == [0, 1, 2] && realIndexes(doc.searchView) == [1]);
 }

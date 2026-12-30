@@ -72,7 +72,8 @@ struct ScanWindow
     //! @brief Finds the records of `store` after what it has scanned, as RecordStore.findRecords does over
     //! the whole data, in the bytes of the source up to `tail`: the next block is read when the window holds
     //! too few of them. Nothing found and nothing passed over means the bytes up to `tail` hold no record
-    //! yet: a record still to come (the same as of RecordStore.findRecords). A record the window can't hold
+    //! yet: a record still to come (the same as of RecordStore.findRecords), or one unfinished, with the part of it
+    //! to read (Bunch.unfinished, RecordStore.findUnfinished). A record the window can't hold
     //! (`limit`) is looked for in the mapping, as it is with no source to read
     //! @param tail - where the bytes of the source end: the length of what it holds (ByteSource.State.tail)
     //! @param final_ - no more bytes will come after `tail`
@@ -82,7 +83,7 @@ struct ScanWindow
         const from = store.scannedBytes;
         // A place where a record was too long for the window is not read up to the limit again by every pass
         if (_source is null || from == _mappedFrom)
-            return store.findRecords(store.data[0 .. tail], final_);
+            return findMapped(store, tail, final_);
         bool more = false; // the window held no whole record: a larger one
         for (;;)
         {
@@ -90,8 +91,11 @@ struct ScanWindow
             // The bytes up to the tail only: a window kept from before may hold more of them
             const held = tail > _base ? (tail - _base < _have ? tail - _base : _have) : 0;
             auto bunch = store.findRecords(_buffer[0 .. held], _base, final_ && reaches);
+            // Not where the source gave fewer bytes than the tail tells of: what is there may close the record
+            if (!final_ && _base + held == tail)
+                store.findUnfinished(_buffer[0 .. held], _base, bunch);
             // Nothing found and nothing passed over, short of the end: the record may need more bytes
-            const needsMore = !reaches && bunch.found.count == 0 && bunch.found.next == from && !bunch.end;
+            const needsMore = !reaches && store.restWaits(bunch);
             if (!needsMore)
                 return bunch;
             if (store.lost)
@@ -100,10 +104,20 @@ struct ScanWindow
             {
                 release(); // a record this long is none the window should hold: the mapping tells
                 _mappedFrom = from;
-                return store.findRecords(store.data[0 .. tail], final_);
+                return findMapped(store, tail, final_);
             }
             more = true;
         }
+    }
+
+    // findRecords in the mapping of the source
+    private static Bunch findMapped(const RecordStore store, size_t tail, bool final_)
+    {
+        const data = store.data[0 .. tail];
+        auto bunch = store.findRecords(data, final_);
+        if (!final_)
+            store.findUnfinished(data, 0, bunch);
+        return bunch;
     }
 
     //! @brief Makes the window hold the bytes from `from` on: reads the next block when it holds too few
@@ -179,7 +193,7 @@ struct ScanWindow
 
 version (unittest)
 {
-    import domain.index.test_store : Reads, TestSource, storeOf;
+    import domain.index.test_store : ContinuedLines, Reads, TestSource, storeOf;
     import formats.dlt.format : DltFormat;
     import formats.dlt.testing_utils : BuildV1;
     import formats.generator.generator : GenFormat, GenOptions, generateLog;
@@ -193,9 +207,11 @@ version (unittest)
         {
             const tail = store.data.length;
             const bunch = window.findRecords(store, tail, final_);
-            if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes && !bunch.end)
+            const waits = store.restWaits(bunch); // before the append: it is of the bytes scanned so far
+            if (store.takes(bunch))
+                assert(store.append(bunch));
+            if (waits)
                 return;
-            assert(store.append(bunch));
             if (store.scannedBytes == tail && !(final_ && store.holding))
                 return;
         }
@@ -484,4 +500,57 @@ unittest
     scanThrough(store, window, false);
     assert(store.lost, "the source says it is lost");
     assert(source.total < good.length + 4 * 4096, "no more zeros are read once it is lost: " ~ source.total.to!string);
+}
+
+@("ScanWindow: the unfinished record is found at the end of the source, through a window of any size and with no window")
+unittest
+{
+    import std.conv : to;
+
+    string text;
+    foreach (i; 0 .. 50)
+        text ~= "10:" ~ (i + 10).to!string ~ " line\n goes on\n";
+    foreach (size; windows)
+        foreach (windowed; [true, false])
+        {
+            auto source = new Reads(cast(const(ubyte)[]) text);
+            source.complete = false;
+            auto store = new RecordStore(source, new ContinuedLines());
+            auto window = ScanWindow(windowed ? source : null, size[0], size[1]);
+            const label = size[0].to!string ~ (windowed ? "" : ", mapped");
+            scanThrough(store, window, false);
+            assert(store.length == 50 && store.records.endBefore(50) == text.length, label);
+
+            source.bytes ~= cast(const(ubyte)[]) " and on\n par";
+            window.release();
+            scanThrough(store, window, false);
+            assert(store.length == 50 && store.records.endBefore(50) == text.length + 8, label);
+        }
+}
+
+@("ScanWindow: a record too long for the window is shown unfinished from the mapping")
+unittest
+{
+    string text = "10:00 one\n10:01 two\n";
+    foreach (_; 0 .. 100)
+        text ~= " goes on\n";
+    auto source = new Reads(cast(const(ubyte)[]) text);
+    source.complete = false;
+    auto store = new RecordStore(source, new ContinuedLines());
+    auto window = ScanWindow(source, 64, 16, 128);
+    scanThrough(store, window, false);
+    assert(store.length == 2 && store.records.endBefore(2) == text.length);
+}
+
+@("ScanWindow: a source that gives fewer bytes than it tells of shows no unfinished record cut there")
+unittest
+{
+    enum text = "10:00 one\n10:01 two\n goes on\n and on\n";
+    auto source = new Reads(cast(const(ubyte)[]) text);
+    source.complete = false;
+    source.failFrom = 30; // after the line " goes on"
+    auto store = new RecordStore(source, new ContinuedLines());
+    auto window = ScanWindow(source, 64, 16);
+    scanThrough(store, window, false);
+    assert(store.length == 1);
 }

@@ -137,10 +137,11 @@ final class RowStore : ColumnClient
             dropHead(change.last);
             return false; // the text selected goes with its rows: the table's (`Table.modelChanged`)
         }
-        if (change.kind == ModelChange.Kind.tailReplaced)
+        if (change.kind == ModelChange.Kind.tailReplaced || change.kind == ModelChange.Kind.rowCame
+            || change.kind == ModelChange.Kind.rowLeft)
         {
             tailReplaced(change.first);
-            return true; // what is picked is the table's to keep or let go (`Table.reorder`)
+            return true; // what is picked is the table's to keep or let go (`RowChanges`)
         }
         _fitDirty = true;
         final switch (change.kind)
@@ -148,6 +149,8 @@ final class RowStore : ColumnClient
         case ModelChange.Kind.looks:
         case ModelChange.Kind.headGone:
         case ModelChange.Kind.tailReplaced:
+        case ModelChange.Kind.rowCame:
+        case ModelChange.Kind.rowLeft:
             assert(false);
         case ModelChange.Kind.everything:
         case ModelChange.Kind.columns:

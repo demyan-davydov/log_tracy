@@ -1,7 +1,8 @@
 //! Stores of records over bytes in memory, for the tests of what reads records: a source that
 //! grows and may be lost, one read as a file is that tells its reads (Reads), one that keeps only its last bytes (a stream's ring), a store of lines
 //! of any format scanned to its end, a format whose times hold the thread reading them (GatedTimes), one that counts the
-//! payloads it decodes (AppLines); and a block of a scan alone (inABlock). Compiled for the unittests only.
+//! payloads it decodes (AppLines), one whose last record is read while it may still grow (ContinuedLines); a filter by a text of the payload that may hold
+//! its thread (PayloadFilter); and a block of a scan alone (inABlock). Compiled for the unittests only.
 module domain.index.test_store;
 
 version (unittest):
@@ -41,6 +42,12 @@ final class TestSource : ByteSource
     void write(string text)
     {
         _data = _data ~ cast(const(ubyte)[]) text;
+    }
+
+    //! @brief Puts `text` in place of the bytes from `offset` on
+    void writeOver(size_t offset, string text)
+    {
+        _data = _data[0 .. offset] ~ cast(const(ubyte)[]) text;
     }
 
     //! @brief Whether more bytes are waited for: false, a record cut by the end is waited for
@@ -216,15 +223,20 @@ final class RingMemory : ByteSource, RingSource
 }
 
 //! @brief Finds the records of the bytes `store` has not scanned yet and appends them
-//! @param final_ - false: as of a file, whose last record may still grow and waits
+//! @param final_ - false: as of a file, whose last record may still grow: it waits, shown so far if its format can
+//!   (UnfinishedRecordFormat)
 void scanRest(RecordStore store, bool final_ = true)
 {
     for (;;)
     {
-        const bunch = store.findRecords(store.data, final_);
-        if (bunch.found.count == 0 && bunch.found.next == store.scannedBytes)
-            break; // no more: a bunch of none may have skipped bytes that are no record
-        assert(store.append(bunch));
+        auto bunch = store.findRecords(store.data, final_);
+        if (!final_)
+            store.findUnfinished(store.data, 0, bunch);
+        const waits = store.restWaits(bunch); // before the append: it is of the bytes scanned so far
+        if (store.takes(bunch))
+            assert(store.append(bunch));
+        if (waits || store.scannedBytes == store.data.length && !(final_ && store.holding))
+            break;
     }
 }
 
@@ -331,6 +343,119 @@ final class AppLines : imported!"log_core.text.text_format".TextFormat
         atomicOp!"+="(*cast(shared(size_t)*) _payloads, 1);
         return decodeAsPlainText(msg, app[end + 1 .. $]);
     }
+}
+
+//! Lines "<hh>:<mm> <text>", a time of a day with no date; a line that starts with a space goes on with the record before
+//! it: as any multiline format, its last record is read while it may still grow (UnfinishedRecordFormat)
+final class ContinuedLines : imported!"log_core.text.text_format".TextFormat
+{
+    import log_core.log_format : ColumnInfo, ColumnKind, FormatInfo;
+    import log_core.log_message : LogMessage, noYearStart, TimeKind;
+
+    private static immutable ColumnInfo[] _columns = [
+        ColumnInfo("time", "Time", ColumnKind.Time, -1, TimeKind.LocalNoDate),
+        ColumnInfo("payload", "Text", ColumnKind.Payload),
+    ];
+
+    this() pure nothrow @nogc @safe
+    {
+        super(true);
+    }
+
+    override FormatInfo info() const pure nothrow @nogc => FormatInfo("continued-lines", "Continued lines", "TXT");
+
+    override const(ColumnInfo)[] columns() const pure nothrow @nogc => _columns;
+
+    protected override bool isRecordStart(const(char)[] line) const nothrow @nogc
+        => line.length == 0 || line[0] != ' ';
+
+    protected override bool timeOfText(const(char)[] line, out long ns, out TimeKind kind) const nothrow @nogc
+    {
+        if (line.length < 6 || line[2] != ':' || line[5] != ' ')
+            return false;
+        const minutes = ((line[0] - '0') * 10 + line[1] - '0') * 60 + (line[3] - '0') * 10 + line[4] - '0';
+        ns = noYearStart + minutes * 60_000_000_000L;
+        kind = TimeKind.LocalNoDate;
+        return true;
+    }
+
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        long ns;
+        TimeKind kind;
+        return timeOfText(lineStart, ns, kind);
+    }
+
+    protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
+    {
+        msg.beginRecord();
+        const timed = timeOfText(text, msg.timeNs, msg.timeKind);
+        return decodeAsPlainText(msg, timed ? text[6 .. $] : text);
+    }
+}
+
+//! The records whose payload has a text, or has it not (`lacks`). The thread asking about a payload with "hold" in it waits
+//! till the filter is opened, if it was made held
+final class PayloadFilter : imported!"log_core.log_filter".LogFilter!wchar
+{
+    import std.typecons : Nullable;
+
+    private wstring _text;
+    private bool _lacks;
+    private shared bool _open, _reached;
+
+    this(wstring text, bool lacks = false, bool held = false) pure
+    {
+        _text = text;
+        _lacks = lacks;
+        _open = !held;
+    }
+
+    void open()
+    {
+        import core.atomic : atomicStore;
+
+        atomicStore(_open, true);
+    }
+
+    //! A thread was held
+    bool reached() const
+    {
+        import core.atomic : atomicLoad;
+
+        return atomicLoad(_reached);
+    }
+
+    bool matches(scope ref const(LogMessage!wchar) item) const
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import std.algorithm.searching : canFind;
+        import std.string : representation;
+        import core.thread : Thread;
+        import core.time : MonoTime, msecs;
+        import utils.test_wait : testWaitLimit;
+
+        const text = item.payloadText.representation;
+        if (!atomicLoad(_open) && text.canFind("hold"w.representation))
+        {
+            atomicStore(*cast(shared(bool)*) &_reached, true);
+            // A bounded wait that goes on: a throw in the thread of a pass ends the program, not the test
+            const deadline = MonoTime.currTime + testWaitLimit;
+            while (!atomicLoad(_open) && MonoTime.currTime < deadline)
+                Thread.sleep(1.msecs);
+        }
+        return text.canFind(_text.representation) != _lacks;
+    }
+
+    Nullable!uint matchIndex(scope ref const(LogMessage!wchar) item) const
+        => matches(item) ? Nullable!uint(0) : Nullable!uint.init;
+
+    bool needsPayload() const pure nothrow @nogc => true;
+
+    immutable(imported!"log_core.log_filter".LogFilter!wchar) idup() const pure
+        => cast(immutable) new PayloadFilter(_text, _lacks);
+
+    imported!"log_core.log_filter".LogFilter!wchar dup() const pure => new PayloadFilter(_text, _lacks);
 }
 
 //! @returns a store of `lines` lines of `format`: the seconds from 1, the apps a0, a1, a2 by turns, the text "line <i>",

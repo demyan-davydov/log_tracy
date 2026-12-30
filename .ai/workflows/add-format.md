@@ -9,7 +9,11 @@ Background: `.ai/knowledge/formats.md`.
 2. Derive from `TextFormat` (`log_core/text/text_format`) and implement `decodeText`,
    `columns` and `name`. A line it can't parse goes to the payload as it is
    (`decodeAsPlainText`). Implement `isRecordStart` too if continuation lines are glued to
-   their record. Parsing helpers: `log_core/text/text_parsing`. `scanRecords`, `recordAt`
+   their record: the time, the level and the fields are then of its first line, as the record is shown before its last lines
+   come (`UnfinishedRecordFormat`). Implement `columnsAreFinal`, by which the last line is shown before its line break comes: true once
+   nothing after the start of a line can change its columns, which is more than that it parses. If the columns need the whole line,
+   say why in the comment of the module and name the format in `waits` of the test of `UnfinishedRecordFormat` in `formats/registry`, which
+   goes over `timedSamples`; else add its lines to `linePieces` there. Parsing helpers: `log_core/text/text_parsing`. `scanRecords`, `recordAt`
    and `decode` are final: UTF-16 logs are read past them (`inEncoding`), and a format that
    doesn't derive from `TextFormat` gets no UTF-16.
    Implement `timeOfText` too (abstract): the time of a record by its first line, as

@@ -36,6 +36,11 @@ final class PlainTextFormat : TextFormat
         return false; // a line of plain text has no time
     }
 
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        return true; // there is only the payload
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

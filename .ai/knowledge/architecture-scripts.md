@@ -194,8 +194,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   keeps no records), `topMessages` (templates, the most or the least, ties by first records; a page of that ranked
   list, `TopPage`: from a rank, the rows within a budget, one at least, `Table.total` the messages in all; one path:
   the ranking of the set, a count, a first record and the bytes of the key a message (`RankedMessage`), found in a
-  `log_algebra/message_ranks.MessageRankings` its caller gives (by the set, its reading, `log_ref.sameRecords`, the
-  format its log was decoded by, `LogSource.decoding`: another once descriptions are taken, and the digest of its
+  `log_algebra/message_ranks.MessageRankings` its caller gives (by the set, its reading, `log_ref.sameRecords`, what
+  the texts of its log were read as, `LogSource.textsOf` its snapshot, and the digest of its
   numbers, `RecordNumbers.digest`: none of them held; `per` and the order) or counted as `distinct` counts, no record
   kept, no cell made, and kept there; then the page cut by the
   ranking to what is within the budget before a key is read, the keys of its messages read from their first records
@@ -308,13 +308,18 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   value no field keeps refuses them all, the program still answering. A value kept is read as it was
   (`log_script/script_kept`, `keptNode`): a set is judged by the log of this run when read
   (`log_algebra/operations.rebound`, through the run's own evaluation: its lease, its generation); one that goes on
-  with its log (`KeptQuery.grows`) is that set united with its query over the records written since (`RecordNode.tailOf`:
+  with its log (`KeptQuery.grows`) is that set, its last record of then left out, united with its query from that record on
+  (it may have got more text since, as an unfinished one does; `RecordNode.tailOf`:
   every `all` of the tree narrowed to them, and the numbers of every set found before, so a node built on twice reads
   them alone; made once a run,
-  `KeptQueries`), or the query alone if it is cut by a slice; a set chosen by a condition (`node_reading.readsRecords`), one that can
-  gain no record too, is found anew by its query once the log is decoded another way (descriptions given or let go:
-  `KeptQuery.decoding` against `LogSource.decoding`; a set read before a wait keeps the decoding it was read by,
-  `KeptQueries.decodingOf`); such a union stays in the tree, its other side
+  `KeptQueries`), or the query alone if it is cut by a slice; a set chosen by a condition (`node_reading.readsRecords`) that can
+  gain no record is the list it was while its texts are read as then (`KeptQuery.texts` against `LogSource.textsOf` its snapshot,
+  a `TextsRead`: the decoding, and where the text of the last record of the snapshot ended, told of every text
+  format: 0 of a binary one, whose records are whole) and that record is whole (`LogSource.settled`: else its text may come while the program waits), and read as
+  one that grows otherwise; so the numbers kept are of whole records, and only another decoding makes them wrong: any is
+  found anew by its query once the log is decoded another way (descriptions given
+  or let go), or was so while its program waited (`KeptQueries.outdated`, kept
+  as `KeptQuery.outdated`); such a union stays in the tree, its other side
   shared in its place (`node_bind` `computedApart`: computed whole, the numbers kept would be copied), and its
   caveats are the query's, not those its program had; it may be `KeptQueries.steps` deeper than `setDepth`,
   a record by `operations.reboundRecord` (its generation; gone from the head: null, trimmed), a
@@ -359,7 +364,8 @@ Kept elsewhere and binding here: a reader of records outside the window takes a 
   clock (`LogOutline`, a node of a log not read is of no generation), the snapshot is taken by the
   first value (`LogSources.of`); `log.waitLoaded` / `waitRecords`
   (`ScriptHost.waitLog`), and `log.loading` (`ScriptHost.loading`). Every wait of a program, these and
-  `set.waitFirst` (`script_wait`, which then looks at the records written since only), first lets the logs
+  `set.waitFirst` (`script_wait`, which then looks at the records written since only, from the last one it saw, which may have got more text; that text
+  alone doesn't end the wait of the host, so while that record is unfinished it is looked at again every `lookAgain`), first lets the logs
   go and drops what was computed of their sets (`script_api.letLogsGo`): the program sees them anew after
   it, the values it has stay (a `snapshot()` that is a slice of a bigger set's numbers
   (`RecordNumbers.isPart`) is a copy of its own, so that set is let go); its records are `log.records()` (or `records(from, to)`,

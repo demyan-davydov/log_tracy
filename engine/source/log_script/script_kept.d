@@ -2,12 +2,14 @@
 //! of arrays and objects as it was written (one of plain values packed as JSON: parsed, its caveats going to those of
 //! the run), each set and record of it on its log as it is now (rebound), numbers, times, tables,
 //! windows and texts as they were, a log as a Log of the run (a log let go stops the program as it is read); a set kept
-//! with its query read as the records kept and those of the query written since (if it may gain any), or found anew if
-//! its log is decoded another way now, one set for the run however many times it is read (KeptQueries)
+//! with its query read as the records kept and those of the query from the last record of then on (it may have got
+//! more text, others may have been written since), or found anew if it is cut by a slice and may have changed, or its log is
+//! decoded another way now, or was while the program that kept it waited; one set for the run however many times it is read (KeptQueries)
 module log_script.script_kept;
 
 import log_algebra.caveats : Caveated, Caveats;
 import log_algebra.computed_records : ComputedRecords;
+import log_algebra.log_source : decodingOf, LogSource;
 import log_algebra.record_node : RecordNode;
 import log_algebra.table : Table;
 import log_algebra.value : Moment, RecordRef;
@@ -30,7 +32,9 @@ package struct KeptQueries
 
     private Rebindable!(const RecordNode)[const(RecordNode)] _sets; // by the query kept
     private Rebindable!(const RecordNode)[const(RecordNode)] _queries; // by the set of the run
-    private uint[const(RecordNode)] _decodings; // of the log as each set of the run was read, by the set
+    // By the set of the run made of numbers kept: the decoding they were chosen by (TextsRead.decoding). They are of whole
+    // records alone, so no text but by another decoding changes what they are
+    private uint[const(RecordNode)] _held;
 
     //! @returns the set of this run the query kept `query` was read as; null if it was not read yet
     const(RecordNode) setOf(const RecordNode query)
@@ -39,38 +43,43 @@ package struct KeptQueries
         return found is null ? null : found.get;
     }
 
-    //! Notes `set`, the set of this run the query kept `query` is read as, its log decoded by `decoding` then
-    void note(const RecordNode query, const RecordNode set, uint decoding)
+    //! Notes `set`, the set of this run the query kept `query` is read as
+    void note(const RecordNode query, const RecordNode set)
     {
         _sets[query] = set;
         _queries[set] = query;
-        _decodings[set] = decoding;
     }
 
-    //! @returns the decoding the records of `node`, computed by `now`, are of: an earlier one if it is built on a set
-    //!   read here before the log was decoded by `now` (descriptions given while the program waited for the log): the
-    //!   numbers in that set were chosen by the texts of then, so what is kept of it must be found anew
-    uint decodingOf(const RecordNode node, uint now) const
+    //! Notes that the numbers kept in `set`, a set of this run, are of whole records and were chosen by the decoding `decoding`
+    //! of its log
+    void noteHeld(const RecordNode set, uint decoding)
     {
-        uint found = now;
+        _held[set] = decoding;
+    }
+
+    //! @returns whether `node` is built on a set read here whose numbers were chosen by another decoding than that of `now`,
+    //!   its log (descriptions given while the program waited for the log): what is kept of it must be found anew, at every
+    //!   read until the field is kept again
+    bool outdated(const RecordNode node, const LogSource now) const
+    {
+        bool found;
         bool[const(RecordNode)] seen; // a node of many places looked at once
 
         void look(const RecordNode n)
         {
-            if (n in seen)
+            if (found || n in seen)
                 return;
             seen[n] = true;
-            if (auto decoding = n in _decodings)
+            if (auto held = n in _held)
             {
-                if (*decoding != now)
-                    found = *decoding;
+                found = decodingOf(now) != *held;
                 return;
             }
             foreach (source; n.sources)
                 look(source);
         }
 
-        if (any)
+        if (_held.length)
             look(node);
         return found;
     }
@@ -149,10 +158,12 @@ private Exception internalError(string op)
     return internalFault(op, "no memory for the name of a field");
 }
 
-// A set kept with its query, as a set of this run: the records kept, as the log is now, and those of the query written
-// since if it may gain any; found anew by its query if it grows cut by a slice (positions move as the log grows), or if
-// the log is decoded another way since (descriptions given or let go: the records kept were chosen by other texts). One
-// set for the run however many times it is read
+// A set kept with its query, as a set of this run: the records kept, as the log is now, if it can gain none and its texts
+// are those it was chosen by, for good. Else the records kept before the last one of then, whole since, and those of the
+// query from that one on: it may have got more text, or get it while this program waits, and others may have been written
+// since. The last record of an unfinished format is never settled, though its file grows no more: such a set is read so by every
+// program (the cost is not measured, docs/backlog.md). Found anew by its query if it is cut by a slice (positions move), or if the log is decoded another way since
+// (descriptions given or let go: every record kept was chosen by other texts). One set for the run however many times it is read
 private Value keptQuery(ref Context context, ref ScriptRun run, ref const ScriptResult kept, string op)
 {
     import log_algebra.operations : rebound;
@@ -166,22 +177,29 @@ private Value keptQuery(ref Context context, ref ScriptRun run, ref const Script
     // too). The caveats of a set that grows are of all its program asked: the query gives its own, of the records it
     // reads now
     auto now = rebound(run.host.logs, Caveated!ComputedRecords(set, kept.follows ? Caveats.init : kept.value.caveats), op);
-    const decoding = run.host.logs.of(set.reading.log.log, op).decoding;
+    const source = run.host.logs.of(set.reading.log.log, op);
+    const snapshot = set.reading.snapshot, texts = source.textsOf(snapshot);
+    const mayChange = kept.follows || texts != kept.query.texts || !source.settled(snapshot);
     Rebindable!(const RecordNode) node = query; // found anew as it is
-    if (decoding == kept.query.decoding && !kept.follows)
+    if (!kept.query.outdated && !mayChange)
     {
         hold(run, now.value.numbers.bytes); // a list, as one kept with no query
         node = RecordNode.of(now.value, now.caveats);
+        run.queries.noteHeld(node, texts.decoding);
     }
-    else if (decoding == kept.query.decoding && !query.sliced)
+    else if (!kept.query.outdated && texts.decoding == kept.query.texts.decoding && !query.sliced)
     {
-        // decided by the query: what came since is read. Its numbers are of the values kept, not made for the run:
-        // a set of the run copies them (computed whole: records) and is held then
-        now.caveats.undecided = false;
-        node = RecordNode.unite(RecordNode.of(now.value, now.caveats),
-            RecordNode.tailOf(query, set.reading.snapshot));
+        // The last record is read again whatever its text: one record costs nothing, and it may go on growing while the
+        // program waits. Decided by the query if it grows: what came since is read. The numbers are of the values kept, not
+        // made for the run: a set of the run copies them (computed whole: records) and is held then
+        const last = snapshot > 0 ? snapshot - 1 : 0;
+        if (kept.follows)
+            now.caveats.undecided = false;
+        const whole = ComputedRecords(now.value.reading, now.value.numbers.cut(0, last));
+        node = RecordNode.unite(RecordNode.of(whole, now.caveats), RecordNode.tailOf(query, last));
+        run.queries.noteHeld(node, texts.decoding);
     }
-    run.queries.note(query, node, decoding);
+    run.queries.note(query, node);
     return records(context, run, node);
 }
 

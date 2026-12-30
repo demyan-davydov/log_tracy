@@ -10,6 +10,7 @@
 //! Other records with a time (start of measurement, statistics, LIN...) are
 //! events, their text the payload. Without a date the time is the offset from
 //! the start. With "timestamps relative" the offsets are shown as written.
+//! A line waits for its end (TextFormat.columnsAreFinal): a frame broken after its columns is an event.
 module formats.can.vector_asc;
 
 import formats.can.frame;

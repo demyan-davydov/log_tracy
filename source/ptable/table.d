@@ -11,7 +11,7 @@ import ptable.column : TableColumn;
 import ptable.columnhost : ColumnHost;
 import ptable.columnset;
 import ptable.destination : Destination;
-import ptable.endfollow : EndFollow, EndStep, Whereabouts;
+import ptable.endfollow : EndFollow, EndStep;
 import ptable.layout;
 import ptable.lookchange : LookChange;
 import ptable.navigation;
@@ -20,6 +20,7 @@ public import ptable.pointerdispatch : PointerAction, PointerMessage, PointerTar
 public import ptable.tablepointer : OverKinds;
 import ptable.tablepointer : Capture, TablePointer;
 import ptable.hitregion : Area, areaAt;
+import ptable.rowchanges : RowChangePorts, RowChanges, Standing;
 import ptable.rowcopy;
 import ptable.framepainter : FramePainter, Picked;
 import ptable.rowview : RowEnv, RowView;
@@ -102,13 +103,6 @@ private struct ReportedScroll
     ScrollMetrics rows, columns;
 }
 
-// A row of the table by the id the model gave it (`RowData.id`), or none
-private struct RowKey
-{
-    bool known;
-    ulong id;
-}
-
 final class Table
 {
     /// Which place of the window is kept when the heights of the rows change (a font, the width of the window): null,
@@ -141,9 +135,7 @@ final class Table
     private bool _tableHasFocus = true; // the host says it (`tableHasFocus`): told to the painter with the hooks that may draw by it
     private bool _followEndAble; // `followEnd`: the table may follow the end of its rows
     private EndFollow _follow; // whether it does now
-    private Whereabouts _placed; // where the table last put the rows by itself, and whether somebody moved them up since
-    private Destination _goal; // where the rows are told to come to stand and do not yet surely (none: nowhere): a glide on its way, or a jump to be painted
-    private bool _newList = true; // the rows are other ones (or not yet any): the mode is read anew at the next paint
+    private Standing _standing; // where the table put its rows, where they are told to come, whether they are other ones
     private bool _toldFollowing; // what the host was told of the mode last
 
     private bool _detached; // `detach`: the table left its host for a while
@@ -152,9 +144,7 @@ final class Table
     private TablePointer _mouse; // where the mouse is, what it is over, the press and what the host is to hear of them
     private ScrollMotion _motion; // the scrolls on the host's frames: a drag past the rows, the wheel's step, the coast
     private bool _passOfTick; // the tick of this frame began the pass and read its rows: the paint that follows draws them
-    // The current row by its id, read whenever it moves (`currentMoved`): what a reorder finds it by, the rows at its index being
-    // others by then
-    private RowKey _current;
+    private RowChanges _changes; // what is kept as the rows change
 
     this(TableModel model, ColumnHost host, TablePorts ports)
     {
@@ -167,6 +157,9 @@ final class Table
         _frame = new FramePainter(ports.painter, _store, rows, _store.space);
         _hits = new RowHits(_store, _viewport, rows);
         _mouse = new TablePointer;
+        _standing = new Standing;
+        _changes = new RowChanges(_store, _viewport, _picker, _mouse, _standing,
+            RowChangePorts(&rowId, &halt, () { setSelection(false); }, &letPressGo, &forgetPicks));
         _store.listen((const ModelChange change) { modelChanged(change); }, (const LayoutChange change) { layoutChanged(change); });
     }
 
@@ -390,13 +383,25 @@ final class Table
     {
         if (change.kind == ModelChange.Kind.reordered)
         {
-            reorder(change);
+            _changes.reordered(change, _follow.following);
             invalidate();
             return;
         }
         if (change.kind == ModelChange.Kind.tailReplaced)
         {
-            replaceTail(change);
+            _changes.tailReplaced(change);
+            invalidate();
+            return;
+        }
+        if (change.kind == ModelChange.Kind.rowCame)
+        {
+            _changes.rowCame(change);
+            invalidate();
+            return;
+        }
+        if (change.kind == ModelChange.Kind.rowLeft)
+        {
+            _changes.rowLeft(change);
             invalidate();
             return;
         }
@@ -407,131 +412,23 @@ final class Table
         if (change.kind == ModelChange.Kind.headGone)
             dropHead(change.last);
         if (change.kind == ModelChange.Kind.count)
-            _goal.replacedFrom(change.first); // a glide to a row that is no more goes its pixels and lands on none
+            _standing.goal.replacedFrom(change.first); // a glide to a row that is no more goes its pixels and lands on none
         if (change.kind == ModelChange.Kind.everything)
-        {
-            halt(); // the rows are other ones: what coasted along the old ones is over, they start at their top
-            _viewport.forgetPlace(); // the place kept would be a row of the old list
-            _viewport.dropPending();
-            _viewport.scrollToRow(0, 0);
-            if (change.keepsFollowing && _follow.following)
-                _placed.put(_viewport.state); // the same rows read anew: no list of another's, nor a move; the next paint puts the end in view
-            else
-                _newList = true;
-            forgetPicks(); // the same numbers are other rows now: nothing stays picked (the host hears only a press cancelled, a leave of the mouse)
-        }
+            _changes.replaced(change.keepsFollowing && _follow.following);
         invalidate();
     }
 
-    // The rows from `change.first` on replaced as they grew (`ModelChange.Kind.tailReplaced`), each with its id: the window
-    // stays, as does a scroll under way (its moves are pixels, the rows above `first` the same); all that is picked stays if it
-    // is above the rows replaced (`picksFrom`), else the current row alone, by its id, nobody told (the same row). A current row among them
-    // that was not picked is no reason to let go of the others, nor is it picked now
-    private void replaceTail(const ModelChange change)
-    {
-        const current = _current;
-        const picked = _picker.selected >= 0;
-        const touched = picksFrom(change.first);
-        _store.modelChanged(change);
-        size_t at;
-        const found = rowOfKey(current, at);
-        if (!touched)
-            _picker.tailReplaced(change.first, found ? at : -1);
-        else
-        {
-            forgetPicks();
-            if (found)
-                _picker.restore(at, picked);
-        }
-        _goal.replacedFrom(change.first); // a glide to a row that is no more goes its pixels and lands on none
-        // `_placed` stays: the table moved nothing (followStep)
-    }
-
-    // The same rows in another order, maybe with more (`ModelChange.Kind.reordered`), each with its id: the current row is the same row again, alone
-    // (picked if it was) and not shown, nobody told (`TableEvents.rowSelected` gave the host its id, which is the same; told, the host
-    // would take it for a pick of the user's); the row the user
-    // saw first (`firstSeenAnchor`) stands where it stood, unless the table follows the end (it goes on). What else was picked, the text selected, a press, a scroll under way, a place kept:
-    // gone with the old order. An id not found (the model broke its promise): at the top, nothing current. The id of the row seen
-    // is that of the row the last pass read, the store not brought up to date (`entry` would: it may let the rows go and read
-    // them again of the model, in the new order already): what the user saw
-    private void reorder(const ModelChange change)
-    {
-        const seen = firstSeenAnchor(_viewport.slots, _viewport.height);
-        const seenKey = seen.valid ? heldKeyOf(seen.row) : RowKey.init;
-        const current = _current;
-        const picked = _picker.selected >= 0;
-        _store.modelChanged(change);
-        halt();
-        _viewport.forgetPlace();
-        _viewport.dropPending();
-        forgetPicks();
-        size_t at;
-        if (rowOfKey(current, at))
-            _picker.restore(at, picked); // nobody is told, as of rows gone from the top: the same row
-        if (_follow.following)
-            return; // the end stays in view: the next paint puts it there
-        if (rowOfKey(seenKey, at))
-            _viewport.scrollToRow(at, seen.at);
-        else
-        {
-            _viewport.scrollToRow(0, 0);
-            _newList = true;
-        }
-        _placed.put(_viewport.state); // no move of the user's
-    }
-
-    // Whether something picked is at the row `row` or after it: the rows picked, the text selected, a press
-    private bool picksFrom(size_t row) const
-    {
-        const at = cast(long) row;
-        const ranges = _picker.rows.ranges;
-        if (ranges.length && ranges[$ - 1].last >= row)
-            return true;
-        if (_picker.text.hasText && _picker.text.range.end.row >= row)
-            return true;
-        if (_picker.text.pressed && (!_picker.text.pressHasPosition || _picker.text.pressPosition.row >= row))
-            return true;
-        return _mouse.heldRow >= at;
-    }
-
-    // The current row moved (`PickPorts.moved`): its id is read now, while the rows are those the index was of
+    // The current row moved (`PickPorts.moved`)
     private void currentMoved(long row)
     {
-        _current = row >= 0 ? keyOf(cast(size_t) row) : RowKey.init;
+        _changes.currentMoved(row);
     }
 
-    // A row by its id (`RowData.id`), known as the rows are now: none for one that is not there
-    private RowKey keyOf(size_t row)
-    {
-        auto e = entry(row);
-        return e.valid ? RowKey(true, e.data.id) : RowKey.init;
-    }
-
-    // The id of a row the last pass read (on the screen), as the pass read it
-    private RowKey heldKeyOf(size_t row)
-    {
-        auto e = _store.entry(row);
-        return e.valid ? RowKey(true, e.data.id) : RowKey.init;
-    }
-
-    // The row of `key` in the rows as they are now: false for none, or one the model has no more
-    private bool rowOfKey(const RowKey key, out size_t row)
-    {
-        return key.known && _store.model.indexOf(key.id, row);
-    }
-
-    // The rows before `gone` went from the top (`ModelChange.Kind.headGone`): the window stays on the rows it showed (at the top if
-    // its first one went), what is picked and selected of the rows left stays with them (nobody is told: the current row is the
-    // same row or none), a press on a row gone is cancelled, one on a row left goes on. Following the end goes on: the table moved
-    // the rows, nobody else did
+    // The rows before `gone` went from the top: what the rows are known by goes with them (`RowChanges.headGone`), the text selected of the
+    // rows left too; a press on a row gone is cancelled, one on a row left goes on
     private void dropHead(size_t gone)
     {
-        const before = _viewport.state;
-        _goal.dropHead(gone);
-        if (_viewport.dropHead(gone))
-            halt(); // what coasted along the rows on screen is over: they went
-        _placed.dropHead(gone, before, _viewport.state);
-        _picker.dropHead(gone);
+        _changes.headGone(gone);
         auto capture = _mouse.dropHead(gone);
         if (!_picker.text.dropHead(gone) && capture != Capture.letGo)
             capture = _mouse.cancel(); // the text press was on a row gone
@@ -617,7 +514,7 @@ final class Table
     private void halt()
     {
         _motion.stop();
-        _goal = Destination.init;
+        _standing.goal = Destination.init;
     }
 
     // The rows, laid out, are put where `to` says by the heights as they are, until they stand there: the rows that come into view set the
@@ -637,18 +534,18 @@ final class Table
     // The rows, laid out, are where a glide or a jump left them: they are put where it was told to bring them
     private void landGoal()
     {
-        if (!_goal.known || _motion.active)
+        if (!_standing.goal.known || _motion.active)
             return;
-        land(_goal);
-        _goal = Destination.init;
+        land(_standing.goal);
+        _standing.goal = Destination.init;
     }
 
     // Somebody else than the table is about to move the rows (a bar, a key, a jump): what moves them by itself stops, and the move counts
-    // for following the end (`Whereabouts`). Who moves `_viewport` in another way tells `_placed` itself
+    // for following the end (`Whereabouts`). Who moves `_viewport` in another way tells `_standing.placed` itself
     private void foreignMove()
     {
         halt();
-        _placed.noteMove();
+        _standing.placed.noteMove();
     }
 
     /// The rows move by `pixels` (down is positive) at the next paint; what piled up stays within a screen
@@ -673,7 +570,7 @@ final class Table
             const glided = _motion.active;
             const glides = _motion.wheel(pixels, timestampMs, _store.space.regions.rows.h);
             if (glides || glided && !_motion.active)
-                _goal = Destination.init; // the wheel took over from a glide to a place, or put an end to it
+                _standing.goal = Destination.init; // the wheel took over from a glide to a place, or put an end to it
             if (glides)
                 events.needFrame();
         }
@@ -684,8 +581,8 @@ final class Table
     {
         _motion.dragStop(); // the fingers take over from a drag past the rows
         _motion.pan(pixels, timestampMs);
-        _goal = Destination.init;
-        _placed.noteMove();
+        _standing.goal = Destination.init;
+        _standing.placed.noteMove();
         prepare();
         _viewport.scrollBy(pixels, _store.fallbackHeight);
         invalidate();
@@ -756,7 +653,7 @@ final class Table
         prepare();
         _viewport.scrollToFraction(fraction);
         if (fraction >= 1)
-            _goal = Destination.atEnd; // the thumb is at the bottom: so is the last row, however high the rows there are
+            _standing.goal = Destination.atEnd; // the thumb is at the bottom: so is the last row, however high the rows there are
         invalidate();
     }
 
@@ -811,7 +708,7 @@ final class Table
                     events.followingEnd(false);
             }
         }
-        _newList = true;
+        _standing.newList = true;
         invalidate();
     }
 
@@ -835,8 +732,8 @@ final class Table
             return;
         halt(); // what coasted is over: the table stands where it is put
         _follow.following = on;
-        _placed.put(_viewport.state); // where the rows stand now is no move of another's: it would turn the mode off before it began
-        _newList = false; // nor are rows replaced since the last paint: the user asked for the end of these
+        _standing.placed.put(_viewport.state); // where the rows stand now is no move of another's: it would turn the mode off before it began
+        _standing.newList = false; // nor are rows replaced since the last paint: the user asked for the end of these
         invalidate();
     }
 
@@ -983,9 +880,9 @@ final class Table
             jumpThenGlide(to, _viewport.topOf(_viewport.rowOf(to)), timestampMs);
             return;
         }
-        _placed.noteMove();
+        _standing.placed.noteMove();
         _viewport.goTo(to);
-        _goal = to; // the paint finds the place again by the heights of the rows there
+        _standing.goal = to; // the paint finds the place again by the heights of the rows there
     }
 
     // ---- painting ----
@@ -1038,11 +935,11 @@ final class Table
     {
         if (!_followEndAble)
             return;
-        const step = _follow.step(_placed.movedUp(_viewport.state), _viewport.endInView(), _newList);
-        _newList = false;
+        const step = _follow.step(_standing.placed.movedUp(_viewport.state), _viewport.endInView(), _standing.newList);
+        _standing.newList = false;
         if (step == EndStep.stick)
             land(Destination.atEnd);
-        _placed.put(_viewport.state);
+        _standing.placed.put(_viewport.state);
         if (_toldFollowing != _follow.following)
         {
             _toldFollowing = _follow.following;
@@ -1290,8 +1187,13 @@ final class Table
     {
         setSelection(false);
         _picker.selectRow(-1, Pick.replace);
-        // the press was on rows that are gone: the mouse first, so the host hears it cancelled and the mouse over nothing (not the old row
-        // again) until the next paint asks what is under the point now; then the table's own press
+        letPressGo();
+    }
+
+    // The press was on rows that are gone: the mouse first, so the host hears it cancelled and the mouse over nothing (not the old row
+    // again) until the next paint asks what is under the point now; then the table's own press
+    private void letPressGo()
+    {
         const pressedRow = _mouse.heldRow, pressedColumn = _mouse.heldColumn;
         captured(_mouse.reset());
         if (pressedRow >= 0)
@@ -1486,7 +1388,7 @@ final class Table
         const jump = _viewport.jumpToGlide(row, dy, top, approach, _store.fallbackHeight);
         if (jump != Jump.none)
         {
-            _placed.noteMove();
+            _standing.placed.noteMove();
             layout();
             // the row was put `lead` windows from `dy`, itself more than a window above the top for a tall row: wherever it is now
             top = _viewport.topWithin(row, double.infinity);
@@ -1496,7 +1398,7 @@ final class Table
         const far = jump == Jump.far;
         if (abs(top - dy) >= hair && _motion.glideTo(top - dy, timestampMs, far ? farShape : wheelShape, !far))
             events.needFrame();
-        _goal = to;
+        _standing.goal = to;
     }
 
     /// The row `index` is shown: when it is not in view the rows move so that it stands with `revealMargin` pixels left on the side it came
@@ -1524,12 +1426,12 @@ final class Table
         layoutNow();
         // a press that began before it never ended is over, a coast too, wherever it is pressed; a row gliding into view
         // lands now, so what is pressed (the second click of a double one) is where it is going to stay
-        const goal = _goal;
+        const goal = _standing.goal;
         const lands = _motion.press();
         halt();
         if (lands)
         {
-            _placed.noteMove();
+            _standing.placed.noteMove();
             land(goal);
             invalidate();
         }
@@ -1600,7 +1502,7 @@ final class Table
             beginPass();
             _passOfTick = true;
             prepare();
-            _placed.noteMove();
+            _standing.placed.noteMove();
             _viewport.scrollBy(step.pixels, _store.fallbackHeight);
             layout();
             landGoal(); // the last frame of a glide
@@ -2932,6 +2834,214 @@ unittest
     f.table.paint(f.canvas);
     assert(f.table.currentRow(row) && row == 4 + 5 && f.table.selectedCount == 1, "touched: the current row alone");
     assert(!f.table.hasTextSelected);
+}
+
+@("Table: a row that left under the window: only a table that follows its end moves")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    foreach (follows; [false, true])
+    {
+        auto f = make(1000);
+        f.table.followEnd(true);
+        f.table.paint(f.canvas);
+        f.table.selectRow(2, Pick.replace);
+        f.table.selectRow(4, Pick.extend);
+        if (follows)
+            f.table.setFollowingEnd(true);
+        else
+            f.table.scrollTo(100);
+        f.table.paint(f.canvas);
+        const before = f.table.position;
+        f.model.rowLeft(iota(999UL).array, 999);
+        f.table.paint(f.canvas);
+        long row;
+        assert(f.table.currentRow(row) && row == 4 && f.table.selectedCount == 3);
+        assert(f.table.isFollowingEnd == follows && (f.table.position == before) == !follows);
+        assert(!follows || f.table._viewport.endInView, "the last row left is in view");
+    }
+}
+
+@("Table: a row that came or left above the window leaves it on the rows it showed; at the top of the list the window stays at the top")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota, only;
+
+    auto f = make(1000);
+    f.table.scrollTo(100);
+    f.table.paint(f.canvas);
+    f.table.scrollBy(6); // the first row on the screen is cut
+    f.table.paint(f.canvas);
+    const at = f.table.position;
+    assert(at == ViewState(100, 6));
+    f.model.rowLeft(chain(iota(50UL), iota(51UL, 1000UL)).array, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(99, 6), "a row above it left");
+    f.model.rowCame(iota(1000UL).array, 50);
+    f.table.paint(f.canvas);
+    assert(f.table.position == at, "and came back");
+    f.model.rowCame(chain(iota(100UL), only(2000UL), iota(100UL, 1000UL)).array, 100);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(101, 6), "right above the first one");
+    f.model.rowLeft(chain(iota(100UL), only(2000UL), iota(101UL, 1000UL)).array, 101);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(101, 0), "the first one itself: the next one is whole");
+
+    f.table.scrollTo(0);
+    f.table.paint(f.canvas);
+    f.model.rowCame(chain(only(3000UL), iota(100UL), only(2000UL), iota(101UL, 1000UL)).array, 0);
+    f.table.paint(f.canvas);
+    assert(f.table.position == ViewState(0, 0), "the top of the list");
+}
+
+@("Table: a row that came or left moves the current row, which is the same row, though the model answers by a later order already")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(300, Pick.replace);
+    // 50 left, and 5 rows were merged at 200 in the same round: told one after the other, the model is of after both
+    auto numbers = chain(iota(50UL), iota(51UL, 200UL), iota(2000UL, 2005UL), iota(200UL, 1000UL)).array;
+    f.model.rowLeft(numbers, 50);
+    f.model.reorderGrown(numbers, 199);
+    f.table.paint(f.canvas);
+    long row;
+    assert(f.table.currentRow(row) && f.model.order[cast(size_t) row] == 300, "the row that was current");
+}
+
+@("Table: the keys go on from the end of the rows picked when the current row left")
+unittest
+{
+    import std.array : array;
+    import std.range : chain, iota;
+
+    foreach (upwards; [false, true])
+    {
+        auto f = make(1000);
+        f.table.paint(f.canvas);
+        f.table.selectRow(upwards ? 14 : 10, Pick.replace);
+        f.table.selectRow(upwards ? 10 : 14, Pick.extend);
+        const gone = upwards ? 10 : 14;
+        f.model.rowLeft(chain(iota(cast(ulong) gone), iota(gone + 1UL, 1000UL)).array, gone);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(10, 13)]);
+        f.table.key(upwards ? Key.up : Key.down, Pick.extend);
+        assert(f.table.selectedRanges == [upwards ? RowRange(9, 13) : RowRange(10, 14)]);
+    }
+}
+
+@("Table: a row that left takes itself alone from the rows picked, one that came is not picked; the current row is the same row, or the next of the rows picked")
+unittest
+{
+    import std.algorithm.iteration : filter;
+    import std.array : array;
+    import std.range : chain, iota, only;
+
+    foreach (upwards; [false, true]) // the current row is the last picked, or the first
+    {
+        auto f = make(100);
+        f.table.paint(f.canvas);
+        f.table.selectRow(upwards ? 99 : 50, Pick.replace);
+        f.table.selectRow(upwards ? 50 : 99, Pick.extend);
+        f.table.scrollTo(40);
+        f.table.paint(f.canvas);
+        const before = f.table.position;
+        f.model.rowLeft(iota(99UL).array, 99);
+        f.table.paint(f.canvas);
+        long row;
+        assert(f.table.selectedRanges == [RowRange(50, 98)] && f.table.position == before);
+        assert(f.table.currentRow(row) && row == (upwards ? 50 : 98), "the one that left was current: the last one left is");
+
+        // Amid the rows picked (a log sorted by time), with rows appended too
+        f.model.rowLeft(chain(iota(60UL), iota(61UL, 99UL), iota(200UL, 203UL)).array, 60);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(50, 97)]);
+        f.model.rowCame(chain(iota(55UL), only(300UL), iota(55UL, 60UL), iota(61UL, 99UL), iota(200UL, 203UL)).array, 55);
+        f.table.paint(f.canvas);
+        assert(f.table.selectedRanges == [RowRange(50, 54), RowRange(56, 98)], "the row that came is not picked");
+        assert(f.table.currentRow(row) && row == (upwards ? 50 : 98));
+    }
+}
+
+@("Table: the last row left while it was current: the last one now is picked in its place, the keys go on from it")
+unittest
+{
+    import std.array : array;
+    import std.range : iota, retro;
+
+    foreach (all; [false, true])
+    {
+        auto f = make(1000);
+        f.table.events.rowSelected = (size_t item, ulong id, bool delayed) {};
+        f.table.paint(f.canvas);
+        f.table.selectRow(999, Pick.replace);
+        if (all)
+            f.table.selectAll();
+        size_t told;
+        f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
+        f.model.rowLeft(iota(999UL).array, 999);
+        f.table.paint(f.canvas);
+        long row;
+        assert(f.table.currentRow(row) && row == 998 && f.table.selectedCount == (all ? 999 : 1) && told == 0, "no pick of the user's");
+        f.model.reorder(iota(999UL).retro.array);
+        f.table.paint(f.canvas);
+        assert(f.table.currentRow(row) && row == 0, "known by its id from then on");
+        f.model.reorder(iota(999UL).array);
+        f.table.paint(f.canvas);
+        f.table.key(Key.up);
+        assert(f.table.selectedRanges == [RowRange(997, 997)], "not a jump over the rows");
+    }
+}
+
+@("Table: the only row picked left a list that picks none in its place: nothing is picked, the keys go on from the nearest row")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(1000);
+    f.table.paint(f.canvas);
+    f.table.selectRow(999, Pick.replace);
+    size_t told;
+    f.table.events.rowSelected = (size_t item, ulong id, bool delayed) { ++told; };
+    f.model.rowLeft(iota(999UL).array, 999, true);
+    f.table.paint(f.canvas);
+    assert(f.table.selectedCount == 0 && told == 0);
+    f.table.key(Key.up);
+    assert(f.table.selectedRanges == [RowRange(997, 997)], "not a jump over the rows");
+}
+
+@("Table: a row that left or came lets go of the text selected and of a press only from it on")
+unittest
+{
+    import std.array : array;
+    import std.range : iota;
+
+    auto f = make(100);
+    f.table.paint(f.canvas);
+    f.table.selectRow(2, Pick.replace);
+    f.table.selectBetween(30, 21 + 3, 60, 21 + 16 + 3); // the text of rows 0 to 1
+    const text = f.table.copyText();
+    f.model.rowLeft(iota(99UL).array, 99);
+    f.table.paint(f.canvas);
+    assert(f.table.hasTextSelected && f.table.copyText() == text, "above the row that left");
+    f.model.rowLeft([0UL] ~ iota(2UL, 99UL).array, 1);
+    f.table.paint(f.canvas);
+    long row;
+    assert(!f.table.hasTextSelected && f.table.currentRow(row) && row == 1 && f.table.selectedCount == 1);
+
+    f.table.mouseDown(30, 21 + 16 * 4 + 3, Pick.replace); // row 4
+    assert(f.table._picker.text.pressed);
+    f.model.rowLeft([0UL] ~ iota(2UL, 98UL).array, 97);
+    assert(f.table._picker.text.pressed, "a press above goes on");
+    f.model.rowLeft([0UL] ~ iota(3UL, 98UL).array, 1);
+    assert(!f.table._picker.text.pressed, "its row is another one: no click of it");
 }
 
 @("Table: rows reordered as they grew that touch what is picked keep a scroll under way: the window is not moved")
@@ -5347,9 +5457,9 @@ unittest
         f.table.reveal(f.table.lastVisible.row + 3, f.now);
         f.table.tick(f.now += 16);
         f.table.tick(f.now += 16);
-        assert(f.table._motion.active && f.table._goal.known);
+        assert(f.table._motion.active && f.table._standing.goal.known);
         f.model.tell(ModelChange(kind, 301, 600));
-        assert(f.table._motion.active && !f.table._goal.known);
+        assert(f.table._motion.active && !f.table._standing.goal.known);
         f.table.mouseDown(50, 100);
         f.table.mouseUp(50, 100);
         assert(!f.table._motion.active);
@@ -5364,7 +5474,7 @@ unittest
     f.table.scrollTo(300);
     f.table.paint(f.canvas);
     f.table.reveal(f.table.lastVisible.row + 3, f.now);
-    const left = f.table._viewport.topOf(f.table._goal.row) - f.table._viewport.topFor(f.table._goal);
+    const left = f.table._viewport.topOf(f.table._standing.goal.row) - f.table._viewport.topFor(f.table._standing.goal);
     f.table.wheel(-left, f.now);
     assert(!f.table._motion.active, "a step as long as the way left");
     const before = f.table.position;

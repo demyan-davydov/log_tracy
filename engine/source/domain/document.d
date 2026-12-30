@@ -49,16 +49,16 @@ struct DescriptionsState
     TrText problem; /// why `read` couldn't be read
 }
 
-//! The views whose rows an anchor changed: the row of its message came into the view (an
-//! anchor set) or left it (an anchor cleared). A view that showed the message already, by its
-//! filter or its search, keeps its rows as they were
-struct AnchorRows
+//! The views the row of a message came into or left in place, the other rows as they were: an anchor was set or cleared
+//! (AnchorChange). False of a view that shows the message as before, though its row may read
+//! otherwise, or still doesn't show it
+struct RecordRows
 {
-    size_t message; /// the message of the anchor (DocumentItem.realIndex)
-    bool main; /// the row changed in the main view
-    bool search; /// the row changed in the search view
+    size_t message; /// (DocumentItem.realIndex)
+    bool main; /// its row came into the main view, or left it
+    bool search; /// its row came into the search view, or left it
 
-    //! A row came or went in a view: the tables follow it, else they only repaint their rows
+    //! A row came or went in a view: the tables follow it, else they only read or paint their rows again
     bool moved() const pure nothrow @nogc @safe
     {
         return main || search;
@@ -72,7 +72,7 @@ struct AnchorChange
     //! Taken while a pass of the index runs: the views list it, or not, once the pass stops
     //! for it, AnchorApplied tells the rows that changed then
     bool pending;
-    AnchorRows rows; /// the rows that changed, of a change applied at once (not pending)
+    RecordRows rows; /// the rows that came or went, of a change applied at once (not pending)
 
     bool opCast(T : bool)() const pure nothrow @nogc @safe
     {
@@ -85,7 +85,8 @@ struct AnchorChange
 //! ui.main_view_fsm and ui.search_view_fsm. Under one version of a view its positions keep their records, but a view
 //! sorted by time whose records were merged as the log grew (OrderReplaced.tailMerged): the positions from the
 //! first one replaced on show other records, and there are more of them (fewer maybe in a view whose filter or search was
-//! stopped, which has no content to show).
+//! stopped, which has no content to show); and one a message came into or left in place (RecordRows): the positions after it
+//! moved by one.
 interface DocumentView
 {
     size_t itemsCount() nothrow @nogc;
@@ -139,7 +140,7 @@ enum StreamWait
 {
     none, //! not a stream, or its records are there (or it ended, with nothing to say of that)
     connecting, //! the server or the port is not there yet, or gone (a local port that can't be bound): tried again
-    waiting, //! connected, no whole record came yet (bytes may have: a line without its end)
+    waiting, //! connected, no record came yet (bytes may have: a line whose columns are not told)
     unkept, //! its bytes can't be kept (DocumentState.spoolFailed) and no record came of them
 }
 
@@ -740,7 +741,46 @@ struct OrderState
 //! (a filter or a format asked for meanwhile): they are shown from the top then
 struct AnchorApplied
 {
-    AnchorRows rows;
+    RecordRows rows;
+}
+
+//! The row of the message of a TextGrown in one view
+struct GrownRow
+{
+    enum Fate : ubyte
+    {
+        none, //!< the view shows no row of it
+        stayed, //!< it is where it was, and reads otherwise
+        came, //!< into the view: the new text is what its filter, or the search, looks for
+        left, //!< the new text is what they leave out
+    }
+
+    Fate fate;
+    size_t position; //!< of the row in the view; of one that left, where it was
+
+    //! The rows after it are numbered otherwise now
+    bool moved() const pure nothrow @nogc @safe
+    {
+        return fate == Fate.came || fate == Fate.left;
+    }
+}
+
+//! The last message, shown while it could still grow (RecordStore.findUnfinished), got more text (or an end mark of the log it
+//! was shown with was written over). Its number, time, level and fields are the same, its payload is not: its row is to be read
+//! and measured again. Published up to twice for one growth, each in its round as HeadTrimmed:
+//! - as the text is read, the pass still going on (a search over the lines after it, for long maybe): its rows `stayed`;
+//! - after the pass, before the ends of its operations, only if a row `came` or `left`. Not of views to be built anew
+struct TextGrown
+{
+    size_t message; //!< (DocumentItem.realIndex)
+    GrownRow main; //!< its row in the main view
+    GrownRow search; //!< and in the search view
+
+    //! A row came or went in a view
+    bool moved() const pure nothrow @nogc @safe
+    {
+        return main.moved || search.moved;
+    }
 }
 
 //! The ring of a stream let the head of the log go (the records before the first left, their rows

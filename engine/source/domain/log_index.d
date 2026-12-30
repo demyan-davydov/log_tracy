@@ -32,7 +32,7 @@ import utils.background_slot;
 import utils.big_memory : BigBuffer;
 import utils.fatal : dieOn;
 import domain.document_item;
-import domain.document : AnchorRows, AttachmentsChanged, Document, DocumentState, OperationFinished, ViewCounts;
+import domain.document : AttachmentsChanged, Document, DocumentState, GrownRow, OperationFinished, RecordRows, TextGrown, ViewCounts;
 
 import utils.event_bus.event_bus_interface : SignalProducer;
 
@@ -60,6 +60,14 @@ struct IndexGrown
     //! rows from a position on show other records. Told at once, whatever the pass does next
     bool tailMerged;
     size_t mainFrom, searchFrom; //!< of tailMerged: the first position of the main view and of the search view replaced
+}
+
+//! A pass read more text of the last record, shown while unfinished (RecordStore.findUnfinished): its rows read it from now
+//! on. Told at once, before the stages after go on, however long they take: what the filter and the search make of the text
+//! is checked once the pass ended (LogIndex.recheckGrown). Published from the worker thread
+struct LastRecordGrown
+{
+    size_t record;
 }
 
 //! A pass of LogIndex ended (see LogIndex.runPass). Published from the worker
@@ -123,12 +131,16 @@ struct LogIndex
 
     private size_t _seenBytes; // the bytes the source had when a pass last caught up with it
     //! The tail of the bytes of the last pass, if it ended with a record cut by it, which waits
-    //! for its rest where it is; size_t.max if not. Written by the worker under the mutex
+    //! for its rest where it is, maybe shown so far (RecordStore.findUnfinished); size_t.max if not. Written by the worker under the mutex
     private size_t _tailWaitedAt = size_t.max;
     private bool _loaded; // a pass reached the end of the source once: the load is over
     //! The first record held by the messages of ranges the next pass gives up (closeRanges),
     //! size_t.max: none asked. Of the UI thread while no pass runs, of the worker of a pass
     private size_t _closeRangesFrom = size_t.max;
+    private enum noRecord = size_t.max;
+    // The record whose text a pass read more of (LastRecordGrown), till the views follow it (recheckGrown). Of the worker of a
+    // pass, of the UI thread while none runs
+    private size_t _recordToRecheck = noRecord;
     private Anchors _anchors; // as they were when last told: the worker reads them
     private IndexGrown _grown; // rows its positions don't tell of were added, to be published
     private size_t _toldAttachments; // attachmentsState() AttachmentsChanged last told: of the worker
@@ -245,6 +257,7 @@ struct LogIndex
             _views.filterMain(filter !is null);
         _view.restart(filter, _store.first); // from the first record left
         _search.restart(null, _views.mainFirst); // the search asked for went with the view it ran over
+        _recordToRecheck = noRecord; // a pass checks every record
         _anchors = anchors;
         _batchDue = false;
     }
@@ -889,61 +902,130 @@ struct LogIndex
     //! main view it moved.
     //! Must be called from the UI thread while no pass is running.
     //! @param anchors - the anchors after the change: a later pass reads them
-    //! @return the views whose rows changed
-    AnchorRows updateAnchor(size_t msgIndex, bool anchored, Anchors anchors)
+    //! @return the views its row came into or left
+    RecordRows updateAnchor(size_t msgIndex, bool anchored, Anchors anchors)
     {
         assert(!_backgroundSlot.busy(), "indexes are being built");
 
         _anchors = anchors;
-        auto rows = AnchorRows(msgIndex);
         if (msgIndex < _store.first)
-            return rows; // gone with the head of the log: no row shows it
+            return RecordRows(msgIndex); // gone with the head of the log: no row shows it
         if (msgIndex >= _views.recordsInOrder(_store.length))
-            return rows; // added since the sort, waiting for a batch: shown once the order takes it
-        // Of an anchor cleared: whether the message stays in each view by its own match.
-        // Worked out before the lock: it decodes
-        bool inView = true, inSearch = false;
+            return RecordRows(msgIndex); // added since the sort, waiting for a batch: shown once the order takes it
+        auto main = Place.listed, search = Place.listed;
         if (!anchored)
         {
-            // The search runs over the main view: a message hidden by the view filter
-            // is not a search result either
-            inView = !_views.mainFiltered || (_view.filter !is null && messageMatches(_view.filter, msgIndex));
-            inSearch = inView && _search.filter !is null && messageMatches(_search.filter, msgIndex);
+            // Whether the message stays in each view by its own match, worked out before the lock: it decodes. The
+            // search runs over the main view: a message hidden by the view filter is not a search result either
+            const inView = !_views.mainFiltered || (_view.filter !is null && messageMatches(_view.filter, msgIndex));
+            const inSearch = inView && _search.filter !is null && messageMatches(_search.filter, msgIndex);
+            main = inView ? Place.asIs : Place.unlisted;
+            search = inSearch ? Place.asIs : Place.unlisted;
         }
+        synchronized (mutex)
+            return place(msgIndex, main, search);
+    }
 
+    //! @brief The views follow the text that came to the last record, shown while unfinished (LastRecordGrown):
+    //! what a filter and the search made of the text before may be otherwise now. An anchored record stays; a filter or
+    //! a search stopped keeps what it has. The record is remembered however the pass that read the text ended, till this
+    //! call, which forgets it, or till the views are built anew (setViewFilter).
+    //! Must be called from the UI thread while no pass is running.
+    //! @param hasAnchor - the anchors of now: those set while the pass ran, not given yet by updateAnchor, among them
+    //! @param grown - the record, the views its row came into or left, and where it is or was there
+    //! @return false if no row came or went. So too of a record no view holds: gone with the head of the log, or waiting
+    //!   for a batch of a sorted view, which checks it; and of a source lost, whose bytes tell nothing
+    bool recheckGrown(scope bool delegate(size_t record) const pure nothrow @nogc hasAnchor, out TextGrown grown)
+    {
+        assert(!busy, "a pass is running");
+        const record = _recordToRecheck;
+        _recordToRecheck = noRecord;
+        if (record == noRecord || record < _store.first || record >= _views.recordsInOrder(_store.length))
+            return false;
+        // Before the lock: it decodes
+        auto main = Place.asIs, search = Place.asIs;
+        const anchored = hasAnchor(record);
+        if (_view.live)
+            main = anchored || messageMatches(_view.filter, record) ? Place.listed : Place.unlisted;
+        if (_search.live)
+            search = anchored || main != Place.unlisted && _search.filter !is null && messageMatches(_search.filter, record)
+                ? Place.listed : Place.unlisted;
+        if (_store.lost)
+            return false; // decoded of zeros
         synchronized (mutex)
         {
-            size_t position; // of the message in the main view: its rank without a filter
-            if (!_views.mainFiltered)
-                _views.mainPositionOf(msgIndex, _store.length, position);
-            // The filter lists the message, or a pass decides when it gets there. A
-            // stopped filter is left as it is: no pass adds to it. What it covers are ranks
-            size_t rank;
-            _views.rankOf(msgIndex, rank); // held: one added since the sort went back above
-            const covered = !_views.mainFiltered || _view.stopped || _view.covers(rank);
-            if (covered && _views.mainFiltered)
-            {
-                if (anchored)
-                    rows.main = _views.listMain(msgIndex, position);
-                else if (!inView)
-                    rows.main = _views.unlistMain(msgIndex, position);
-                else
-                    _views.mainPositionOf(msgIndex, _store.length, position);
-            }
-            // A stopped search lists nothing; one that hasn't got to the row lists it, or
-            // not, when it gets there
-            const searched = covered && _search.covers(position);
-            if (rows.main)
-                _search.moved(position, anchored); // it covers the same rows as before
-            if (searched && anchored)
-                rows.search = _views.listSearch(msgIndex);
-            else if (searched && !inSearch)
-                rows.search = _views.unlistSearch(msgIndex);
-            // The row the search takes next: an anchor is listed whatever it finds, so it
-            // is taken now, as the pass would
-            else if (covered && anchored && _search.takeNext(position))
-                rows.search = _views.listSearch(msgIndex);
+            const before = rowsOf(record);
+            place(record, main, search);
+            const after = rowsOf(record);
+            grown = TextGrown(record, movedRow(before.main, after.main), movedRow(before.search, after.search));
         }
+        return grown.moved;
+    }
+
+    //! @returns the rows of the last record, whose text grew, where the views show it now
+    TextGrown grownInPlace(size_t record)
+    {
+        synchronized (mutex)
+            return rowsOf(record);
+    }
+
+    // The rows of the record as the views are: stayed, or none. Under the mutex
+    private TextGrown rowsOf(size_t record) const nothrow @nogc
+    {
+        auto grown = TextGrown(record);
+        if (_views.mainPositionOf(record, _store.length, grown.main.position))
+            grown.main.fate = GrownRow.Fate.stayed;
+        if (_views.searchPositionOf(record, grown.search.position))
+            grown.search.fate = GrownRow.Fate.stayed;
+        return grown;
+    }
+
+    // What became of a row of a view, by where it was and where it is
+    private static GrownRow movedRow(GrownRow before, GrownRow after) pure nothrow @nogc
+    {
+        if (before.fate == after.fate)
+            return after;
+        return after.fate == GrownRow.Fate.stayed ? GrownRow(GrownRow.Fate.came, after.position)
+            : GrownRow(GrownRow.Fate.left, before.position);
+    }
+
+    //! What place() makes of a record in a view
+    private enum Place
+    {
+        asIs, // it stays, or stays out; of the search too, but for a record the main view doesn't show: it is no result
+        listed,
+        unlisted,
+    }
+
+    //! @brief Puts the record in the main view and in the search, or takes it out, in place. Not where a stage that goes on
+    //! hasn't got to it: it decides itself when it does. A main view whose filter was stopped is changed too, no pass
+    //! would: a caller that is to leave it asks for `asIs`; a search stopped never is. The search runs over the main view: a record that
+    //! isn't there is no result, and the rows it covers follow the row that came or went. A row the search takes next is
+    //! taken now, as a pass would: `search` is what the search makes of it. Under the mutex, while no pass runs
+    //! @param record - one the order of the views holds
+    //! @return the views its row came into or left
+    private RecordRows place(size_t record, Place main, Place search) nothrow @nogc
+    {
+        auto rows = RecordRows(record);
+        size_t rank, position; // what the filter covers are ranks; where the main view shows the record, or would
+        _views.rankOf(record, rank);
+        bool shown = _views.mainPositionOf(record, _store.length, position);
+        // No pass gets to the rows of a stopped filter any more: the record is put there, or taken out, here
+        if (_views.mainFiltered && !_view.stopped && !_view.covers(rank))
+            return rows;
+        if (_views.mainFiltered && main != Place.asIs)
+            rows.main = main == Place.listed ? _views.listMain(record, position) : _views.unlistMain(record, position);
+
+        const searched = _search.covers(position);
+        if (rows.main)
+        {
+            shown = main == Place.listed;
+            _search.moved(position, shown); // it covers the same rows as before
+        }
+        if (!shown)
+            search = Place.unlisted;
+        if (search != Place.asIs && (searched || shown && _search.takeNext(position)))
+            rows.search = search == Place.listed ? _views.listSearch(record) : _views.unlistSearch(record);
         return rows;
     }
 
@@ -988,7 +1070,7 @@ struct LogIndex
         bool final_; // no more bytes will come
         bool loading; // the end of the source wasn't reached yet
         bool grows; // a source that was loaded got more
-        bool tailWaits; // the last bytes are the start of a record still to come
+        bool tailWaits; // the last bytes are the start of a record still to come, or of the unfinished one shown
         bool filling; // a file being made (ByteSource.State.filling): its load is over once it ended
         ulong expected; // the bytes it will have, as far as known (ByteSource.State.expected)
     }
@@ -1307,7 +1389,7 @@ struct LogIndex
     }
 
     //! @brief Appends to the offset index the records of the bytes not split
-    //! yet, `part` of them at most
+    //! yet, `part` of them at most; the last one shown while unfinished once it is read so far (RecordStore.findUnfinished)
     //! @param bytes - its tailWaits is set if the bytes left are the start of a
     //!   record that isn't whole yet (a source that isn't complete): a later pass takes it
     //! @return false if the pass was cancelled
@@ -1322,19 +1404,28 @@ struct LogIndex
 
             const bunch = _window.findRecords(_store, bytes.data.length, bytes.final_);
             enforceSourceAvailable(); // zeros of a lost file are no record waiting for its end
-            if (bunch.found.next == _store.scannedBytes && bunch.found.count == 0 && !bunch.end)
+            if (_store.restWaits(bunch))
             {
                 assert(!bytes.final_, "scanning must make progress");
                 bytes.tailWaits = true;
+            }
+            const last = _store.length - 1; // the one bunch.lastChanged is of
+            bool appended = true;
+            synchronized (mutex)
+            {
                 // At once, not when the pass ends: the files told within the pass are of a log
                 // that has it
-                synchronized (mutex)
+                if (bytes.tailWaits)
                     _tailWaitedAt = bytes.data.length;
-                break;
+                if (_store.takes(bunch))
+                    appended = _store.append(bunch);
             }
-            bool appended;
-            synchronized (mutex)
-                appended = _store.append(bunch);
+            // Of a store full too: the bunch refused closed it
+            if (bunch.lastChanged)
+            {
+                _recordToRecheck = last;
+                _events.publish(LastRecordGrown(last));
+            }
             if (!appended)
             {
                 if (_store.full)
@@ -1342,7 +1433,7 @@ struct LogIndex
                 throw new TrTextException(trText("the offset index can't grow: too many records or not enough memory"));
             }
             taken += bunch.found.count;
-            told();
+            told(); // a tail that waits is the last: offsetsBehind
         }
         return true;
     }
@@ -2294,7 +2385,7 @@ unittest
     assert(index.searchViewItemsCount == 0, "the results of before are listed while the search is reset");
 }
 
-@("LogIndex: a file with a line cut by its end is complete, the line waits for its rest")
+@("LogIndex: a file with a line cut by its end is complete, the line goes on when its rest comes")
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
@@ -2312,7 +2403,7 @@ unittest
     auto source = new FileSource(path);
     auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
     waitForOperation(index, () => true);
-    assert(index.messageCount == 2, "the line cut by the end of the file waits");
+    assert(index.messageCount == 3, "the line cut by the end of the file is shown so far");
     assert(!index.sourceExpectsMore);
     assert(index.complete, "nothing is on its way and what can be split is");
     assert(!index.behind);
@@ -2350,11 +2441,11 @@ unittest
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new GrowingSource(1024);
     source.write("one\ntw");
-    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    auto index = LogIndex(source, new AccessLogFormat(AccessLogFormat.Variant.init), new EventBusAsync());
     waitForOperation(index, () => true);
     assert(index.messageCount == 1);
 
@@ -2370,11 +2461,11 @@ unittest
 unittest
 {
     import utils.event_bus.event_bus_async : EventBusAsync;
-    import formats.plain_text : PlainTextFormat;
+    import formats.access_log : AccessLogFormat; // its cut line waits
 
     auto source = new GrowingSource(1024);
     source.write("one\ntw");
-    auto index = LogIndex(source, new PlainTextFormat(), new EventBusAsync());
+    auto index = LogIndex(source, new AccessLogFormat(AccessLogFormat.Variant.init), new EventBusAsync());
     waitForOperation(index, () => true);
     assert(index.messageCount == 1 && index.sourceExpectsMore);
     assert(!index.complete, "all that came is split, but more may come");
@@ -2387,7 +2478,7 @@ unittest
     assert(index.complete);
 }
 
-@("LogIndex: a StreamSource polled by the index: the cut line waits, the end of the stream lets it out")
+@("LogIndex: a StreamSource polled by the index: the cut line grows, the end of the stream makes it whole")
 unittest
 {
     import core.thread : Thread;
@@ -2420,12 +2511,12 @@ unittest
         transport.end();
 
     transport.feed("one\ntw");
-    settle(index, () => index.messageCount == 1 && index.liveBytes.length == 6);
-    assert(index.sourceExpectsMore && !index.complete, "the cut line waits for its rest");
+    settle(index, () => index.messageCount == 2 && index.liveBytes.length == 6);
+    assert(index.sourceExpectsMore && !index.complete, "the rest of the cut line may come");
 
     transport.feed("o\n");
-    settle(index, () => index.messageCount == 2);
-    assert(!index.complete, "more may come");
+    settle(index, () => index.liveBytes.length == 8 && !index.behind);
+    assert(index.messageCount == 2 && !index.complete, "more may come");
 
     transport.feed("thr");
     transport.end();
@@ -2494,7 +2585,7 @@ unittest
     auto fives = SearchFilter.fromChips([SearchChip("five")]);
     waitForOperation(index, () => index.runBuildFilterIndex(sevens, anchors));
     waitForOperation(index, () => index.runBuildSearchIndex(fives, anchors));
-    assert(index.messageCount == 3, "the line cut by the end of the data is waited for");
+    assert(index.messageCount == 4, "the line cut by the end of the data is read so far");
     assert(index.mainViewItemsCount == 2 && index.searchViewItemsCount == 1);
     assert(!index.behind);
     events.dispatch();
@@ -2505,6 +2596,8 @@ unittest
     source.write("ur seven five\nfive\nsix seven\n");
     assert(index.behind);
     waitForOperation(index, () => index.runPass());
+    TextGrown moved;
+    assert(index.recheckGrown(&anchors.has, moved), "the cut line has its row now");
     assert(index.messageCount == 6);
     assert(iota(index.mainViewItemsCount).map!(p => index._views.mainRecordAt(p)).array == [0, 2, 3, 5]);
     assert(iota(index.searchViewItemsCount).map!(p => index._views.searchRecordAt(p)).array == [2, 3]);
@@ -2512,10 +2605,10 @@ unittest
     events.dispatch();
     assert(grown == 1);
 
-    // The end of the source: what was left without its line end is a record
+    // A record of its own from the start, the end of the source changes nothing of it
     source.write("seven five");
     waitForOperation(index, () => index.runPass());
-    assert(index.messageCount == 6, "it may still get its end");
+    assert(index.messageCount == 7 && index.mainViewItemsCount == 5 && index.searchViewItemsCount == 3);
     source.finish();
     assert(index.behind, "complete, with no more bytes: the record cut by the end is let out");
     waitForOperation(index, () => index.runPass());
@@ -2626,7 +2719,7 @@ unittest
     index._search.scanned = 3;
 
     Anchors anchors;
-    AnchorRows anchor(size_t message, bool value)
+    RecordRows anchor(size_t message, bool value)
     {
         anchors.set(message, value);
         return index.updateAnchor(message, value, Anchors(anchors));
@@ -2634,20 +2727,20 @@ unittest
     size_t[] mainRows() { size_t[] r; foreach (i; 0 .. index._views.mainLength(100)) r ~= index._views.mainRecordAt(i); return r; }
     size_t[] searchRows() { size_t[] r; foreach (i; 0 .. index._views.searchLength) r ~= index._views.searchRecordAt(i); return r; }
 
-    assert(anchor(65, true) == AnchorRows(65, false, false), "past the filter: the pass lists it");
+    assert(anchor(65, true) == RecordRows(65, false, false), "past the filter: the pass lists it");
     assert(mainRows == [0, 10, 20, 30, 40] && index._search.scanned == 3);
 
-    assert(anchor(15, true) == AnchorRows(15, true, true), "in both, searched");
+    assert(anchor(15, true) == RecordRows(15, true, true), "in both, searched");
     assert(mainRows == [0, 10, 15, 20, 30, 40] && searchRows == [0, 10, 15, 20]);
     assert(index._search.scanned == 4, "the rows the search covered moved down");
 
-    assert(anchor(45, true) == AnchorRows(45, true, false), "past the search: the pass lists it");
+    assert(anchor(45, true) == RecordRows(45, true, false), "past the search: the pass lists it");
     assert(index._search.scanned == 4);
 
-    assert(anchor(25, true) == AnchorRows(25, true, true), "the row the search takes next");
+    assert(anchor(25, true) == RecordRows(25, true, true), "the row the search takes next");
     assert(searchRows == [0, 10, 15, 20, 25] && index._search.scanned == 5);
 
-    assert(anchor(15, false) == AnchorRows(15, true, true), "it matches neither");
+    assert(anchor(15, false) == RecordRows(15, true, true), "it matches neither");
     assert(mainRows == [0, 10, 20, 25, 30, 40, 45] && searchRows == [0, 10, 20, 25]);
     assert(index._search.scanned == 4, "the rows the search covered moved up");
 
@@ -3493,7 +3586,7 @@ unittest
 version (unittest)
 {
     // Lines of times of a day with no date (custom text), at `minutes` of it: the payload "A<n>" of an odd one, "B<n>" else.
-    // The last line of a log that grows is no record yet: the next one may go on with it
+    // The last line of a log that grows is a record too, unfinished: the next one may go on with it
     private string clockAt(const(size_t)[] minutes)
     {
         import std.format : format;
@@ -3527,15 +3620,15 @@ unittest
     waitForOperation(index, () => true);
     index.wantOrder(ViewOrder.byTime);
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3], "the next day, as far as is known");
+    assert(mainRecords(index) == [1, 0, 2, 3, 4], "the next day, as far as is known");
 
     source.write(clockAt([at10 + 4, at10 + 5])); // back to where it was: 08:30 and 08:31 came late
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 2), "the rows stay till a batch");
+    assert(mainRecords(index) == [1, 0, 2, 3, 4] && index.unshown == LogIndex.Unshown(5, 2), "the rows stay till a batch");
     assert(!index.behind);
     index.markBatchDue();
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [3, 4, 1, 0, 2, 5] && index.unshown.count == 0);
+    assert(mainRecords(index) == [3, 4, 1, 0, 2, 5, 6] && index.unshown.count == 0);
 }
 
 @("LogIndex: sorted, a batch due as bytes come is merged once they are split: by the days they tell")
@@ -3572,10 +3665,10 @@ unittest
 
     source.write(clockAt([510, 511, 512]));
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 2), "the day of two isn't told");
+    assert(mainRecords(index) == [1, 0, 2, 3] && index.unshown == LogIndex.Unshown(4, 3), "the day of three isn't told");
     index.markBatchDue(); // the log may never go on: they are shown as known
     waitForOperation(index, () => index.runPass());
-    assert(mainRecords(index) == [1, 0, 2, 3, 4, 5] && index.unshown.count == 0);
+    assert(mainRecords(index) == [1, 0, 2, 3, 4, 5, 6] && index.unshown.count == 0);
 
     // The next day indeed: enough records of it (ClockDays.soon), all shown at once
     size_t[] day;
@@ -3583,7 +3676,7 @@ unittest
         day ~= 513 + i;
     source.write(clockAt(day));
     waitForOperation(index, () => index.runPass());
-    assert(index.unshown.count == 0 && index.mainViewItemsCount == 26);
+    assert(index.unshown.count == 0 && index.mainViewItemsCount == 27);
 }
 
 @("LogIndex: sorted, a log of times with no date grown by batches is shown as sorted anew, filter, search and anchors")
@@ -4534,4 +4627,180 @@ unittest
     index.runPass();
     endingOf(events);
     assert(index.counted.levels == ofEach(10_000) && index.foundCounted);
+}
+
+version (unittest)
+{
+    import domain.index.test_store : ContinuedLines, PayloadFilter;
+
+    //! An index of "one", "two" (records 0 and 1, the last unfinished), shown by `filter` and searched by `search`
+    private LogIndex unfinishedIndex(GrowingSource source, PayloadFilter filter, PayloadFilter search,
+        Anchors anchors = Anchors.init)
+    {
+        import utils.event_bus.event_bus_async : EventBusAsync;
+
+        source.write("10:00 one\n10:01 two\n");
+        auto index = LogIndex(source, new ContinuedLines(), new EventBusAsync());
+        waitForOperation(index, () => true);
+        index.setViewFilter(filter, anchors);
+        index.setSearchFilter(search, anchors);
+        waitForOperation(index, () => index.runPass());
+        return index;
+    }
+
+    //! recheckGrown with the anchors the index has
+    private bool recheck(ref LogIndex index, out TextGrown grown)
+    {
+        return index.recheckGrown(&index._anchors.has, grown);
+    }
+
+    //! The records whose text the passes read more of since the last call (LastRecordGrown)
+    private size_t[] textsRead(ref LogIndex index)
+    {
+        import utils.event_bus.event_bus_async : EventBusAsync;
+
+        size_t[] records;
+        auto events = cast(EventBusAsync) index._events;
+        events.subscribe((const LastRecordGrown e) { records ~= e.record; });
+        events.dispatch();
+        return records;
+    }
+
+    private size_t[] foundRecords(ref LogIndex index)
+    {
+        size_t[] all;
+        size_t record;
+        foreach (position; 0 .. index.searchViewItemsCount)
+            if (index.searchViewRecordAt(position, record))
+                all ~= record;
+        return all;
+    }
+}
+
+@("LogIndex: the unfinished last record is shown as any, the log is loaded and nothing is behind")
+unittest
+{
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, null, new PayloadFilter("two"));
+    assert(index.messageCount == 2 && index.state.indexed && !index.behind);
+    assert(foundRecords(index) == [1]);
+    TextGrown grown;
+    assert(!recheck(index, grown), "it came, it didn't grow");
+}
+
+@("LogIndex.recheckGrown: the row of a record comes into the views and leaves them by the text that came")
+unittest
+{
+    foreach (bySearch; [false, true])
+    {
+        auto source = new GrowingSource(4096);
+        auto index = unfinishedIndex(source, bySearch ? null : new PayloadFilter("more"),
+            bySearch ? new PayloadFilter("more") : new PayloadFilter("two"));
+        assert(foundRecords(index) == []);
+        source.write(" more\n");
+        waitForOperation(index, () => index.runPass());
+        TextGrown grown;
+        assert(recheck(index, grown));
+        assert(grown == (bySearch ? TextGrown(1, GrownRow(GrownRow.Fate.stayed, 1), GrownRow(GrownRow.Fate.came, 0))
+            : TextGrown(1, GrownRow(GrownRow.Fate.came, 0), GrownRow(GrownRow.Fate.came, 0))));
+        assert(mainRecords(index) == (bySearch ? [0, 1] : [1]) && foundRecords(index) == [1]);
+        assert(!index.behind, "the search took the row that came: no pass is left to find it untold");
+        assert(!recheck(index, grown), "once");
+    }
+
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("o"));
+    assert(mainRecords(index) == [0, 1] && foundRecords(index) == [0, 1]);
+    source.write(" more\n10:02 oh\n");
+    waitForOperation(index, () => index.runPass());
+    TextGrown grown;
+    assert(recheck(index, grown) && grown == TextGrown(1, GrownRow(GrownRow.Fate.left, 1), GrownRow(GrownRow.Fate.left, 1)), "where it was");
+    assert(mainRecords(index) == [0, 2] && foundRecords(index) == [0, 2] && !index.behind);
+}
+
+@("LogIndex: more text of the last record is told as it is read (LastRecordGrown), nothing to follow if it moves no row; closed with no more text, nothing is")
+unittest
+{
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, null, new PayloadFilter("one"));
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    TextGrown grown;
+    assert(textsRead(index) == [1] && !recheck(index, grown));
+    source.write("10:02 three\n");
+    waitForOperation(index, () => index.runPass());
+    assert(index.messageCount == 3 && textsRead(index) == [] && !recheck(index, grown));
+}
+
+@("LogIndex.recheckGrown: an anchored record stays, whatever its text is now")
+unittest
+{
+    Anchors anchors;
+    anchors.set(1, true);
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("more", lacks: true), anchors);
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    TextGrown grown;
+    assert(!recheck(index, grown) && mainRecords(index) == [0, 1] && foundRecords(index) == [0, 1]);
+}
+
+@("LogIndex.recheckGrown: the views of a stopped filter or search are left as they are")
+unittest
+{
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, new PayloadFilter("more", lacks: true), new PayloadFilter("two"));
+    index.stopViewFilter();
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    TextGrown grown;
+    assert(!recheck(index, grown) && mainRecords(index) == [0, 1]);
+
+    auto other = new GrowingSource(4096);
+    auto searched = unfinishedIndex(other, null, new PayloadFilter("more"));
+    searched.stopSearch();
+    other.write(" more\n");
+    waitForOperation(searched, () => searched.runPass());
+    assert(!recheck(searched, grown) && foundRecords(searched) == []);
+}
+
+@("LogIndex.recheckGrown: a filter that hasn't got to the record decides when it does")
+unittest
+{
+    auto source = new GrowingSource(4096);
+    auto index = unfinishedIndex(source, new PayloadFilter("more"), null);
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    index._view.scanned = 1; // as if the pass had been stopped once it read the text, the filter before the record
+    TextGrown grown;
+    assert(!recheck(index, grown) && mainRecords(index) == []);
+    waitForOperation(index, () => index.runPass());
+    assert(mainRecords(index) == [1]);
+}
+
+@("LogIndex.recheckGrown: sorted, the row goes to the rank of its record; one that waits for a batch has none")
+unittest
+{
+    import utils.event_bus.event_bus_async : EventBusAsync;
+
+    auto source = new GrowingSource(4096);
+    source.write("10:05 a\n10:09 b\n10:07 c\n"); // by time: records 0 2 1
+    auto index = LogIndex(source, new ContinuedLines(), new EventBusAsync());
+    waitForOperation(index, () => true);
+    index.wantOrder(ViewOrder.byTime);
+    waitForOperation(index, () => index.runPass());
+    index.setViewFilter(new PayloadFilter("more", lacks: true), Anchors.init);
+    waitForOperation(index, () => index.runPass());
+    assert(mainRecords(index) == [0, 2, 1]);
+
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    TextGrown grown;
+    assert(recheck(index, grown) && grown.main == GrownRow(GrownRow.Fate.left, 1) && mainRecords(index) == [0, 1]);
+
+    source.write("10:06 late\n"); // before the last rank: it waits
+    waitForOperation(index, () => index.runPass());
+    source.write(" more\n");
+    waitForOperation(index, () => index.runPass());
+    assert(!recheck(index, grown) && mainRecords(index) == [0, 1]);
 }

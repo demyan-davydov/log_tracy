@@ -313,7 +313,7 @@ globalThis.logTableEvent = json => {
 };
 
 // A click on a cell of the anchor column sets or clears the anchor of its row: by the backend, which tells
-// every table of the document, and the script by `onAnchorApplied`. A refusal says why in a notice right of the cell.
+// every table of the document, and the script by `onRowMoved`. A refusal says why in a notice right of the cell.
 function clickAnchor(event, view) {
     if (!isAnchorClick(event)) return;
     const notice = anchorNotice(event, setAnchor(view.docId, event.id, !event.anchored), anchorRefusalText);

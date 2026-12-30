@@ -86,20 +86,29 @@ struct ModelChange
         /// table keeps of them (the place of the window, the rows picked, the text selected, the press) goes with them
         headGone,
         /// the same items in another order, maybe with more come among them: each with the id it had (`RowData.id`), `indexOf` answers by the new order
-        /// already. The table keeps its current row and the row it showed first by their ids (`Table.reorder`). `first`,
+        /// already. The table keeps its current row and the row it showed first by their ids (`RowChanges.reordered`). `first`,
         /// `last` and `keepsFollowing` are not used
         reordered,
         /// the items from `first` on are others, and there may be more; those before it the same, each item with the id it
         /// had, `indexOf` answering by the new order already (a log sorted by time whose records were merged as it grew).
         /// The table's window stays where it was, as does a scroll under way; what is picked stays if all of it is before
-        /// `first`, else the current row alone, by its id (`Table.replaceTail`). `last` and `keepsFollowing` are not used
+        /// `first`, else the current row alone, by its id (`RowChanges.tailReplaced`). `last` and `keepsFollowing` are not used
         tailReplaced,
+        /// one item came at `first`, the numbers from there on are one more; others may have come after the last (a record that came
+        /// into the view as its text grew). The table's window stays on the rows it showed, as does a scroll under way; the rows picked stay
+        /// picked, the one that came is not (`RowChanges.rowCame`). `last` and `keepsFollowing` are not used
+        rowCame,
+        /// the item `first` went, the numbers after it are one less; others may have come after the last. As `rowCame`; if the row that
+        /// went was the current one, the row nearest to it is now, picked in its place or not by `leavesNonePicked` (`RowPicks.rowLeft`)
+        rowLeft,
     }
 
     Kind kind;
     size_t first, last;
     /// of `everything`: the same rows read anew (a log opened again), not another list: following the end goes on
     bool keepsFollowing;
+    /// of `rowLeft`: when the only row picked went, none is picked after it, the nearest one is only current (the keys go on from it)
+    bool leavesNonePicked;
 }
 
 alias ModelListener = void delegate(const ModelChange change);
@@ -190,13 +199,30 @@ version (unittest)
             tell(ModelChange(ModelChange.Kind.reordered));
         }
 
-        /// The items show the numbers of `numbers`, of which there are more: the rows from `first` on replaced as the
+        /// The items show the numbers of `numbers`, of which there may be more: the rows from `first` on replaced as the
         /// rows grew (`ModelChange.Kind.tailReplaced`)
         void reorderGrown(ulong[] numbers, size_t first)
         {
             order = numbers;
             count = numbers.length;
             tell(ModelChange(ModelChange.Kind.tailReplaced, first));
+        }
+
+        /// The items show the numbers of `numbers`: one came at the row `row`
+        void rowCame(ulong[] numbers, size_t row)
+        {
+            order = numbers;
+            count = numbers.length;
+            tell(ModelChange(ModelChange.Kind.rowCame, row));
+        }
+
+        /// The items show the numbers of `numbers`: the row `row` left (`leavesNonePicked`: `ModelChange.leavesNonePicked`)
+        void rowLeft(ulong[] numbers, size_t row, bool leavesNonePicked = false)
+        {
+            order = numbers;
+            count = numbers.length;
+            ModelChange change = {kind: ModelChange.Kind.rowLeft, first: row, leavesNonePicked: leavesNonePicked};
+            tell(change);
         }
 
         size_t subscribe(ModelListener listener)

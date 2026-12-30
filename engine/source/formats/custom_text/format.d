@@ -67,6 +67,11 @@ final class CustomTextFormat : TextFormat
         return true;
     }
 
+    protected override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        return !_template.isSet || _template.splitIsFinal(lineStart);
+    }
+
     protected override bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc
     {
         msg.beginRecord();

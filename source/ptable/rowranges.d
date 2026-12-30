@@ -30,6 +30,13 @@ struct RowRanges
         return at == size_t.max ? -1 : cast(long) _ranges[at].last;
     }
 
+    /// The range the row `index` is in: it is in the set
+    RowRange rangeOf(size_t index) const pure nothrow @nogc @safe
+    in (has(index))
+    {
+        return _ranges[rangeAt(index)];
+    }
+
     /// The number of rows in the set
     ulong count() const pure nothrow @nogc @safe
     {
@@ -139,6 +146,39 @@ struct RowRanges
         return lost;
     }
 
+    /// A row came at `index`: it is not in the set, the numbers from there on are one more. The range it came into splits
+    void rowCame(size_t index)
+    {
+        RowRange[] moved;
+        foreach (range; _ranges)
+        {
+            if (range.first < index && index <= range.last)
+            {
+                moved ~= RowRange(range.first, index - 1);
+                range.first = index;
+            }
+            moved ~= range.first >= index ? RowRange(range.first + 1, range.last + 1) : range;
+        }
+        _ranges = moved;
+    }
+
+    /// The row `index` went: it leaves the set, the numbers after it are one less. The ranges on its two sides may touch now: they join
+    void rowLeft(size_t index)
+    {
+        remove(index);
+        size_t kept;
+        foreach (range; _ranges)
+        {
+            if (range.first > index)
+                range = RowRange(range.first - 1, range.last - 1);
+            if (kept && _ranges[kept - 1].last + 1 == range.first)
+                _ranges[kept - 1].last = range.last;
+            else
+                _ranges[kept++] = range;
+        }
+        _ranges.length = kept;
+    }
+
     /// No row is in the set
     bool clear()
     {
@@ -190,6 +230,28 @@ unittest
     assert(set.dropHead(1), "row 0 was in it");
     assert(set.ranges == [RowRange(0, 1), RowRange(13, 13)]);
     assert(set.dropHead(100) && set.empty);
+}
+
+@("RowRanges.rowCame, rowLeft: the numbers after are one more or one less, a range splits at the row that came, joins over the one that left")
+unittest
+{
+    RowRanges set;
+    set.add(1, 2);
+    set.add(5, 8);
+    set.rowCame(6);
+    assert(set.ranges == [RowRange(1, 2), RowRange(5, 5), RowRange(7, 9)], "the row that came is not in it");
+    set.rowLeft(6);
+    assert(set.ranges == [RowRange(1, 2), RowRange(5, 8)], "as it was");
+    set.rowCame(5);
+    assert(set.ranges == [RowRange(1, 2), RowRange(6, 9)], "at the first row of a range: all of it moves");
+    set.rowCame(10);
+    assert(set.ranges == [RowRange(1, 2), RowRange(6, 9)], "after the last: nothing moves");
+    set.rowLeft(9);
+    set.rowLeft(0);
+    assert(set.ranges == [RowRange(0, 1), RowRange(5, 7)]);
+    set.only(3);
+    set.rowLeft(3);
+    assert(set.empty);
 }
 
 @("RowRanges: nothing at first, one row, only replaces the set")

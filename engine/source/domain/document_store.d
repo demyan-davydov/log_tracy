@@ -31,7 +31,7 @@ struct DocumentEvent(E)
 
 /// Document events that DocumentStore forwards as DocumentEvent!E
 alias ForwardedDocumentEvents = AliasSeq!(OperationStarted, OperationWaits, OperationProgress, OperationFinished, ContentGrown,
-    SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, StreamWaitChanged,
+    SourceLost, ReopenWanted, BetterFormatFound, AttachmentsChanged, FormatReplaced, DescriptionsChanged, AnchorApplied, TextGrown, StreamWaitChanged,
     StreamStatusChanged, HeadTrimmed, TimeSummaryChanged, LogStatisticsChanged, OrderReplaced, OrderChangeEnded,
     OrderStateChanged);
 

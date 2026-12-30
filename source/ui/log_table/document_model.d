@@ -8,7 +8,7 @@
 module ui.log_table.document_model;
 
 import domain.document_id : DocumentId;
-import domain.document : AnchorRows, DocumentView;
+import domain.document : DocumentView, RecordRows, TextGrown;
 import domain.document_item : DocumentItem;
 import log_core.log_format : ColumnInfo, ColumnKind, TransferKind;
 import log_core.log_level : LogLevel;
@@ -201,7 +201,7 @@ Extra rowExtraOf(ref const LogRow row)
 }
 
 /// A view of a document as the rows of a table; tells the changes of the document by the rule of
-/// ReadyView.dataVersion: rows appended under one version, rows gone from the top when the ring of a stream let them go, everything
+/// ReadyView.dataVersion: rows appended under one version, the changes in place told by themselves, everything
 /// for a new one. Its rows are the positions of the view from the first one it was told (`ViewChangeTracker`): until a trim is told,
 /// the rows gone read as none, nothing moves
 final class DocumentRows : RowSource!LogRow
@@ -314,6 +314,7 @@ final class DocumentRows : RowSource!LogRow
             ears.rulesChanged = &rulesChanged;
             ears.headTrimmed = &headTrimmed;
             ears.anchorChanged = &anchorChanged;
+            ears.textGrown = &textGrown;
             ears.replaced = () { _tracker.restart(); };
             ears.reread = () { _reread = true; };
             _sessionHandle = _session.subscribeViews(_docId, ears);
@@ -374,7 +375,7 @@ final class DocumentRows : RowSource!LogRow
     // An anchor was set or cleared: the row of its message changed. If it came into the view or left it, the rows
     // after it are other ones. A row that is in the view is read again where it stands; one that left it is not found, so from the
     // start of the view on
-    private void anchorChanged(in AnchorRows rows)
+    private void anchorChanged(in RecordRows rows)
     {
         const moved = _search ? rows.search : rows.main;
         const rowsNow = moved ? _tracker.recount(view().itemsCount()) : 0;
@@ -384,6 +385,18 @@ final class DocumentRows : RowSource!LogRow
             tell(ModelChange(ModelChange.Kind.count, found ? row : 0, rowsNow));
         else if (found)
             tell(ModelChange(ModelChange.Kind.rows, row, row + 1));
+    }
+
+    // The text of the last message grew: its row is read and measured again, or came into the view, or left it. The main table picks the
+    // nearest row in the place of one that left; the search table none: its own nearest is another record (rule 60 of .ai/rules/ux.md)
+    private void textGrown(in TextGrown grown)
+    {
+        ModelChange change;
+        if (_tracker.textGrown(_search ? grown.search : grown.main, view().itemsCount(), change))
+        {
+            change.leavesNonePicked = _search && change.kind == ModelChange.Kind.rowLeft;
+            tell(change);
+        }
     }
 
     private void tell(const ModelChange change)

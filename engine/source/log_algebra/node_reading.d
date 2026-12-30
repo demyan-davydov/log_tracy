@@ -49,8 +49,8 @@ bool mayGain(const RecordNode node, ulong snapshot)
     return gains(node);
 }
 
-//! @returns true if a condition chooses the records of the set `node`: by their texts, which are others once the log is
-//!   decoded another way (LogSource.decoding). False for numbers found already and for what is cut of them or of the
+//! @returns true if a condition chooses the records of the set `node`: by their texts, which may be read
+//!   otherwise later (LogSource.textsOf). False for numbers found already and for what is cut of them or of the
 //!   whole log
 bool readsRecords(const RecordNode node)
 {

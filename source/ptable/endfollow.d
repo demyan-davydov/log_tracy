@@ -60,6 +60,28 @@ struct Whereabouts
         return _up || _moved && (now.first < _put.first || now.first == _put.first && now.offset < _put.offset);
     }
 
+    /// One row came at `index`, and the table kept the rows it showed: `before` is where they stood by the old numbers, `after` by the new ones
+    void rowCame(size_t index, ViewState before, ViewState after)
+    {
+        const up = movedUp(before);
+        if (_put == before)
+            _put = after;
+        else if (_put.first >= index)
+            ++_put.first;
+        _up = up;
+    }
+
+    /// The row `index` left: as `rowCame`
+    void rowLeft(size_t index, ViewState before, ViewState after)
+    {
+        const up = movedUp(before);
+        if (_put == before)
+            _put = after;
+        else if (_put.first > index)
+            --_put.first;
+        _up = up;
+    }
+
     /// The rows before `gone` went from the top: `before` is where the rows stood by the old numbers, `after` by the new ones
     void dropHead(size_t gone, ViewState before, ViewState after)
     {
@@ -97,6 +119,20 @@ unittest
     rows.noteMove();
     rows.dropHead(15, ViewState(10, 0), ViewState(0, 0));
     assert(rows.movedUp(ViewState(0, 0)), "up, though the rows it went to are gone");
+}
+
+@("Whereabouts.rowCame, rowLeft: a row that came or left above is no move; a move up made before it is one after it")
+unittest
+{
+    Whereabouts rows;
+    rows.put(ViewState(20, 5));
+    rows.rowLeft(3, ViewState(20, 5), ViewState(19, 5));
+    rows.noteMove();
+    assert(!rows.movedUp(ViewState(19, 5)) && rows.movedUp(ViewState(18, 5)), "by the new numbers");
+    rows.put(ViewState(20, 5));
+    rows.noteMove();
+    rows.rowCame(3, ViewState(10, 0), ViewState(11, 0));
+    assert(rows.movedUp(ViewState(11, 0)));
 }
 
 @("EndFollow: following comes only by the command: a move of another's to the end or a short new list does not turn it on")

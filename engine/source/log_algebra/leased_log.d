@@ -23,7 +23,7 @@ import log_algebra.tree_cache : TreeCache;
 import log_algebra.record_node : RecordNode;
 import log_algebra.key : CompiledKey, KeyKind;
 import log_algebra.grouping : CompiledGrouping;
-import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyAt, KeyedPlaces, KeyedTime, LogSource, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
+import log_algebra.log_source : CelledGroups, Direction, GroupKeep, KeyAt, KeyedPlaces, KeyedTime, LogSource, TextsRead, TreeCount, MarkedRecord, MarkedRecords, RecordGroup, RecordGroups,
     RecordRow, StepCount, TimeCounts, TimedRecord, TimeExtent;
 import log_core.log_message : LogMessage;
 import log_algebra.table : Cell;
@@ -238,10 +238,19 @@ final class LeasedLog : LogSource
         return _lease.records.columns;
     }
 
-    override uint decoding() const
+    override TextsRead textsOf(size_t records) const
     {
         checkOpen("log");
-        return _lease.records.decoding;
+        const all = _lease.records;
+        // Told only where a text may change: elsewhere the end is where the split came to, past bytes of no record or the
+        // parts of a message not whole yet, and moves with no text changed. Of records all gone from the head there is no text
+        return TextsRead(all.decoding, all.mayBeUnfinished && records > all.first ? all.endBefore(records) : 0);
+    }
+
+    override bool settled(size_t records) const
+    {
+        checkOpen("log");
+        return records < _lease.records.length || !_lease.records.lastUnfinished;
     }
 
     //! @throws CoreException (logClosed) once closed
@@ -1091,6 +1100,63 @@ unittest
     assert(!log.reading.growing, "as when leased");
     assert(new LeasedLog(testLog, store.lease, ScanResources(pool)).reading.growing);
     assert(TestLog(storeOf(3)).log.reading.clock == LogClock.init, "no time column: none");
+}
+
+@("LeasedLog.textsOf: another once the last of the records got more text, or the log is decoded another way; not for new records")
+unittest
+{
+    import domain.index.test_store : ContinuedLines, scanRest;
+
+    auto source = new TestSource("10:00 a\n10:01 b\n");
+    auto store = new RecordStore(source, new ContinuedLines);
+    TextsRead now(size_t records) => TestLog(store).log.textsOf(records);
+    scanRest(store, false);
+    const one = now(1), two = now(2);
+    assert(now(2) == two && one != two);
+    source.write(" more\n");
+    scanRest(store, false);
+    const grown = now(2);
+    assert(grown != two && now(1) == one, "the last one alone");
+    source.write("10:02 c\n");
+    scanRest(store, false);
+    assert(now(2) == grown, "whole now, its text the same");
+    store.replaceFormat(new ContinuedLines);
+    assert(now(2) != grown && now(1) != one, "decoded another way");
+}
+
+@("LeasedLog.textsOf: the same while a log of whole records grows, whatever bytes wait at its end")
+unittest
+{
+    import domain.index.test_store : scanRest;
+    import formats.dlt.format : DltFormat;
+    import formats.dlt.testing_utils : BuildV1;
+    import std.array : replicate;
+
+    BuildV1 r;
+    const record = cast(string) r.bytes().idup;
+    auto source = new TestSource(record ~ "x".replicate(1000));
+    auto store = new RecordStore(source, new DltFormat());
+    scanRest(store, false);
+    const one = TestLog(store).log.textsOf(1);
+    source.write(record);
+    scanRest(store, false);
+    assert(store.length == 2 && TestLog(store).log.textsOf(1) == one, "the split went past the record, its text is the same");
+}
+
+@("LeasedLog.settled: whether the last of the records is whole")
+unittest
+{
+    import domain.index.test_store : ContinuedLines, scanRest;
+
+    auto source = new TestSource("10:00 a\n10:01 b\n");
+    auto store = new RecordStore(source, new ContinuedLines);
+    scanRest(store, false);
+    bool settled(size_t records) => TestLog(store).log.settled(records);
+    assert(settled(0) && settled(1) && !settled(2));
+    source.write("10:02 c\n");
+    scanRest(store, false);
+    assert(settled(2) && !settled(3));
+    assert(TestLog(storeOf(3)).log.settled(3), "a line is whole");
 }
 
 @("LeasedLog.reclock: the reading by the clock given from then on, read as the log's time column")

@@ -6,7 +6,7 @@ import log_core.log_format;
 import log_core.log_message : LogMessage, TimeKind;
 static import log_core.log_message;
 import log_core.text_encoding : bomLength, TextEncoding, transcodeUtf16, unitAt;
-import utils.utf : isHighSurrogate;
+import utils.utf : isHighSurrogate, utf8CutTail;
 
 import core.stdc.string : memchr;
 
@@ -18,7 +18,11 @@ import core.stdc.string : memchr;
 //! continuation line that doesn't fit starts a record, and a line longer than
 //! that is cut into records of that size, so any data has records of bounded size.
 //! The first line of the data always starts a record.
-abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
+//!
+//! The last record is read before its end is known (UnfinishedRecordFormat): a line with no line break yet once its columns are
+//! final (columnsAreFinal); a record of a multiline format, which the line after it may go on with, up to its last whole line. So
+//! the lines after the first one must be of the payload alone (decodeText).
+abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat, UnfinishedRecordFormat
 {
     //! A record longer than this is cut at its next line, a line longer than
     //! this is cut into records of this size (see log_core.log_message)
@@ -41,7 +45,9 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
         return true;
     }
 
-    //! @brief Decodes the text of a record: its lines without the last line break
+    //! @brief Decodes the text of a record: its lines without the last line break. The time, the level and every field but the
+    //! payload are told by the first line alone: the last record is shown before all of it came
+    //! (shownEnd), and what is told of it then must not change (the contract test of formats/registry)
     protected abstract bool decodeText(ref LogMessage!wchar msg, const(char)[] text) const nothrow @nogc;
 
     //! @brief The time of a record by the first line of its text (its continuation lines
@@ -63,6 +69,16 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
         if (!timeOfText(line, ns, kind))
             kind = TimeKind.None;
         return true;
+    }
+
+    //! @brief Whether a line whose end has not come yet can be shown: it starts a record, and nothing that comes after, a line
+    //! break included, changes its time, level or fields; the payload only goes on. That the line parses is not enough: the
+    //! tag "sshd[812]:" is a host once it is "sshd[812]:x". False is always safe: the line waits for its end.
+    //! Only the last line of the data is asked, not every record
+    //! @param lineStart - as the format is given a line: no byte order mark, no "\r" at its end; not empty, no character cut
+    protected bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+    {
+        return false;
     }
 
     //! What tells the date of a record is given of its text at most (DateKeysBy)
@@ -94,7 +110,7 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
         return true;
     }
 
-    // These are final: inEncoding() reads UTF-16 past them, by isRecordStart(), readRecordStart(), decodeText(),
+    // These are final: inEncoding() reads UTF-16 past them, by isRecordStart(), readRecordStart(), columnsAreFinal(), decodeText(),
     // timeOfText() and dateKeyOfText() only; what a format does differently goes into those
     final override ScanResult scanRecords(const(ubyte)[] data, size_t from, size_t[] offsets, bool final_) const nothrow @nogc
     {
@@ -125,6 +141,11 @@ abstract class TextFormat : LogFormat, ScanTimedFormat, DatedFormat
     final override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
     {
         return timeIn!(TextEncoding.utf8)(this, data, offset, ns, kind);
+    }
+
+    final override size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        return shownEndIn!(TextEncoding.utf8)(this, data, offset);
     }
 }
 
@@ -172,7 +193,7 @@ LogFormat inEncoding(TextFormat format, TextEncoding encoding) pure nothrow @saf
 
 //! A text format reading UTF-16: it finds the lines and records in UTF-16 and
 //! gives the format their text in UTF-8
-private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat, DatedFormat
+private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTimedFormat, DatedFormat, UnfinishedRecordFormat
 {
     private const TextFormat _text;
 
@@ -221,6 +242,11 @@ private final class Utf16TextFormat(TextEncoding encoding) : LogFormat, ScanTime
     override bool timeOf(const(ubyte)[] data, size_t offset, out long ns, out TimeKind kind) const nothrow @nogc
     {
         return timeIn!encoding(_text, data, offset, ns, kind);
+    }
+
+    override size_t shownEnd(const(ubyte)[] data, size_t offset) const nothrow @nogc
+    {
+        return shownEndIn!encoding(_text, data, offset);
     }
 
     override bool givesDateKeys() const pure nothrow @nogc
@@ -323,6 +349,52 @@ private const(ubyte)[] recordIn(TextEncoding encoding)(const TextFormat format, 
     return data[offset .. recordEnd!encoding(format, data, offset, true)];
 }
 
+//! @returns how far the unfinished record at `offset` is read (UnfinishedRecordFormat.shownEnd): its first line if that has no
+//! line break yet (finalPartEnd); else the end of its last whole line. The scan stopped at `offset`, so every whole line after
+//! the first goes on with it; the line after them, cut by the end of the data, may yet start another record: it is left out
+private size_t shownEndIn(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t offset) nothrow @nogc
+{
+    enum unit = unitSize!encoding;
+    if (lineEnd!encoding(data, offset) == incomplete)
+        return finalPartEnd!encoding(format, data, offset);
+    // From the end: the data after `offset` are less than two records
+    for (size_t end = data.length - data.length % unit; end >= offset + unit; end -= unit)
+    {
+        static if (encoding == TextEncoding.utf8)
+            const breaks = data[end - 1] == '\n';
+        else
+            const breaks = unitAt!encoding(data, end - 2) == '\n';
+        if (breaks)
+            return end;
+    }
+    return 0;
+}
+
+//! @returns the end of what is read of the line at `lineStart` that the end of the data cuts, `incomplete` to lineEnd: its whole
+//! characters but a "\r", which may begin its line break; 0 if its columns are not final (TextFormat.columnsAreFinal), so it may
+//! not start a record either
+private size_t finalPartEnd(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t lineStart) nothrow @nogc
+{
+    const line = data[lineStart .. $];
+    static if (encoding == TextEncoding.utf8)
+        size_t length = line.length - utf8CutTail(cast(const(char)[]) line);
+    else
+    {
+        size_t length = line.length - line.length % 2;
+        if (length && isHighSurrogate(unitAt!encoding(line, length - 2)))
+            length -= 2;
+    }
+    const end = withoutFinalLineBreak!encoding(data, lineStart, lineStart + length);
+    static if (encoding == TextEncoding.utf8)
+        const text = lineTextOf(cast(const(char)[]) data[lineStart .. end]);
+    else
+    {
+        Utf8Line buffer = void;
+        const text = lineTextOf(buffer[0 .. transcodeUtf16(data[lineStart .. end], encoding, buffer[])]);
+    }
+    return text.length && format.columnsAreFinal(text) ? end : 0;
+}
+
 //! @returns the time of the record at `offset` by its first line (TextFormat.timeOfText)
 private bool timeIn(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t offset, out long ns,
     out TimeKind kind) nothrow @nogc
@@ -350,8 +422,9 @@ private size_t firstLineEnd(TextEncoding encoding)(const(ubyte)[] data, size_t s
 }
 
 //! @returns the end of the record starting at `start` (after its line
-//! break), or 0 if it is not complete yet (only without final_)
-//! @param next - given the time of the line that starts the next record, if that line ended this one; null: not wanted
+//! break), or 0 if it is not complete yet (only without final_). A line cut by the end of the data ends it too, once it
+//! starts another record for good (finalPartEnd)
+//! @param next - given the time of the whole line that starts the next record, if that line ended this one; null: not wanted
 private size_t recordEnd(TextEncoding encoding)(const TextFormat format, const(ubyte)[] data, size_t start,
     bool final_, scope StartTime* next = null) nothrow @nogc
 {
@@ -368,7 +441,7 @@ private size_t recordEnd(TextEncoding encoding)(const TextFormat format, const(u
     {
         const following = lineEnd!encoding(data, end);
         if (following == incomplete && !final_)
-            return 0; // can't tell yet whether the line starts a record
+            return finalPartEnd!encoding(format, data, end) ? end : 0; // else it may yet go on with this record
         if (following == tooLong)
             return end; // a line that long is a record of its own
         const lineStop = following == incomplete ? data.length : following;
@@ -611,6 +684,16 @@ version (unittest)
             kind = TimeKind.Absolute;
             return true;
         }
+
+        //! "#<a word> ": the word may go on until a space
+        override bool columnsAreFinal(const(char)[] lineStart) const nothrow @nogc
+        {
+            if (lineStart[0] == '#')
+                foreach (c; lineStart)
+                    if (c == ' ')
+                        return true;
+            return false;
+        }
     }
 
     // The line HashFormat.timeOfText was given last (one test thread)
@@ -751,6 +834,82 @@ unittest
     assert(r.count == 1 && offsets[0] == 0 && r.next == 6);
     r = multi.scanRecords(bytes("#a\n x\n#b\n"), r.next, offsets[], true);
     assert(r.count == 1 && offsets[0] == 6 && r.next == 9);
+}
+
+@("TextFormat.shownEnd: a multiline record that waits for its end is read up to its last whole line")
+unittest
+{
+    import std.conv : text;
+
+    // With characters whose UTF-16 has a 0x0A byte, no line break
+    enum log = "#a\u0A0A\r\n \u0A0Ax\n\n goes on";
+    enum wholeLines = "#a\u0A0A\r\n \u0A0Ax\n\n";
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        const(ubyte)[] of(string s) => encoding == TextEncoding.utf8 ? bytes(s) : utf16Bytes(s, encoding);
+        auto multi = cast(const UnfinishedRecordFormat) inEncoding(new HashFormat(true), encoding);
+        const before = of("#0\n"), data = before ~ of(log);
+        const first = before.length + of("#a\u0A0A\r\n").length, second = before.length + of("#a\u0A0A\r\n \u0A0Ax\n").length;
+        const last = before.length + of(wholeLines).length;
+        foreach (length; before.length .. data.length + 1)
+        {
+            const expected = length < first ? 0 : length < second ? first : length < last ? second : last;
+            assert(multi.shownEnd(data[0 .. length], before.length) == expected, text(encoding, ", ", length));
+        }
+    }
+}
+
+@("TextFormat.shownEnd: a line with no line break is read once its columns are final, up to its last whole character")
+unittest
+{
+    import std.conv : text;
+
+    enum head = "#12 ", log = head ~ "\u00E9\u0A0A\U0001F600z\r";
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+        foreach (multiline; [false, true])
+        {
+            const(ubyte)[] of(string s) => encoding == TextEncoding.utf8 ? bytes(s) : utf16Bytes(s, encoding);
+            auto format = inEncoding(new HashFormat(multiline), encoding);
+            const before = of("#0\n"), data = before ~ of(log);
+            size_t expected = 0; // after the last whole character
+            size_t[] ends;
+            foreach (part; ["", "\u00E9", "\u00E9\u0A0A", "\u00E9\u0A0A\U0001F600", "\u00E9\u0A0A\U0001F600z"])
+                ends ~= before.length + of(head ~ part).length;
+            foreach (length; before.length .. data.length + 1)
+            {
+                foreach (end; ends)
+                    if (end <= length)
+                        expected = end;
+                assert((cast(const UnfinishedRecordFormat) format).shownEnd(data[0 .. length], before.length) == expected,
+                    text(encoding, multiline ? ", multiline, " : ", ", length));
+            }
+        }
+}
+
+@("TextFormat.shownEnd: of a byte order mark alone, whole or cut, there is nothing to read")
+unittest
+{
+    auto format = new HashFormat(false);
+    const mark = cast(const(ubyte)[])[0xEF, 0xBB, 0xBF];
+    foreach (length; 1 .. 4)
+        assert(format.shownEnd(bytes("#0\n") ~ mark[0 .. length], 3) == 0);
+}
+
+@("TextFormat.scanRecords: a line with no line break ends the record before it once it starts another one for good")
+unittest
+{
+    size_t[4] offsets;
+    foreach (encoding; [TextEncoding.utf8, TextEncoding.utf16le, TextEncoding.utf16be])
+    {
+        const(ubyte)[] of(string s) => encoding == TextEncoding.utf8 ? bytes(s) : utf16Bytes(s, encoding);
+        auto format = inEncoding(new HashFormat(true), encoding);
+        const first = of("#1 a\n more\n");
+        foreach (part; ["#", "#2", " goes on"])
+            assert(format.scanRecords(first ~ of(part), 0, offsets[], false) == ScanResult(0, 0));
+        const data = first ~ of("#2 ");
+        assert(format.scanRecords(data, 0, offsets[], false) == ScanResult(1, first.length) && offsets[0] == 0);
+        assert(format.scanRecords(data, first.length, offsets[], false) == ScanResult(0, first.length), "and waits for its own end");
+    }
 }
 
 @("TextFormat: the UTF-8 byte order mark is skipped")

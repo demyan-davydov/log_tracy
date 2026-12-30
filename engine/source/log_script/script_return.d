@@ -150,14 +150,17 @@ private struct Walk
                 const found = force(*run, node, "return");
                 auto result = leaf(Datum(found.value), found.caveats);
                 // Kept (a field), a set that may gain records goes on with its log, and one chosen by what is in the
-                // records is found anew once they are decoded another way: its query goes with it. A set
+                // records is chosen again where their texts changed (all of them once the log is decoded another way, the
+                // last one once it got more text): its query goes with it. A set
                 // of this run read of a query kept (a field) is rebuilt as that query, so the query of one found of it
                 // holds no numbers of this run
                 const query = RecordNode.rebuiltWith(node, (const RecordNode n) => run.queries.queryOf(n));
-                const grows = mayGain(node, found.value.reading.snapshot);
+                const snapshot = found.value.reading.snapshot, grows = mayGain(node, snapshot);
                 if (grows || readsRecords(query))
-                    result.query = KeptQuery(query, run.queries.decodingOf(node,
-                        run.host.logs.of(found.value.reading.log.log, path).decoding), grows);
+                {
+                    const source = run.host.logs.of(node.log.log, path);
+                    result.query = KeptQuery(query, source.textsOf(snapshot), grows, run.queries.outdated(node, source));
+                }
                 return result;
             }
             catch (Exception e)

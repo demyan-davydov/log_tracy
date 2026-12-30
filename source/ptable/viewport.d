@@ -205,6 +205,12 @@ final class RowViewport
     private void place(ViewState state)
     {
         _anchor = ScrollAnchor.init;
+        standAt(state);
+    }
+
+    // As `place`, but the place kept (`keepPlace`) stays: the items are numbered otherwise, nobody moved them
+    private void standAt(ViewState state)
+    {
         _state = state;
         _stale = true;
     }
@@ -334,6 +340,56 @@ final class RowViewport
         if (_state.first == 0)
             _state.offset += above(0); // the first item stands under the margin above it now: the part scrolled away counts it
         return false;
+    }
+
+    /// One item came at `index`: the window stays on the items it showed, as they are numbered now (the place kept and the items laid out
+    /// too); at the top of the list it stays there, the item that came first in it. The heights are asked by the new numbers
+    void rowCame(size_t index)
+    {
+        ++_count;
+        if (_anchor.valid && _anchor.row >= index)
+            ++_anchor.row;
+        foreach (slots; [_slots, _paddedSlots])
+            foreach (ref slot; slots)
+                if (slot.index >= index)
+                    ++slot.index;
+        const first = _state.first;
+        if (index > first)
+            return;
+        const margin = first == 0 ? above(0) : 0; // over the item that was first, which has none now
+        if (first == 0 && (_state.offset == 0 || _state.offset < margin))
+            return; // at the top of the list, or the margin still seen
+        standAt(ViewState(first + 1, _state.offset - margin));
+    }
+
+    /// The item `index` left: as `rowCame`; if it was the first item of the window, the next one stands at the top of it
+    void rowLeft(size_t index)
+    {
+        if (_count > 0)
+            --_count;
+        if (_anchor.valid && _anchor.row == index)
+            _anchor = ScrollAnchor.init;
+        else if (_anchor.valid && _anchor.row > index)
+            --_anchor.row;
+        removeSlot(_slots, index);
+        removeSlot(_paddedSlots, index);
+        const first = _state.first;
+        if (index > first)
+            return;
+        if (index == first)
+            standAt(ViewState(first, first == 0 ? min(_state.offset, above(0)) : 0));
+        else
+            standAt(ViewState(first - 1, _state.offset + (first == 1 ? above(0) : 0)));
+    }
+
+    private static void removeSlot(ref RowSlot[] slots, size_t index)
+    {
+        size_t kept;
+        foreach (slot; slots)
+            if (slot.index != index)
+                slots[kept++] = RowSlot(slot.index > index ? slot.index - 1 : slot.index, slot.top, slot.height);
+        slots.length = kept;
+        assumeSafeAppend(slots);
     }
 
     private static void dropSlots(ref RowSlot[] slots, size_t gone)
@@ -721,6 +777,56 @@ unittest
     assert(margined.slots[0] == RowSlot(0, 0, 20), "the first item is taller by its margin: its top stays at the top");
 
     assert(margined.dropHead(10) && margined.state == ViewState(0, 0) && margined.slots.length == 0, "its first one went");
+}
+
+@("RowViewport.rowCame, rowLeft: the window stays on the items it showed, under the margin of the first one too")
+unittest
+{
+    auto view = new RowViewport(rowsOf(20));
+    view.count = 100;
+    view.height = 100;
+    view.scrollBy(45, 20);
+    view.layout();
+    view.rowLeft(1);
+    assert(view.state == ViewState(1, 5) && view.slots[0] == RowSlot(1, -5, 20), "laid out as they stand, for a hit before the next layout");
+    view.rowCame(1);
+    assert(view.state == ViewState(2, 5) && view.slots[0].index == 2);
+    view.rowLeft(4);
+    assert(view.state == ViewState(2, 5) && view.slots.length == 5 && view.slots[2].index == 4 && view.slots[2].top == 55, "one in the window");
+
+    auto margined = new RowViewport(rowsOf(20));
+    margined.count = 100;
+    margined.height = 100;
+    margined.margins(8, 0);
+    margined.scrollTo(1);
+    margined.layout();
+    const top = margined.slots[0].top;
+    margined.rowLeft(0);
+    margined.layout();
+    assert(margined.slots[0] == RowSlot(0, top, 20), "the first item now, under the margin");
+    margined.rowCame(0);
+    margined.layout();
+    assert(margined.slots[0] == RowSlot(1, top, 20), "and not the first again");
+}
+
+@("RowViewport.rowCame, rowLeft: a place kept for heights that change stays kept, its item numbered anew")
+unittest
+{
+    foreach (came; [false, true])
+    {
+        double height = 20;
+        auto view = new RowViewport((size_t) => height);
+        view.count = 100;
+        view.height = 100;
+        view.scrollBy(50, 20);
+        view.layout();
+        view.keepPlace(); // item 2 is at -10
+        came ? view.rowCame(0) : view.rowLeft(0);
+        height = 40;
+        assert(view.restorePlace());
+        view.layout();
+        assert(view.slots[0].index == (came ? 3 : 1) && view.slots[0].top == -10);
+    }
 }
 
 @("RowViewport: a wheel piles up, is cut to a screen and applied once")
