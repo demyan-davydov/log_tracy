@@ -75,8 +75,10 @@ private struct Token
 {
     size_t end;
     TextStyle style;
-    size_t usualTail; // how much of its end stays usual: the unit of a number, read with it so that it begins no token of its own
+    ubyte usualTail; // how much of its end stays usual: the unit of a number, read with it so that it begins no token of its own
 }
+
+static assert(Token.sizeof == 16); // returned for every word of every text drawn: 24 bytes made the parsing up to 13 % slower
 
 // The reading of a text from its start on, a token after another. What was looked for ahead and not found is remembered, so that no text
 // is read more than a few times over
@@ -366,7 +368,7 @@ private struct Scan
         const numberEnd = i;
         i = unitEnd(i, i - first == 1);
         const goesOn = wordAt(i) || (unit(i) != ':' && isJoiner(unit(i)) && wordAt(i + 1));
-        return goesOn || valueFollows(i) ? name(at, i) : Token(i, numberStyle, i - numberEnd);
+        return goesOn || valueFollows(i) ? name(at, i) : Token(i, numberStyle, cast(ubyte)(i - numberEnd));
     }
 
     // Where the unit of measure right after a number that ends at `at` ends: "%", or a word of up to `longestUnit` letters of any script. One of
